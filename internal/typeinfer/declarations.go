@@ -51,7 +51,31 @@ func (r *defaultResolver) indexDeclarationsFlat(idx uint32, file *scanner.File, 
 		flatForEachRelevantDeclarationChild(file, idx, func(child uint32) {
 			r.indexDeclarationsFlat(child, file, scope, it, pkg)
 		})
+	case "companion_object":
+		// Only the classes and objects declared in a companion object or after
+		// an enum's entries: their functions and properties are members,
+		// which the class's own indexing records (#1944).
+		if body := flatFindNamedChildOfType(file, idx, "class_body"); body != 0 {
+			flatForEachNestedTypeDeclaration(file, body, func(child uint32) {
+				r.indexDeclarationsFlat(child, file, scope, it, pkg)
+			})
+		}
+	case "enum_class_body":
+		flatForEachNestedTypeDeclaration(file, idx, func(child uint32) {
+			r.indexDeclarationsFlat(child, file, scope, it, pkg)
+		})
 	}
+}
+
+// flatForEachNestedTypeDeclaration calls fn for each class or object
+// declared directly in body.
+func flatForEachNestedTypeDeclaration(file *scanner.File, body uint32, fn func(child uint32)) {
+	file.FlatForEachNamedChild(body, func(child uint32) {
+		switch file.FlatType(child) {
+		case "class_declaration", "object_declaration":
+			fn(child)
+		}
+	})
 }
 
 func (r *defaultResolver) indexTypeAliasFlat(aliasIdx uint32, file *scanner.File, it *ImportTable, pkg string) {
@@ -353,9 +377,10 @@ func (r *defaultResolver) indexClassFlat(flatIdx uint32, file *scanner.File, it 
 }
 
 // flatEnclosingClassFQN returns the FQN krit-fir gives the class or object
-// whose body declares flatIdx, pkg.Outer. A declaration in a function body or
-// an object literal is local and gets "", as does one in a body the
-// declaration walker does not enter (companion objects, enum bodies, #1944).
+// whose body declares flatIdx, pkg.Outer. A companion object is named by its
+// own name, or Companion when it has none (pkg.Outer.Companion), and a class
+// declared after an enum's entries belongs to the enum (pkg.E, #1944). A
+// declaration in a function body or an object literal is local and gets "".
 func flatEnclosingClassFQN(file *scanner.File, flatIdx uint32, pkg string) string {
 	var names []string
 	for cur := flatIdx; ; {
@@ -364,15 +389,25 @@ func flatEnclosingClassFQN(file *scanner.File, flatIdx uint32, pkg string) strin
 			break
 		}
 		owner, ok := file.FlatParent(body)
-		if !ok || owner == 0 || file.FlatType(body) != "class_body" {
+		if !ok || owner == 0 {
 			return ""
 		}
-		switch file.FlatType(owner) {
-		case "class_declaration", "object_declaration":
+		switch file.FlatType(body) {
+		case "class_body", "enum_class_body":
 		default:
 			return ""
 		}
-		name := flatDeclarationName(file, owner)
+		var name string
+		switch file.FlatType(owner) {
+		case "class_declaration", "object_declaration":
+			name = flatDeclarationName(file, owner)
+		case "companion_object":
+			if name = flatDeclarationName(file, owner); name == "" {
+				name = "Companion"
+			}
+		default:
+			return ""
+		}
 		if name == "" {
 			return ""
 		}

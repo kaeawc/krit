@@ -35,7 +35,7 @@ func flatForEachRelevantDeclarationChild(file *scanner.File, idx uint32, fn func
 			"statements", "function_body", "lambda_literal",
 			"control_structure_body", "catch_block", "finally_block",
 			"primary_constructor", "secondary_constructor",
-			"anonymous_initializer":
+			"anonymous_initializer", "companion_object", "enum_class_body":
 			fn(child)
 		}
 	})

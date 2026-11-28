@@ -112,13 +112,13 @@ func TestCompositeClassHierarchyNestedFallbackMatchesEnclosingClass(t *testing.T
 			"com.example.Holder.Inner", []string{"AppCompatActivity"}},
 		{"inside a companion object",
 			[]string{"package com.example\n\nclass Outer {\n    companion object {\n        open class Inner : AppCompatActivity()\n    }\n}\n"},
-			"com.example.Outer.Companion.Inner", nil}, // not indexed from source yet (#1944)
+			"com.example.Outer.Companion.Inner", []string{"AppCompatActivity"}},
 		{"inside a named companion object",
 			[]string{"package com.example\n\nclass Outer {\n    companion object Factory {\n        open class Inner : AppCompatActivity()\n    }\n}\n"},
-			"com.example.Outer.Factory.Inner", nil}, // not indexed from source yet (#1944)
+			"com.example.Outer.Factory.Inner", []string{"AppCompatActivity"}},
 		{"inside an enum class",
 			[]string{"package com.example\n\nenum class E {\n    ONE;\n\n    open class Inner : AppCompatActivity()\n}\n"},
-			"com.example.E.Inner", nil}, // not indexed from source yet (#1944)
+			"com.example.E.Inner", []string{"AppCompatActivity"}},
 		{"default package",
 			[]string{"class Outer {\n    open class Inner : AppCompatActivity()\n}\n"},
 			"Outer.Inner", []string{"AppCompatActivity"}},

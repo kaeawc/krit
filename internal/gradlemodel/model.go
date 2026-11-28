@@ -452,9 +452,14 @@ func classpathFingerprint(entries []string, withFilePaths bool) string {
 		if err != nil {
 			b.WriteString("missing")
 		} else if info.IsDir() {
-			b.WriteString(strconv.FormatInt(info.Size(), 10))
-			b.WriteByte(0)
-			b.WriteString(strconv.FormatInt(info.ModTime().UnixNano(), 10))
+			// A class-output directory keeps its own size and mtime when a
+			// build rewrites the classes inside: key it by its contents.
+			if hx, err := hashutil.DirTreeHash(entry); err == nil {
+				b.WriteString("dir:")
+				b.WriteString(hx)
+			} else {
+				b.WriteString("unreadable")
+			}
 		} else if hx, err := hashutil.Default().HashFile(entry, nil); err == nil {
 			b.WriteString(hx)
 		} else {

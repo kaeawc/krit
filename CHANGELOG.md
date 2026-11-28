@@ -673,6 +673,11 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- The krit daemon, the pooled krit-fir daemon and the type oracles no longer inherit stray file descriptors from
+  krit's caller. A wrapper that ran krit with a pipe it waits on (`2> >(tee log >&2)` in bash, a build tool reading
+  a pipe on fd 3) hung until the daemon exited, up to its 30-minute idle timeout, because the daemon held the pipe's
+  write end. krit now marks inherited descriptors close-on-exec before it starts a process that outlives the run
+  (#2016).
 - A call on a library receiver is no longer typed by a project function that only shares its name.
   `Calendar.getInstance()` took the return type of an unrelated `LocalStoreProvider.getInstance()`, so
   `DenyListedApi` lost the `clear()` finding in `Calendar.getInstance().apply { clear() }`. A receiver whose type no

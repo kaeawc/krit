@@ -21,6 +21,7 @@ import (
 	"github.com/kaeawc/krit/internal/gradlemodel"
 	"github.com/kaeawc/krit/internal/hashutil"
 	"github.com/kaeawc/krit/internal/jvmargs"
+	"github.com/kaeawc/krit/internal/procfd"
 	"github.com/kaeawc/krit/internal/procstart"
 )
 
@@ -659,6 +660,9 @@ func startDaemonOnce(jarPath string, sourceDirs []string, classpath []string, ve
 		return nil, fmt.Errorf("create stdout pipe: %w", err)
 	}
 
+	// The process outlives this run: keep the caller's stray
+	// descriptors (a pipe a wrapper waits on) out of it (#2016).
+	procfd.CloseOnExecInherited()
 	if err := cmd.Start(); err != nil {
 		stdinPipe.Close()
 		return nil, fmt.Errorf("start daemon: %w", err)
@@ -1041,6 +1045,9 @@ func startDaemonWithPortSlotOnce(jarPath string, sourceDirs []string, classpath 
 		return nil, fmt.Errorf("create stdout pipe: %w", err)
 	}
 
+	// The process outlives this run: keep the caller's stray
+	// descriptors (a pipe a wrapper waits on) out of it (#2016).
+	procfd.CloseOnExecInherited()
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start daemon: %w", err)
 	}

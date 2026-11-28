@@ -38,6 +38,10 @@ func startServerWith(tb testing.TB, root string, readyTimeout time.Duration) (st
 	// race the cleanup and fail with "directory not empty". Registered
 	// after the t.TempDir() cleanup so it runs first (Cleanup is LIFO).
 	tb.Cleanup(state.workspace.FlushBackgroundSaves)
+	// The resident AndroidCacheWriter queues findings-cache saves too; one
+	// landing during TempDir cleanup failed it with "directory not empty"
+	// (#2013). Runs after srv.Stop, before the workspace flush above.
+	tb.Cleanup(state.closeAndroidCacheWriter)
 	srv := daemon.NewServer(socket)
 	registerVerbs(srv, state)
 	if err := srv.Start(context.Background()); err != nil {

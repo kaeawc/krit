@@ -673,6 +673,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- The krit daemon drains its queued Android findings-cache writes before `clear-cache` wipes the cache and when
+  `krit serve` exits. A write still queued from an earlier analyze re-created the cache right after `clear-cache`,
+  and shutdown dropped queued writes (#2013).
 - Parsing no longer crashes intermittently with `SIGSEGV` in `krit_symbol_name`. Flattening a tree kept the Go tree
   alive only until the C fill call returned, but the symbol-name mapping after it still read the C tree, so under GC
   pressure the tree could be freed mid-mapping (#2008).

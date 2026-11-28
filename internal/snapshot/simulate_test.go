@@ -74,9 +74,21 @@ func TestSimulateReturnsNewestFirstSeries(t *testing.T) {
 // build cost twice. Returns "" + skip when go isn't available.
 var (
 	kritTestBinOnce sync.Once
+	kritTestBinDir  string
 	kritTestBin     string
 	kritTestBinErr  error
 )
+
+// TestMain removes the krit binary buildKritForTest compiled. t.TempDir
+// cannot hold it: the binary outlives the test that built it. Without this,
+// every run left a ~50 MB krit-simulate-bin-* directory in the temp dir.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if kritTestBinDir != "" {
+		_ = os.RemoveAll(kritTestBinDir)
+	}
+	os.Exit(code)
+}
 
 func buildKritForTest(t *testing.T) string {
 	t.Helper()
@@ -89,6 +101,7 @@ func buildKritForTest(t *testing.T) string {
 			kritTestBinErr = err
 			return
 		}
+		kritTestBinDir = dir
 		bin := filepath.Join(dir, "krit-test-bin")
 		if runtime.GOOS == "windows" {
 			bin += ".exe"

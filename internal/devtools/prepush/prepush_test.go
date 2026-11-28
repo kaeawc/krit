@@ -157,9 +157,9 @@ func mergeRepo(t *testing.T, root string, branchEdit func(dir string)) string {
 	return work
 }
 
-// checksExceptMerge lists every check the planner can add (PLAN+=(name ...)),
-// minus merge.
-func checksExceptMerge(t *testing.T) []string {
+// checksExcept lists every check the planner can add (PLAN+=(name ...)),
+// minus keep.
+func checksExcept(t *testing.T, keep string) []string {
 	t.Helper()
 	script, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "pre-push.sh"))
 	if err != nil {
@@ -169,14 +169,14 @@ func checksExceptMerge(t *testing.T) []string {
 	var out []string
 	for _, m := range regexp.MustCompile(`PLAN\+=\(([a-z0-9 ]+)\)`).FindAllStringSubmatch(string(script), -1) {
 		for _, name := range strings.Fields(m[1]) {
-			if name != "merge" && !seen[name] {
+			if name != keep && !seen[name] {
 				seen[name] = true
 				out = append(out, name)
 			}
 		}
 	}
 	if len(out) < 10 {
-		t.Fatalf("found only %v in pre-push.sh; update checksExceptMerge's pattern", out)
+		t.Fatalf("found only %v in pre-push.sh; update checksExcept's pattern", out)
 	}
 	return out
 }
@@ -189,7 +189,7 @@ func runMergeOnly(t *testing.T, dir string) (string, error) {
 		"KRIT_PREPUSH_FETCH=0",
 		// Every check except merge, read from the script so a new check can't
 		// make this test depend on tools (gosec, bazel, java) CI lacks.
-		"KRIT_PREPUSH_SKIP="+strings.Join(checksExceptMerge(t), ","),
+		"KRIT_PREPUSH_SKIP="+strings.Join(checksExcept(t, "merge"), ","),
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		// Hooks can run with GIT_DIR exported; the merge must still happen
 		// in the throwaway worktree, not in this checkout.

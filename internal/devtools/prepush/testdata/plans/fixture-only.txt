@@ -1,5 +1,7 @@
-# Fixture edits run the rule fixture tests without building anything else.
+# Fixture edits run the rule fixture tests without building anything else,
+# plus the cheap git-ignored Kotlin/Java source check (#1986).
 tests/fixtures/positive/a11y/Example.kt
 ---
 merge
+ignoredsrc
 test ./internal/rules parity:TestFirGoldenGoLines

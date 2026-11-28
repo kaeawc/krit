@@ -1,5 +1,6 @@
-# JVM-only trees have no local checks beyond the merge; the script points at
-# the CI job instead.
+# JVM-only trees have no local checks beyond the merge and the git-ignored
+# source check (#1986); the script points at the CI job instead.
 krit-gradle-plugin/build.gradle.kts
 ---
 merge
+ignoredsrc

@@ -27,8 +27,9 @@ can opt into JVM-backed FIR helper facts (`tools/krit-fir/`,
   `core.hooksPath` instead: that silently disables hooks already in
   `.git/hooks`, such as tool-installed commit-trailer hooks. Every `git push` then
   runs `scripts/pre-push.sh` (or run `make prepush`): a merged-with-
-  `origin/main` build, gofmt, build, vet, golangci-lint on changed packages,
-  rule gates, oracle fingerprints, schema freshness, changed-package tests,
+  `origin/main` build, git-ignored Kotlin/Java sources, gofmt, build, vet,
+  golangci-lint on changed packages, rule gates, oracle fingerprints, schema
+  freshness, changed-package tests (with `make test`'s `-timeout`),
   actionlint and docs nav, each only when the changed files need it. When CI
   catches something it missed, file a `prepush-gap` issue (see
   CONTRIBUTING.md "Pre-push Hook").

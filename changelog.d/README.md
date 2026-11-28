@@ -7,7 +7,8 @@ the others on GitHub (#1807).
 ## Format
 
 - Name it `<issue>-<slug>.md`, such as `1807-changelog-fragments.md`: letters, digits, `.`, `_` and `-`, starting
-  with a letter or digit. A PR without an issue can use its branch name.
+  with a letter or digit. A PR without an issue can use its branch name with `/` replaced by `-`, such as
+  `work-foo-bar.md`. Names starting with `.` (`.DS_Store`, editor swap files) are ignored.
 - Put the entries under one or more `### <Category>` headings, using the categories `CHANGELOG.md` uses:
   `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
 - Under each heading, write each entry as a `- ` bullet. Indent its continuation lines by two spaces, and wrap them
@@ -41,11 +42,24 @@ scripts/changelog-assemble.sh 0.6.0 [2026-12-01] # release: rename ## [Unrelease
                                                  # then fold the fragments into it
 ```
 
+Folding fragments into a `## [X.Y.Z]` section that already exists, a released one, is refused so a mistyped version
+fails; `scripts/changelog-assemble.sh --force X.Y.Z` does it on purpose.
+
 The release PR runs it with the version ([docs/release.md](../docs/release.md)). Its own lines under
 `## [Unreleased]` come from the fragments it deletes, so the direct-edit check lets them through.
 
 ## Branches opened before fragments
 
-Branches opened before `changelog.d/` reached `main` may keep their `CHANGELOG.md` edits until they merge. The check
-skips a branch whose merge base has no `changelog.d/README.md`, or that has a commit authored before the commit that
-added it landed on `main`. A rebase keeps author dates, so such a branch stays exempt after a rebase too.
+Branches opened before `changelog.d/` reached `main` may keep their own `CHANGELOG.md` entries until they merge.
+The check skips a branch whose merge base has no `changelog.d/README.md`. Otherwise it asks `git blame` which commit
+added each new `## [Unreleased]` line, and lets the line through only when that commit was authored before the
+commit that added `changelog.d/README.md` landed on `main` (the cut-over). So:
+
+- A rebase, amend or fixup keeps author dates, so an old PR's entries stay exempt through rebases.
+- A line added or reworded after the cut-over needs a fragment, even on an old branch.
+- Cherry-picking an old commit exempts only the lines that commit added, not the rest of the branch.
+- Squashing an old branch into a new commit (`git reset --soft` and a plain `git commit`) gives its lines a new
+  author date, so they lose the exemption. `git commit -C <a commit from before the cut-over>` reuses that commit's
+  author date; or move the entry to a fragment.
+
+The check needs the history back to the cut-over, so a shallow clone fails with a `git fetch --unshallow` hint.

@@ -1,7 +1,7 @@
 // Command changelogfrag manages the changelog.d/ fragments that replace direct CHANGELOG.md edits (#1807).
 //
 //	go run ./internal/devtools/changelogfrag lint
-//	go run ./internal/devtools/changelogfrag assemble [-version X.Y.Z [-date YYYY-MM-DD]]
+//	go run ./internal/devtools/changelogfrag assemble [-version X.Y.Z [-date YYYY-MM-DD] [-force]]
 //	go run ./internal/devtools/changelogfrag check [-base REV] [-head REV]
 //
 // lint validates every fragment. assemble folds them into CHANGELOG.md (scripts/changelog-assemble.sh) and deletes
@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const usage = "usage: changelogfrag lint | assemble [-version X.Y.Z [-date YYYY-MM-DD]] | check [-base REV] [-head REV]"
+const usage = "usage: changelogfrag lint | assemble [-version X.Y.Z [-date YYYY-MM-DD] [-force]] | check [-base REV] [-head REV]"
 
 var versionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 
@@ -50,6 +50,7 @@ func run(args []string, root string) error {
 	case "assemble":
 		version := fs.String("version", "", "fold into ## [X.Y.Z], renaming ## [Unreleased] when that section is missing")
 		date := fs.String("date", time.Now().UTC().Format("2006-01-02"), "release date for a new ## [X.Y.Z] heading")
+		force := fs.Bool("force", false, "fold into an ## [X.Y.Z] section that already exists")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -57,7 +58,7 @@ func run(args []string, root string) error {
 		if v != "" && !versionRe.MatchString(v) {
 			return fmt.Errorf("-version %q is not X.Y.Z", *version)
 		}
-		return assembleFiles(root, dir, v, *date)
+		return assembleFiles(root, dir, v, *date, *force)
 	case "check":
 		base := fs.String("base", "origin/main", "compare with the merge base of this revision and -head")
 		head := fs.String("head", "HEAD", "revision to check")
@@ -80,7 +81,7 @@ func run(args []string, root string) error {
 
 // assembleFiles validates every fragment, writes CHANGELOG.md, then deletes the fragments it folded in. An invalid
 // fragment changes nothing.
-func assembleFiles(root, dir, version, date string) error {
+func assembleFiles(root, dir, version, date string, force bool) error {
 	frags, err := loadFragments(dir)
 	if err != nil {
 		return err
@@ -90,7 +91,7 @@ func assembleFiles(root, dir, version, date string) error {
 	if err != nil {
 		return err
 	}
-	out, err := assemble(string(data), frags, version, date)
+	out, err := assemble(string(data), frags, version, date, force)
 	if err != nil {
 		return err
 	}

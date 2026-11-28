@@ -184,6 +184,6 @@ from `CHANGELOG.md` and put the new wording in a fragment.
 [`changelog.d/README.md`](changelog.d/README.md) has the format and an
 example. The pre-push hook and CI's `changelog` job validate fragments and
 reject direct `## [Unreleased]` additions; branches opened before fragments
-landed are exempt until they merge. A release folds the fragments into
+landed keep their own entries until they merge. A release folds the fragments into
 `CHANGELOG.md` with `scripts/changelog-assemble.sh X.Y.Z`
 ([docs/release.md](docs/release.md)).

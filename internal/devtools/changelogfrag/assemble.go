@@ -32,12 +32,17 @@ func sectionEnd(lines []string, start int) int {
 // With a version, an existing `## [version]` section is the target; otherwise `## [Unreleased]` is renamed to
 // `## [version] - date` and a new empty `## [Unreleased]` goes above it. Each fragment's entries go at the top of the
 // target's first heading of their category, in fragment order, so a later run with no fragments changes nothing. A
-// category the target lacks gets its heading where Keep a Changelog's order puts it.
-func assemble(changelog string, frags []fragment, version, date string) (string, error) {
+// category the target lacks gets its heading where Keep a Changelog's order puts it. Folding fragments into a
+// `## [version]` that already exists, a released section, takes force, so a mistyped version fails instead.
+func assemble(changelog string, frags []fragment, version, date string, force bool) (string, error) {
 	lines := strings.Split(changelog, "\n")
 	target := -1
 	if version != "" {
 		target = sectionStart(lines, version)
+		if target >= 0 && len(frags) > 0 && !force {
+			return "", fmt.Errorf("CHANGELOG.md already has a released %s section; check the version, or pass "+
+				"-force (scripts/changelog-assemble.sh --force %s) to add these fragments to it", lines[target], version)
+		}
 	}
 	if target < 0 {
 		u := sectionStart(lines, "Unreleased")

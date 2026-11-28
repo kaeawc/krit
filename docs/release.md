@@ -88,7 +88,11 @@ nightlies are `v0.4.0-nightly.<date>`).
    `KRIT_PACKAGE_MANAGERS=true`, the GitHub App is installed on
    `kaeawc/homebrew-tap` and `kaeawc/scoop-krit`, or the PAT fallbacks are
    current.
-4. Tag the merge commit and push the tag:
+4. Check out the merge commit and run `scripts/release-check.sh`. Besides
+   builds, tests and CLI smoke checks, it fails while a `changelog.d/`
+   fragment is malformed or not yet folded into `CHANGELOG.md`, and
+   prints which. No workflow runs it, so run it by hand before tagging.
+   Then tag the merge commit and push the tag:
    `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
 5. Watch `Release` and `Publish to Maven Central`. The GitHub release is
    published (with provenance attestation) before the package-manager

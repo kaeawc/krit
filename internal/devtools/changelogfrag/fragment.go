@@ -32,13 +32,38 @@ func categoryIndex(name string) int {
 	return -1
 }
 
-// parseFragment validates a fragment and returns its entries. A fragment holds `### <Category>` headings, each with
-// at least one `- ` bullet; indented lines continue the bullet above them, and blank lines are dropped.
-func parseFragment(name, text string) (fragment, []string) {
+// problem is one reason a fragment is malformed. line is 0 for a problem with the file itself.
+type problem struct {
+	file string
+	line int
+	msg  string
+}
+
+func (p problem) String() string {
+	if p.line == 0 {
+		return fmt.Sprintf("changelog.d/%s: %s", p.file, p.msg)
+	}
+	return fmt.Sprintf("changelog.d/%s:%d: %s", p.file, p.line, p.msg)
+}
+
+// sortProblems orders problems by file, then line.
+func sortProblems(problems []problem) {
+	sort.SliceStable(problems, func(i, j int) bool {
+		if problems[i].file != problems[j].file {
+			return problems[i].file < problems[j].file
+		}
+		return problems[i].line < problems[j].line
+	})
+}
+
+// parseFragment validates a fragment and returns its entries and its problems in line order. A fragment holds
+// `### <Category>` headings, each with at least one `- ` bullet; indented lines continue the bullet above them, and
+// blank lines are dropped.
+func parseFragment(name, text string) (fragment, []problem) {
 	f := fragment{name: name, entries: map[string][]string{}}
-	var problems []string
+	var problems []problem
 	bad := func(line int, format string, args ...any) {
-		problems = append(problems, fmt.Sprintf("changelog.d/%s:%d: %s", name, line, fmt.Sprintf(format, args...)))
+		problems = append(problems, problem{file: name, line: line, msg: fmt.Sprintf(format, args...)})
 	}
 	if !fragmentNameRe.MatchString(name) {
 		bad(1, "name it <issue>-<slug>.md, such as 1807-changelog-fragments.md")
@@ -94,10 +119,12 @@ func parseFragment(name, text string) (fragment, []string) {
 	if len(problems) == 0 && len(f.entries) == 0 {
 		bad(1, "no entries; add a `### <Category>` heading (%s) and at least one `- ` bullet", strings.Join(categories, ", "))
 	}
+	sortProblems(problems)
 	return f, problems
 }
 
 // loadFragments reads and validates every fragment in dir, sorted by fragmentLess. A missing dir has no fragments.
+// Names starting with `.` (.DS_Store, editor swap files) are not fragments and are ignored.
 func loadFragments(dir string) ([]fragment, error) {
 	ents, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
@@ -106,14 +133,15 @@ func loadFragments(dir string) ([]fragment, error) {
 	if err != nil {
 		return nil, err
 	}
-	var names, problems []string
+	var names []string
+	var problems []problem
 	for _, e := range ents {
 		switch {
-		case e.Name() == readmeName:
+		case e.Name() == readmeName, strings.HasPrefix(e.Name(), "."):
 		case e.IsDir():
-			problems = append(problems, fmt.Sprintf("changelog.d/%s: fragments are files directly in changelog.d/, not directories", e.Name()))
+			problems = append(problems, problem{file: e.Name(), msg: "fragments are files directly in changelog.d/, not directories"})
 		case !strings.HasSuffix(e.Name(), ".md"):
-			problems = append(problems, fmt.Sprintf("changelog.d/%s: a fragment is a .md file", e.Name()))
+			problems = append(problems, problem{file: e.Name(), msg: "a fragment is a .md file"})
 		default:
 			names = append(names, e.Name())
 		}
@@ -130,7 +158,12 @@ func loadFragments(dir string) ([]fragment, error) {
 		frags = append(frags, f)
 	}
 	if len(problems) > 0 {
-		return nil, fmt.Errorf("%s\nSee changelog.d/README.md for the fragment format", strings.Join(problems, "\n"))
+		sortProblems(problems)
+		lines := make([]string, len(problems))
+		for i, p := range problems {
+			lines[i] = p.String()
+		}
+		return nil, fmt.Errorf("%s\nSee changelog.d/README.md for the fragment format", strings.Join(lines, "\n"))
 	}
 	return frags, nil
 }

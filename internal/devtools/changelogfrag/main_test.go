@@ -43,8 +43,8 @@ func TestParseFragment(t *testing.T) {
 		{
 			name: "prose", file: "1-x.md", text: "### Fixed\nFixed a thing.\n",
 			problems: []string{
-				"changelog.d/1-x.md:2: write each entry as a `- ` bullet; indent its continuation lines",
 				"changelog.d/1-x.md:1: ### Fixed has no `- ` bullet under it",
+				"changelog.d/1-x.md:2: write each entry as a `- ` bullet; indent its continuation lines",
 			},
 		},
 		{
@@ -62,7 +62,11 @@ func TestParseFragment(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			f, problems := parseFragment(c.file, c.text)
+			f, ps := parseFragment(c.file, c.text)
+			var problems []string
+			for _, p := range ps {
+				problems = append(problems, p.String())
+			}
 			if !reflect.DeepEqual(problems, c.problems) {
 				t.Fatalf("problems\n got %q\nwant %q", problems, c.problems)
 			}
@@ -195,7 +199,7 @@ func TestAssemble(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := assemble(c.in, frags, c.version, "2026-12-01")
+			got, err := assemble(c.in, frags, c.version, "2026-12-01", false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -203,7 +207,7 @@ func TestAssemble(t *testing.T) {
 				t.Fatalf("got\n%s\nwant\n%s", got, c.want)
 			}
 			// Assembled fragments are deleted, so the next run sees none and changes nothing.
-			again, err := assemble(got, nil, c.version, "2026-12-02")
+			again, err := assemble(got, nil, c.version, "2026-12-02", false)
 			if err != nil || again != got {
 				t.Errorf("second run changed the changelog (err %v):\n%s", err, again)
 			}
@@ -212,7 +216,7 @@ func TestAssemble(t *testing.T) {
 }
 
 func TestAssembleWithoutUnreleased(t *testing.T) {
-	if _, err := assemble("# Changelog\n\n## [0.5.0]\n", nil, "", ""); err == nil {
+	if _, err := assemble("# Changelog\n\n## [0.5.0]\n", nil, "", "", false); err == nil {
 		t.Fatal("want an error for a changelog without ## [Unreleased]")
 	}
 }
@@ -424,12 +428,29 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
-			name: "branch with a commit from before the cut-over keeps its direct edit",
+			name: "lines a commit authored before the cut-over added stay",
+			branch: func(r *fixtureRepo) {
+				r.commit(beforeCutover, "old entry", map[string]string{"CHANGELOG.md": withEntry("- Old PR (#3).")})
+				r.commit(afterCutover, "more work", map[string]string{"x.go": "package x\n"})
+			},
+			note: "1 line(s) under ## [Unreleased] come from commits authored before changelog.d/ landed",
+		},
+		{
+			// A cherry-picked old commit keeps its author date, but exempts only the lines it added itself.
+			name: "an unrelated commit from before the cut-over exempts nothing else",
 			branch: func(r *fixtureRepo) {
 				r.commit(beforeCutover, "old work", map[string]string{"x.go": "package x\n"})
 				r.commit(afterCutover, "direct", map[string]string{"CHANGELOG.md": withEntry("- Direct (#3).")})
 			},
-			note: "was authored before changelog.d/ landed",
+			wantErr: []string{"adds 1 line(s)", "CHANGELOG.md:6: - Direct (#3)."},
+		},
+		{
+			name: "a new line next to an old PR's line fails alone",
+			branch: func(r *fixtureRepo) {
+				r.commit(beforeCutover, "old entry", map[string]string{"CHANGELOG.md": withEntry("- Old PR (#3).")})
+				r.commit(afterCutover, "new entry", map[string]string{"CHANGELOG.md": withEntry("- Old PR (#3).\n- New (#4).")})
+			},
+			wantErr: []string{"adds 1 line(s)", "CHANGELOG.md:7: - New (#4)."},
 		},
 		{
 			name: "assembly passes",
@@ -496,5 +517,151 @@ func TestCheckBeforeCutover(t *testing.T) {
 	note, err := check(gitRepo{dir: r.dir}, "main", "HEAD")
 	if err != nil || !strings.Contains(note, "predates changelog.d/") {
 		t.Errorf("note %q, err %v", note, err)
+	}
+}
+
+// newCutoverRepo is TestCheck's base: main with a CHANGELOG.md, then the cut-over commit, and branch work checked out.
+func newCutoverRepo(t *testing.T) *fixtureRepo {
+	t.Helper()
+	r := newFixtureRepo(t)
+	r.commit(beforeCutover, "base", map[string]string{"CHANGELOG.md": baseChangelog})
+	r.commit(cutover, "fragments (#1807)", map[string]string{"changelog.d/README.md": "# Fragments\n"})
+	r.git("", "checkout", "-q", "-b", "work")
+	return r
+}
+
+// TestCheckIgnoresDiffConfig: colored or external diffs hide the hunk headers, which made a direct edit pass.
+func TestCheckIgnoresDiffConfig(t *testing.T) {
+	r := newCutoverRepo(t)
+	r.commit(afterCutover, "direct", map[string]string{"CHANGELOG.md": withEntry("- Direct (#3).")})
+	t.Setenv("GIT_CONFIG_COUNT", "3")
+	t.Setenv("GIT_CONFIG_KEY_0", "color.diff")
+	t.Setenv("GIT_CONFIG_VALUE_0", "always")
+	t.Setenv("GIT_CONFIG_KEY_1", "color.ui")
+	t.Setenv("GIT_CONFIG_VALUE_1", "always")
+	t.Setenv("GIT_CONFIG_KEY_2", "diff.external")
+	t.Setenv("GIT_CONFIG_VALUE_2", "true")
+	_, err := check(gitRepo{dir: r.dir}, "main", "HEAD")
+	if err == nil || !strings.Contains(err.Error(), "CHANGELOG.md:6: - Direct (#3).") {
+		t.Fatalf("want the direct edit reported, got %v", err)
+	}
+}
+
+// TestCheckRebasedOldBranchKeepsItsLines: a PR opened before the cut-over and rebased onto it keeps its entry,
+// because a rebase keeps author dates.
+func TestCheckRebasedOldBranchKeepsItsLines(t *testing.T) {
+	r := newFixtureRepo(t)
+	r.commit(beforeCutover, "base", map[string]string{"CHANGELOG.md": baseChangelog})
+	r.git("", "checkout", "-q", "-b", "work")
+	r.commit(beforeCutover, "old entry", map[string]string{"CHANGELOG.md": withEntry("- Old PR (#3).")})
+	r.git("", "checkout", "-q", "main")
+	r.commit(cutover, "fragments (#1807)", map[string]string{"changelog.d/README.md": "# Fragments\n"})
+	r.git("", "checkout", "-q", "work")
+	r.git(afterCutover, "rebase", "-q", "main")
+	note, err := check(gitRepo{dir: r.dir}, "main", "HEAD")
+	if err != nil || !strings.Contains(note, "authored before changelog.d/ landed") {
+		t.Errorf("note %q, err %v", note, err)
+	}
+}
+
+// TestCheckCutoverIsWhenTheReadmeLandedOnMain: when changelog.d/README.md reaches main through a merge commit, the
+// cut-over is the merge (main's first parent), not the side-branch commit that added it earlier.
+func TestCheckCutoverIsWhenTheReadmeLandedOnMain(t *testing.T) {
+	r := newFixtureRepo(t)
+	r.commit(beforeCutover, "base", map[string]string{"CHANGELOG.md": baseChangelog})
+	r.git("", "checkout", "-q", "-b", "side")
+	r.commit("2026-11-28T00:00:00Z", "fragments (#1807)", map[string]string{"changelog.d/README.md": "# Fragments\n"})
+	r.git("", "checkout", "-q", "main")
+	r.commit("2026-11-28T01:00:00Z", "other", map[string]string{"y.go": "package y\n"})
+	r.git(cutover, "merge", "-q", "--no-ff", "-m", "merge fragments", "side")
+	r.git("", "checkout", "-q", "-b", "work")
+	// Authored after the side commit, before the merge landed: an open PR from before fragments reached main.
+	r.commit("2026-11-28T05:00:00Z", "entry", map[string]string{"CHANGELOG.md": withEntry("- Open PR (#3).")})
+	note, err := check(gitRepo{dir: r.dir}, "main", "HEAD")
+	if err != nil || !strings.Contains(note, "authored before changelog.d/ landed") {
+		t.Errorf("note %q, err %v", note, err)
+	}
+}
+
+func TestCheckShallowCloneSaysToUnshallow(t *testing.T) {
+	r := newCutoverRepo(t)
+	r.commit(afterCutover, "fragment", map[string]string{"changelog.d/3-x.md": "### Fixed\n- x\n"})
+	clone := filepath.Join(t.TempDir(), "clone")
+	r.git("", "clone", "-q", "--depth", "1", "--no-single-branch", "file://"+r.dir, clone)
+	_, err := check(gitRepo{dir: clone}, "origin/main", "HEAD")
+	if err == nil || !strings.Contains(err.Error(), "git fetch --unshallow") {
+		t.Fatalf("want a git fetch --unshallow hint, got %v", err)
+	}
+}
+
+func TestParseBlame(t *testing.T) {
+	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	out := a + " 1 1 2\nauthor-time 100\nboundary\nfilename CHANGELOG.md\n\tline one\n" +
+		a + " 2 2\n\tline two\n" +
+		b + " 3 3 1\nauthor-time 200\nsummary x\nfilename CHANGELOG.md\n\tline three\n"
+	if got, want := parseBlame(out), map[int]int64{3: 200}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestLoadFragmentsSkipsDotfiles(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"changelog.d/.DS_Store":         "\x00\x01",
+		"changelog.d/.1-x.md.swp":       "\x00",
+		"changelog.d/1-x.md":            "### Fixed\n- x\n",
+		"changelog.d/.hidden-dir/a.txt": "x",
+	})
+	frags, err := loadFragments(filepath.Join(root, "changelog.d"))
+	if err != nil || len(frags) != 1 || frags[0].name != "1-x.md" {
+		t.Errorf("frags %v, err %v", frags, err)
+	}
+}
+
+func TestLoadFragmentsOrdersProblemsByFileThenLine(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"changelog.d/2-b.md": "### Fixed\nprose\n",
+		"changelog.d/1-a.md": "### Fixes\n- a\n",
+		"changelog.d/3-c":    "x",
+	})
+	_, err := loadFragments(filepath.Join(root, "changelog.d"))
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	got := strings.Split(err.Error(), "\n")
+	want := []string{
+		`changelog.d/1-a.md:1: unknown heading "### Fixes"`,
+		"changelog.d/2-b.md:1: ### Fixed has no `- ` bullet under it",
+		"changelog.d/2-b.md:2: write each entry",
+		"changelog.d/3-c: a fragment is a .md file",
+		"See changelog.d/README.md",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d lines, want %d:\n%s", len(got), len(want), err)
+	}
+	for i := range want {
+		if !strings.HasPrefix(got[i], want[i]) {
+			t.Errorf("line %d: got %q, want prefix %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestAssembleRefusesAReleasedSectionWithoutForce(t *testing.T) {
+	frags := []fragment{frag(t, "10-a.md", "### Fixed\n- A fixed (#10).\n")}
+	_, err := assemble(sampleChangelog, frags, "0.5.0", "2026-12-01", false)
+	if err == nil || !strings.Contains(err.Error(), "already has a released ## [0.5.0] - 2026-11-24 section") {
+		t.Fatalf("want a refusal, got %v", err)
+	}
+	got, err := assemble(sampleChangelog, frags, "0.5.0", "2026-12-01", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "## [0.5.0] - 2026-11-24\n\n### Added\n- Released (#0).\n\n### Fixed\n- A fixed (#10).\n"; !strings.HasSuffix(got, want) {
+		t.Errorf("-force: got\n%s\nwant suffix\n%s", got, want)
+	}
+	// With no fragments there is nothing to fold, so an existing section is fine: a rerun is a no-op.
+	if again, err := assemble(sampleChangelog, nil, "0.5.0", "2026-12-01", false); err != nil || again != sampleChangelog {
+		t.Errorf("rerun with no fragments: err %v, changed %v", err, again != sampleChangelog)
 	}
 }

@@ -28,8 +28,6 @@ class Wrapped : LibraryModel(), Serializable
 // Serializable by inheritance only: not reported.
 class Inherited : ParcelableChild()
 
-interface Marker : Serializable
-
 enum class Color : Serializable { RED, GREEN }
 
 class Failure(message: String) : Exception(message)

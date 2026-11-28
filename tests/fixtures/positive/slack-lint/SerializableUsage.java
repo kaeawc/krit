@@ -10,4 +10,6 @@ public class SerializableUsage implements Serializable {
   static class Failure extends RuntimeException implements Serializable {}
 
   record Point(int x, int y) implements Serializable {}
+
+  interface Marker extends Serializable, Comparable<Marker> {}
 }

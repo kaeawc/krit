@@ -35,3 +35,16 @@ class External : Externalizable {
 
     override fun readExternal(input: ObjectInput) = Unit
 }
+
+// Interfaces that name Serializable themselves, as in Lint.
+interface Marker : Serializable
+
+sealed interface Event : Serializable
+
+class Host {
+    companion object : Serializable
+
+    class Holder {
+        private companion object Named : Serializable
+    }
+}

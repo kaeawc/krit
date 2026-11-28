@@ -2,22 +2,22 @@ package rules
 
 // SerializableUsage generalizes slack-lints 0.11.1's SerializableDetector (slack-lint-checks/src/main/java/slack/lint/
 // SerializableDetector.kt). The detector only walks supertypes of classes in `slack` packages, so outside Slack's own
-// sources it reports nothing; krit reports any project class or object that names `java.io.Serializable` (or
-// `java.io.Externalizable`) as a supertype without also being an `android.os.Parcelable`, optionally limited to
-// configured package prefixes. It keeps the Lint issue ID so Lint suppressions and lint.xml entries apply.
+// sources it reports nothing; krit reports any project class, interface, object or companion object that names
+// `java.io.Serializable` (or `java.io.Externalizable`) as a supertype without also being an `android.os.Parcelable`,
+// optionally limited to configured package prefixes. It keeps the Lint issue ID so Lint suppressions apply.
 //
 // A finding needs proof on both counts. The written supertype must resolve to java.io's interface: through an
 // explicit import or alias, its full name, or a `java.io.*` import that no same-package class shadows. Every other
 // supertype must be shown not to be Parcelable: a `java.`, `javax.` or `kotlin.` type, or a source class whose own
 // supertypes all pass the same test. Anything else, a library class or a name the resolver cannot place, makes the
-// rule abstain. Only the declaration that names the interface is reported: its subclasses are Serializable by
-// inheritance, as exceptions are through Throwable. Interfaces, enums and annotation types are never reported.
+// rule abstain. Only the declaration that names the interface is reported: its subclasses and implementations are
+// Serializable by inheritance, as exceptions are through Throwable. Enums (always Serializable in Java) and annotation
+// types are never reported, and neither are anonymous objects and classes.
 
 import (
 	"bytes"
 	"strings"
 
-	"github.com/kaeawc/krit/internal/filefacts"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/typeinfer"
@@ -32,8 +32,6 @@ const (
 	fqnJavaSerializable   = "java.io.Serializable"
 	fqnJavaExternalizable = "java.io.Externalizable"
 	fqnAndroidParcelable  = "android.os.Parcelable"
-
-	slotSerializableTypeNames = "serializableUsageTypeNames"
 )
 
 // SerializableUsageRule reports project classes that implement java.io.Serializable but not android.os.Parcelable.
@@ -53,18 +51,21 @@ func serializableFileGate(file *scanner.File) bool {
 	return bytes.Contains(file.Content, []byte("Serializable")) || bytes.Contains(file.Content, []byte("Externalizable"))
 }
 
-// serializableUsagePackageMatches reports whether pkg is one of prefixes or nested in one; no prefixes match all.
+// serializableUsagePackageMatches reports whether pkg is one of prefixes or nested in one. Blank entries are ignored,
+// and a list without any other entry matches every package.
 func serializableUsagePackageMatches(prefixes []string, pkg string) bool {
-	if len(prefixes) == 0 {
-		return true
-	}
+	filtered := false
 	for _, prefix := range prefixes {
 		prefix = strings.TrimSuffix(strings.TrimSpace(prefix), ".")
-		if prefix != "" && (pkg == prefix || strings.HasPrefix(pkg, prefix+".")) {
+		if prefix == "" {
+			continue
+		}
+		filtered = true
+		if pkg == prefix || strings.HasPrefix(pkg, prefix+".") {
 			return true
 		}
 	}
-	return false
+	return !filtered
 }
 
 func (r *SerializableUsageRule) check(ctx *api.Context) {
@@ -81,7 +82,7 @@ func (r *SerializableUsageRule) check(ctx *api.Context) {
 			// A supertype krit cannot name (a function type is the only one) is not a Parcelable.
 			continue
 		}
-		fqn := serializableResolveInFile(ctx.Resolver, file, super)
+		fqn := serializableResolveInFile(ctx.Resolver, file, idx, super)
 		switch {
 		case fqn == fqnJavaSerializable || fqn == fqnJavaExternalizable:
 			names = true
@@ -89,10 +90,11 @@ func (r *SerializableUsageRule) check(ctx *api.Context) {
 			return
 		}
 	}
-	if !names || flatHasAnnotationNamed(file, idx, "Parcelize") {
+	if !names {
 		return
 	}
-	for _, kind := range []string{"type_identifier", "identifier"} {
+	// An unnamed companion object is reported at its `companion` keyword.
+	for _, kind := range []string{"type_identifier", "identifier", "companion"} {
 		if name, ok := file.FlatFindChild(idx, kind); ok {
 			ctx.EmitAtNode(name, serializableUsageMessage)
 			return
@@ -100,16 +102,13 @@ func (r *SerializableUsageRule) check(ctx *api.Context) {
 	}
 }
 
-// serializableDeclarationIsExempt reports a Kotlin interface, enum or annotation class. Java dispatches only
-// class and record declarations.
+// serializableDeclarationIsExempt reports a Kotlin enum or annotation class. Java enums and annotation types have
+// node types the rule does not dispatch.
 func serializableDeclarationIsExempt(file *scanner.File, idx uint32) bool {
 	if file.Language == scanner.LangJava {
 		return false
 	}
-	if file.FlatHasChildOfType(idx, "interface") || file.FlatHasChildOfType(idx, "enum") {
-		return true
-	}
-	return file.FlatHasModifier(idx, "enum") || file.FlatHasModifier(idx, "annotation")
+	return file.FlatHasChildOfType(idx, "enum") || file.FlatHasModifier(idx, "enum") || file.FlatHasModifier(idx, "annotation")
 }
 
 // serializableWrittenSupertypes returns a declaration's supertypes as written, without type arguments. An entry is
@@ -125,7 +124,7 @@ func serializableWrittenSupertypes(file *scanner.File, idx uint32) []string {
 						out = append(out, serializableTypeText(file, t))
 					}
 				}
-			case "super_interfaces":
+			case "super_interfaces", "extends_interfaces":
 				if list, ok := file.FlatFindChild(child, "type_list"); ok {
 					for t := file.FlatFirstChild(list); t != 0; t = file.FlatNextSib(t) {
 						if file.FlatType(t) != "," {
@@ -168,16 +167,16 @@ func serializableTypeText(file *scanner.File, node uint32) string {
 	return strings.Join(strings.Fields(text), "")
 }
 
-// serializableResolveInFile resolves a supertype written in file to an FQN, or returns "" when krit cannot prove
-// what it names. In both languages a type declared in the file (a nested one included) or an explicit import wins,
-// then a class of the file's own package, then a wildcard import, then the default imports.
-func serializableResolveInFile(resolver typeinfer.TypeResolver, file *scanner.File, text string) string {
+// serializableResolveInFile resolves a supertype written in file on the declaration decl to an FQN, or returns ""
+// when krit cannot prove what it names. In both languages a type declared in scope at decl or an explicit import
+// wins, then a class of the file's own package, then a wildcard import, then the default imports.
+func serializableResolveInFile(resolver typeinfer.TypeResolver, file *scanner.File, decl uint32, text string) string {
 	head, rest, qualified := strings.Cut(text, ".")
 	if head == "" {
 		return ""
 	}
-	if decl, declared := serializableFileTypeNames(file)[head]; declared {
-		if qualified || decl == 0 {
+	if local, declared := serializableTypeInScope(file, decl, head); declared {
+		if qualified || local == 0 {
 			// A nested name under a same-file class, or a typealias: krit does not follow either.
 			return ""
 		}
@@ -223,29 +222,55 @@ func serializableJoin(pkg, name string) string {
 	return pkg + "." + name
 }
 
-// serializableFileTypeNames maps each type name the file declares, at any depth, to its declaration; a Kotlin
-// typealias maps to 0.
-func serializableFileTypeNames(file *scanner.File) map[string]uint32 {
-	return filefacts.FileFact(fileFactsCache(), file, slotSerializableTypeNames, func() map[string]uint32 {
-		out := map[string]uint32{}
-		file.FlatWalkAllNodes(0, func(n uint32) {
-			switch file.FlatType(n) {
-			case "class_declaration", "object_declaration", "interface_declaration", "enum_declaration",
-				"record_declaration", "annotation_type_declaration":
-				for _, kind := range []string{"type_identifier", "identifier"} {
-					if id, ok := file.FlatFindChild(n, kind); ok {
-						out[file.FlatNodeText(id)] = n
-						break
-					}
-				}
-			case "type_alias":
-				if id, ok := file.FlatFindChild(n, "type_identifier"); ok {
-					out[file.FlatNodeText(id)] = 0
-				}
+// serializableTypeInScope returns the type named name that a simple name written on decl's supertype list can see
+// in the file: a declaration among the direct children of decl, of an enclosing class body or block, or of the
+// file. A Kotlin typealias is returned as 0 with true. A type nested in an unrelated class is not in scope.
+func serializableTypeInScope(file *scanner.File, decl uint32, name string) (uint32, bool) {
+	// decl's own members are conservatively treated as visible too, so its body is searched first.
+	for _, bodyType := range []string{"class_body", "interface_body"} {
+		if body, ok := file.FlatFindChild(decl, bodyType); ok {
+			if n, found := serializableChildDeclaresType(file, body, name); found {
+				return n, true
 			}
-		})
-		return out
-	})
+		}
+	}
+	for scope, ok := file.FlatParent(decl); ok; scope, ok = file.FlatParent(scope) {
+		if n, found := serializableChildDeclaresType(file, scope, name); found {
+			return n, true
+		}
+		if scope == 0 {
+			break
+		}
+	}
+	return 0, false
+}
+
+// serializableChildDeclaresType looks for a type called name among scope's direct children.
+func serializableChildDeclaresType(file *scanner.File, scope uint32, name string) (uint32, bool) {
+	for child := file.FlatFirstChild(scope); child != 0; child = file.FlatNextSib(child) {
+		if n, found := serializableDeclaredType(file, child, name); found {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// serializableDeclaredType reports whether n declares a type called name; a typealias is returned as 0.
+func serializableDeclaredType(file *scanner.File, n uint32, name string) (uint32, bool) {
+	switch file.FlatType(n) {
+	case "class_declaration", "object_declaration", "interface_declaration", "enum_declaration",
+		"record_declaration", "annotation_type_declaration":
+		for _, kind := range []string{"type_identifier", "identifier"} {
+			if id, ok := file.FlatFindChild(n, kind); ok {
+				return n, file.FlatNodeTextEquals(id, name)
+			}
+		}
+	case "type_alias":
+		if id, ok := file.FlatFindChild(n, "type_identifier"); ok && file.FlatNodeTextEquals(id, name) {
+			return 0, true
+		}
+	}
+	return 0, false
 }
 
 // serializableSameFileClassFQN returns the resolver's FQN for a class declared in file, or "".

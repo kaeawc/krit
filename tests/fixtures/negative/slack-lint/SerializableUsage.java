@@ -19,8 +19,6 @@ public class SerializableUsage {
 
   static class Wrapped extends LibraryModel implements Serializable {}
 
-  interface Marker extends Serializable {}
-
   enum Color implements Serializable {
     RED
   }

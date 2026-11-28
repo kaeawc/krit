@@ -11,9 +11,11 @@ func registerThirdPartySerializableRules() {
 			"mechanism."}}
 	api.Register(&api.Rule{
 		ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.SeverityError,
-		// Kotlin class/interface/enum and object declarations; Java class and record declarations (Java
-		// interfaces, enums and annotation types have their own node types and are never reported).
-		NodeTypes: []string{"class_declaration", "object_declaration", "record_declaration"},
+		// Kotlin class, interface and enum declarations, objects and companion objects; Java class, record and
+		// interface declarations. Kotlin enums and annotation classes are skipped in the check; Java enums and
+		// annotation types have node types the rule does not visit. Anonymous objects and classes are not checked.
+		NodeTypes: []string{"class_declaration", "object_declaration", "companion_object", "record_declaration",
+			"interface_declaration"},
 		Languages: []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 		// The resolver places supertypes declared in other files, so a class extending a project class is reported
 		// only when that class's supertypes are proven not to be Parcelable.

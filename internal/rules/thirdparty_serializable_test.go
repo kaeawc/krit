@@ -98,12 +98,14 @@ func TestSerializableUsageFixtures(t *testing.T) {
 		want, noResolver []string
 	}{
 		{"kotlin positive", "positive", "SerializableUsage.kt",
-			[]string{":9:12", ":11:8", ":13:7", ":15:7", ":18:11", ":22:7", ":24:7", ":31:7", ":33:7"},
+			[]string{":9:12", ":11:8", ":13:7", ":15:7", ":18:11", ":22:7", ":24:7", ":31:7", ":33:7",
+				":40:11", ":42:18", ":45:5", ":48:34"},
 			// Without the resolver the source supertype Base cannot be placed.
-			[]string{":9:12", ":11:8", ":13:7", ":15:7", ":18:11", ":22:7", ":24:7", ":33:7"}},
+			[]string{":9:12", ":11:8", ":13:7", ":15:7", ":18:11", ":22:7", ":24:7", ":33:7",
+				":40:11", ":42:18", ":45:5", ":48:34"}},
 		{"java positive", "positive", "SerializableUsage.java",
-			[]string{":5:14", ":6:16", ":8:16", ":10:16", ":12:10"},
-			[]string{":5:14", ":6:16", ":8:16", ":10:16", ":12:10"}},
+			[]string{":5:14", ":6:16", ":8:16", ":10:16", ":12:10", ":14:13"},
+			[]string{":5:14", ":6:16", ":8:16", ":10:16", ":12:10", ":14:13"}},
 		{"kotlin negative", "negative", "SerializableUsage.kt", nil, nil},
 		{"java negative", "negative", "SerializableUsage.java", nil, nil},
 	} {
@@ -143,6 +145,12 @@ func TestSerializableUsageSupertypeProof(t *testing.T) {
 		{"kotlin unimported name", map[string]string{"a/A.kt": "package a\n\nclass A : Serializable\n"}, 0},
 		{"kotlin nested lookalike shadows the import", map[string]string{
 			"a/A.kt": "package a\n\nimport java.io.Serializable\n\nclass Outer {\n  interface Serializable\n  class A : Serializable\n}\n"}, 0},
+		{"kotlin nested lookalike is not in scope outside its class", map[string]string{
+			"a/A.kt": "package a\n\nimport java.io.Serializable\n\nclass Outer {\n  class Serializable\n}\n\nclass AfterNested : Serializable\n\nclass Sibling {\n  class Inner : Serializable\n}\n"}, 2},
+		{"kotlin own nested lookalike", map[string]string{
+			"a/A.kt": "package a\n\nimport java.io.Serializable\n\nclass A : Serializable {\n  interface Serializable\n}\n"}, 0},
+		{"kotlin local lookalike in an enclosing function", map[string]string{
+			"a/A.kt": "package a\n\nimport java.io.Serializable\n\nfun f() {\n  class Serializable\n  class A : Serializable\n}\n\nclass B : Serializable\n"}, 1},
 		{"kotlinx annotation import", map[string]string{
 			"a/A.kt": "package a\n\nimport kotlinx.serialization.Serializable\n\n@Serializable\ndata class A(val x: Int)\n\nclass B : Serializable\n"}, 0},
 		{"kotlin wildcard import", map[string]string{"a/A.kt": "package a\n\nimport java.io.*\n\nclass A : Serializable\n"}, 1},
@@ -156,6 +164,19 @@ func TestSerializableUsageSupertypeProof(t *testing.T) {
 			"a/A.java":            "package a;\n\nclass A implements Serializable {}\n"}, 0},
 		{"java nested lookalike shadows the import", map[string]string{
 			"a/A.java": "package a;\n\nimport java.io.Serializable;\n\nclass Outer {\n  interface Serializable {}\n  static class A implements Serializable {}\n}\n"}, 0},
+		{"java nested lookalike is not in scope outside its class", map[string]string{
+			"a/A.java": "package a;\n\nimport java.io.Serializable;\n\nclass Outer {\n  interface Serializable {}\n}\n\nclass After implements Serializable {}\n"}, 1},
+		{"kotlin interfaces", map[string]string{
+			"a/A.kt": "package a\n\nimport java.io.Serializable\n\ninterface I : Serializable\n\nsealed interface S : java.io.Serializable\n\nfun interface F : Serializable {\n  fun f()\n}\n\nclass Impl : I\n"}, 3},
+		{"java interface", map[string]string{
+			"a/A.java": "package a;\n\ninterface I extends java.io.Serializable {}\n\nclass Impl implements I {}\n"}, 1},
+		{"kotlin enum and annotation class", map[string]string{
+			"a/A.kt": "package a\n\nimport java.io.Serializable\n\nenum class E : Serializable { X }\n\nannotation class Ann\n"}, 0},
+		{"kotlin companion objects", map[string]string{
+			"a/A.kt": "package a\n\nimport java.io.Serializable\n\nclass A {\n  companion object : Serializable\n}\n\nclass B {\n  companion object Named : Serializable\n}\n"}, 2},
+		{"anonymous objects are not checked", map[string]string{
+			"a/A.kt":   "package a\n\nimport java.io.Serializable\n\nval x = object : Serializable {}\n",
+			"a/B.java": "package a;\n\nclass B {\n  Object x = new java.io.Serializable() {};\n}\n"}, 0},
 		{"java wildcard import", map[string]string{"a/A.java": "package a;\n\nimport java.io.*;\n\nclass A implements Serializable {}\n"}, 1},
 		{"java fully qualified", map[string]string{"a/A.java": "package a;\n\nclass A implements java.io.Serializable {}\n"}, 1},
 		{"java annotation type", map[string]string{"a/A.java": "package a;\n\nimport java.io.Serializable;\n\n@interface A {}\n"}, 0},
@@ -203,6 +224,14 @@ func TestSerializableUsageCrossFileSupertypes(t *testing.T) {
 		{"parcelable java base", map[string]string{
 			"a/Base.java":  "package a;\n\nimport android.os.Parcelable;\n\nabstract class Base implements Parcelable {}\n",
 			"a/Child.java": javaChild}, nil},
+		{"parcelable kotlin base with a source android.os.Parcelable", map[string]string{
+			"android/os/Parcelable.kt": "package android.os\n\ninterface Parcelable\n",
+			"a/Base.kt":                "package a\n\nimport android.os.Parcelable\n\nabstract class Base : Parcelable\n",
+			"a/Child.kt":               child}, nil},
+		{"direct parcelable with a source android.os.Parcelable", map[string]string{
+			"android/os/Parcelable.java": "package android.os;\n\npublic interface Parcelable {}\n",
+			"a/Both.java":                "package a;\n\nimport android.os.Parcelable;\nimport java.io.Serializable;\n\nabstract class Both implements Serializable, Parcelable {}\n",
+			"a/Both.kt":                  "package a\n\nimport android.os.Parcelable\nimport java.io.Serializable\n\nabstract class KtBoth : Parcelable, Serializable\n"}, nil},
 		{"java base extends a java.lang type", map[string]string{
 			"a/Base.java":  "package a;\n\nclass Base extends Exception {}\n",
 			"a/Child.java": javaChild}, []string{"a/Child.java:5:7"}},
@@ -235,6 +264,8 @@ func TestSerializableUsagePackages(t *testing.T) {
 		{"segment prefix does not match", []string{"com.ex", "org.oth"}, nil},
 		{"several", []string{"org.other", "com.example"}, []string{"com/example/feature/A.kt:5:7", "org/other/B.java:5:7"}},
 		{"no match", []string{"net.app"}, nil},
+		{"only blank entries", []string{"", "  ", "."}, []string{"Default.kt:3:7", "com/example/feature/A.kt:5:7", "org/other/B.java:5:7"}},
+		{"blank entries beside a prefix", []string{"", "org.other"}, []string{"org/other/B.java:5:7"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r.Packages = tc.packages
@@ -253,8 +284,8 @@ func TestSerializableUsageTestSources(t *testing.T) {
 	}
 }
 
-// Where SerializableUsage reports a Kotlin class that names `Serializable`, SerialVersionUIDInSerializableClass,
-// which reads the same supertype list, treats the class as Serializable too.
+// Where SerializableUsage reports a Kotlin class or object that names `Serializable`,
+// SerialVersionUIDInSerializableClass, which reads the same supertype list, treats it as Serializable too.
 func TestSerializableUsageAgreesWithSerialVersionUID(t *testing.T) {
 	src := readFixture(t, "positive", "slack-lint", "SerializableUsage.kt")
 	file := parseInline(t, src)
@@ -268,8 +299,11 @@ func TestSerializableUsageAgreesWithSerialVersionUID(t *testing.T) {
 	}
 	lines := strings.Split(src, "\n")
 	for line := range usage {
-		// SerialVersionUIDInSerializableClass matches the written name `Serializable` only, as detekt does.
-		if strings.Contains(lines[line-1], " Serializable") && !uid[line] {
+		// SerialVersionUIDInSerializableClass matches the written name `Serializable` only, as detekt does, and skips
+		// interfaces and companion objects, which cannot or need not hold the field.
+		text := lines[line-1]
+		if strings.Contains(text, " Serializable") && !strings.Contains(text, "interface ") &&
+			!strings.Contains(text, "companion ") && !uid[line] {
 			t.Errorf("line %d: SerializableUsage reports a Serializable class SerialVersionUIDInSerializableClass does not", line)
 		}
 	}

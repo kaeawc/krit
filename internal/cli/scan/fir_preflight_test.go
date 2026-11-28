@@ -158,6 +158,60 @@ func TestFIRPreflightMissingModelJarsWarns(t *testing.T) {
 	}
 }
 
+// A per-project scan (kritCheck) loads every project's model; another project's missing R jar is
+// not this scan's, so only the source sets the scan compiles are checked (#1993). A project the
+// scanned one depends on is compiled with it, so its missing jar still warns.
+func TestStaleModelChecksOnlyTheScannedSourceSets(t *testing.T) {
+	root := t.TempDir()
+	project := func(name, extra string) string {
+		projectDir := filepath.Join(root, name)
+		src := filepath.Join(projectDir, "src", "main", "kotlin")
+		if err := os.MkdirAll(src, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, strings.ToUpper(name)+".kt"), []byte("class "+strings.ToUpper(name)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return `{"schema":2,"projects":[{"path":":` + name + `","dir":` + strconv.Quote(projectDir) +
+			`,"sourceSets":[{"name":"main","kind":"main","sourceDirs":[` + strconv.Quote(src) + `]` + extra + `}]}]}`
+	}
+	missingJar := filepath.Join(root, "b", "build", "intermediates", "r", "R.jar")
+	writeModel := func(name, aExtra string) string {
+		dir := filepath.Join(root, ".krit", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for project, body := range map[string]string{
+			"a": project("a", aExtra),
+			"b": project("b", `,"generatedClasspath":[`+strconv.Quote(missingJar)+`]`),
+		} {
+			if err := os.WriteFile(filepath.Join(dir, project+".json"), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	scanA := []string{filepath.Join(root, "a", "src", "main", "kotlin", "A.kt")}
+	const warning = "1 classpath entries missing on disk"
+
+	independent := writeModel("independent", "")
+	var scoped bytes.Buffer
+	warnStaleGradleModel(independent, scanA, &scoped)
+	if strings.Contains(scoped.String(), "missing on disk") {
+		t.Fatalf("scan of :a warned about :b's R jar: %s", scoped.String())
+	}
+	var whole bytes.Buffer
+	warnStaleGradleModel(independent, []string{root}, &whole)
+	if !strings.Contains(whole.String(), warning) {
+		t.Fatalf("whole-build scan did not warn: %q", whole.String())
+	}
+	var dependent bytes.Buffer
+	warnStaleGradleModel(writeModel("dependent", `,"projectDeps":[":b"]`), scanA, &dependent)
+	if !strings.Contains(dependent.String(), warning) {
+		t.Fatalf("scan of :a, which depends on :b, did not warn about :b's R jar: %q", dependent.String())
+	}
+}
+
 func TestFIRPreflightStampedModelIsCheckedByInputsKey(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, ".krit", "gradle-model")

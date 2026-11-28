@@ -152,7 +152,28 @@ func (selection *compileSourceSelection) expand() {
 	}
 }
 
+// CompileContext returns the part of the model a scan of scanPaths compiles: the source sets whose
+// roots overlap a scan path, with the dependency context CompileSourceContext adds. A scan that
+// matches no source set gets the whole model, as CompileSourceContext falls back to all of it.
+func (m *Model) CompileContext(scanPaths []string) *Model {
+	if m == nil {
+		return nil
+	}
+	selection := newCompileSourceSelection(m)
+	selection.match(scanPaths)
+	if len(selection.queue) == 0 {
+		return m
+	}
+	selection.expand()
+	return selection.contextModel()
+}
+
 func (selection *compileSourceSelection) sourceDirs() []string {
+	return selection.contextModel().SourceDirs()
+}
+
+// contextModel is the model restricted to the selected source sets.
+func (selection *compileSourceSelection) contextModel() *Model {
 	context := &Model{}
 	for projectIndex, project := range selection.model.Projects {
 		contextProject := project
@@ -167,7 +188,7 @@ func (selection *compileSourceSelection) sourceDirs() []string {
 		}
 		context.Projects = append(context.Projects, contextProject)
 	}
-	return context.SourceDirs()
+	return context
 }
 
 func resolvedSourcePath(path string) (string, error) {

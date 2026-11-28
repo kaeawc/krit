@@ -136,14 +136,73 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         }
     }
 
+    /** Mirrors testOptions.unitTests.isIncludeAndroidResources (-PfakeIncludeAndroidResources). */
+    public static class UnitTests {
+        private boolean includeAndroidResources;
+        UnitTests(boolean includeAndroidResources) { this.includeAndroidResources = includeAndroidResources; }
+        public boolean isIncludeAndroidResources() { return includeAndroidResources; }
+        public void setIncludeAndroidResources(boolean value) { includeAndroidResources = value; }
+    }
+    public static class TestOptions {
+        private final UnitTests unitTests;
+        TestOptions(boolean includeAndroidResources) { unitTests = new UnitTests(includeAndroidResources); }
+        public UnitTests getUnitTests() { return unitTests; }
+    }
+    /** Mirrors AGP 8.7.3's LibraryAndroidResources, which has no enable property. */
+    public static class Agp8AndroidResources {}
+    /** Mirrors AGP 9.5.3's LibraryAndroidResources.getEnable(). */
+    public static class AndroidResources extends Agp8AndroidResources {
+        private boolean enable;
+        AndroidResources(boolean enable) { this.enable = enable; }
+        public boolean getEnable() { return enable; }
+        public void setEnable(boolean value) { enable = value; }
+    }
+    /**
+     * Mirrors LibraryBuildFeatures.getAndroidResources(): AGP 8.7.3 stores a nullable Boolean, null
+     * until set; AGP 9.5.3's LibraryBuildFeaturesImpl reads and writes androidResources.enable.
+     */
+    public static class BuildFeatures {
+        private final AndroidResources agp9;
+        private Boolean androidResources;
+        BuildFeatures(AndroidResources agp9, Boolean androidResources) { this.agp9 = agp9; this.androidResources = androidResources; }
+        public Boolean getAndroidResources() { return agp9 != null ? Boolean.valueOf(agp9.getEnable()) : androidResources; }
+        public void setAndroidResources(Boolean value) {
+            if (agp9 != null) agp9.setEnable(value);
+            else androidResources = value;
+        }
+    }
+
     public static class Android {
         private final Sources sources;
         private final String targetProjectPath;
-        public Android(File root, String targetProjectPath) {
+        private final TestOptions testOptions;
+        private final Agp8AndroidResources androidResources;
+        private final BuildFeatures buildFeatures;
+        /** -PfakeNoResources turns resources off; -PfakeAgp8Dsl gives AGP 8.7.3's resources DSL. */
+        public Android(File root, String targetProjectPath, boolean includeAndroidResources, boolean resources, boolean agp8) {
             sources = new Sources(root);
             this.targetProjectPath = targetProjectPath;
+            testOptions = new TestOptions(includeAndroidResources);
+            if (agp8) {
+                androidResources = new Agp8AndroidResources();
+                buildFeatures = new BuildFeatures(null, resources ? null : Boolean.FALSE);
+            } else {
+                AndroidResources agp9 = new AndroidResources(resources);
+                androidResources = agp9;
+                buildFeatures = new BuildFeatures(agp9, null);
+            }
         }
         public Sources getSourceSets() { return sources; }
+        public TestOptions getTestOptions() { return testOptions; }
+        public Agp8AndroidResources getAndroidResources() { return androidResources; }
+        public BuildFeatures getBuildFeatures() { return buildFeatures; }
+        /** AGP's resources setting: an unset AGP 8.x value falls back to the library default property. */
+        boolean resourcesEnabled(Project project) {
+            Boolean value = buildFeatures.getAndroidResources();
+            if (value != null) return value;
+            Object fallback = project.findProperty("android.library.defaults.buildfeatures.androidresources");
+            return fallback == null || Boolean.parseBoolean(fallback.toString());
+        }
         // Mirrors TestExtension.getTargetProjectPath() in AGP 8.x/9.x (null until configured).
         public String getTargetProjectPath() { return targetProjectPath; }
     }
@@ -219,7 +278,9 @@ public class FakeAndroidPlugin implements Plugin<Project> {
 
     @Override public void apply(Project project) {
         Object target = isTestModule(project) ? project.findProperty("fakeTargetProjectPath") : null;
-        project.getExtensions().add("android", new Android(project.getProjectDir(), target == null ? null : target.toString()));
+        project.getExtensions().add("android", new Android(project.getProjectDir(), target == null ? null : target.toString(),
+                project.hasProperty("fakeIncludeAndroidResources"), !project.hasProperty("fakeNoResources"),
+                project.hasProperty("fakeAgp8Dsl")));
         if (project.hasProperty("fakeKotlinOptions"))
             project.getExtensions().add("kotlin", new FakeKotlinExtension());
         if (!project.hasProperty("omitComponents"))
@@ -246,6 +307,11 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         }
     }
 
+    /** A module that applies several Android IDs (see FakeAndroidLibraryPlugin) gets each task once. */
+    private static void registerOnce(Project project, String name) {
+        if (!project.getTasks().getNames().contains(name)) project.getTasks().register(name);
+    }
+
     private void registerVariants(Project project) {
         if (project.hasProperty("omitAndroidVariants")) return;
         // Mirrors TestApplicationTaskManager in AGP 8.x/9.x: a com.android.test module has one
@@ -263,12 +329,25 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         // Mirrors GenerateLibraryRFileTask.CreationAction.getName() and LinkApplicationAndroidResourcesTask.BaseCreationAction.getName() in AGP 8.8.0-alpha09.
         // The unit-test and androidTest R tasks mirror GenerateLibraryRFileTask.TestRuntimeStubRClassCreationAction
         // and ProcessTestManifest's resource linking in AGP 8.x.
-        for (String name : List.of("generateDebugRFile", "processDebugResources", "processDebugAndroidTestResources"))
-            project.getTasks().register(name);
-        // Mirrors AGP 9.5.3: only a library's unit tests get a stub R class task; an application's
-        // compile against the tested variant's R jar.
-        project.getPluginManager().withPlugin("com.android.library",
-                plugin -> project.getTasks().register("generateDebugUnitTestStubRFile"));
+        // Mirrors AGP 9.5.3: a library registers no processDebugResources, and only a library's unit
+        // tests get an R class task of their own, the stub one, or process<Variant>UnitTestResources
+        // with includeAndroidResources; an application's compile against the tested variant's R jar.
+        // A library with its resources off has no R task for its production or unit-test components.
+        // The DSL is read here, so a build script's android {} block counts with -PdeferAndroidVariants.
+        Android android = (Android) project.getExtensions().getByName("android");
+        project.getTasks().register("processDebugAndroidTestResources");
+        for (String id : List.of("com.android.application", "com.android.dynamic-feature", "com.android.test")) {
+            project.getPluginManager().withPlugin(id, plugin -> {
+                registerOnce(project, "processDebugResources");
+                registerOnce(project, "generateDebugRFile");
+            });
+        }
+        project.getPluginManager().withPlugin("com.android.library", plugin -> {
+            if (!android.resourcesEnabled(project)) return;
+            registerOnce(project, "generateDebugRFile");
+            registerOnce(project, android.getTestOptions().getUnitTests().isIncludeAndroidResources()
+                    ? "processDebugUnitTestResources" : "generateDebugUnitTestStubRFile");
+        });
         project.getTasks().register("compileDebugKotlin", CompileKotlin.class);
         Object components = project.getExtensions().findByName("androidComponents");
         if (project.hasProperty("fakeGeneratedSources") && components instanceof Components) {

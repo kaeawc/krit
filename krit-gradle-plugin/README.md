@@ -173,7 +173,14 @@ under. krit rebases paths under them when the model is read somewhere else (see
 [CI recipe: skip Gradle](#ci-recipe-skip-gradle-when-the-build-has-not-changed)). Android generated
 class jars are discovered best-effort from compile artifact views. A module's own R
 jar is recorded at the path AGP's R task writes it to, predicted from AGP's version
-and task names; the export never lists the build directory, so building the R jar
+and task names. A library's unit tests take their stub R jar (`generate<Variant>UnitTestStubRFile`),
+or `process<Variant>UnitTestResources`'s with `unitTests.isIncludeAndroidResources`; an
+application's or dynamic feature's take the tested variant's. A library with its Android resources
+off has none for its production or unit-test components: `androidResources { enable = false }` on
+AGP 9, `buildFeatures.androidResources = false` on AGP 8, or, left unset on AGP 8, the
+`android.library.defaults.buildfeatures.androidresources=false` Gradle property. These settings are
+read from the `android` DSL, so a per-variant override through the Variant API
+(`HostTestBuilder.includeAndroidResources` in `beforeVariants`) is not seen. The export never lists the build directory, so building the R jar
 does not invalidate the configuration cache. krit looks for the jar when it loads the
 model, under AGP's other R-jar folder names too. Missing values
 are empty lists or an empty `jvmTarget` string.

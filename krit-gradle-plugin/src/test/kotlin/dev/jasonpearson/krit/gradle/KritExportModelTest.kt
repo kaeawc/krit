@@ -1024,8 +1024,16 @@ class KritExportModelTest {
         build.appendText("\nkrit { exportGenerated = true }\n")
         val enabled = runWithFakeAndroid(root, "kritExportModel", "--dry-run")
         assertTrue(enabled.output.contains(":generateDebugRFile SKIPPED"), enabled.output)
-        assertTrue(enabled.output.contains(":processDebugResources SKIPPED"), enabled.output)
+        // AGP 9.5.3 registers no processDebugResources for a library; an application's R task is that one.
+        assertFalse(enabled.output.contains(":processDebugResources SKIPPED"), enabled.output)
         assertTrue(enabled.output.contains(":kspDebugKotlin SKIPPED"), enabled.output)
+
+        val app = File(directory, "generated-graph-app").also { it.mkdirs() }
+        File(app, "settings.gradle.kts").writeText("rootProject.name = \"generated-graph-app\"\n")
+        File(app, "build.gradle.kts").writeText(
+            "plugins { id(\"com.android.application\"); id(\"dev.jasonpearson.krit\") }\nkrit { exportGenerated = true }\n")
+        val appEnabled = runWithFakeAndroidPlugin(app, "com.android.application", "kritExportModel", "--dry-run")
+        assertTrue(appEnabled.output.contains(":processDebugResources SKIPPED"), appEnabled.output)
     }
 
     // #1724: the model predicts R jars for the unit-test and androidTest components, so with FIR on
@@ -1083,7 +1091,66 @@ class KritExportModelTest {
         assertEquals(1, (sets.single { it["kind"] == "androidTest" }["generatedClasspath"] as List<*>).size)
         val check = runWithFakeAndroid(root, "kritCheck", "--dry-run", "-PfakeNoResources")
         assertFalse(check.output.contains("RFile"), check.output)
+        assertFalse(check.output.contains(":processDebugResources SKIPPED"), check.output)
         assertTrue(check.output.contains(":processDebugAndroidTestResources SKIPPED"), check.output)
+    }
+
+    // #2042 review: AGP 8.x has no androidResources { enable }; a library turns its resources off with
+    // buildFeatures.androidResources, or leaves it unset and takes the
+    // android.library.defaults.buildfeatures.androidresources property. Unset with no property, they are on.
+    @Test
+    fun `an AGP 8 library's resources setting comes from buildFeatures or the default property`() {
+        val off = listOf(
+            "buildFeatures" to listOf("-PfakeAgp8Dsl", "-PfakeNoResources"),
+            "property" to listOf("-PfakeAgp8Dsl", "-Pandroid.library.defaults.buildfeatures.androidresources=false"),
+        )
+        for ((name, args) in off) {
+            val root = File(directory, "agp8-res-$name").also { it.mkdirs() }
+            File(root, "settings.gradle.kts").writeText("rootProject.name = \"agp8-res-$name\"\n")
+            File(root, "build.gradle.kts").writeText("plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n")
+            runWithFakeAndroid(root, "kritExportModel", *args.toTypedArray())
+            val sets = sourceSets(File(root, ".krit/gradle-model/_root.json"))
+            assertEquals(emptyList<Any>(), sets.single { it["kind"] == "main" }["generatedClasspath"], name)
+            assertEquals(emptyList<Any>(), sets.single { it["kind"] == "test" }["generatedClasspath"], name)
+            val check = runWithFakeAndroid(root, "kritCheck", "--dry-run", *args.toTypedArray())
+            assertFalse(check.output.contains("RFile"), check.output)
+        }
+        val root = File(directory, "agp8-res-default").also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"agp8-res-default\"\n")
+        File(root, "build.gradle.kts").writeText("plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n")
+        runWithFakeAndroid(root, "kritExportModel", "-PfakeAgp8Dsl")
+        val main = sourceSets(File(root, ".krit/gradle-model/_root.json")).single { it["kind"] == "main" }
+        val rJar = File(root, "build/intermediates/compile_r_class_jar/debug/generateDebugRFile/R.jar").canonicalPath
+        assertTrue((main["generatedClasspath"] as List<*>).contains(rJar), main.toString())
+    }
+
+    // #2042 review: the settings are read after the build script runs, so values set in its android {}
+    // block count, not only the fake's apply-time -P properties.
+    @Test
+    fun `resources settings from the build script's android block are read`() {
+        val dsl = "(extensions.getByName(\"android\") as dev.jasonpearson.krit.gradle.FakeAndroidPlugin.Android)"
+        val noResources = File(directory, "script-no-res").also { it.mkdirs() }
+        File(noResources, "settings.gradle.kts").writeText("rootProject.name = \"script-no-res\"\n")
+        File(noResources, "build.gradle.kts").writeText(
+            "plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n" +
+                "$dsl.buildFeatures.androidResources = false\n")
+        runWithFakeAndroid(noResources, "kritExportModel", "-PdeferAndroidVariants")
+        val sets = sourceSets(File(noResources, ".krit/gradle-model/_root.json"))
+        assertEquals(emptyList<Any>(), sets.single { it["kind"] == "main" }["generatedClasspath"])
+        assertEquals(emptyList<Any>(), sets.single { it["kind"] == "test" }["generatedClasspath"])
+
+        val includeResources = File(directory, "script-include-res").also { it.mkdirs() }
+        File(includeResources, "settings.gradle.kts").writeText("rootProject.name = \"script-include-res\"\n")
+        File(includeResources, "build.gradle.kts").writeText(
+            "plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n" +
+                "$dsl.testOptions.unitTests.isIncludeAndroidResources = true\n")
+        runWithFakeAndroid(includeResources, "kritExportModel", "-PdeferAndroidVariants")
+        val test = sourceSets(File(includeResources, ".krit/gradle-model/_root.json")).single { it["kind"] == "test" }
+        assertEquals(listOf(File(includeResources, "build/intermediates/compile_and_runtime_not_namespaced_r_class_jar/" +
+            "debugUnitTest/processDebugUnitTestResources/R.jar").canonicalPath), test["generatedClasspath"])
+        val check = runWithFakeAndroid(includeResources, "kritCheck", "--dry-run", "-PdeferAndroidVariants")
+        assertTrue(check.output.contains(":processDebugUnitTestResources SKIPPED"), check.output)
+        assertFalse(check.output.contains("StubRFile"), check.output)
     }
 
     // #1989 review: AGP registers generate<Variant>UnitTestStubRFile only for a library. An

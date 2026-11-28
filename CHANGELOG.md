@@ -737,7 +737,9 @@ All notable changes to Krit will be documented in this file.
   - A library's unit tests with `testOptions.unitTests.isIncludeAndroidResources = true` are modeled with the R jar
     `process<Variant>UnitTestResources` writes, and the check runs that task, not the stub R task AGP then doesn't
     register.
-  - A library with `androidResources { enable = false }` is modeled with no production or unit-test R jar.
+  - A library with its Android resources off is modeled with no production or unit-test R jar: `androidResources {
+    enable = false }` on AGP 9, `buildFeatures.androidResources = false` on AGP 8, or the
+    `android.library.defaults.buildfeatures.androidresources=false` property when AGP 8's setting is unset.
   - The scan's "classpath entries missing on disk" warning counts only the source sets the scan compiles: a per-project
     `kritCheck` no longer warns about another project's R jar that isn't built yet.
 - Gradle plugin: an application's (or dynamic feature's) unit tests are modeled with the tested variant's R jar. AGP

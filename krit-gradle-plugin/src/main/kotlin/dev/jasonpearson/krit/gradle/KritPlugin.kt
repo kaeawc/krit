@@ -1014,13 +1014,23 @@ class KritPlugin : Plugin<Project> {
     private fun isAndroidLibrary(project: Project): Boolean = project.pluginManager.hasPlugin(ANDROID_LIBRARY_PLUGIN_ID)
 
     /**
-     * False for a component of [kind] that has no R class: a library with `androidResources { enable =
-     * false }` registers no R task for its production or unit-test components (AGP 9.5.3); its
-     * androidTest component keeps one (#1993).
+     * False for a component of [kind] that has no R class: a library with its Android resources off
+     * registers no R task for its production or unit-test components (AGP 9.5.3); its androidTest
+     * component keeps one (#1993).
      */
     private fun hasRClass(project: Project, kind: String): Boolean =
-        kind == "androidTest" || !isAndroidLibrary(project) ||
-            androidDsl(project, "getAndroidResources", "getEnable") != false
+        kind == "androidTest" || !isAndroidLibrary(project) || libraryAndroidResources(project)
+
+    /**
+     * A library's Android resources setting. `buildFeatures.androidResources` holds it on AGP 8.x and
+     * returns `androidResources { enable }` on 9.x, so one read covers both. Unset on 8.x it is null,
+     * and AGP falls back to the `android.library.defaults.buildfeatures.androidresources` Gradle
+     * property, which defaults to true.
+     */
+    private fun libraryAndroidResources(project: Project): Boolean =
+        androidDsl(project, "getBuildFeatures", "getAndroidResources") as? Boolean
+            ?: project.providers.gradleProperty(LIBRARY_ANDROID_RESOURCES_PROPERTY).orNull?.toBooleanStrictOrNull()
+            ?: true
 
     /**
      * `testOptions.unitTests.isIncludeAndroidResources`: a library's unit tests then link their
@@ -1029,13 +1039,19 @@ class KritPlugin : Plugin<Project> {
     private fun unitTestsIncludeResources(project: Project): Boolean =
         androidDsl(project, "getTestOptions", "getUnitTests", "isIncludeAndroidResources") == true
 
-    /** A value of the `android` DSL reached through [getters], or null when any step is missing. */
-    private fun androidDsl(project: Project, vararg getters: String): Any? =
-        runCatching {
-            getters.fold(project.extensions.findByName("android") as Any?) { value, getter ->
-                value?.let { it.javaClass.getMethod(getter).invoke(it) }
-            }
+    /**
+     * A value of the `android` DSL reached through [getters], or null when any step is missing. A
+     * getter this AGP lacks is logged at info level, so an AGP API change shows up in `--info`
+     * output instead of only as a wrong prediction.
+     */
+    private fun androidDsl(project: Project, vararg getters: String): Any? {
+        val android = project.extensions.findByName("android") ?: return null
+        return runCatching {
+            getters.fold(android as Any?) { value, getter -> value?.let { it.javaClass.getMethod(getter).invoke(it) } }
+        }.onFailure {
+            project.logger.info("krit: cannot read android.{} ({}); using its default", getters.joinToString("."), it.toString())
         }.getOrNull()
+    }
 
     /** The AGP component whose R jar a spec of [kind] compiles against (`debug`, `debugUnitTest`, ...). */
     private fun androidRComponent(variant: String, kind: String): String = when (kind) {
@@ -1469,6 +1485,8 @@ class KritPlugin : Plugin<Project> {
         const val KOTLIN_MULTIPLATFORM_PLUGIN_ID = "org.jetbrains.kotlin.multiplatform"
         const val ANDROID_APPLICATION_PLUGIN_ID = "com.android.application"
         const val ANDROID_LIBRARY_PLUGIN_ID = "com.android.library"
+        /** AGP 8.x's default for a library's unset `buildFeatures.androidResources`. */
+        const val LIBRARY_ANDROID_RESOURCES_PROPERTY = "android.library.defaults.buildfeatures.androidresources"
         const val ANDROID_TEST_PLUGIN_ID = "com.android.test"
         const val ANDROID_DYNAMIC_FEATURE_PLUGIN_ID = "com.android.dynamic-feature"
 

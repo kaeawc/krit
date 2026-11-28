@@ -11,13 +11,27 @@ import (
 	"testing"
 )
 
-// gitIn runs git in dir with a fixed identity, so the test does not depend on
-// the machine's git config.
+// gitIn runs git in dir with a fixed identity and no system or global
+// config, and without the caller's GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE,
+// so the test does not depend on the machine's git setup. It skips the test
+// when git is not installed.
 func gitIn(t *testing.T, dir string, args ...string) {
 	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
 	full := append([]string{"-c", "user.name=krit-test", "-c", "user.email=krit-test@example.invalid", "-c", "commit.gpgsign=false"}, args...)
 	cmd := exec.Command("git", full...)
 	cmd.Dir = dir
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range os.Environ() {
+		switch {
+		case strings.HasPrefix(kv, "GIT_DIR="), strings.HasPrefix(kv, "GIT_WORK_TREE="), strings.HasPrefix(kv, "GIT_INDEX_FILE="):
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
@@ -94,6 +108,80 @@ func TestUncommittedEditIsCachedForLaterRuns(t *testing.T) {
 	}
 	if got, want := findingKeys(t, warm), findingKeys(t, fresh); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("warm findings after the edit differ from --no-cache:\nwarm:  %v\nfresh: %v", got, want)
+	}
+}
+
+// A per-file cache that lost entries after the findings bundle was saved (a
+// concurrent writer renaming an older snapshot over it, a failed or dropped
+// save) is repaired by the next run. Every later run used to hit the bundle
+// and never dispatch, so the missing entries were never written back (#1996).
+func TestLostPerFileSaveIsRepairedOnTheNextRun(t *testing.T) {
+	root := filepath.Join(neutralTempDir(t), "proj")
+	files := map[string]string{
+		"src/main/kotlin/demo/A.kt": "package demo\n\nclass A {\n    fun a() = B().b()\n}\n",
+		"src/main/kotlin/demo/B.kt": "package demo\n\nclass B {\n    fun b() = 1\n}\n",
+		"src/main/kotlin/demo/C.kt": "package demo\n\nprivate fun unused() = 2\n",
+	}
+	for rel, content := range files {
+		writeRepoFile(t, root, rel, content)
+	}
+	gitIn(t, root, "init", "-q")
+	gitIn(t, root, "add", ".")
+	gitIn(t, root, "commit", "-q", "-m", "seed")
+
+	scan := func(extra ...string) (findings, stderr string) {
+		t.Helper()
+		args := append([]string{"--no-daemon", "--no-fir", "--no-type-oracle", "-f", "json", "-v"}, extra...)
+		stdout, stderr, code := runKritInDir(t, root, append(args, ".")...)
+		if code > 1 {
+			t.Fatalf("krit %v: exit=%d stderr=%q", args, code, stderr)
+		}
+		return stdout, stderr
+	}
+	cached := func(stderr string) string {
+		t.Helper()
+		m := cachedFilesRE.FindStringSubmatch(stderr)
+		if m == nil {
+			t.Fatalf("no cache summary in -v output:\n%s", stderr)
+		}
+		return m[1] + "/" + m[2]
+	}
+
+	scan()
+	if _, stderr := scan(); cached(stderr) != "3/3" {
+		t.Fatalf("no-op run after the prime: cache %s, want 3/3", cached(stderr))
+	}
+	cacheFiles, _ := filepath.Glob(filepath.Join(root, ".krit", "cache", "*.cache"))
+	if len(cacheFiles) != 1 {
+		t.Fatalf("per-file cache files = %v, want one", cacheFiles)
+	}
+	stale, err := os.ReadFile(cacheFiles[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeRepoFile(t, root, "src/main/kotlin/demo/B.kt", "package demo\n\nclass B {\n    fun b() = 1\n}\n// comment edit\n")
+	scan() // saves the per-file cache and the findings bundle for the edit
+	// The per-file save is lost: an older snapshot without the edited file's
+	// entry replaces it.
+	if err := os.WriteFile(cacheFiles[0], stale, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, stderr := scan(); cached(stderr) != "2/3" {
+		t.Fatalf("run after the lost save: cache %s, want 2/3 (it repairs the missing entry)", cached(stderr))
+	}
+	var warm string
+	for run := 2; run <= 3; run++ {
+		findings, stderr := scan()
+		if cached(stderr) != "3/3" {
+			t.Fatalf("run %d after the lost save: cache %s, want 3/3 (the lost entry was never written back)", run, cached(stderr))
+		}
+		warm = findings
+	}
+	fresh, _ := scan("--no-cache")
+	if got, want := findingKeys(t, warm), findingKeys(t, fresh); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("warm findings after the repair differ from --no-cache:\nwarm:  %v\nfresh: %v", got, want)
 	}
 }
 

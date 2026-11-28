@@ -243,9 +243,9 @@ type Cache struct {
 	backingStore     *store.FileStore
 	storeRuleSetHash [16]byte
 
-	// mutated flags any UpdateEntryColumns since the last MarkFlushed.
-	// The daemon's periodic-flush goroutine reads this via
-	// MutatedSinceFlush to skip Save on idle ticks.
+	// mutated flags any UpdateEntryColumns since the last MarkFlushed, as
+	// MutatedSinceFlush reports. Nothing in production reads it yet: every
+	// run saves the cache (#1994), so there is no idle flush to skip.
 	mutated atomic.Bool
 
 	// gitHexLen is the object ID length of the git repository the last
@@ -256,11 +256,15 @@ type Cache struct {
 
 // Result holds the outcome of checking files against the cache.
 type Result struct {
-	CachedColumns      scanner.FindingColumns
-	CachedPaths        map[string]bool // paths that were cache hits
-	CachedHashes       map[string]string
-	TotalCached        int
-	TotalFiles         int
+	CachedColumns scanner.FindingColumns
+	CachedPaths   map[string]bool // paths that were cache hits
+	CachedHashes  map[string]string
+	TotalCached   int
+	TotalFiles    int
+	// GitDirtyPathsKnown and GitDirtyPathCount record whether CheckFiles read
+	// the git checkout's dirty paths and how many there were. Nothing in
+	// production branches on them since every run saves the cache (#1994);
+	// the git-shortcut tests read them to prove the git state was consulted.
 	GitDirtyPathsKnown bool
 	GitDirtyPathCount  int
 }

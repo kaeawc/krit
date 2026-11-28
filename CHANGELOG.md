@@ -673,6 +673,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- A per-file analysis cache that lost entries after the findings bundle was saved (a concurrent writer, a failed or
+  dropped save) is repaired by the next run. Every later run used to hit the findings bundle and never write the
+  entries back, so on thunderbird-android DeadCode runs stayed 3-4x slower for good (#1996).
 - The source type index includes classes and objects declared in a companion object or after an enum's entries,
   named by the enclosing class krit-fir uses (`pkg.Outer.Companion`, the companion's own name, or the enum). Before,
   class-hierarchy lookups, sealed variants and the oracle's supertype fill-in could not see them (#1944).

@@ -127,10 +127,11 @@ func (DispatchPhase) writeCacheBack(in IndexResult, findingsByFile map[string]sc
 	}
 	in.Cache.SetHeader(in.Version, in.RuleHash, in.CacheScanPaths)
 	in.Cache.Prune()
-	// Save even a small git-dirty delta. A later run need not reach this save:
-	// a findings-bundle hit skips dispatch, so an unsaved entry would stay a
-	// miss on every run until something else rewrote the cache (#1967).
-
+	// Every run saves, even a small git-dirty delta: a later run need not
+	// reach this save, since a findings-bundle hit skips dispatch (#1967).
+	// A save that is lost anyway is repaired by the next bundle hit, which
+	// dispatches the per-file misses instead (#1996).
+	//
 	// Encode an immutable snapshot synchronously (under the cache's read
 	// lock) so the next analyze's UpdateEntryColumns can't tear it. In
 	// daemon mode only the atomic disk write is handed to the

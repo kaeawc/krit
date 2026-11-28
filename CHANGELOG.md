@@ -673,6 +673,11 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- A classpath entry that is a directory of classes (`build/classes/kotlin/main`, from `oracle.classpath`,
+  `CLASSPATH` or a Gradle model) is fingerprinted by the classes inside it. The FIR check cache, the oracle cache and
+  the Gradle classpath fingerprint keyed it by the directory's own size and modification time (or, for FIR, as a
+  missing entry), which a rebuild that rewrites classes in place leaves unchanged, so krit replayed verdicts computed
+  against the old classes (#2007).
 - A Kotlin class's supertypes are qualified through its own file's imports. `class BadgeView : View(context)` with
   `import android.view.View` recorded `com.example.fake.View` when another package declared a class named `View`,
   so rules that walk the class hierarchy missed the real Android ancestry. Lookup now follows Kotlin's order

@@ -392,6 +392,16 @@ func ClasspathFingerprint(classpath []string) string {
 	}
 	ids := make([]string, 0, len(classpath))
 	for _, p := range classpath {
+		if hashutil.IsDir(p) {
+			// A class-output directory: its contents, not the directory
+			// entry (ContentHash cannot read a directory) (#2007).
+			if h, err := hashutil.DirTreeHash(p); err == nil {
+				ids = append(ids, "dir:"+h)
+			} else {
+				ids = append(ids, "missing")
+			}
+			continue
+		}
 		if h, err := ContentHash(p); err == nil {
 			ids = append(ids, h)
 		} else {

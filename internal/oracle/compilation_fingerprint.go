@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/kaeawc/krit/internal/fsutil"
@@ -107,7 +106,12 @@ func classpathEntryIdentity(entry string) (id string, byContent bool) {
 		return "missing", false
 	}
 	if fi.IsDir() {
-		return strconv.FormatInt(fi.Size(), 10) + "\x00" + strconv.FormatInt(fi.ModTime().UnixNano(), 10), false
+		// A class-output directory keeps its own size and mtime when a build
+		// rewrites the classes inside: identify it by its contents (#2007).
+		if hx, err := hashutil.DirTreeHash(entry); err == nil {
+			return "dir:" + hx, false
+		}
+		return "unreadable", false
 	}
 	if hx, err := ContentHash(entry); err == nil {
 		return hx, true

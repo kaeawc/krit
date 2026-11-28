@@ -415,14 +415,91 @@ func (r *defaultResolver) resolveSupertypeNames() {
 		if strings.HasSuffix(ci.File, ".java") {
 			continue
 		}
+		var it *ImportTable
+		if r.imports != nil {
+			it = r.imports[ci.File]
+		}
+		pkg := r.kotlinPackageOf(ci)
 		for i, st := range ci.Supertypes {
 			if !strings.Contains(st, ".") {
-				if info, ok := r.classes[st]; ok && info.FQN != "" {
-					ci.Supertypes[i] = info.FQN
+				if fqn := r.qualifyKotlinSupertype(ci, it, pkg, st); fqn != "" {
+					ci.Supertypes[i] = fqn
 				}
 			}
 		}
 	}
+}
+
+// qualifyKotlinSupertype names the class a Kotlin supertype written as a
+// simple name refers to, in Kotlin's lookup order: a class nested in an
+// enclosing class, an explicit or aliased import, the file's package, a
+// star import. Without any of them it falls back to the project class of
+// that simple name. An import names the type even when no source file
+// declares it (android.view.View), so a project class of the same simple
+// name in another package does not take it over (#2009).
+func (r *defaultResolver) qualifyKotlinSupertype(ci *ClassInfo, it *ImportTable, pkg, name string) string {
+	samePackage := name
+	if pkg != "" {
+		samePackage = pkg + "." + name
+	}
+	// Nested classes carry the flat FQN pkg.Name and name their enclosing
+	// class in Outer, so a member of an enclosing class is the same-package
+	// class whose Outer is that enclosing class.
+	if nested := r.classFQN[samePackage]; nested != nil && nested.Outer != "" {
+		for outer, depth := ci.Outer, 0; outer != "" && depth < 32; depth++ {
+			if nested.Outer == outer {
+				return nested.FQN
+			}
+			enclosing := r.classFQN[outer]
+			if enclosing == nil {
+				break
+			}
+			outer = enclosing.Outer
+		}
+	}
+	if it != nil {
+		if fqn, ok := it.Aliases[name]; ok {
+			return fqn
+		}
+		if fqn, ok := it.Explicit[name]; ok {
+			return fqn
+		}
+	}
+	if r.classFQN[samePackage] != nil {
+		return samePackage
+	}
+	if it != nil {
+		for _, w := range it.Wildcard {
+			if r.classFQN[w+"."+name] != nil {
+				return w + "." + name
+			}
+		}
+	}
+	if info, ok := r.classes[name]; ok && info.FQN != "" {
+		return info.FQN
+	}
+	return ""
+}
+
+// kotlinPackageOf returns the package of a Kotlin class: its top-level
+// class's FQN without the class name.
+func (r *defaultResolver) kotlinPackageOf(ci *ClassInfo) string {
+	top := ci
+	for seen := 0; top.Outer != "" && seen < 32; seen++ {
+		outer := r.classFQN[top.Outer]
+		if outer == nil {
+			// The enclosing class is not indexed: drop its own name.
+			if dot := strings.LastIndexByte(top.Outer, '.'); dot >= 0 {
+				return top.Outer[:dot]
+			}
+			return ""
+		}
+		top = outer
+	}
+	if strings.HasSuffix(top.FQN, "."+top.Name) {
+		return strings.TrimSuffix(top.FQN, "."+top.Name)
+	}
+	return ""
 }
 
 // resolveSupertypes qualifies the merged classes' supertypes: Kotlin's

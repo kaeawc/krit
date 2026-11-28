@@ -508,7 +508,24 @@ func flatDeclarationSupertypes(file *scanner.File, idx uint32) []string {
 			supertypes = append(supertypes, flatExtractSupertypes(file, child)...)
 		}
 	}
-	return supertypes
+	// A user_type and the type_identifier inside it spell the same name.
+	return dedupeKeepOrder(supertypes)
+}
+
+// dedupeKeepOrder drops repeated strings, keeping each one's first position.
+func dedupeKeepOrder(list []string) []string {
+	if len(list) < 2 {
+		return list
+	}
+	seen := make(map[string]bool, len(list))
+	out := list[:0]
+	for _, s := range list {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func flatExtractSupertypes(file *scanner.File, idx uint32) []string {

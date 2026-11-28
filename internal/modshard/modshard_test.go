@@ -10,6 +10,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/firchecks"
 	"github.com/kaeawc/krit/internal/gradlemodel"
+	"github.com/kaeawc/krit/internal/testutil"
 )
 
 func TestShardsBalanceWorkAndKeepEveryUnit(t *testing.T) {
@@ -273,7 +274,9 @@ func TestUnitKeyChangesWithSourceContentAndClasspath(t *testing.T) {
 	if k1 != key() {
 		t.Fatal("key is not stable")
 	}
-	_ = os.WriteFile(file, []byte("class B"), 0o644)
+	// Same size and mtime, as a rewrite inside one coarse timestamp tick
+	// looks to stat (#2006): only the content proves the edit.
+	testutil.RewriteKeepingStat(t, file, "class B")
 	k2 := key()
 	if k2 == k1 {
 		t.Error("a source edit must change the key")

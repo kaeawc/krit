@@ -9,6 +9,7 @@ import (
 	"github.com/kaeawc/krit/internal/android"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/testutil"
 )
 
 func TestAndroidProjectBundleCache_HitReturnsCachedFindings(t *testing.T) {
@@ -78,9 +79,9 @@ func TestAndroidProjectBundleKey_ChangesWhenInputChanges(t *testing.T) {
 	if !ok {
 		t.Fatal("expected first key")
 	}
-	if err := os.WriteFile(manifestPath, []byte(`<manifest package="b"/>`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// Same size and mtime, as a rewrite inside one coarse timestamp tick
+	// looks to stat (#2006): only the content proves the edit.
+	testutil.RewriteKeepingStat(t, manifestPath, `<manifest package="b"/>`)
 	second, ok := in.androidProjectBundleKey(needs, 0, 0, nil)
 	if !ok {
 		t.Fatal("expected second key")

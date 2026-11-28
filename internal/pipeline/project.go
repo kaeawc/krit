@@ -882,7 +882,7 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 	// skipped. The post-IndexPhase runDispatchOrLoadBundle still calls
 	// Load with the same key and short-circuits dispatch via the
 	// existing cacheHitFullBundle paths.
-	earlyBundle := previewPostParseBundleHit(args, host, parseResult)
+	earlyBundle := previewBundleUnlessRepair(args, host, parseResult, warmPlan.result)
 	if earlyBundle != nil {
 		warmPlan.cross = earlyBundle
 		// Mark warm.cross as the FULL bundle so #605's
@@ -2277,12 +2277,23 @@ func runDispatchOrLoadBundle(
 		// cacheHitFullBundle: RunFingerprint matches a prior run
 		// exactly; the prior bytes are guaranteed correct for this
 		// request.
-		if d, c, ok := tryBundleLayer(tracker, indexResult, func() (*scanner.FindingColumns, bool) {
+		d, c, hit := tryBundleLayer(tracker, indexResult, func() (*scanner.FindingColumns, bool) {
 			cached, found := host.FindingsBundleStore.Load(host.FindingsBundleCacheRoot, runFP)
 			return cached, found
-		}); ok {
+		})
+		if hit && !perFileCacheMissesEntries(indexResult.CacheResult) {
 			recordDispatchPath("cacheHitFullBundle")
 			return d, c, true, dispatchTimings{}, nil
+		}
+		if hit {
+			// The bundle matches, so every file is unchanged since it was
+			// saved, yet the per-file cache lacks some of them: a save was
+			// lost (a concurrent writer, a failed or dropped write). Every
+			// later run would hit the bundle and never write those entries
+			// back (#1996). Dispatch the misses once; the per-file cache and
+			// the bundle are saved again afterwards.
+			recordDispatchPath("perFileCacheRepair")
+			goto dispatch
 		}
 		reportFindingsBundleMiss(host, manifest, runFP)
 		// cacheHitDeltaBundle: no bundle replay possible, but the
@@ -2325,6 +2336,7 @@ func runDispatchOrLoadBundle(
 			return asD, asC, false, dispatchTimings{}, nil
 		}
 	}
+dispatch:
 	if early != nil {
 		*early = startEarlyAndroid(ctx, args, host, indexResult)
 	}
@@ -4662,4 +4674,28 @@ func firstPath(paths []string) string {
 		return ""
 	}
 	return paths[0]
+}
+
+// perFileCacheMissesEntries reports whether the per-file analysis cache holds
+// some, but not all, of the files this run scans. After a findings-bundle
+// hit (every file unchanged since the bundle was saved) that means lost
+// per-file entries, which only a dispatch writes back (#1996). An empty
+// result is not repaired: it is a cache for another configuration or scan
+// spelling (one cache file is shared, while each keeps its own bundle), and
+// dispatching there would trade the bundle for a cache the next run in the
+// other configuration discards again.
+func perFileCacheMissesEntries(r *cache.Result) bool {
+	return r != nil && r.TotalCached > 0 && r.TotalCached < r.TotalFiles
+}
+
+// previewBundleUnlessRepair is previewPostParseBundleHit, except that it
+// declines a hit while the per-file cache lacks entries: replaying the bundle
+// would never write them back (#1996), so the run dispatches the misses
+// instead, with the code index the preview would have skipped.
+func previewBundleUnlessRepair(args ProjectArgs, host ProjectHostState, parseResult ParseResult, perFile *cache.Result) *scanner.FindingColumns {
+	bundle := previewPostParseBundleHit(args, host, parseResult)
+	if bundle != nil && perFileCacheMissesEntries(perFile) {
+		return nil
+	}
+	return bundle
 }

@@ -1,0 +1,27 @@
+# SerializableUsage is a generalization of SerializableDetector, not a port with parity. The detector walks supertypes
+# only while the class name contains "slack" (PsiClass.implements in slack.lint.util.LintUtils), so it reports nothing
+# under com.example; krit checks every package (or the configured `packages`). krit reports only the declaration that
+# names java.io.Serializable, never an interface or an enum, and words the message to say why.
+- src/main/java/slack/model/JavaModels.java:5:14: SerializableUsage: Don't use Serializable. # krit's message gives the reason and the alternative
++ src/main/java/slack/model/JavaModels.java:5:14: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # as above
+- src/main/java/slack/model/JavaModels.java:6:16: SerializableUsage: Don't use Serializable. # krit's message gives the reason and the alternative
++ src/main/java/slack/model/JavaModels.java:6:16: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # as above
+- src/main/java/slack/model/Models.kt:18:7: SerializableUsage: Don't use Serializable. # krit's message gives the reason and the alternative
++ src/main/java/slack/model/Models.kt:18:7: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # as above
+- src/main/java/slack/model/Models.kt:20:12: SerializableUsage: Don't use Serializable. # krit's message gives the reason and the alternative
++ src/main/java/slack/model/Models.kt:20:12: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # as above
+- src/main/java/slack/model/Models.kt:25:9: SerializableUsage: Don't use Serializable. # krit's message gives the reason and the alternative
++ src/main/java/slack/model/Models.kt:25:9: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # as above
+- src/main/java/slack/model/Models.kt:6:12: SerializableUsage: Don't use Serializable. # krit's message gives the reason and the alternative
++ src/main/java/slack/model/Models.kt:6:12: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # as above
+- src/main/java/slack/model/Models.kt:8:8: SerializableUsage: Don't use Serializable. # krit's message gives the reason and the alternative
++ src/main/java/slack/model/Models.kt:8:8: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # as above
+- src/main/java/slack/model/JavaModels.java:8:13: SerializableUsage: Don't use Serializable. # an interface: krit reports the classes that name Serializable, not interfaces
+- src/main/java/slack/model/Models.kt:12:11: SerializableUsage: Don't use Serializable. # an interface, as above
+- src/main/java/slack/model/Models.kt:22:7: SerializableUsage: Don't use Serializable. # Serializable only through its supertype SlackBase, which is reported
++ src/main/java/com/example/JavaModels.java:5:14: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # generalized: Lint only checks classes in slack packages
++ src/main/java/com/example/JavaModels.java:6:16: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # generalized: Lint only checks classes in slack packages
++ src/main/java/com/example/Models.kt:18:7: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # generalized: Lint only checks classes in slack packages
++ src/main/java/com/example/Models.kt:20:12: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # generalized: Lint only checks classes in slack packages
++ src/main/java/com/example/Models.kt:6:12: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # generalized: Lint only checks classes in slack packages
++ src/main/java/com/example/Models.kt:8:8: SerializableUsage: Don't use Serializable: it's brittle, relies on reflection and doesn't work well with Kotlin. Implement Parcelable or use a safer serialization mechanism. # generalized: Lint only checks classes in slack packages

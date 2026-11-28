@@ -1,0 +1,279 @@
+package rules_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/kaeawc/krit/internal/rules"
+	api "github.com/kaeawc/krit/internal/rules/api"
+	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/typeinfer"
+)
+
+const serializableUsageWantMessage = "Don't use Serializable: it's brittle, relies on reflection and doesn't work well with " +
+	"Kotlin. Implement Parcelable or use a safer serialization mechanism."
+
+func serializableUsageRule(t *testing.T) (*api.Rule, *rules.SerializableUsageRule) {
+	t.Helper()
+	for _, r := range api.Registry {
+		if r.ID == "SerializableUsage" {
+			return r, r.Implementation.(*rules.SerializableUsageRule)
+		}
+	}
+	t.Fatal("SerializableUsage not registered")
+	return nil, nil
+}
+
+// runSerializableUsage runs the rule over a project of the given files (relative path -> source), with a source
+// resolver indexed over all of them as the pipeline builds it, and returns `path:line:col` for each finding, sorted.
+// A nil resolver runs the rule as `--no-type-inference` does.
+func runSerializableUsage(t *testing.T, srcs map[string]string, withResolver bool) []string {
+	t.Helper()
+	rule, _ := serializableUsageRule(t)
+	dir := t.TempDir()
+	var files []*scanner.File
+	var rels []string
+	for rel, src := range srcs {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var file *scanner.File
+		var err error
+		if strings.HasSuffix(rel, ".java") {
+			file, err = scanner.ParseJavaFile(context.Background(), path)
+		} else {
+			file, err = scanner.ParseFile(context.Background(), path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file)
+		rels = append(rels, rel)
+	}
+	var resolver typeinfer.TypeResolver
+	if withResolver {
+		r := typeinfer.NewResolver()
+		r.IndexFilesParallel(files, 1)
+		resolver = r
+	}
+	d := rules.NewDispatcher([]*api.Rule{rule}, resolver)
+	var out []string
+	for i, file := range files {
+		cols := d.Run(file)
+		for _, f := range cols.Findings() {
+			if f.Message != serializableUsageWantMessage {
+				t.Errorf("unexpected message %q", f.Message)
+			}
+			out = append(out, fmt.Sprintf("%s:%d:%d", rels[i], f.Line, f.Col))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func readFixture(t *testing.T, parts ...string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(append([]string{fixtureRoot(t)}, parts...)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// The fixtures report exactly these declarations, at the name, with and without the resolver for the ones whose
+// other supertypes are standard types.
+func TestSerializableUsageFixtures(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, file string
+		want, noResolver []string
+	}{
+		{"kotlin positive", "positive", "SerializableUsage.kt",
+			[]string{":9:12", ":11:8", ":13:7", ":15:7", ":18:11", ":22:7", ":24:7", ":31:7", ":33:7"},
+			// Without the resolver the source supertype Base cannot be placed.
+			[]string{":9:12", ":11:8", ":13:7", ":15:7", ":18:11", ":22:7", ":24:7", ":33:7"}},
+		{"java positive", "positive", "SerializableUsage.java",
+			[]string{":5:14", ":6:16", ":8:16", ":10:16", ":12:10"},
+			[]string{":5:14", ":6:16", ":8:16", ":10:16", ":12:10"}},
+		{"kotlin negative", "negative", "SerializableUsage.kt", nil, nil},
+		{"java negative", "negative", "SerializableUsage.java", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rel := "src/main/java/" + tc.file
+			srcs := map[string]string{rel: readFixture(t, tc.kind, "slack-lint", tc.file)}
+			for _, withResolver := range []bool{true, false} {
+				want := tc.want
+				if !withResolver {
+					want = tc.noResolver
+				}
+				var expected []string
+				for _, w := range want {
+					expected = append(expected, rel+w)
+				}
+				sort.Strings(expected)
+				if got := runSerializableUsage(t, srcs, withResolver); !slices.Equal(got, expected) {
+					t.Errorf("resolver=%t: want %v, got %v", withResolver, expected, got)
+				}
+			}
+		})
+	}
+}
+
+// Only a name that resolves to java.io's interface counts: a local lookalike, kotlinx.serialization's annotation,
+// an unimported simple name, or a wildcard import that a same-package class shadows does not.
+func TestSerializableUsageSupertypeProof(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		srcs map[string]string
+		want int
+	}{
+		{"kotlin local interface", map[string]string{"a/A.kt": "package a\n\ninterface Serializable\n\nclass A : Serializable\n"}, 0},
+		{"kotlin same-package lookalike in another file", map[string]string{
+			"a/Serializable.kt": "package a\n\ninterface Serializable\n",
+			"a/A.kt":            "package a\n\nclass A : Serializable\n"}, 0},
+		{"kotlin unimported name", map[string]string{"a/A.kt": "package a\n\nclass A : Serializable\n"}, 0},
+		{"kotlin nested lookalike shadows the import", map[string]string{
+			"a/A.kt": "package a\n\nimport java.io.Serializable\n\nclass Outer {\n  interface Serializable\n  class A : Serializable\n}\n"}, 0},
+		{"kotlinx annotation import", map[string]string{
+			"a/A.kt": "package a\n\nimport kotlinx.serialization.Serializable\n\n@Serializable\ndata class A(val x: Int)\n\nclass B : Serializable\n"}, 0},
+		{"kotlin wildcard import", map[string]string{"a/A.kt": "package a\n\nimport java.io.*\n\nclass A : Serializable\n"}, 1},
+		{"kotlin wildcard import shadowed by the package", map[string]string{
+			"a/Serializable.kt": "package a\n\ninterface Serializable\n",
+			"a/A.kt":            "package a\n\nimport java.io.*\n\nclass A : Serializable\n"}, 0},
+		{"kotlin typealias", map[string]string{"a/A.kt": "package a\n\ntypealias Ser = java.io.Serializable\n\nclass A : Ser\n"}, 0},
+		{"java local interface", map[string]string{"a/A.java": "package a;\n\ninterface Serializable {}\n\nclass A implements Serializable {}\n"}, 0},
+		{"java same-package lookalike in another file", map[string]string{
+			"a/Serializable.java": "package a;\n\npublic interface Serializable {}\n",
+			"a/A.java":            "package a;\n\nclass A implements Serializable {}\n"}, 0},
+		{"java nested lookalike shadows the import", map[string]string{
+			"a/A.java": "package a;\n\nimport java.io.Serializable;\n\nclass Outer {\n  interface Serializable {}\n  static class A implements Serializable {}\n}\n"}, 0},
+		{"java wildcard import", map[string]string{"a/A.java": "package a;\n\nimport java.io.*;\n\nclass A implements Serializable {}\n"}, 1},
+		{"java fully qualified", map[string]string{"a/A.java": "package a;\n\nclass A implements java.io.Serializable {}\n"}, 1},
+		{"java annotation type", map[string]string{"a/A.java": "package a;\n\nimport java.io.Serializable;\n\n@interface A {}\n"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runSerializableUsage(t, tc.srcs, true); len(got) != tc.want {
+				t.Errorf("want %d findings, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
+// A supertype declared in another file is followed through the resolver: a Parcelable ancestor, or one krit cannot
+// place, makes the rule abstain. A subclass of a Serializable source class is not reported.
+func TestSerializableUsageCrossFileSupertypes(t *testing.T) {
+	const child = "package a\n\nimport java.io.Serializable\n\nclass Child : Base(), Serializable\n"
+	const javaChild = "package a;\n\nimport java.io.Serializable;\n\nclass Child extends Base implements Serializable {}\n"
+	for _, tc := range []struct {
+		name string
+		srcs map[string]string
+		want []string
+	}{
+		{"plain kotlin base", map[string]string{"a/Base.kt": "package a\n\nopen class Base\n", "a/Child.kt": child},
+			[]string{"a/Child.kt:5:7"}},
+		{"parcelable kotlin base", map[string]string{
+			"a/Base.kt":  "package a\n\nimport android.os.Parcelable\n\nabstract class Base : Parcelable\n",
+			"a/Child.kt": child}, nil},
+		{"parcelable kotlin grandparent", map[string]string{
+			"a/Root.kt":  "package a\n\nimport android.os.Parcelable\n\nabstract class Root : Parcelable\n",
+			"a/Base.kt":  "package a\n\nabstract class Base : Root()\n",
+			"a/Child.kt": child}, nil},
+		{"base extends a library class", map[string]string{
+			"a/Base.kt":  "package a\n\nimport com.thirdparty.Model\n\nopen class Base : Model()\n",
+			"a/Child.kt": child}, nil},
+		{"base in another package", map[string]string{
+			"b/Base.kt":  "package b\n\nopen class Base : Comparable<Base> {\n  override fun compareTo(other: Base) = 0\n}\n",
+			"a/Child.kt": "package a\n\nimport b.Base\nimport java.io.Serializable\n\nclass Child : Base(), Serializable\n"},
+			[]string{"a/Child.kt:6:7"}},
+		{"subclass of a serializable class", map[string]string{
+			"a/Base.kt":  "package a\n\nimport java.io.Serializable\n\nopen class Base : Serializable\n",
+			"a/Child.kt": "package a\n\nclass Child : Base()\n"},
+			[]string{"a/Base.kt:5:12"}},
+		{"plain java base", map[string]string{"a/Base.java": "package a;\n\nclass Base {}\n", "a/Child.java": javaChild},
+			[]string{"a/Child.java:5:7"}},
+		{"parcelable java base", map[string]string{
+			"a/Base.java":  "package a;\n\nimport android.os.Parcelable;\n\nabstract class Base implements Parcelable {}\n",
+			"a/Child.java": javaChild}, nil},
+		{"java base extends a java.lang type", map[string]string{
+			"a/Base.java":  "package a;\n\nclass Base extends Exception {}\n",
+			"a/Child.java": javaChild}, []string{"a/Child.java:5:7"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runSerializableUsage(t, tc.srcs, true); !slices.Equal(got, tc.want) {
+				t.Errorf("want %v, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
+// The packages option matches the file's package declaration and its subpackages; empty checks every package.
+func TestSerializableUsagePackages(t *testing.T) {
+	_, r := serializableUsageRule(t)
+	t.Cleanup(func() { r.Packages = nil })
+	srcs := map[string]string{
+		"com/example/feature/A.kt": "package com.example.feature\n\nimport java.io.Serializable\n\nclass A : Serializable\n",
+		"org/other/B.java":         "package org.other;\n\nimport java.io.Serializable;\n\nclass B implements Serializable {}\n",
+		"Default.kt":               "import java.io.Serializable\n\nclass D : Serializable\n",
+	}
+	for _, tc := range []struct {
+		name     string
+		packages []string
+		want     []string
+	}{
+		{"empty", nil, []string{"Default.kt:3:7", "com/example/feature/A.kt:5:7", "org/other/B.java:5:7"}},
+		{"parent package", []string{"com.example"}, []string{"com/example/feature/A.kt:5:7"}},
+		{"exact package with a trailing dot", []string{"com.example.feature."}, []string{"com/example/feature/A.kt:5:7"}},
+		{"segment prefix does not match", []string{"com.ex", "org.oth"}, nil},
+		{"several", []string{"org.other", "com.example"}, []string{"com/example/feature/A.kt:5:7", "org/other/B.java:5:7"}},
+		{"no match", []string{"net.app"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r.Packages = tc.packages
+			if got := runSerializableUsage(t, srcs, true); !slices.Equal(got, tc.want) {
+				t.Errorf("want %v, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
+// The rule runs on test sources too, as Lint's TEST_SOURCES scope does.
+func TestSerializableUsageTestSources(t *testing.T) {
+	srcs := map[string]string{"src/test/java/a/ATest.kt": "package a\n\nimport java.io.Serializable\n\nclass Payload : Serializable\n"}
+	if got := runSerializableUsage(t, srcs, true); len(got) != 1 {
+		t.Errorf("want one finding in a test source, got %v", got)
+	}
+}
+
+// Where SerializableUsage reports a Kotlin class that names `Serializable`, SerialVersionUIDInSerializableClass,
+// which reads the same supertype list, treats the class as Serializable too.
+func TestSerializableUsageAgreesWithSerialVersionUID(t *testing.T) {
+	src := readFixture(t, "positive", "slack-lint", "SerializableUsage.kt")
+	file := parseInline(t, src)
+	usage := map[int]bool{}
+	for _, f := range runRuleByNameOnFile(t, "SerializableUsage", file) {
+		usage[f.Line] = true
+	}
+	uid := map[int]bool{}
+	for _, f := range runRuleByNameOnFile(t, "SerialVersionUIDInSerializableClass", file) {
+		uid[f.Line] = true
+	}
+	lines := strings.Split(src, "\n")
+	for line := range usage {
+		// SerialVersionUIDInSerializableClass matches the written name `Serializable` only, as detekt does.
+		if strings.Contains(lines[line-1], " Serializable") && !uid[line] {
+			t.Errorf("line %d: SerializableUsage reports a Serializable class SerialVersionUIDInSerializableClass does not", line)
+		}
+	}
+	if len(usage) == 0 {
+		t.Fatal("no SerializableUsage findings")
+	}
+}

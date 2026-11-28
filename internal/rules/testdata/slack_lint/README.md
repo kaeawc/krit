@@ -7,7 +7,7 @@ deliberate differences, each with a reason. The MoshiUsage ports have their own 
 `tests/fixtures/android-lint/MoshiUsage*/`.
 
 A case directory holds `checks.txt` (the Lint IDs it checks), sources under `src/main/java/`, and the expected
-files. `stubs/` holds minimal library sources (Dagger, javax.inject, RxAndroid's `AndroidSchedulers`) that Lint needs
+files. `stubs/` holds minimal library sources (Dagger, javax.inject, RxAndroid's `AndroidSchedulers`, `android.os.Parcelable`) that Lint needs
 to resolve the sources; krit does not read them. A case that needs real libraries on Lint's classpath lists them in
 `jars.txt` as `group:artifact:version`.
 
@@ -31,6 +31,7 @@ export JAVA_HOME=$PWD/jdk LINT=$PWD/cmdline-tools/bin/lint \
   SLACK_LINT_JAR=$PWD/slack-lint-checks-0.11.1.jar KOTLIN_STDLIB_JAR=$PWD/kotlin-stdlib-2.2.21.jar
 cd internal/rules/testdata/slack_lint
 ./run-lint.sh dagger stubs/dagger > dagger/lint-0.11.1.txt
+./run-lint.sh serializable stubs/android_os > serializable/lint-0.11.1.txt
 
 # Cases with a jars.txt: download each listed artifact from Maven Central into one directory first.
 export LINT_JARS_DIR=$PWD/jars && mkdir -p "$LINT_JARS_DIR"

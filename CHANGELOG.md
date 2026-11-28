@@ -289,6 +289,13 @@ All notable changes to Krit will be documented in this file.
   new `blockList` option. Findings match the Lint CLI on `internal/rules/testdata/slack_lint/inclusive/`, apart from
   the module suffix of `internal` members' JVM names. `Deprecation` gains slack-lints' `DeprecatedCall` as a Lint
   alias (#1367, #1368).
+- `SerializableUsage`, an experimental, opt-in `slack-lint` rule for Kotlin and Java that generalizes slack-lints
+  0.11.1's check of the same Lint ID: a class, object or record, in main or test sources, that names
+  `java.io.Serializable` (or `Externalizable`) as a supertype without also being an `android.os.Parcelable`. Lint's
+  detector only reports classes in `slack` packages; krit checks every package, or the prefixes in the new `packages`
+  option. The rule reports nothing unless the import proves the supertype is java.io's and no other supertype can be
+  Parcelable. `internal/rules/testdata/slack_lint/serializable/` records the Lint CLI's findings and each difference
+  (#1370).
 - `JavascriptInterface` and `UnsanitizedFilenameFromContentProvider`, ported from Android Lint 32.4.1's
   `JavaScriptInterfaceDetector` and `UnsafeFilenameDetector` under their Lint IDs for Kotlin and Java, and checked
   against the Lint CLI on the same inputs. `JavascriptInterface` reports an object passed to

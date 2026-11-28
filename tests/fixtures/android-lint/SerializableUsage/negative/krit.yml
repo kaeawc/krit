@@ -1,0 +1,6 @@
+slack-lint:
+  SerializableUsage:
+    active: true
+    packages:
+      - com.other
+      - com.ex

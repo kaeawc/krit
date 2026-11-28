@@ -692,6 +692,7 @@ func AllMetaProviders() []api.MetaProvider {
 		(*SdCardPathRule)(nil),
 		(*SecureRandomRule)(nil),
 		(*SerialVersionUIDInSerializableClassRule)(nil),
+		(*SerializableUsageRule)(nil),
 		(*ServiceCastRule)(nil),
 		(*ServiceExportedManifestRule)(nil),
 		(*SetJavaScriptEnabledRule)(nil),

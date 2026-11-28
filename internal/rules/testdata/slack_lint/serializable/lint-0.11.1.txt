@@ -1,0 +1,10 @@
+src/main/java/slack/model/JavaModels.java:5:14: SerializableUsage: Don't use Serializable.
+src/main/java/slack/model/JavaModels.java:6:16: SerializableUsage: Don't use Serializable.
+src/main/java/slack/model/JavaModels.java:8:13: SerializableUsage: Don't use Serializable.
+src/main/java/slack/model/Models.kt:12:11: SerializableUsage: Don't use Serializable.
+src/main/java/slack/model/Models.kt:18:7: SerializableUsage: Don't use Serializable.
+src/main/java/slack/model/Models.kt:20:12: SerializableUsage: Don't use Serializable.
+src/main/java/slack/model/Models.kt:22:7: SerializableUsage: Don't use Serializable.
+src/main/java/slack/model/Models.kt:25:9: SerializableUsage: Don't use Serializable.
+src/main/java/slack/model/Models.kt:6:12: SerializableUsage: Don't use Serializable.
+src/main/java/slack/model/Models.kt:8:8: SerializableUsage: Don't use Serializable.

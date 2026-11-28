@@ -1,0 +1,5 @@
+slack-lint:
+  SerializableUsage:
+    active: true
+    packages:
+      - com.example

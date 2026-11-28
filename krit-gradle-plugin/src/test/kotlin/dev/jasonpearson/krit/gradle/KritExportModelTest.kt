@@ -1051,6 +1051,41 @@ class KritExportModelTest {
         assertTrue(mainOnly.output.contains(":generateDebugRFile SKIPPED"), mainOnly.output)
     }
 
+    // #1993: with unitTests.isIncludeAndroidResources a library's unit tests link their resources with
+    // process<Variant>UnitTestResources, whose R jar the model records, and the check schedules that
+    // task, not the stub one AGP then does not register.
+    @Test
+    fun `a library's unit tests with includeAndroidResources take the processed R jar`() {
+        val root = File(directory, "lib-include-res").also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"lib-include-res\"\n")
+        File(root, "build.gradle.kts").writeText("plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n")
+        runWithFakeAndroid(root, "kritExportModel", "-PfakeIncludeAndroidResources")
+        val test = sourceSets(File(root, ".krit/gradle-model/_root.json")).single { it["kind"] == "test" }
+        assertEquals(listOf(File(root, "build/intermediates/compile_and_runtime_not_namespaced_r_class_jar/" +
+            "debugUnitTest/processDebugUnitTestResources/R.jar").canonicalPath), test["generatedClasspath"])
+        val check = runWithFakeAndroid(root, "kritCheck", "--dry-run", "-PfakeIncludeAndroidResources")
+        assertTrue(check.output.contains(":processDebugUnitTestResources SKIPPED"), check.output)
+        assertFalse(check.output.contains("StubRFile"), check.output)
+    }
+
+    // #1993: a library with its Android resources off has no R class for its production or unit-test
+    // components, so the model predicts no R jar for them and the check schedules no R task for them;
+    // its androidTest component keeps one.
+    @Test
+    fun `a library with resources off predicts no main or unit-test R jar`() {
+        val root = File(directory, "lib-no-res").also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"lib-no-res\"\n")
+        File(root, "build.gradle.kts").writeText("plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n")
+        runWithFakeAndroid(root, "kritExportModel", "-PfakeNoResources")
+        val sets = sourceSets(File(root, ".krit/gradle-model/_root.json"))
+        assertEquals(emptyList<Any>(), sets.single { it["kind"] == "main" }["generatedClasspath"])
+        assertEquals(emptyList<Any>(), sets.single { it["kind"] == "test" }["generatedClasspath"])
+        assertEquals(1, (sets.single { it["kind"] == "androidTest" }["generatedClasspath"] as List<*>).size)
+        val check = runWithFakeAndroid(root, "kritCheck", "--dry-run", "-PfakeNoResources")
+        assertFalse(check.output.contains("RFile"), check.output)
+        assertTrue(check.output.contains(":processDebugAndroidTestResources SKIPPED"), check.output)
+    }
+
     // #1989 review: AGP registers generate<Variant>UnitTestStubRFile only for a library. An
     // application's unit tests compile against the tested variant's R jar, so the model records
     // that jar for them, and the check schedules no stub task the build does not have.

@@ -136,14 +136,38 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         }
     }
 
+    /** Mirrors testOptions.unitTests.isIncludeAndroidResources (-PfakeIncludeAndroidResources). */
+    public static class UnitTests {
+        private final boolean includeAndroidResources;
+        UnitTests(boolean includeAndroidResources) { this.includeAndroidResources = includeAndroidResources; }
+        public boolean isIncludeAndroidResources() { return includeAndroidResources; }
+    }
+    public static class TestOptions {
+        private final UnitTests unitTests;
+        TestOptions(boolean includeAndroidResources) { unitTests = new UnitTests(includeAndroidResources); }
+        public UnitTests getUnitTests() { return unitTests; }
+    }
+    /** Mirrors LibraryAndroidResources.getEnable() (-PfakeNoResources turns it off). */
+    public static class AndroidResources {
+        private final boolean enable;
+        AndroidResources(boolean enable) { this.enable = enable; }
+        public boolean getEnable() { return enable; }
+    }
+
     public static class Android {
         private final Sources sources;
         private final String targetProjectPath;
-        public Android(File root, String targetProjectPath) {
+        private final TestOptions testOptions;
+        private final AndroidResources androidResources;
+        public Android(File root, String targetProjectPath, boolean includeAndroidResources, boolean resources) {
             sources = new Sources(root);
             this.targetProjectPath = targetProjectPath;
+            testOptions = new TestOptions(includeAndroidResources);
+            androidResources = new AndroidResources(resources);
         }
         public Sources getSourceSets() { return sources; }
+        public TestOptions getTestOptions() { return testOptions; }
+        public AndroidResources getAndroidResources() { return androidResources; }
         // Mirrors TestExtension.getTargetProjectPath() in AGP 8.x/9.x (null until configured).
         public String getTargetProjectPath() { return targetProjectPath; }
     }
@@ -219,7 +243,8 @@ public class FakeAndroidPlugin implements Plugin<Project> {
 
     @Override public void apply(Project project) {
         Object target = isTestModule(project) ? project.findProperty("fakeTargetProjectPath") : null;
-        project.getExtensions().add("android", new Android(project.getProjectDir(), target == null ? null : target.toString()));
+        project.getExtensions().add("android", new Android(project.getProjectDir(), target == null ? null : target.toString(),
+                project.hasProperty("fakeIncludeAndroidResources"), !project.hasProperty("fakeNoResources")));
         if (project.hasProperty("fakeKotlinOptions"))
             project.getExtensions().add("kotlin", new FakeKotlinExtension());
         if (!project.hasProperty("omitComponents"))
@@ -263,12 +288,19 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         // Mirrors GenerateLibraryRFileTask.CreationAction.getName() and LinkApplicationAndroidResourcesTask.BaseCreationAction.getName() in AGP 8.8.0-alpha09.
         // The unit-test and androidTest R tasks mirror GenerateLibraryRFileTask.TestRuntimeStubRClassCreationAction
         // and ProcessTestManifest's resource linking in AGP 8.x.
-        for (String name : List.of("generateDebugRFile", "processDebugResources", "processDebugAndroidTestResources"))
+        for (String name : List.of("processDebugResources", "processDebugAndroidTestResources"))
             project.getTasks().register(name);
-        // Mirrors AGP 9.5.3: only a library's unit tests get a stub R class task; an application's
-        // compile against the tested variant's R jar.
-        project.getPluginManager().withPlugin("com.android.library",
-                plugin -> project.getTasks().register("generateDebugUnitTestStubRFile"));
+        // Mirrors AGP 9.5.3: only a library's unit tests get an R class task of their own, the stub
+        // one, or process<Variant>UnitTestResources with includeAndroidResources; an application's
+        // compile against the tested variant's R jar. A library with its resources off has no R
+        // task for its production or unit-test components.
+        boolean noResources = project.hasProperty("fakeNoResources");
+        if (!noResources) project.getTasks().register("generateDebugRFile");
+        project.getPluginManager().withPlugin("com.android.library", plugin -> {
+            if (noResources) return;
+            project.getTasks().register(project.hasProperty("fakeIncludeAndroidResources")
+                    ? "processDebugUnitTestResources" : "generateDebugUnitTestStubRFile");
+        });
         project.getTasks().register("compileDebugKotlin", CompileKotlin.class);
         Object components = project.getExtensions().findByName("androidComponents");
         if (project.hasProperty("fakeGeneratedSources") && components instanceof Components) {

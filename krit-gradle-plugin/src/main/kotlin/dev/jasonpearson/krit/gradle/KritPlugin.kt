@@ -989,12 +989,13 @@ class KritPlugin : Plugin<Project> {
      */
     private fun androidRJar(project: Project, variant: String, specKind: String, major: Int): Provider<List<String>> {
         val kind = androidRKind(project, specKind)
+        if (!hasRClass(project, kind)) return project.provider { emptyList() }
         val libraryMain = kind == "main" && isAndroidLibrary(project)
         val predictedFolder = if (libraryMain) "compile_r_class_jar"
             else if (major == 8) "compile_and_runtime_not_namespaced_r_class_jar"
             else "compile_and_runtime_r_class_jar"
         val directory = androidRComponent(variant, kind)
-        val task = androidRTask(variant, kind, libraryMain)
+        val task = androidRTask(variant, kind, libraryMain, unitTestsIncludeResources(project))
         return project.layout.buildDirectory.map { build ->
             listOf(modelPath(build.asFile.resolve("intermediates").resolve(predictedFolder)
                 .resolve(directory).resolve(task).resolve("R.jar")))
@@ -1012,6 +1013,30 @@ class KritPlugin : Plugin<Project> {
     /** By plugin ID, not class: one implementation class may serve several Android plugin IDs. */
     private fun isAndroidLibrary(project: Project): Boolean = project.pluginManager.hasPlugin(ANDROID_LIBRARY_PLUGIN_ID)
 
+    /**
+     * False for a component of [kind] that has no R class: a library with `androidResources { enable =
+     * false }` registers no R task for its production or unit-test components (AGP 9.5.3); its
+     * androidTest component keeps one (#1993).
+     */
+    private fun hasRClass(project: Project, kind: String): Boolean =
+        kind == "androidTest" || !isAndroidLibrary(project) ||
+            androidDsl(project, "getAndroidResources", "getEnable") != false
+
+    /**
+     * `testOptions.unitTests.isIncludeAndroidResources`: a library's unit tests then link their
+     * resources with `process<Variant>UnitTestResources`, not the stub R task (#1993).
+     */
+    private fun unitTestsIncludeResources(project: Project): Boolean =
+        androidDsl(project, "getTestOptions", "getUnitTests", "isIncludeAndroidResources") == true
+
+    /** A value of the `android` DSL reached through [getters], or null when any step is missing. */
+    private fun androidDsl(project: Project, vararg getters: String): Any? =
+        runCatching {
+            getters.fold(project.extensions.findByName("android") as Any?) { value, getter ->
+                value?.let { it.javaClass.getMethod(getter).invoke(it) }
+            }
+        }.getOrNull()
+
     /** The AGP component whose R jar a spec of [kind] compiles against (`debug`, `debugUnitTest`, ...). */
     private fun androidRComponent(variant: String, kind: String): String = when (kind) {
         "test" -> "${variant}UnitTest"
@@ -1020,10 +1045,10 @@ class KritPlugin : Plugin<Project> {
     }
 
     /** The AGP task that writes that component's R jar. */
-    private fun androidRTask(variant: String, kind: String, libraryMain: Boolean): String {
+    private fun androidRTask(variant: String, kind: String, libraryMain: Boolean, unitTestResources: Boolean): String {
         val capitalized = androidRComponent(variant, kind).replaceFirstChar(Char::uppercase)
         return when (kind) {
-            "test" -> "generate${capitalized}StubRFile"
+            "test" -> if (unitTestResources) "process${capitalized}Resources" else "generate${capitalized}StubRFile"
             "androidTest" -> "process${capitalized}Resources"
             else -> if (libraryMain) "generate${capitalized}RFile" else "process${capitalized}Resources"
         }
@@ -1034,12 +1059,16 @@ class KritPlugin : Plugin<Project> {
      * names, since which one AGP registers depends on the module type; a test component lists its
      * own, whose R jar the model records for it (#1724).
      */
-    private fun androidRTasks(project: Project, specs: List<ModelSpec>): List<String> =
-        specs.filter { it.platform == "android" && it.variant.isNotEmpty() }
-            .map { it.variant to androidRKind(project, it.kind) }.distinct().flatMap { (variant, kind) ->
+    private fun androidRTasks(project: Project, specs: List<ModelSpec>): List<String> {
+        val unitTestResources = unitTestsIncludeResources(project)
+        return specs.filter { it.platform == "android" && it.variant.isNotEmpty() }
+            .map { it.variant to androidRKind(project, it.kind) }.distinct()
+            .filter { (_, kind) -> hasRClass(project, kind) }
+            .flatMap { (variant, kind) ->
                 val libraryMain = if (kind == "test" || kind == "androidTest") listOf(false) else listOf(true, false)
-                libraryMain.map { androidRTask(variant, kind, it) }
+                libraryMain.map { androidRTask(variant, kind, it, unitTestResources) }
             }
+    }
 
     private fun registerProjectModel(
         project: Project, extension: KritExtension, specs: List<ModelSpec>, variantSources: AndroidVariantSources,

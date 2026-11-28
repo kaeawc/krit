@@ -55,7 +55,9 @@ func warnStaleGradleModel(dir string, paths []string, out io.Writer) {
 	if err != nil {
 		return
 	}
-	present, missing := model.ClasspathWithMissing()
+	// Only the entries of the source sets this scan compiles: a per-project scan (kritCheck) loads
+	// every project's model, and another project's not-yet-built R jar is not this scan's (#1993).
+	present, missing := model.CompileContext(paths).ClasspathWithMissing()
 	if msg := missingClasspathWarning(dir, missing, len(present)+len(missing)); msg != "" {
 		fmt.Fprintln(out, msg)
 	}

@@ -158,6 +158,48 @@ func TestFIRPreflightMissingModelJarsWarns(t *testing.T) {
 	}
 }
 
+// A per-project scan (kritCheck) loads every project's model; another project's missing R jar is
+// not this scan's, so only the source sets the scan compiles are checked (#1993).
+func TestStaleModelChecksOnlyTheScannedSourceSets(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".krit", "gradle-model")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project := func(name, extra string) string {
+		projectDir := filepath.Join(root, name)
+		src := filepath.Join(projectDir, "src", "main", "kotlin")
+		if err := os.MkdirAll(src, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, strings.ToUpper(name)+".kt"), []byte("class "+strings.ToUpper(name)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return `{"schema":2,"projects":[{"path":":` + name + `","dir":` + strconv.Quote(projectDir) +
+			`,"sourceSets":[{"name":"main","kind":"main","sourceDirs":[` + strconv.Quote(src) + `]` + extra + `}]}]}`
+	}
+	missingJar := filepath.Join(root, "b", "build", "intermediates", "r", "R.jar")
+	for name, body := range map[string]string{
+		"a": project("a", ""),
+		"b": project("b", `,"generatedClasspath":[`+strconv.Quote(missingJar)+`]`),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var scoped bytes.Buffer
+	warnStaleGradleModel(dir, []string{filepath.Join(root, "a", "src", "main", "kotlin", "A.kt")}, &scoped)
+	if strings.Contains(scoped.String(), "missing on disk") {
+		t.Fatalf("scan of :a warned about :b's R jar: %s", scoped.String())
+	}
+	var whole bytes.Buffer
+	warnStaleGradleModel(dir, []string{root}, &whole)
+	if !strings.Contains(whole.String(), "1 classpath entries missing on disk") {
+		t.Fatalf("whole-build scan did not warn: %q", whole.String())
+	}
+}
+
 func TestFIRPreflightStampedModelIsCheckedByInputsKey(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, ".krit", "gradle-model")

@@ -733,6 +733,13 @@ All notable changes to Krit will be documented in this file.
   services and work actions whose `@Inject` constructor takes a Gradle service (`ObjectFactory`, `ExecOperations`, ...),
   that extend a Gradle type (`DefaultTask`, `WorkAction`, ...) or that declare abstract managed properties
   (`Property<T>`, `RegularFileProperty`, ...). It reported 6 of these in krit's own Gradle plugin.
+- Gradle plugin, Android R jars (#1993):
+  - A library's unit tests with `testOptions.unitTests.isIncludeAndroidResources = true` are modeled with the R jar
+    `process<Variant>UnitTestResources` writes, and the check runs that task, not the stub R task AGP then doesn't
+    register.
+  - A library with `androidResources { enable = false }` is modeled with no production or unit-test R jar.
+  - The scan's "classpath entries missing on disk" warning counts only the source sets the scan compiles: a per-project
+    `kritCheck` no longer warns about another project's R jar that isn't built yet.
 - Gradle plugin: an application's (or dynamic feature's) unit tests are modeled with the tested variant's R jar. AGP
   registers `generate<Variant>UnitTestStubRFile` only for a library, so the model predicted a jar no task writes, FIR
   compiled those tests without the app's R class, and every scan warned about a missing classpath entry (#1724).

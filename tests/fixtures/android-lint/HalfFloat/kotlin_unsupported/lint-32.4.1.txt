@@ -1,0 +1,6 @@
+src/main/java/com/example/KUnsupported.kt:12:13: HalfFloat: Half-float type in expression widened to kotlin.Unit
+src/main/java/com/example/KUnsupported.kt:12:9: HalfFloat: Half-float type in expression widened to kotlin.Unit
+src/main/java/com/example/KUnsupported.kt:12:9: HalfFloat: Half-float type in expression widened to kotlin.Unit
+src/main/java/com/example/KUnsupported.kt:14:24: HalfFloat: Half-float type in expression widened to java.util.List<? extends java.lang.Short>
+src/main/java/com/example/KUnsupported.kt:15:17: HalfFloat: Half-float type in expression widened to kotlin.Unit
+src/main/java/com/example/KUnsupported.kt:16:15: HalfFloat: Half-float type in expression widened to kotlin.jvm.functions.Function1<? super com.example.KUnsupported,? extends java.lang.Short>

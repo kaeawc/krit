@@ -1,0 +1,2 @@
+src/main/java/com/example/Annotated.kt:11:9: RequiresWindowSdk: Call requires window SDK extension level 9 (current is 6): `androidx.window.layout.WindowInfoTracker#getCurrentWindowLayoutInfo`
+src/main/java/com/example/JAnnotated.java:11:9: RequiresWindowSdk: Call requires window SDK extension level 9 (current is 6): `androidx.window.layout.WindowInfoTracker#getCurrentWindowLayoutInfo`

@@ -1,0 +1,7 @@
+src/main/java/com/example/Guards.kt:10:21: RequiresWindowSdk: Field requires window SDK extension level 6: `androidx.window.layout.WindowInfoTracker#getSupportedPostures`
+src/main/java/com/example/Guards.kt:13:21: RequiresWindowSdk: Field requires window SDK extension level 6: `androidx.window.layout.WindowInfoTracker#getSupportedPostures`
+src/main/java/com/example/Guards.kt:18:21: RequiresWindowSdk: Field requires window SDK extension level 6: `androidx.window.layout.WindowInfoTracker#getSupportedPostures`
+src/main/java/com/example/Guards.kt:22:13: RequiresWindowSdk: Call requires window SDK extension level 9: `androidx.window.layout.WindowInfoTracker#getCurrentWindowLayoutInfo`
+src/main/java/com/example/Guards.kt:24:77: RequiresWindowSdk: Call requires window SDK extension level 9: `androidx.window.layout.WindowInfoTracker#getCurrentWindowLayoutInfo`
+src/main/java/com/example/Guards.kt:26:27: RequiresWindowSdk: Field requires window SDK extension level 6: `androidx.window.layout.WindowInfoTracker#getSupportedPostures`
+src/main/java/com/example/Guards.kt:32:21: RequiresWindowSdk: Field requires window SDK extension level 6: `androidx.window.layout.WindowInfoTracker#getSupportedPostures`

@@ -1,0 +1,6 @@
+src/main/java/com/example/Wrong.kt:11:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`
+src/main/java/com/example/Wrong.kt:15:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`
+src/main/java/com/example/Wrong.kt:18:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`
+src/main/java/com/example/Wrong.kt:22:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`
+src/main/java/com/example/Wrong.kt:27:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`
+src/main/java/com/example/Wrong.kt:33:9: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`

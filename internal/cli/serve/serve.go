@@ -195,6 +195,9 @@ func run(args []string) int {
 	// process exits so a save deferred off the warm critical path still
 	// lands on disk. Runs (LIFO) before the oracle shutdown above.
 	defer state.workspace.FlushBackgroundSaves()
+	// Likewise drain the Android findings-cache writes the resident
+	// AndroidCacheWriter queued (#2013).
+	defer state.closeAndroidCacheWriter()
 	state.strictVerify = *strictVerifyFlag
 	state.workspace.SetMaxParsedBytes(*maxParseBytesFlag)
 	warmStart := time.Now()
@@ -1041,7 +1044,7 @@ func (s *daemonState) androidCacheWriterFor(repoDir string) (*scanner.AndroidCac
 }
 
 // closeAndroidCacheWriter flushes queued Android cache writes and
-// releases the writer. Called from Server shutdown; safe to call
+// releases the writer. Called when krit serve exits; safe to call
 // when no writer exists.
 func (s *daemonState) closeAndroidCacheWriter() {
 	if s == nil || s.androidCacheWriter == nil {
@@ -1049,6 +1052,18 @@ func (s *daemonState) closeAndroidCacheWriter() {
 	}
 	_ = s.androidCacheWriter.Close()
 	s.androidCacheWriter = nil
+}
+
+// resetAndroidCacheWriter drains queued Android cache writes and rearms
+// the lazy construction, so the next analyze gets a fresh writer. Caller
+// holds analyzeMu, which every androidCacheWriterFor caller holds too.
+func (s *daemonState) resetAndroidCacheWriter() {
+	if s == nil {
+		return
+	}
+	s.closeAndroidCacheWriter()
+	s.androidCacheWriterOnce = sync.Once{}
+	s.androidCacheDir = ""
 }
 
 func (s *daemonState) warm() error {

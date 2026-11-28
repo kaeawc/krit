@@ -49,6 +49,9 @@ func handleClearCache(_ context.Context, state *daemonState, raw json.RawMessage
 	// prior analyze before we wipe disk; otherwise a deferred save can
 	// re-create a file under the cache dir we're about to clear.
 	state.workspace.DrainBackgroundSaves()
+	// The resident AndroidCacheWriter queues findings-cache saves the same
+	// way; one landing after the wipe would re-create the cache (#2013).
+	state.resetAndroidCacheWriter()
 
 	var allErrs []error
 	if err := cacheutil.ClearAll(cacheutil.ClearContext{RepoDir: state.repoDir}); err != nil {

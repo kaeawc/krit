@@ -165,9 +165,7 @@ func serializableTypeText(file *scanner.File, node uint32) string {
 	if i := strings.IndexByte(text, '<'); i >= 0 {
 		text = text[:i]
 	}
-	text = strings.Join(strings.Fields(text), "")
-	// Kotlin's nullable or annotated forms do not occur in supertype lists; a stray `?` stays and resolves to nothing.
-	return text
+	return strings.Join(strings.Fields(text), "")
 }
 
 // serializableResolveInFile resolves a supertype written in file to an FQN, or returns "" when krit cannot prove

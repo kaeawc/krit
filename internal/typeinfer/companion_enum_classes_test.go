@@ -33,6 +33,14 @@ enum class E {
 
     open class InEnum : Base()
 }
+
+enum class F {
+    TWO;
+
+    companion object {
+        class InEnumCompanion : Base()
+    }
+}
 `)
 	r := NewResolver()
 	r.IndexFilesParallel([]*scanner.File{file}, 1)
@@ -41,6 +49,7 @@ enum class E {
 		{"Inner", "com.example.Outer.Companion"},
 		{"Built", "com.example.O2.Factory"},
 		{"InEnum", "com.example.E"},
+		{"InEnumCompanion", "com.example.F.Companion"},
 	} {
 		info := r.ClassHierarchy("com.example." + tc.name)
 		if info == nil {

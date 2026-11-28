@@ -560,27 +560,27 @@ func unusedVariableUsage(file *scanner.File, target unusedVariableDecl) (used bo
 		return true, false
 	}
 	stmtEnd := file.FlatEndByte(target.stmt)
-	if softKeywordCallMentions(file, target.scope, target.name, stmtEnd) ||
-		unusedVariableMisLexedNegationUses(file, target.scope, target.name, stmtEnd) {
+	index := unusedVariableScopeIndexFor(file, target.scope)
+	if anyAtOrAfter(index.softKeyword[target.name], stmtEnd) ||
+		((strings.HasPrefix(target.name, "is") || strings.HasPrefix(target.name, "in")) &&
+			anyAtOrAfter(index.misLexed[target.name], stmtEnd)) {
 		return true, false
 	}
-	for _, nodeType := range []string{"simple_identifier", "type_identifier", "interpolated_identifier", "line_str_ref", "multi_line_str_ref"} {
-		file.FlatWalkNodes(target.scope, nodeType, func(candidate uint32) {
-			if used || unknown || file.FlatStartByte(candidate) <= stmtEnd {
-				return
+	// Only the scope's references spelled like the target can resolve to it.
+	for _, byName := range index.refs {
+		for _, candidate := range byName[target.name] {
+			if file.FlatStartByte(candidate) <= stmtEnd {
+				continue
 			}
 			switch unusedVariableResolveReference(file, target, candidate) {
 			case unusedVariableMatchesTarget:
-				used = true
+				return true, false
 			case unusedVariableUnknownMatch:
-				unknown = true
+				return false, true
 			}
-		})
-		if used || unknown {
-			break
 		}
 	}
-	return used, unknown
+	return false, false
 }
 
 func unusedVariableResolveReference(file *scanner.File, target unusedVariableDecl, ref uint32) unusedVariableReferenceMatch {
@@ -687,32 +687,33 @@ func unusedVariableNearestDeclaration(file *scanner.File, target unusedVariableD
 		best = target.nameNode
 		bestStart = file.FlatStartByte(target.nameNode)
 	}
-	file.FlatWalkAllNodes(target.scope, func(candidate uint32) {
+	// Only the scope's declarations of the target's name can be nearer.
+	for _, candidate := range unusedVariableScopeIndexFor(file, target.scope).decls[target.name] {
 		if file.FlatStartByte(candidate) > refStart {
-			return
+			continue
 		}
 		nameNode := unusedVariableDeclarationNameNode(file, candidate, target.name)
 		if nameNode == 0 {
-			return
+			continue
 		}
 		if nameNode == ref {
-			return
+			continue
 		}
 		stmt := unusedVariableShadowDeclarationStatement(file, candidate)
 		if stmt != 0 && unusedVariableNodeContains(file, stmt, ref) {
-			return
+			continue
 		}
 		scope := unusedVariableShadowScope(file, candidate)
 		if scope == 0 || !unusedVariableNodeContains(file, scope, ref) {
-			return
+			continue
 		}
 		start := file.FlatStartByte(nameNode)
 		if best != 0 && start < bestStart {
-			return
+			continue
 		}
 		best = nameNode
 		bestStart = start
-	})
+	}
 	return best, best != 0
 }
 
@@ -878,26 +879,6 @@ func softKeywordCallMentions(file *scanner.File, scope uint32, name string, from
 	for _, accessor := range []string{"setter", "getter"} {
 		file.FlatWalkNodes(scope, accessor, func(n uint32) {
 			if !found && file.FlatStartByte(n) >= from && file.FlatNodeTextEquals(n, name) {
-				found = true
-			}
-		})
-	}
-	return found
-}
-
-// unusedVariableMisLexedNegationUses finds `!isReady` / `!inProgress` reads, which the grammar lexes
-// as a `!is` / `!in` test of `Ready` / `Progress`, after `from` inside scope.
-func unusedVariableMisLexedNegationUses(file *scanner.File, scope uint32, name string, from uint32) bool {
-	if !strings.HasPrefix(name, "is") && !strings.HasPrefix(name, "in") {
-		return false
-	}
-	found := false
-	for _, testType := range []string{"type_test", "range_test", "check_expression"} {
-		file.FlatWalkNodes(scope, testType, func(test uint32) {
-			if found || file.FlatStartByte(test) < from {
-				return
-			}
-			if misLexed, ok := misLexedNegatedIdentifierFlat(file, test); ok && misLexed == name {
 				found = true
 			}
 		})

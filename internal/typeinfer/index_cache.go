@@ -42,7 +42,8 @@ const (
 	// Bumped to 24 when ClassInfo gained IsFunInterface (#2033).
 	// Bumped to 25 when classes declared in companion objects and enum bodies
 	// joined the index (#1944).
-	typeIndexCacheVersion = 25
+	// Bumped to 26 when classes in an enum's companion object joined it.
+	typeIndexCacheVersion = 26
 )
 
 var (

@@ -64,6 +64,13 @@ func (r *defaultResolver) indexDeclarationsFlat(idx uint32, file *scanner.File, 
 		flatForEachNestedTypeDeclaration(file, idx, func(child uint32) {
 			r.indexDeclarationsFlat(child, file, scope, it, pkg)
 		})
+		// An enum's companion object, whose classes the companion branch above
+		// indexes (#2038 review).
+		file.FlatForEachNamedChild(idx, func(child uint32) {
+			if file.FlatType(child) == "companion_object" {
+				r.indexDeclarationsFlat(child, file, scope, it, pkg)
+			}
+		})
 	}
 }
 

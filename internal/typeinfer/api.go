@@ -893,6 +893,16 @@ func (r *defaultResolver) inferCallExpressionTypeFlat(idx uint32, file *scanner.
 		if t := r.inferCallOnNavigationExprFlat(idx, firstChild, funcName, file, it); t != nil {
 			return t
 		}
+		// The receiver is a type the project does not declare (a library
+		// class such as java.util.Calendar): the call is that type's member,
+		// so a project function that only shares the name says nothing
+		// about it. A project extension of that name may still apply
+		// through a supertype or generic receiver lookupExtension does not
+		// match, so those keep the name lookup.
+		if !r.hasExtensionNamed(funcName) &&
+			r.receiverIsNonProjectType(flatNavigationReceiver(file, firstChild), file) {
+			return UnknownType()
+		}
 	}
 
 	return r.inferCallByFuncNameFlat(funcName, file, file.FlatStartByte(idx))
@@ -922,6 +932,36 @@ func (r *defaultResolver) inferCallOnNavigationExprFlat(_ uint32, navIdx uint32,
 		}
 	}
 	return nil
+}
+
+// hasExtensionNamed reports whether the project declares an extension
+// function with the given name, on any receiver.
+func (r *defaultResolver) hasExtensionNamed(name string) bool {
+	for _, ext := range r.extensions {
+		if ext.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// receiverIsNonProjectType reports whether the receiver node resolves to a
+// known type that no source file declares. An unknown receiver, or one typed
+// as a source class, is not: its members are indexed by name.
+func (r *defaultResolver) receiverIsNonProjectType(receiverIdx uint32, file *scanner.File) bool {
+	if receiverIdx == 0 {
+		return false
+	}
+	t := r.ResolveFlatNode(receiverIdx, file)
+	if t == nil || t.Kind == TypeUnknown || t.Name == "" {
+		return false
+	}
+	if t.FQN != "" && t.FQN != t.Name {
+		_, declared := r.classFQN[t.FQN]
+		return !declared
+	}
+	_, declared := r.classes[t.Name]
+	return !declared
 }
 
 func (r *defaultResolver) inferCallByFuncNameFlat(funcName string, file *scanner.File, offset uint32) *ResolvedType {

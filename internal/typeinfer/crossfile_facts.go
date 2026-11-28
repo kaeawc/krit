@@ -59,6 +59,9 @@ type crossFileClass struct {
 	// resolve supertypes written as simple names through the declaring file's imports, so swapping only that
 	// import changes what they see.
 	SupertypeImports map[string]string `json:"i,omitempty"`
+	// FunInterface is ClassInfo.IsFunInterface: whether other files' object
+	// literals of this interface are SAM-convertible.
+	FunInterface bool `json:"fi,omitempty"`
 }
 
 type crossFileExtension struct {
@@ -118,6 +121,8 @@ func (f crossFileFrags) addClasses(classes []*ClassInfo, imports *ImportTable) {
 			Flags:   [6]bool{ci.IsSealed, ci.IsData, ci.IsInner, ci.IsAbstract, ci.IsOpen, ci.IsNested},
 			Outer:   ci.Outer,
 			Members: ci.Members,
+
+			FunInterface: ci.IsFunInterface,
 		}
 		class.SupertypeImports = supertypeImports(ci, imports)
 		name := ci.FQN

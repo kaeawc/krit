@@ -55,11 +55,14 @@ type ClassInfo struct {
 	IsAbstract       bool
 	IsOpen           bool
 	IsNested         bool
-	Members          []MemberInfo
-	File             string // Source file path
-	Line             int
-	NameScopeStart   uint32
-	NameScopeEnd     uint32
+	// IsFunInterface marks a Kotlin `fun interface`, which, unlike a plain
+	// Kotlin interface with one abstract function, is SAM-convertible.
+	IsFunInterface bool
+	Members        []MemberInfo
+	File           string // Source file path
+	Line           int
+	NameScopeStart uint32
+	NameScopeEnd   uint32
 	// Outer is the FQN krit-fir gives the enclosing class or object, so that
 	// Outer.Name is this class's krit-fir FQN. It is empty for a top-level
 	// class and for a local one, which krit-fir does not name by a container.

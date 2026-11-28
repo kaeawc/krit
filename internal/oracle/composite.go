@@ -174,9 +174,27 @@ func (c *CompositeResolver) IsNullableFlat(idx uint32, file *scanner.File) *bool
 // ClassHierarchy checks oracle first (has dependency types), then fallback.
 func (c *CompositeResolver) ClassHierarchy(typeName string) *typeinfer.ClassInfo {
 	if info := c.oracle.LookupClass(typeName); info != nil {
-		return c.withSourceSupertypes(info)
+		return c.withSourceFunInterface(c.withSourceSupertypes(info))
 	}
 	return c.fallback.ClassHierarchy(typeName)
+}
+
+// withSourceFunInterface carries the source resolver's IsFunInterface onto
+// an oracle interface. krit-fir's class facts don't record the `fun`
+// modifier, which decides whether a Kotlin interface is SAM-convertible
+// (#2033); it is plain syntax, so the source index of the same class is
+// authoritative. The oracle's shared entry is not modified.
+func (c *CompositeResolver) withSourceFunInterface(info *typeinfer.ClassInfo) *typeinfer.ClassInfo {
+	if info == nil || info.IsFunInterface || info.Kind != "interface" {
+		return info
+	}
+	src := c.sourceClass(info.FQN)
+	if src == nil || !src.IsFunInterface {
+		return info
+	}
+	merged := *info
+	merged.IsFunInterface = true
+	return &merged
 }
 
 // withSourceSupertypes fills in the supertypes krit-fir could not resolve. A

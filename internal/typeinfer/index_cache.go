@@ -39,7 +39,8 @@ const (
 	// Bumped to 22 when ClassInfo gained Outer, the enclosing class's FQN (#1928).
 	// Bumped to 23 when Java files gained class facts, JavaPackage and
 	// JavaWildcardImports (#1885).
-	typeIndexCacheVersion = 23
+	// Bumped to 24 when ClassInfo gained IsFunInterface (#2033).
+	typeIndexCacheVersion = 24
 )
 
 var (

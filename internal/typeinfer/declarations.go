@@ -290,6 +290,7 @@ func (r *defaultResolver) indexClassFlat(flatIdx uint32, file *scanner.File, it 
 		Name:             name,
 		FQN:              fqn,
 		Kind:             kind,
+		IsFunInterface:   isInterface && flatIsFunInterfaceDecl(file, flatIdx),
 		Supertypes:       supertypes,
 		DirectSupertypes: flatDeclarationDirectSupertypes(file, flatIdx),
 		IsSealed:         mods.sealed,
@@ -967,4 +968,20 @@ func flatInterfacePropertyIsAbstract(file *scanner.File, prop uint32) bool {
 		return false
 	}
 	return true
+}
+
+// flatIsFunInterfaceDecl reports whether the class declaration is a Kotlin
+// `fun interface`. tree-sitter keeps the `fun` keyword out of the tree, so it
+// is read from the source between the modifiers and the `interface` token.
+func flatIsFunInterfaceDecl(file *scanner.File, decl uint32) bool {
+	iface, ok := file.FlatFindChild(decl, "interface")
+	if !ok {
+		return false
+	}
+	start := file.FlatStartByte(decl)
+	if mods, ok := file.FlatFindChild(decl, "modifiers"); ok {
+		start = file.FlatEndByte(mods)
+	}
+	end := file.FlatStartByte(iface)
+	return start <= end && int(end) <= len(file.Content) && strings.TrimSpace(string(file.Content[start:end])) == "fun"
 }

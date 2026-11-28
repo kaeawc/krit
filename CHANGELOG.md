@@ -673,6 +673,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- `ObjectLiteralToLambda` reports an object literal of a `fun interface` declared in another file. The resolver
+  treated every Kotlin-source interface as not SAM-convertible; it now records the `fun` modifier on the class, and
+  takes it from source when the type oracle supplies the class (#2033).
 - `ObjectLiteralToLambda` reads a file's interface declarations once instead of compiling a pattern and scanning the
   file for every object literal: 4,000 literals in one file took 39.5 s, now 10 ms (#1900). It also no longer treats
   `Foo` as SAM-convertible because the file declares `fun interface FooBar`.

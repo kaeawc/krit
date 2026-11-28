@@ -70,6 +70,22 @@ func TestFileToModuleLongestMatch(t *testing.T) {
 	}
 }
 
+// Sibling builds can include the same directory, so two modules share it.
+// The smaller path wins every time instead of the map's iteration order.
+func TestFileToModuleSharedDirectoryIsDeterministic(t *testing.T) {
+	root := "/project"
+	g := NewModuleGraph(root)
+	shared := filepath.Join(root, "shared")
+	for _, p := range []string{":web:shared", ":app:shared", ":shared-tools"} {
+		g.Modules[p] = &Module{Path: p, Dir: shared}
+	}
+	for range 50 {
+		if got := g.FileToModule(filepath.Join(shared, "src", "A.kt")); got != ":app:shared" {
+			t.Fatalf("FileToModule = %q, want :app:shared", got)
+		}
+	}
+}
+
 // FileToModule runs for every source file of a module-aware scan, once per
 // module per file, so the containment check must not allocate.
 func BenchmarkFileToModule(b *testing.B) {

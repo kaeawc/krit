@@ -1,6 +1,7 @@
 package module
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -429,6 +430,41 @@ func TestFileToModuleResolvesRelativePathsAgainstWorkingDir(t *testing.T) {
 	} {
 		if got := graph.FileToModule(tc.file); got != tc.want {
 			t.Errorf("FileToModule(%q) = %q, want %q", tc.file, got, tc.want)
+		}
+	}
+}
+
+// A root without a settings file (a repository of samples) scans every
+// build-script directory, and a nested build may declare one of them as
+// its own project (`projectDir = file("../shared")`). The directory gets one
+// module, named by the build that declares it, so FileToModule cannot flip
+// between two names from run to run.
+func TestNestedBuildDeclaredSiblingDirectoryHasOneModule(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "shared", "build.gradle.kts"), "")
+	writeFile(t, filepath.Join(dir, "shared", "src", "main", "kotlin", "Shared.kt"), "class Shared\n")
+	writeFile(t, filepath.Join(dir, "other", "build.gradle.kts"), "")
+	writeFile(t, filepath.Join(dir, "app", "build.gradle.kts"), "")
+	writeFile(t, filepath.Join(dir, "app", "settings.gradle.kts"), `rootProject.name = "app"
+include(":shared")
+project(":shared").projectDir = file("../shared")
+`)
+
+	g, err := DiscoverModules(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := modulePaths(g)
+	if !slices.Contains(paths, ":app:shared") || slices.Contains(paths, ":shared") {
+		t.Fatalf("modules = %v, want :app:shared and no root-scanned :shared", paths)
+	}
+	if !slices.Contains(paths, ":other") {
+		t.Fatalf("modules = %v, want the root-scanned :other kept", paths)
+	}
+	file := filepath.Join(dir, "shared", "src", "main", "kotlin", "Shared.kt")
+	for range 20 {
+		if got := g.FileToModule(file); got != ":app:shared" {
+			t.Fatalf("FileToModule(%s) = %q, want :app:shared", file, got)
 		}
 	}
 }

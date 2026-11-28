@@ -155,15 +155,20 @@ func (g *Graph) FileToModule(filePath string) string {
 }
 
 // moduleContaining returns the module whose directory most closely contains
-// clean, compared as spelled.
+// clean, compared as spelled. Modules that share a directory (sibling builds
+// that include the same one) resolve to the smallest path, not to whichever
+// the map yields first.
 func (g *Graph) moduleContaining(clean string) string {
 	bestMatch := ""
 	bestLen := 0
 	for _, m := range g.Modules {
 		dir := filepath.Clean(m.Dir)
 		// The file is the module directory or under it.
-		if len(dir) > bestLen && strings.HasPrefix(clean, dir) &&
-			(len(clean) == len(dir) || clean[len(dir)] == filepath.Separator) {
+		if !strings.HasPrefix(clean, dir) ||
+			(len(clean) != len(dir) && clean[len(dir)] != filepath.Separator) {
+			continue
+		}
+		if len(dir) > bestLen || (len(dir) == bestLen && m.Path < bestMatch) {
 			bestLen = len(dir)
 			bestMatch = m.Path
 		}

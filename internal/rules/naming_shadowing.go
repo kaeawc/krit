@@ -74,8 +74,12 @@ func (r *NoNameShadowingRule) walkScopeFlat(node uint32, ctx *shadowScanCtx, vis
 	var collectNames func(n uint32)
 	collectNames = func(n uint32) {
 		skipNextLambdaAsClassBody := false
-		for i := 0; i < file.FlatNamedChildCount(n); i++ {
-			child := file.FlatNamedChild(n, i)
+		// Walk the siblings directly: FlatNamedChild rescans the sibling
+		// list per index, quadratic in a block's statement count (#1868).
+		for child := file.FlatFirstChild(n); child != 0; child = file.FlatNextSib(child) {
+			if !file.FlatIsNamed(child) {
+				continue
+			}
 			childType := file.FlatType(child)
 
 			if childType == "type_alias" {
@@ -143,8 +147,10 @@ func (r *NoNameShadowingRule) walkScopeClassBodyLambda(child uint32, ctx *shadow
 	lambdaBlocked := make(map[string]bool, 16)
 	var pushProps func(x uint32)
 	pushProps = func(x uint32) {
-		for j := 0; j < file.FlatNamedChildCount(x); j++ {
-			c := file.FlatNamedChild(x, j)
+		for c := file.FlatFirstChild(x); c != 0; c = file.FlatNextSib(c) {
+			if !file.FlatIsNamed(c) {
+				continue
+			}
 			if file.FlatType(c) == "property_declaration" {
 				if name := extractIdentifierFlat(file, c); name != "" {
 					lambdaBlocked[name] = true
@@ -348,8 +354,10 @@ func noNameShadowIsWhenSubjectBindingFlat(file *scanner.File, idx uint32) bool {
 
 func noNameShadowPushBlockedNamesFlat(file *scanner.File, classBody uint32, blocked map[string]bool) []string {
 	var added []string
-	for i := 0; i < file.FlatNamedChildCount(classBody); i++ {
-		child := file.FlatNamedChild(classBody, i)
+	for child := file.FlatFirstChild(classBody); child != 0; child = file.FlatNextSib(child) {
+		if !file.FlatIsNamed(child) {
+			continue
+		}
 		if file.FlatType(child) == "property_declaration" {
 			name := extractIdentifierFlat(file, child)
 			if name != "" && !blocked[name] {
@@ -361,8 +369,10 @@ func noNameShadowPushBlockedNamesFlat(file *scanner.File, classBody uint32, bloc
 
 	classDecl, ok := file.FlatParent(classBody)
 	if ok {
-		for i := 0; i < file.FlatNamedChildCount(classDecl); i++ {
-			child := file.FlatNamedChild(classDecl, i)
+		for child := file.FlatFirstChild(classDecl); child != 0; child = file.FlatNextSib(child) {
+			if !file.FlatIsNamed(child) {
+				continue
+			}
 			switch file.FlatType(child) {
 			case "primary_constructor", "class_parameter":
 				noNameShadowCollectParamNamesFlat(file, child, func(name string) {
@@ -420,7 +430,7 @@ func noNameShadowCollectParamNamesFlat(file *scanner.File, idx uint32, visit fun
 		}
 		return
 	}
-	for i := 0; i < file.FlatNamedChildCount(idx); i++ {
-		noNameShadowCollectParamNamesFlat(file, file.FlatNamedChild(idx, i), visit)
-	}
+	file.FlatForEachNamedChild(idx, func(child uint32) {
+		noNameShadowCollectParamNamesFlat(file, child, visit)
+	})
 }

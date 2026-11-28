@@ -47,9 +47,17 @@ func TestNoCacheFileWalkIgnoresStaleListing(t *testing.T) {
 	}
 	// B.kt appears without the directory's mtime moving, as a write within
 	// the filesystem's timestamp granularity can leave it.
+	sizeBefore := dirSize(t, src)
 	write("B.kt")
 	if err := os.Chtimes(src, old, old); err != nil {
 		t.Fatal(err)
+	}
+	// The cache trusts a listing while the directory's mtime and size are
+	// unchanged. APFS grows a directory's size with every entry, so there
+	// B.kt invalidates the listing by itself and no stale listing exists to
+	// ignore (#2001); ext4 keeps a small directory at one block.
+	if after := dirSize(t, src); after != sizeBefore {
+		t.Skipf("adding an entry changed the directory's size (%d -> %d bytes), so the walk cache can't go stale on this filesystem", sizeBefore, after)
 	}
 	if got := collect(false); len(got) != 1 {
 		t.Fatalf("a cached walk found %v; the seed no longer reproduces a stale listing", got)
@@ -57,4 +65,13 @@ func TestNoCacheFileWalkIgnoresStaleListing(t *testing.T) {
 	if got := collect(true); len(got) != 2 {
 		t.Fatalf("--no-cache walk found %v, want A.kt and B.kt", got)
 	}
+}
+
+func dirSize(t *testing.T, dir string) int64 {
+	t.Helper()
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Size()
 }

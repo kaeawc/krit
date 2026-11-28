@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kaeawc/krit/internal/gradlemodel"
+	"github.com/kaeawc/krit/internal/testutil"
 )
 
 func TestCacheEntriesPruneOldestFingerprintsPerPath(t *testing.T) {
@@ -68,9 +69,9 @@ func TestInvokeCachedSourceEditDuringRunSkipsCacheWrite(t *testing.T) {
 			run := func(_ string, _, _, _, _ []string, _ RuleConfigs, _ FileFacts, _, _ bool, _ ...CompileTarget) (*CheckResponse, error) {
 				calls++
 				if calls == 1 {
-					if err := os.WriteFile(changed, []byte("fun value() = 2\n"), 0o600); err != nil {
-						t.Fatal(err)
-					}
+					// Same size and mtime, as an edit inside one coarse
+					// timestamp tick looks to stat (#2006).
+					testutil.RewriteKeepingStat(t, changed, "fun value() = 2\n")
 				}
 				return &CheckResponse{}, nil
 			}
@@ -88,9 +89,7 @@ func TestInvokeCachedSourceEditDuringRunSkipsCacheWrite(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(cacheDir, "entries")); !os.IsNotExist(err) {
 				t.Fatalf("changed compilation wrote cache entries: %v", err)
 			}
-			if err := os.WriteFile(changed, original, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			testutil.RewriteKeepingStat(t, changed, string(original))
 			invoke()
 			invoke()
 			if calls != 2 {
@@ -187,9 +186,9 @@ func TestInvokeCachedEditRevertRetainsCompilationVerdicts(t *testing.T) {
 		{"reedit", edited, 2},
 	} {
 		t.Run(step.name, func(t *testing.T) {
-			if err := os.WriteFile(changed, []byte(step.content), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			// Every step keeps the file's size and mtime, as edits inside
+			// one coarse timestamp tick look to stat (#2006).
+			testutil.RewriteKeepingStat(t, changed, step.content)
 			result, err := invokeCachedWith(run, "", files, []string{root}, nil, []string{"R"}, nil, FileFacts{}, root, false, false)
 			if err != nil {
 				t.Fatal(err)

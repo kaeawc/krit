@@ -30,10 +30,10 @@ import java.io.File
  *    be modeled with two levels; leaving it platform keeps the damage inside
  *    that root instead of spreading to commonMain.
  *  - A generated root of a common source set is common too: a root under a
- *    `build/generated` directory with a `commonMain` / `commonTest` segment below it, such as
+ *    `generated` directory with a `commonMain` / `commonTest` segment below it, such as
  *    SQLDelight's `build/generated/sqldelight/code/<Db>/commonMain` or KSP's
- *    `build/generated/ksp/metadata/commonMain/kotlin`. Compiled as platform,
- *    common code cannot see it (#1752).
+ *    `out/generated/ksp/metadata/commonMain/kotlin`, under any build directory. Compiled as
+ *    platform, common code cannot see it (#1752).
  *  - `main` / `test` and other roots outside the `src/<sourceSet>/` layout are
  *    never promoted.
  *
@@ -64,9 +64,10 @@ internal object MultiplatformSources {
     fun commonSources(sourceDirs: List<String>, sourceFiles: List<String>): List<String> {
         val bySourceSet = sourceDirs.map { it to sourceSetName(it) }
         if (bySourceSet.none { (_, name) -> name in commonSourceSets }) return emptyList()
+        val generatedCommon = generatedCommonRoots(sourceDirs)
         val commonRoots = bySourceSet.mapNotNull { (dir, name) ->
             when {
-                name == null -> dir.takeIf(::isGeneratedCommonRoot)
+                name == null -> dir.takeIf { it in generatedCommon }
                 name in neverPromoted -> null
                 name in commonSourceSets -> dir
                 declaresExpectOnly(dir) -> dir
@@ -88,17 +89,28 @@ internal object MultiplatformSources {
     }
 
     /**
-     * True for a generator's output root of a common source set (see the class comment): a
-     * `commonMain` / `commonTest` segment below the last `build/generated` directory. Only what is
-     * below it counts, so a checkout under a directory named `commonMain` or `generated` does not
-     * make every generated root common (#1987).
+     * The generator output roots of common source sets among [sourceDirs] (see the class comment): a
+     * `commonMain` / `commonTest` segment below a root's last `generated` directory. Only segments
+     * below the directory all of [sourceDirs] share count, the project or repository root, since a
+     * multiplatform request also has a `src/commonMain` root. A checkout under a directory named
+     * `commonMain` or `generated` then changes no verdict (#1987), and the FIR check cache, whose
+     * key ignores where the checkout is, stays right. Any build directory counts: `build/`, `out/`, or
+     * the root build directory's `<module>/` (#1998).
      */
-    internal fun isGeneratedCommonRoot(dir: String): Boolean {
-        val segments = File(dir).absoluteFile.normalize().path.split(File.separatorChar)
-        val generated = segments.lastIndexOf("generated")
-        return generated > 0 && segments[generated - 1] == "build" &&
-            segments.drop(generated + 1).any { it in commonSourceSets }
+    internal fun generatedCommonRoots(sourceDirs: List<String>): Set<String> {
+        val segmented = sourceDirs.map { it to segments(it) }
+        val shared = segmented.map { it.second }.reduceOrNull { prefix, next ->
+            prefix.zip(next).takeWhile { (a, b) -> a == b }.map { it.first }
+        }?.size ?: return emptySet()
+        return segmented.filter { (_, segments) ->
+            val below = segments.drop(shared)
+            val generated = below.lastIndexOf("generated")
+            generated >= 0 && below.drop(generated + 1).any { it in commonSourceSets }
+        }.map { it.first }.toSet()
     }
+
+    private fun segments(dir: String): List<String> =
+        File(dir).absoluteFile.normalize().path.split(File.separatorChar).filter { it.isNotEmpty() }
 
     /** `<name>` for a root shaped `.../src/<name>/kotlin` (or `java`), else null. */
     internal fun sourceSetName(dir: String): String? {

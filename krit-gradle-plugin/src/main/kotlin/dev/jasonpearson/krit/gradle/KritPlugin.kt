@@ -1156,13 +1156,15 @@ class KritPlugin : Plugin<Project> {
                 // KMP test compilation's classpath therefore takes the view's files without its build
                 // dependencies, and is built by them minus the own outputs' producers: exporting must
                 // not compile main code, but a kept task-built dependency is still built (#1987).
+                //
+                // A file dependency holding any own classes directory counts (#1998): one files() call
+                // may add a local jar to the main outputs. A task-built jar in that same call then is
+                // not built by the export, and krit reports it missing.
                 if (ownBuild != null) {
                     val ownOutputs = project.files(Callable {
                         spec.configuration.allDependencies.withType(FileCollectionDependency::class.java)
                             .map { it.files }
-                            .filter { files ->
-                                files.files.let { it.isNotEmpty() && it.all { f -> isOwnClassesDir(f, ownBuild) } }
-                            }
+                            .filter { files -> files.files.any { f -> isOwnClassesDir(f, ownBuild) } }
                     })
                     classpath.from(project.files(Callable { externalArtifacts.files }).builtBy(Callable {
                         externalArtifacts.buildDependencies.getDependencies(null) -

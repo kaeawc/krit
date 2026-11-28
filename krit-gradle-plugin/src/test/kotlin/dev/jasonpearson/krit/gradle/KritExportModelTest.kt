@@ -649,12 +649,64 @@ class KritExportModelTest {
         assertFalse(Regex(":compile\\w* SKIPPED").containsMatchIn(graph.output), graph.output)
         // A task-built jar under build/ stays, and its producer still runs (#1987).
         assertTrue(graph.output.contains(":vendorJar SKIPPED"), graph.output)
-        runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
-            "kritExportModel", "-PfakeOwnOutputs", "--configuration-cache")
-        val test = sourceSets(File(root, ".krit/gradle-model/_root.json")).single { it["name"] == "jvmTest" }
-        assertEquals(listOf(File(root, "build/vendor/vendor.jar").canonicalPath, File(root, "libs/local.jar").canonicalPath),
-            test["classpath"], test.toString())
+        val expected = listOf(File(root, "build/vendor/vendor.jar").canonicalPath, File(root, "libs/local.jar").canonicalPath)
+        // The second run reuses the configuration cache (#1998): the restored classpath and its
+        // producers must match the stored one.
+        for (run in listOf("store", "reuse")) {
+            File(root, ".krit/gradle-model").deleteRecursively()
+            val result = runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
+                "kritExportModel", "-PfakeOwnOutputs", "--configuration-cache")
+            assertEquals(run == "reuse", result.output.contains("Reusing configuration cache."), result.output)
+            assertFalse(Regex(":compile\\w*").containsMatchIn(result.output.lines().filter { it.startsWith("> Task") }.joinToString("\n")),
+                result.output)
+            val test = sourceSets(File(root, ".krit/gradle-model/_root.json")).single { it["name"] == "jvmTest" }
+            assertEquals(expected, test["classpath"], "$run: $test")
+        }
         assertTrue(File(root, "build/vendor/vendor.jar").isFile)
+        assertFalse(File(root, "build/classes/kotlin/jvm/main").exists())
+    }
+
+    // #1998: an Android-KMP library's host and device test compilations take the main outputs as a
+    // file dependency too, and exporting them compiles nothing.
+    @Test
+    fun `Android-KMP test classpaths leave out the project's own outputs and compile nothing`() {
+        val root = File(directory, "android-kmp-own-outputs").also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"android-kmp-own-outputs\"\n")
+        File(root, "build.gradle.kts").writeText("""
+            plugins { id("org.jetbrains.kotlin.multiplatform"); id("com.android.kotlin.multiplatform.library"); id("dev.jasonpearson.krit") }
+        """.trimIndent())
+        File(root, "android.jar").writeBytes(byteArrayOf())
+        File(root, "libs/local.jar").also { it.parentFile.mkdirs() }.writeBytes(byteArrayOf())
+        val args = arrayOf("-PfakeAndroidKmpLibrary", "-PfakeAndroidKmpTests", "-PfakeOwnOutputs")
+        val graph = runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
+            "kritExportModel", "--dry-run", *args)
+        assertFalse(Regex(":compile\\w* SKIPPED").containsMatchIn(graph.output), graph.output)
+        runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform", "kritExportModel", *args)
+        val android = sourceSets(File(root, ".krit/gradle-model/_root.json")).filter { it["platform"] == "android" }
+        for (kind in listOf("test", "androidTest")) {
+            val classpath = android.single { it["kind"] == kind }["classpath"] as List<*>
+            assertFalse(classpath.any { it.toString().contains("classes/kotlin/android/main") }, "$kind: $classpath")
+        }
+        assertFalse(File(root, "build/classes/kotlin/android/main").exists())
+    }
+
+    // #1998: a files() dependency mixing the project's own outputs with a local jar is still own
+    // output, so exporting does not compile main code for it; the jar stays on the classpath.
+    @Test
+    fun `KMP test classpath drops the producer of a mixed own-output collection`() {
+        val root = File(directory, "kmp-mixed-own-outputs").also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"kmp-mixed-own-outputs\"\n")
+        File(root, "build.gradle.kts").writeText("plugins { id(\"org.jetbrains.kotlin.multiplatform\"); id(\"dev.jasonpearson.krit\") }\n")
+        File(root, "libs/local.jar").also { it.parentFile.mkdirs() }.writeBytes(byteArrayOf())
+        File(root, "libs/mixed.jar").writeBytes(byteArrayOf())
+        val graph = runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
+            "kritExportModel", "--dry-run", "-PfakeOwnOutputs", "-PfakeMixedOwnOutputs")
+        assertFalse(Regex(":compile\\w* SKIPPED").containsMatchIn(graph.output), graph.output)
+        assertTrue(graph.output.contains(":vendorJar SKIPPED"), graph.output)
+        runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
+            "kritExportModel", "-PfakeOwnOutputs", "-PfakeMixedOwnOutputs")
+        val test = sourceSets(File(root, ".krit/gradle-model/_root.json")).single { it["name"] == "jvmTest" }
+        assertTrue((test["classpath"] as List<*>).contains(File(root, "libs/mixed.jar").canonicalPath), test.toString())
         assertFalse(File(root, "build/classes/kotlin/jvm/main").exists())
     }
 

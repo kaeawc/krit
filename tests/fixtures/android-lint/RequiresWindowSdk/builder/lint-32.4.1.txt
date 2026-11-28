@@ -1,0 +1,8 @@
+src/main/java/com/example/Builders.kt:10:9: RequiresWindowSdk: Call requires window SDK extension level 6: `androidx.window.embedding.DividerAttributes.FixedDividerAttributes.Builder#build`
+src/main/java/com/example/Builders.kt:11:9: RequiresWindowSdk: Call requires window SDK extension level 7: `androidx.window.embedding.EmbeddingAnimationParams.Builder#setOpenAnimation`
+src/main/java/com/example/Builders.kt:8:9: RequiresWindowSdk: Call requires window SDK extension level 6: `androidx.window.embedding.DividerAttributes.FixedDividerAttributes.Builder#Builder`
+src/main/java/com/example/Builders.kt:8:9: RequiresWindowSdk: Call requires window SDK extension level 6: `androidx.window.embedding.DividerAttributes.FixedDividerAttributes.Builder#setWidthDp`
+src/main/java/com/example/Builders.kt:9:23: RequiresWindowSdk: Call requires window SDK extension level 6: `androidx.window.embedding.DividerAttributes.FixedDividerAttributes.Builder#Builder`
+src/main/java/com/example/JBuilders.java:7:9: RequiresWindowSdk: Call requires window SDK extension level 6: `androidx.window.embedding.DividerAttributes.FixedDividerAttributes.Builder#Builder`
+src/main/java/com/example/JBuilders.java:7:9: RequiresWindowSdk: Call requires window SDK extension level 6: `androidx.window.embedding.DividerAttributes.FixedDividerAttributes.Builder#build`
+src/main/java/com/example/JBuilders.java:7:9: RequiresWindowSdk: Call requires window SDK extension level 6: `androidx.window.embedding.DividerAttributes.FixedDividerAttributes.Builder#setWidthDp`

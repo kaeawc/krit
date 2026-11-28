@@ -77,6 +77,7 @@ func registerAndroidLintPortRules() {
 	registerAndroidLintSourceProjectMiscChecks()
 	registerAndroidLintAnnotationChecks()
 	registerAndroidLintAPIUsageChecks()
+	registerAndroidLintAnnotationAPIChecks()
 }
 
 // lintRulesScanningTests lists the ports that also analyze test sources. Lint skips them by default for every detector
@@ -111,8 +112,20 @@ func registerLintRule(rule AndroidRule, impl any, confidence float64, check func
 	})
 }
 
-// lintFileMentionsGate returns the FileGate for an impl declaring fileMentions(), or nil.
+// lintFileMentionsGate returns the FileGate for an impl declaring fileMentions() (every text) or fileMentionsAny()
+// (one of them), or nil.
 func lintFileMentionsGate(impl any) func(*scanner.File) bool {
+	if g, ok := impl.(interface{ fileMentionsAny() []string }); ok {
+		texts := g.fileMentionsAny()
+		return func(file *scanner.File) bool {
+			for _, text := range texts {
+				if fileFactsCache().Mentions(file, text) {
+					return true
+				}
+			}
+			return false
+		}
+	}
 	g, ok := impl.(interface{ fileMentions() []string })
 	if !ok {
 		return nil

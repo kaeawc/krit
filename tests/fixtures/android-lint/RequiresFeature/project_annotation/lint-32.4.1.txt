@@ -1,0 +1,6 @@
+src/main/java/com/example/Camera.kt:14:9: RequiresFeature: `open` should only be called if the feature `camera` is present; to check call `com.example.Features#has`
+src/main/java/com/example/Camera.kt:19:5: RequiresFeature: `open` should only be called if the feature `camera` is present; to check call `com.example.Features#has`
+src/main/java/com/example/Camera.kt:20:5: RequiresFeature: `open` should only be called if the feature `camera` is present; to check call `com.example.Features#has`
+src/main/java/com/example/Camera.kt:25:9: RequiresFeature: `open` should only be called if the feature `camera` is present; to check call `com.example.Features#has`
+src/main/java/com/example/JCamera.java:12:9: RequiresFeature: `torch` should only be called if the feature `torch` is present; to check call `com.example.JCamera#hasTorch`
+src/main/java/com/example/JCamera.java:17:9: RequiresFeature: `open` should only be called if the feature `camera` is present; to check call `com.example.Features#has`

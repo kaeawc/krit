@@ -1,0 +1,1 @@
+- src/main/java/com/example/JCamera.java:17:9: RequiresFeature: `open` should only be called if the feature `camera` is present; to check call `com.example.Features#has` # krit reads @RequiresFeature on methods declared in the same file; Camera.open is declared in Camera.kt

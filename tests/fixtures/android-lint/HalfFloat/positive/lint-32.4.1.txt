@@ -1,0 +1,34 @@
+src/main/java/com/example/JHalf.java:17:17: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:17:37: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:18:17: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:19:18: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:20:26: HalfFloat: Half-float type in expression widened to java.lang.String
+src/main/java/com/example/JHalf.java:21:17: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:21:26: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:22:17: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:22:25: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:23:22: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:24:17: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:24:35: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:25:17: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:25:35: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:25:35: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:26:20: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:26:20: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:27:26: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:28:18: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:32:32: HalfFloat: Half-float type in expression widened to float
+src/main/java/com/example/JHalf.java:32:32: HalfFloat: Half-float type in expression widened to float
+src/main/java/com/example/JHalf.java:33:32: HalfFloat: Half-float type in expression widened to float
+src/main/java/com/example/JHalf.java:33:32: HalfFloat: Half-float type in expression widened to float
+src/main/java/com/example/JHalf.java:34:22: HalfFloat: Half-float type in expression widened to float
+src/main/java/com/example/JHalf.java:34:22: HalfFloat: Half-float type in expression widened to float
+src/main/java/com/example/JHalf.java:35:21: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:35:21: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:36:14: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:37:30: HalfFloat: Half-float type in expression widened to java.lang.Short
+src/main/java/com/example/JHalf.java:38:24: HalfFloat: Half-float type in expression widened to short[]
+src/main/java/com/example/JHalf.java:39:28: HalfFloat: Half-float type in expression widened to int
+src/main/java/com/example/JHalf.java:43:14: HalfFloat: Expected a half float here, not a resource id
+src/main/java/com/example/JHalf.java:44:14: HalfFloat: Expected a half float here, not a resource id
+src/main/java/com/example/JHalf.java:45:22: HalfFloat: Expected a half float here, not a resource id

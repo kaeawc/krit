@@ -4656,6 +4656,39 @@
             }
           }
         },
+        "HalfFloat": {
+          "description": "Incorrect Half Float [precision: ast-backed] [noisiness: normal]\nCaveat: Half-float values are android.util.Half's members and the @HalfFloat parameters, functions, properties and fields declared in the same file. Lint reports a use as often as it visits it, so a half-float argument of a Half method can be reported twice at one place.\nCaveat: Widening is reported only where each enclosing expression's type is known from source: arithmetic, unary minus, string concatenation and templates, Kotlin number conversions, hashCode / compareTo / toString, returns, Java array initializers and calls of android.util.Half or same-file functions. Kotlin local declarations, assignments, if / when branches, lambdas and calls of other functions (println, listOf, Math.abs) are not followed, though Lint reports some of them through UAST types.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable HalfFloat (default: true).",
+              "type": "boolean",
+              "default": true
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "HandlerLeak": {
           "description": "Handler reference leaks [precision: type-aware] [noisiness: normal] [capabilities: resolver]",
           "type": "object",
@@ -10329,6 +10362,72 @@
               "description": "Enable RequiresApiViolation (default: false).",
               "type": "boolean",
               "default": false
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "RequiresFeature": {
+          "description": "Requires Feature [precision: ast-backed] [noisiness: normal]\nCaveat: The annotated APIs are androidx.webkit 1.18.0's (read only when the module depends on androidx.webkit, as Lint reads them from the AAR) and @RequiresFeature methods declared in the same file. An API declared in another project file or another library is not known.\nCaveat: Checks that count, as in Lint: an enclosing if, when entry, ternary or \u0026\u0026 / || whose condition calls the enforcement method with the feature's name (a literal, a WebViewFeature constant or a same-file constant), negations, an earlier `if (!check) return` in the function, a same-file helper whose single expression is a check (taking the name as its one parameter or none), and a lambda passed to a same-file function that runs it inside a check. A lambda passed to a function declared elsewhere, other than a standard-library one, is treated as checked. Like Lint, a Boolean local holding a check does not count.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable RequiresFeature (default: true).",
+              "type": "boolean",
+              "default": true
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "RequiresWindowSdk": {
+          "description": "API requires a `WindowSdkExtensions.extensionVersion` check [precision: ast-backed] [noisiness: normal]\nCaveat: The annotated APIs are androidx.window 1.5.1's, read only when the module depends on androidx.window. The receiver must be proven in source: a declared type, a constructor or a getInstance / getOrCreate factory.\nCaveat: Levels come from the nearest enclosing @RequiresWindowSdkExtension declaration, if branch or \u0026\u0026 / || on a WindowSdkExtensions extension-version comparison, as in Lint; when entries and early returns do not count. Unlike Lint 32.4.1, which does not resolve it, Kotlin's `extensionVersion` property counts like Java's getExtensionVersion(). An upper-bound check (`\u003c N`) around the use is not reported.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable RequiresWindowSdk (default: true).",
+              "type": "boolean",
+              "default": true
             },
             "excludes": {
               "description": "Glob patterns for paths to exclude from this rule.",

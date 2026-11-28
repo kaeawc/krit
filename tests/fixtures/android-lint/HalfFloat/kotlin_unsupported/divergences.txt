@@ -1,0 +1,6 @@
+- src/main/java/com/example/KUnsupported.kt:12:13: HalfFloat: Half-float type in expression widened to kotlin.Unit # an assignment, typed kotlin.Unit by Kotlin UAST, which krit does not follow
+- src/main/java/com/example/KUnsupported.kt:12:9: HalfFloat: Half-float type in expression widened to kotlin.Unit # an assignment, typed kotlin.Unit by Kotlin UAST, which krit does not follow
+- src/main/java/com/example/KUnsupported.kt:12:9: HalfFloat: Half-float type in expression widened to kotlin.Unit # an assignment, typed kotlin.Unit by Kotlin UAST, which krit does not follow
+- src/main/java/com/example/KUnsupported.kt:14:24: HalfFloat: Half-float type in expression widened to java.util.List<? extends java.lang.Short> # listOf is a library function whose generic return type krit does not model
+- src/main/java/com/example/KUnsupported.kt:15:17: HalfFloat: Half-float type in expression widened to kotlin.Unit # println is a library function krit does not follow
+- src/main/java/com/example/KUnsupported.kt:16:15: HalfFloat: Half-float type in expression widened to kotlin.jvm.functions.Function1<? super com.example.KUnsupported,? extends java.lang.Short> # a lambda, typed as a function type by Kotlin UAST, which krit does not follow

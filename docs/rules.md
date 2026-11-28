@@ -660,6 +660,39 @@ Ports of Android Lint 32.4.1 checks with recorded Lint output under `tests/fixtu
   module that never calls `pushDynamicShortcut` or `reportShortcutUsed`. As in Lint with `checkDependencies` off, each
   module is checked on its own and library modules are skipped.
 
+## Android Lint Annotated-API Checks (features, window extensions, half floats)
+
+Ports of Android Lint 32.4.1 checks with recorded Lint output under `tests/fixtures/android-lint/<RuleID>/`. Lint
+reads these annotations from the libraries on the classpath; krit keeps them in `lint_annotation_tables_gen.go`,
+which `tools/lintdata/regen-annotation-tables.sh` regenerates from androidx.webkit, androidx.window and the SDK's
+`annotations.zip`.
+
+- `RequiresFeature` (warning, Kotlin and Java) reports a call of an API annotated `@RequiresFeature(name,
+  enforcement)` that is not inside a check of that feature with the enforcement method: androidx.webkit 1.18.0's
+  APIs (`WebSettingsCompat`, `WebViewCompat`, `Profile`, `ProcessGlobalConfig`, ...) when the module depends on
+  androidx.webkit, and same-file `@RequiresFeature` methods. A check counts in an enclosing `if`, `when` entry,
+  ternary, `&&` or `||`, negated or not, as an earlier `if (!check) return`, through a same-file helper whose single
+  expression is a check, and around a lambda passed to a same-file function that runs it inside one. The feature name
+  can be a literal or a `WebViewFeature` constant, whose value can differ from its name
+  (`SPECULATIVE_LOADING` is `"SPECULATIVE_LOADING_STATUS"`). Like Lint, a Boolean local holding the check does not
+  count.
+- `RequiresWindowSdk` (error, Kotlin and Java) reports a call, property read, constructor or callable reference of an
+  androidx.window 1.5.1 API annotated `@RequiresWindowSdkExtension(version = N)` (`WindowInfoTracker.supportedPostures`,
+  `SplitController.pinTopActivityStack`, ...) when the module depends on androidx.window and nothing proves level N:
+  the nearest enclosing `@RequiresWindowSdkExtension` declaration, `if` branch, `&&` or `||` on a
+  `WindowSdkExtensions.getInstance().extensionVersion` comparison decides, as in Lint, and the message names that
+  level (`(current is 5)`). Lint 32.4.1 does not resolve Kotlin's `extensionVersion` property, so it reports Kotlin
+  code guarded the way its own documentation shows; krit counts the property like Java's `getExtensionVersion()`.
+  `when` entries and early returns do not count.
+- `HalfFloat` (error, Kotlin and Java) reports a resource id passed for a `@HalfFloat` parameter, and a half-float value
+  (an `android.util.Half` constant or call, a same-file `@HalfFloat` parameter, property, field or function) used in an
+  expression of another type, such as `half + 1`, `-half`, `"x" + half`, `half.toInt()` or `Half.toFloat(half)`:
+  Lint walks out to the first expression whose type is not `short` and reports it unless a cast comes first or the
+  type is `boolean`, `byte`, `void` or `Half`. Lint visits a value once per role, so a half-float argument of a
+  `Half` method is reported twice at the same place. krit follows the expressions whose types are known from source
+  and leaves out Kotlin local declarations, assignments, branches, lambdas and calls of other library functions,
+  which Lint reports through UAST types.
+
 ## AndroidX Library Lint Checks
 
 Lint loads the checks bundled in an AndroidX AAR only when that AAR is on the module's classpath. Krit's ports of

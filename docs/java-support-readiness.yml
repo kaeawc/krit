@@ -773,6 +773,18 @@ rules:
     status: supported
     fixtures:
       - tests/fixtures/android-lint/ReportShortcutUsage/positive
+  RequiresFeature:
+    status: supported
+    fixtures:
+      - tests/fixtures/android-lint/RequiresFeature/positive
+  RequiresWindowSdk:
+    status: supported
+    fixtures:
+      - tests/fixtures/android-lint/RequiresWindowSdk/positive
+  HalfFloat:
+    status: supported
+    fixtures:
+      - tests/fixtures/android-lint/HalfFloat/positive
   UsableSpace:
     status: supported
     fixtures:

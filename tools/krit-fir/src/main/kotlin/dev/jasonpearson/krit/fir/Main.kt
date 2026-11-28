@@ -22,6 +22,7 @@ import dev.jasonpearson.krit.fir.runner.Finding
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.PrintWriter
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import kotlin.system.exitProcess
@@ -374,7 +375,13 @@ fun runDaemonStdio(initialSession: AnalysisSession, startTime: Long) {
 
 fun runDaemonTcp(port: Int, initialSession: AnalysisSession, startTime: Long, parentPid: Long? = null) {
     var session = initialSession
-    val serverSocket = ServerSocket(port)
+    // Bind 127.0.0.1, the address the Go client dials. A wildcard
+    // bind doesn't stop another process from binding 127.0.0.1 on the same
+    // port on macOS and the BSDs, and the more specific bind then takes the
+    // client's connections: krit read an HTTP server's "400 Bad Request" as
+    // krit-fir's reply (#2017). It also kept the daemon reachable from other
+    // hosts.
+    val serverSocket = ServerSocket(port, 50, InetAddress.getByName("127.0.0.1"))
     val actualPort = serverSocket.localPort
     System.err.println("Session ready. TCP server listening on port $actualPort")
     println("""{"ready":true,"port":$actualPort}""")

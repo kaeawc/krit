@@ -1,8 +1,8 @@
 // RENDER_DIAGNOSTICS_FULL_TEXT
-// go-lines: 9
+// go-lines: none
 package test
 
-// Classifiers inside companion objects are not indexed as lookalikes.
+// Classifiers inside companion objects are indexed as lookalikes (#1944), so Go agrees with FIR.
 class Screen {
     companion object {
         class Context { fun getSystemService(name: String): Any = Any() }

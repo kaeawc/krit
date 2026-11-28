@@ -673,6 +673,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- The source type index includes classes and objects declared in a companion object or after an enum's entries,
+  named by the enclosing class krit-fir uses (`pkg.Outer.Companion`, the companion's own name, or the enum). Before,
+  class-hierarchy lookups, sealed variants and the oracle's supertype fill-in could not see them (#1944).
 - `ObjectLiteralToLambda` reports an object literal of a `fun interface` declared in another file. The resolver
   treated every Kotlin-source interface as not SAM-convertible; it now records the `fun` modifier on the class, and
   takes it from source when the type oracle supplies the class (#2033).

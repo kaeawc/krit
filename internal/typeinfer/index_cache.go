@@ -40,7 +40,9 @@ const (
 	// Bumped to 23 when Java files gained class facts, JavaPackage and
 	// JavaWildcardImports (#1885).
 	// Bumped to 24 when ClassInfo gained IsFunInterface (#2033).
-	typeIndexCacheVersion = 24
+	// Bumped to 25 when classes declared in companion objects and enum bodies
+	// joined the index (#1944).
+	typeIndexCacheVersion = 25
 )
 
 var (

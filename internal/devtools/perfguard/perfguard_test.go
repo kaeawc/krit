@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -561,5 +562,84 @@ func TestRemoveStateLeavesASymlinkTarget(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(corpus, ".krit")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the .krit link is still there: %v", err)
+	}
+}
+
+// fakeScaleTimings serves measureFunc from scripted per-round timings of one
+// phase: timings[bin+"|"+corpus] lists the value of each successive round,
+// repeating its last value once exhausted.
+func fakeScaleTimings(t *testing.T, timings map[string][]float64) measureFunc {
+	t.Helper()
+	served := map[string]int{}
+	return func(_ context.Context, bin string, _ []string, corpus string, rounds int) (series, error) {
+		key := bin + "|" + corpus
+		values, ok := timings[key]
+		if !ok {
+			t.Fatalf("unexpected measure of %s", key)
+		}
+		var out series
+		for range rounds {
+			i := min(served[key], len(values)-1)
+			served[key]++
+			out = append(out, sample{TotalMs: 1000, Phases: map[string]float64{"res": values[i]}, Leaves: map[string]bool{"res": true}})
+		}
+		return out, nil
+	}
+}
+
+// A first pass that a noisy runner pushed over the gate is re-timed before
+// it fails the check: one slow round must not fail a PR that doesn't touch
+// the phase (#2012).
+func TestScaleRunConfirmsANoisyFirstPassBeforeFailing(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500}
+	run := scaleRun{bin: "head", base: "base", small: "s", large: "l", rounds: 3, confirmRounds: 6, g: g,
+		known: knownSuperlinear{},
+		measure: fakeScaleTimings(t, map[string][]float64{
+			// Head's first three large rounds landed on a slow runner.
+			"head|s": {46}, "head|l": {640, 650, 630, 300},
+			"base|s": {46}, "base|l": {300},
+		})}
+	results, _, err := run.check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasUnexplainedSuperlinear(results) {
+		t.Fatalf("noise in the first pass failed the check: %+v", results)
+	}
+}
+
+// A real regression stays super-linear through the confirmation rounds.
+func TestScaleRunStillFailsARealRegression(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500}
+	run := scaleRun{bin: "head", base: "base", small: "s", large: "l", rounds: 3, confirmRounds: 6, g: g,
+		known: knownSuperlinear{},
+		measure: fakeScaleTimings(t, map[string][]float64{
+			"head|s": {46}, "head|l": {650},
+			"base|s": {46}, "base|l": {300},
+		})}
+	results, _, err := run.check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasUnexplainedSuperlinear(results) {
+		t.Fatalf("a phase head scales super-linearly in every round passed: %+v", results)
+	}
+}
+
+// A clean first pass takes no confirmation rounds.
+func TestScaleRunSkipsConfirmationWhenNothingFails(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500}
+	calls := 0
+	inner := fakeScaleTimings(t, map[string][]float64{"head|s": {100}, "head|l": {600}})
+	run := scaleRun{bin: "head", small: "s", large: "l", rounds: 3, confirmRounds: 6, g: g, known: knownSuperlinear{},
+		measure: func(ctx context.Context, bin string, args []string, corpus string, rounds int) (series, error) {
+			calls++
+			return inner(ctx, bin, args, corpus, rounds)
+		}}
+	if _, _, err := run.check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("measure calls = %d, want 2 (one per corpus, no confirmation)", calls)
 	}
 }

@@ -186,6 +186,7 @@ func cmdScale(args []string) (bool, error) {
 	fs.Float64Var(&g.Slack, "slack", g.Slack, "allowed growth over linear")
 	fs.Float64Var(&g.MinMs, "min-ms", g.MinMs, "ignore metrics below this on the large corpus")
 	rounds := fs.Int("rounds", 3, "runs per corpus (median)")
+	confirm := fs.Int("confirm-rounds", 6, "when a metric fails, this many more interleaved runs per binary and corpus before judging again (0 disables)")
 	extra := fs.String("args", "", "extra krit arguments")
 	allow := fs.String("known", "", "known-superlinear allowlist file")
 	report := fs.String("report", "", "also write the markdown report here")
@@ -199,27 +200,11 @@ func cmdScale(args []string) (bool, error) {
 	}
 	ctx := context.Background()
 	logf("perfguard: scaling %s -> %s, %d rounds each", *small, *large, *rounds)
-	ss, err := measure(ctx, *bin, scanArgs(false, *extra), *small, *rounds)
+	run := scaleRun{bin: *bin, base: *baseBin, small: *small, large: *large, args: scanArgs(false, *extra),
+		rounds: *rounds, confirmRounds: *confirm, g: g, known: known, measure: measure}
+	results, stale, err := run.check(ctx)
 	if err != nil {
 		return false, err
-	}
-	ls, err := measure(ctx, *bin, scanArgs(false, *extra), *large, *rounds)
-	if err != nil {
-		return false, err
-	}
-	results, stale := checkScaling(summarize(ss), summarize(ls), g, known)
-	if *baseBin != "" {
-		logf("perfguard: scaling the base binary too")
-		bss, err := measure(ctx, *baseBin, scanArgs(false, *extra), *small, *rounds)
-		if err != nil {
-			return false, err
-		}
-		bls, err := measure(ctx, *baseBin, scanArgs(false, *extra), *large, *rounds)
-		if err != nil {
-			return false, err
-		}
-		baseResults, _ := checkScaling(summarize(bss), summarize(bls), g, knownSuperlinear{})
-		results = applyBase(results, baseResults)
 	}
 	w, closeFn, err := openReport(*report)
 	if err != nil {

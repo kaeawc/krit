@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"math"
@@ -184,4 +185,84 @@ func writeScaleTable(w io.Writer, rs []scaleResult, g scaleGates) {
 		fmt.Fprintf(w, "| %s | `%s` | %.0fms | %.0fms | %.1f× | %.2f | %s | %s |\n", r.Kind, r.Key, r.Small, r.Large, r.Large/base, r.Exponent, baseExp, r.Known)
 	}
 	fmt.Fprintln(w)
+}
+
+// measureFunc runs a binary rounds times over a corpus; measure in
+// production, a fake in tests.
+type measureFunc func(ctx context.Context, bin string, args []string, corpus string, rounds int) (series, error)
+
+// scaleRun is one scaling check: head (and base, when set) timed on the small
+// and the large corpus.
+type scaleRun struct {
+	bin, base    string
+	small, large string
+	args         []string
+	rounds       int
+	// confirmRounds re-times a first pass that flags a metric no allowlist
+	// entry or base result explains, one round of each binary and corpus at
+	// a time, and judges the median over every round. On a shared runner one
+	// slow round of a ~50 ms phase on the small corpus, or a GC pause on the
+	// large one, pushed a resource phase over the 12× gate on PRs that don't
+	// touch it (#2012); a real regression stays over it.
+	confirmRounds int
+	g             scaleGates
+	known         knownSuperlinear
+	measure       measureFunc
+}
+
+func (s scaleRun) check(ctx context.Context) (results []scaleResult, stale []string, err error) {
+	var hs, hl, bs, bl series
+	more := func(rounds int) error {
+		for _, step := range []struct {
+			bin, corpus string
+			into        *series
+		}{
+			{s.bin, s.small, &hs}, {s.bin, s.large, &hl},
+			{s.base, s.small, &bs}, {s.base, s.large, &bl},
+		} {
+			if step.bin == "" {
+				continue
+			}
+			got, err := s.measure(ctx, step.bin, s.args, step.corpus, rounds)
+			if err != nil {
+				return err
+			}
+			*step.into = append(*step.into, got...)
+		}
+		return nil
+	}
+	judge := func() ([]scaleResult, []string) {
+		results, stale := checkScaling(summarize(hs), summarize(hl), s.g, s.known)
+		if s.base != "" {
+			baseResults, _ := checkScaling(summarize(bs), summarize(bl), s.g, knownSuperlinear{})
+			results = applyBase(results, baseResults)
+		}
+		return results, stale
+	}
+	if err := more(s.rounds); err != nil {
+		return nil, nil, err
+	}
+	results, stale = judge()
+	if s.confirmRounds <= 0 || !hasUnexplainedSuperlinear(results) {
+		return results, stale, nil
+	}
+	logf("perfguard: a metric scaled super-linearly; confirming with %d more interleaved rounds", s.confirmRounds)
+	for range s.confirmRounds {
+		if err := more(1); err != nil {
+			return nil, nil, err
+		}
+	}
+	results, stale = judge()
+	return results, stale, nil
+}
+
+// hasUnexplainedSuperlinear reports whether a result would fail the check:
+// super-linear, not allowlisted, and not scaled as badly by base.
+func hasUnexplainedSuperlinear(results []scaleResult) bool {
+	for _, r := range results {
+		if r.Super && r.Known == "" && !r.PreExisting {
+			return true
+		}
+	}
+	return false
 }

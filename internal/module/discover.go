@@ -247,6 +247,7 @@ func discoverBuild(ctx context.Context, graph *Graph, buildDir, prefix string) (
 		claimed[m.Dir] = true
 	}
 	relocateDeclaredModules(declared, scan.buildDirs, claimed)
+	replaceOuterScannedModules(graph, declared, prefix)
 	for _, dir := range scan.buildDirs {
 		if claimed[dir] {
 			continue
@@ -287,6 +288,33 @@ func discoverBuild(ctx context.Context, graph *Graph, buildDir, prefix string) (
 		}
 	}
 	return found, nil
+}
+
+// replaceOuterScannedModules drops the module an enclosing build found by
+// scanning for a directory that this nested build's settings file declares
+// (`project(":x").projectDir = file("../x")`), so the directory has one
+// module, named by the build that includes it. Enclosing builds only
+// descend into nested builds when they have no settings file, so their
+// modules there all come from the directory scan.
+func replaceOuterScannedModules(graph *Graph, declared []*Module, prefix string) {
+	if prefix == "" || len(declared) == 0 {
+		return
+	}
+	dirs := make(map[string]bool, len(declared))
+	for _, m := range declared {
+		dirs[filepath.Clean(m.Dir)] = true
+	}
+	for path, m := range graph.Modules {
+		if dirs[filepath.Clean(m.Dir)] && encloses(m.BuildPath, prefix) {
+			delete(graph.Modules, path)
+		}
+	}
+}
+
+// encloses reports whether the build at outer contains the nested build at
+// inner, as build path prefixes ("" encloses every nested build).
+func encloses(outer, inner string) bool {
+	return outer != inner && (outer == "" || strings.HasPrefix(inner, outer+":"))
 }
 
 // relocateDeclaredModules points a declared module whose directory has no

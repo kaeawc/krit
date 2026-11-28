@@ -673,6 +673,12 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- A file now belongs to the same module on every run. A root without a settings file (a repository of separate
+  samples) turned each build-script directory into a module, and a nested build that declares one of those
+  directories (`project(":x").projectDir = file("../x")`) added a second module for it. Map order then picked the
+  module, so `ModuleDeadCode` named `:custom-rules` in one run and `:kotlin-webservice:custom-rules` in the next on
+  krit's playground. The nested build's module now replaces the scanned one, and modules that still share a
+  directory resolve to the smallest path.
 - `InjectOnAbstractClass` no longer flags abstract classes that Gradle instantiates itself: tasks, extensions, build
   services and work actions whose `@Inject` constructor takes a Gradle service (`ObjectFactory`, `ExecOperations`, ...),
   that extend a Gradle type (`DefaultTask`, `WorkAction`, ...) or that declare abstract managed properties

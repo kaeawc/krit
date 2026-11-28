@@ -673,6 +673,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- `UnusedVariable` is linear in scope size. It walked a declaration's whole scope several times per declaration;
+  each scope is now indexed by name once. On a generated 28,000-line file it went from 72.5 s to 25 ms, with the same
+  findings (#2030).
 - `NoNameShadowing` is linear in block size. It looked up each declaration's next sibling by scanning the block's
   children by index, so a block of k statements cost O(k³): 15.9 s on a generated 7,000-line file, now 2 ms, with the
   same findings (#1868).

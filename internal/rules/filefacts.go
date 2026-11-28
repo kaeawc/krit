@@ -49,6 +49,7 @@ const (
 	slotTestQualityAssertionHelpers = "testQualityAssertionHelpers"
 	slotUnusedImportRefs            = "unusedImportRefs"
 	slotUnusedVariableHasParseError = "unusedVariableHasParseError"
+	slotUnusedVariableScopeIndex    = "unusedVariableScopeIndex"
 	slotPrintBuiltinShadows         = "printBuiltinShadows"
 	slotComposeContentDescImports   = "composeContentDescImports"
 	slotDeclaredTypeNames           = "declaredTypeNames"

@@ -673,6 +673,10 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- A call on a library receiver is no longer typed by a project function that only shares its name.
+  `Calendar.getInstance()` took the return type of an unrelated `LocalStoreProvider.getInstance()`, so
+  `DenyListedApi` lost the `clear()` finding in `Calendar.getInstance().apply { clear() }`. A receiver whose type no
+  source file declares now leaves the call's type unknown (#2014).
 - A file now belongs to the same module on every run. A root without a settings file (a repository of separate
   samples) turned each build-script directory into a module, and a nested build that declares one of those
   directories (`project(":x").projectDir = file("../x")`) added a second module for it. Map order then picked the

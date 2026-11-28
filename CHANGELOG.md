@@ -673,6 +673,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- The krit-fir daemon listens on `127.0.0.1` only. It bound every interface, which kept it reachable from other hosts
+  and, on macOS and the BSDs, let another process bind `127.0.0.1` on the same port and take krit's connections:
+  krit then failed with `unmarshal fir response: invalid character 'H'` on an HTTP server's `400 Bad Request` (#2017).
 - The krit daemon drains its queued Android findings-cache writes before `clear-cache` wipes the cache and when
   `krit serve` exits. A write still queued from an earlier analyze re-created the cache right after `clear-cache`,
   and shutdown dropped queued writes (#2013).

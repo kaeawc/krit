@@ -84,8 +84,10 @@ func isCheckNotNullSelfShadowFlat(file *scanner.File, init uint32, name string) 
 	if args == 0 {
 		return false
 	}
-	for i := 0; i < file.FlatNamedChildCount(args); i++ {
-		arg := file.FlatNamedChild(args, i)
+	for arg := file.FlatFirstChild(args); arg != 0; arg = file.FlatNextSib(arg) {
+		if !file.FlatIsNamed(arg) {
+			continue
+		}
 		if file.FlatType(arg) != "value_argument" {
 			continue
 		}
@@ -298,17 +300,8 @@ func noNameShadowIsLabeledThisProperty(lhs string, name string) bool {
 	return lhs[dot+1:] == name
 }
 
-func noNameShadowIdentifierUsedAfterSibling(file *scanner.File, parent uint32, sibling uint32, name string) bool {
-	pastSibling := false
-	for i := 0; i < file.FlatNamedChildCount(parent); i++ {
-		child := file.FlatNamedChild(parent, i)
-		if child == sibling {
-			pastSibling = true
-			continue
-		}
-		if !pastSibling {
-			continue
-		}
+func noNameShadowIdentifierUsedAfterSibling(file *scanner.File, _ uint32, sibling uint32, name string) bool {
+	for child := noNameShadowNextNamed(file, sibling); child != 0; child = noNameShadowNextNamed(file, child) {
 		if containsIdentifierToken(file.FlatNodeText(child), name) {
 			return true
 		}
@@ -316,17 +309,8 @@ func noNameShadowIdentifierUsedAfterSibling(file *scanner.File, parent uint32, s
 	return false
 }
 
-func noNameShadowIdentifierAssignedAfterSibling(file *scanner.File, parent uint32, sibling uint32, name string) bool {
-	pastSibling := false
-	for i := 0; i < file.FlatNamedChildCount(parent); i++ {
-		child := file.FlatNamedChild(parent, i)
-		if child == sibling {
-			pastSibling = true
-			continue
-		}
-		if !pastSibling {
-			continue
-		}
+func noNameShadowIdentifierAssignedAfterSibling(file *scanner.File, _ uint32, sibling uint32, name string) bool {
+	for child := noNameShadowNextNamed(file, sibling); child != 0; child = noNameShadowNextNamed(file, child) {
 		if noNameShadowTextAssignsBareIdentifier(file.FlatNodeText(child), name) {
 			return true
 		}
@@ -362,28 +346,34 @@ func noNameShadowTextAssignsBareIdentifier(text, name string) bool {
 }
 
 func noNameShadowFirstNamedChild(file *scanner.File, parent uint32) uint32 {
-	for i := 0; i < file.FlatNamedChildCount(parent); i++ {
-		child := file.FlatNamedChild(parent, i)
-		if child != 0 {
+	for child := file.FlatFirstChild(parent); child != 0; child = file.FlatNextSib(child) {
+		if file.FlatIsNamed(child) {
 			return child
 		}
 	}
 	return 0
 }
 
+// noNameShadowNextNamedSiblingInParent returns node's next named sibling
+// under parent. It steps from node instead of scanning parent's children by
+// index: that scan ran for every declaration and made a block of k
+// statements cost O(k^3) (#1868).
 func noNameShadowNextNamedSiblingInParent(file *scanner.File, parent uint32, node uint32) (uint32, bool) {
-	pastNode := false
-	for i := 0; i < file.FlatNamedChildCount(parent); i++ {
-		child := file.FlatNamedChild(parent, i)
-		if child == node {
-			pastNode = true
-			continue
-		}
-		if pastNode && child != 0 {
-			return child, true
+	if p, ok := file.FlatParent(node); !ok || p != parent {
+		return 0, false
+	}
+	next := noNameShadowNextNamed(file, node)
+	return next, next != 0
+}
+
+// noNameShadowNextNamed returns the next named sibling of node, or 0.
+func noNameShadowNextNamed(file *scanner.File, node uint32) uint32 {
+	for sib := file.FlatNextSib(node); sib != 0; sib = file.FlatNextSib(sib) {
+		if file.FlatIsNamed(sib) {
+			return sib
 		}
 	}
-	return 0, false
+	return 0
 }
 
 func classHeaderHasNonPropertyParameterNamedFlat(file *scanner.File, classDecl uint32, name string) bool {
@@ -393,8 +383,10 @@ func classHeaderHasNonPropertyParameterNamedFlat(file *scanner.File, classDecl u
 		if found {
 			return
 		}
-		for i := 0; i < file.FlatNamedChildCount(node); i++ {
-			child := file.FlatNamedChild(node, i)
+		for child := file.FlatFirstChild(node); child != 0; child = file.FlatNextSib(child) {
+			if !file.FlatIsNamed(child) {
+				continue
+			}
 			childType := file.FlatType(child)
 			if childType == "class_body" {
 				continue

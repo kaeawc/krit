@@ -673,6 +673,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- `NoNameShadowing` is linear in block size. It looked up each declaration's next sibling by scanning the block's
+  children by index, so a block of k statements cost O(k³): 15.9 s on a generated 7,000-line file, now 2 ms, with the
+  same findings (#1868).
 - `--delta` on macOS: the base-ref worktree and its file list are spelled by their physical paths. `TMPDIR` is under
   `/var`, a symlink to `/private/var`, so the base scan ran in `/private/var/...` while its scan paths, `--pr-files`
   and forwarded build model named `/var/...`, and FIR's PR mode on the base side didn't analyze the changed files

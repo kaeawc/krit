@@ -673,6 +673,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- `ObjectLiteralToLambda` reads a file's interface declarations once instead of compiling a pattern and scanning the
+  file for every object literal: 4,000 literals in one file took 39.5 s, now 10 ms (#1900). It also no longer treats
+  `Foo` as SAM-convertible because the file declares `fun interface FooBar`.
 - `UnusedVariable` is linear in scope size. It walked a declaration's whole scope several times per declaration;
   each scope is now indexed by name once. On a generated 28,000-line file it went from 72.5 s to 25 ms, with the same
   findings (#2030).

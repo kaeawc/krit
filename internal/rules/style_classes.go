@@ -542,6 +542,10 @@ func isSAMConvertible(name string, file *scanner.File, resolver typeinfer.TypeRe
 				}
 			}
 			if abstractFunCount == 1 {
+				// A Kotlin `fun interface`, wherever it is declared (#2033).
+				if info.IsFunInterface {
+					return true
+				}
 				// Check if this is a Kotlin "fun interface" or a Java interface.
 				// Java source files always support SAM. Kotlin interfaces only
 				// support SAM if declared with "fun interface".

@@ -19,10 +19,14 @@
 #   oraclefp  go run ./internal/devtools/oraclefpcheck (CI: build-verify)
 #   schema    schemas/krit-config.schema.json matches `krit --generate-schema`
 #   gomod     go mod tidy -diff
+#   changelog changelog.d/ fragments are well-formed, and the branch adds no
+#             lines under CHANGELOG.md's ## [Unreleased] by hand
+#             (internal/devtools/changelogfrag; CI: changelog) (#1807)
 #   test      go test on changed packages through scripts/go-test.sh, plus
 #             the rule fixture and FIR go-lines tests for fixture changes,
-#             and for Android Lint fixture or CHANGELOG.md changes the
-#             cmd/krit Lint parity replay and CHANGELOG fixture-count tests,
+#             and for Android Lint fixture, CHANGELOG.md or changelog.d/
+#             changes the cmd/krit Lint parity replay and CHANGELOG
+#             fixture-count tests,
 #             and for rule changes internal/cache's gates that scan the
 #             rules' sources for raw-path heuristics (#1896)
 #   actions   scripts/lint-actions.sh for .github/ changes (CI: actionlint)
@@ -118,7 +122,10 @@ plan_checks() {
 	if has_match '^go\.(mod|sum)$'; then
 		PLAN+=(gomod)
 	fi
-	if [ "$go_changed" = 1 ] || has_match '^tests/fixtures/|/testdata/|^CHANGELOG\.md$'; then
+	if has_match '^CHANGELOG\.md$|^changelog\.d/|^internal/devtools/changelogfrag/'; then
+		PLAN+=(changelog)
+	fi
+	if [ "$go_changed" = 1 ] || has_match '^tests/fixtures/|/testdata/|^CHANGELOG\.md$|^changelog\.d/'; then
 		PLAN+=(test)
 	fi
 	if has_match '^\.github/'; then
@@ -192,7 +199,7 @@ test_targets() {
 	if has_match '^tests/fixtures/android-lint/'; then
 		echo 'krit:TestAndroidLintParityFixtures'
 	fi
-	if has_match '^tests/fixtures/android-lint/|^CHANGELOG\.md$'; then
+	if has_match '^tests/fixtures/android-lint/|^CHANGELOG\.md$|^changelog\.d/'; then
 		echo 'krit:TestChangelogLintParityFixtureCounts'
 	fi
 }
@@ -361,6 +368,14 @@ run_gomod() {
 	go mod tidy -diff || fail gomod "Run go mod tidy and commit go.mod/go.sum."
 }
 
+run_changelog() {
+	step "changelog fragments"
+	go run ./internal/devtools/changelogfrag lint ||
+		fail changelog "Fix the fragments above; see changelog.d/README.md."
+	go run ./internal/devtools/changelogfrag check -base "$BASE" ||
+		fail changelog "Add a changelog.d/ fragment instead; see changelog.d/README.md."
+}
+
 run_test() {
 	step "go test (changed packages)"
 	local targets pkgs=() runs=() kruns=() cruns=() t parity_all=0
@@ -527,6 +542,7 @@ main() {
 		fi
 	fi
 	CHANGED=$(grep -v '^$' <<<"$CHANGED" || true)
+	BASE=${base:-origin/main}
 	plan_checks
 	if [ "$dry_run" = 1 ]; then
 		local name

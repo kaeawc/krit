@@ -70,8 +70,16 @@ nightlies are `v0.4.0-nightly.<date>`).
 
 1. Pick a recent nightly whose `Release` run passed, and check that `main`'s
    CI is green at the commit you will tag.
-2. In one PR: rename `## [Unreleased]` in `CHANGELOG.md` to
-   `## [X.Y.Z] - <date>` (keep an empty `## [Unreleased]` above it), and
+2. In one PR: run `scripts/changelog-assemble.sh X.Y.Z`, which renames
+   `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - <today, UTC>`
+   above a new empty `## [Unreleased]`, folds every `changelog.d/`
+   fragment into the release section and deletes the fragments
+   (pass the date as a second argument to override it; see
+   [`changelog.d/README.md`](https://github.com/kaeawc/krit/blob/main/changelog.d/README.md)).
+   Commit `CHANGELOG.md` with the deleted fragments. Nightlies leave
+   the fragments in place, and the GitHub release notes come from
+   `gh release create --generate-notes` (merged PR titles), not from
+   `CHANGELOG.md`, so fragments don't change them. In the same PR,
    bump the version pins that name a release: the `krit-gradle-plugin`
    default in `krit-gradle-plugin/build.gradle.kts` and the version
    examples in the plugin READMEs. Merge it.

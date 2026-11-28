@@ -21,6 +21,7 @@
 
 ## Checklist
 
+- [ ] Changelog entry added as a `changelog.d/` fragment, not a `CHANGELOG.md` edit (see `changelog.d/README.md`)
 - [ ] No new `go vet` warnings
 - [ ] No new stubs (all rules have real implementations)
 - [ ] Auto-fixes declare a safety level (cosmetic/idiomatic/semantic)

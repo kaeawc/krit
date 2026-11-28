@@ -17,6 +17,7 @@ lychee \
   "$ROOT/README.md" \
   "$ROOT/CONTRIBUTING.md" \
   "$ROOT/CHANGELOG.md" \
+  "$ROOT/changelog.d/" \
   2>/dev/null || true
 
 # Run with explicit exit code handling

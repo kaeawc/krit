@@ -32,6 +32,16 @@ can opt into JVM-backed FIR helper facts (`tools/krit-fir/`,
   actionlint and docs nav, each only when the changed files need it. When CI
   catches something it missed, file a `prepush-gap` issue (see
   CONTRIBUTING.md "Pre-push Hook").
+- **Changelog entries are `changelog.d/` fragments; never edit
+  `CHANGELOG.md`'s `## [Unreleased]` directly** (#1807). Add one new file,
+  `changelog.d/<issue>-<slug>.md`, with `- ` bullets under `### Added` /
+  `### Changed` / `### Fixed` (format and example in
+  `changelog.d/README.md`). GitHub ignores `merge=union`, so a direct edit
+  makes every other open PR CONFLICTING, and union merges silently corrupted
+  reworded entries. To reword an entry, delete it from `CHANGELOG.md` and put
+  the new wording in a fragment. The pre-push hook and CI's `changelog` job
+  enforce this; releases fold fragments in with
+  `scripts/changelog-assemble.sh X.Y.Z`.
 - **After editing `.github/workflows/*.yml`, run `scripts/lint-actions.sh`.**
   `actionlint` catches GitHub Actions semantic errors that plain YAML
   parsers (including `yamllint`) accept — most importantly, function-call

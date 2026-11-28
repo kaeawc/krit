@@ -59,6 +59,10 @@ check "README.md exists" test -f README.md
 check "LICENSE exists" test -f LICENSE
 check "CONTRIBUTING.md exists" test -f CONTRIBUTING.md
 check "CHANGELOG.md exists" test -f CHANGELOG.md
+check "changelog.d fragments are well-formed" go run ./internal/devtools/changelogfrag lint
+# A stable release folds the fragments in first: scripts/changelog-assemble.sh X.Y.Z (docs/release.md).
+check "changelog.d fragments assembled (scripts/changelog-assemble.sh X.Y.Z)" \
+    bash -c '[ -z "$(find changelog.d -maxdepth 1 -name "*.md" ! -name README.md -print -quit 2>/dev/null)" ]'
 check ".goreleaser.yml exists" test -f .goreleaser.yml
 check "mkdocs.yml exists" test -f mkdocs.yml
 

@@ -54,6 +54,12 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 		return nil, err
 	}
 	defer os.RemoveAll(listDir)
+	// Spell both by their physical paths. The base scan runs in tmp, and the
+	// working directory the kernel gives it is the physical path: on macOS
+	// TMPDIR is under /var, a symlink to /private/var, so the worktree paths
+	// handed to it (scan paths, --pr-files, the forwarded model) would name
+	// another spelling of its own checkout (#2001).
+	tmp, listDir = physicalPath(tmp), physicalPath(listDir)
 	if out, err := exec.CommandContext(context.Background(), "git", "-C", repoRoot, "worktree", "add", "--detach", "--quiet", tmp, ref).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("create base worktree: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -284,4 +290,13 @@ func forwardBaseScanLog(w io.Writer, log string) {
 			fmt.Fprintf(w, "--delta base: %s\n", line)
 		}
 	}
+}
+
+// physicalPath resolves symlinks in path, or returns it unchanged when it
+// can't.
+func physicalPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
 }

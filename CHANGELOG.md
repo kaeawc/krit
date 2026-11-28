@@ -673,6 +673,10 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- `--delta` on macOS: the base-ref worktree and its file list are spelled by their physical paths. `TMPDIR` is under
+  `/var`, a symlink to `/private/var`, so the base scan ran in `/private/var/...` while its scan paths, `--pr-files`
+  and forwarded build model named `/var/...`, and FIR's PR mode on the base side didn't analyze the changed files
+  (#2001).
 - The krit-fir daemon listens on `127.0.0.1` only. It bound every interface, which kept it reachable from other hosts
   and, on macOS and the BSDs, let another process bind `127.0.0.1` on the same port and take krit's connections:
   krit then failed with `unmarshal fir response: invalid character 'H'` on an HTTP server's `400 Bad Request` (#2017).

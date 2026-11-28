@@ -3,9 +3,12 @@
 package daemonclient
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -280,7 +283,44 @@ func TestHelperForeignListener(t *testing.T) {
 			_ = c.Close()
 		}
 	}()
+	// The socket file appears at bind(), before listen(): only this line
+	// tells the parent that a dial will reach the listener.
+	fmt.Println(foreignListenerReady)
 	time.Sleep(30 * time.Second)
+}
+
+// foreignListenerReady is the line TestHelperForeignListener prints once it
+// accepts connections.
+const foreignListenerReady = "krit-foreign-listener-ready"
+
+// waitForeignListenerReady reads the helper's stdout until it reports the
+// listener is accepting, or fails after timeout. Waiting for the socket file
+// instead raced the helper's listen(): a dial in between got ECONNREFUSED
+// (#2011, #2015).
+func waitForeignListenerReady(t *testing.T, stdout io.Reader, timeout time.Duration) {
+	t.Helper()
+	ready := make(chan bool, 1)
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			if strings.TrimSpace(sc.Text()) == foreignListenerReady {
+				ready <- true
+				// Keep draining so the helper never blocks on a full pipe.
+				for sc.Scan() {
+				}
+				return
+			}
+		}
+		ready <- false
+	}()
+	select {
+	case ok := <-ready:
+		if !ok {
+			t.Fatal("foreign listener exited before it was ready")
+		}
+	case <-time.After(timeout):
+		t.Fatal("foreign listener did not come up")
+	}
 }
 
 // A daemon owned by another user must stop EnsureRunning/EnsureCompatible
@@ -320,20 +360,15 @@ func TestEnsure_ForeignUIDDaemonIsNotSpawnedOver(t *testing.T) {
 	cmd := exec.Command(bin, "-test.run=^TestHelperForeignListener$")
 	cmd.Env = append(os.Environ(), "KRIT_TEST_SOCK="+sock)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 54321, Gid: 54321}}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Skipf("cannot run as another uid: %v", err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(sock); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("foreign listener did not come up")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForeignListenerReady(t, stdout, 5*time.Second)
 
 	if _, ok := Discover(root); ok {
 		t.Fatal("Discover must report absent for a foreign daemon")

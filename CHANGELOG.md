@@ -673,6 +673,11 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- A Kotlin class's supertypes are qualified through its own file's imports. `class BadgeView : View(context)` with
+  `import android.view.View` recorded `com.example.fake.View` when another package declared a class named `View`,
+  so rules that walk the class hierarchy missed the real Android ancestry. Lookup now follows Kotlin's order
+  (enclosing classes, explicit and aliased imports, the same package, star imports) before falling back to a project
+  class of that simple name, and each supertype is listed once (#2009).
 - The krit daemon, the pooled krit-fir daemon and the type oracles no longer inherit stray file descriptors from
   krit's caller. A wrapper that ran krit with a pipe it waits on (`2> >(tee log >&2)` in bash, a build tool reading
   a pipe on fd 3) hung until the daemon exited, up to its 30-minute idle timeout, because the daemon held the pipe's

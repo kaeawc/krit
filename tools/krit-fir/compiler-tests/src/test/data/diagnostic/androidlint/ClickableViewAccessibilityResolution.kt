@@ -1,5 +1,5 @@
 // RENDER_DIAGNOSTICS_FULL_TEXT
-// go-lines: 26, 27, 28, 33, 42, 43
+// go-lines: 21, 26, 27, 28, 33, 42, 43
 package clickable.resolution
 
 import android.content.Context

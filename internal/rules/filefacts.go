@@ -50,6 +50,7 @@ const (
 	slotUnusedImportRefs            = "unusedImportRefs"
 	slotUnusedVariableHasParseError = "unusedVariableHasParseError"
 	slotUnusedVariableScopeIndex    = "unusedVariableScopeIndex"
+	slotKotlinInterfaceDecls        = "kotlinInterfaceDecls"
 	slotPrintBuiltinShadows         = "printBuiltinShadows"
 	slotComposeContentDescImports   = "composeContentDescImports"
 	slotDeclaredTypeNames           = "declaredTypeNames"

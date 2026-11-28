@@ -1,8 +1,10 @@
 package rules_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ---------- AbstractClassCanBeConcreteClass ----------
@@ -714,6 +716,48 @@ val c = object : some.pkg.Unknown {
 }`)
 	if len(findings) != 0 {
 		t.Errorf("unexpected findings for an unresolved supertype: %v", findings)
+	}
+}
+
+// A `fun interface FooBar` in the file doesn't make another interface named
+// Foo SAM-convertible. A substring search for "fun interface Foo" matched it.
+func TestObjectLiteralToLambda_NegativeFunInterfaceWithLongerName(t *testing.T) {
+	findings := runRuleByName(t, "ObjectLiteralToLambda", `
+package test
+fun interface CallbackHandler {
+    fun handle()
+}
+val c = object : Callback {
+    override fun onDone() {
+        println("done")
+    }
+}`)
+	if len(findings) != 0 {
+		t.Errorf("a fun interface whose name extends the literal's supertype must not make it convertible: %v", findings)
+	}
+}
+
+// The rule scanned the file's text, and compiled a pattern, for every object
+// literal: quadratic in a file's literal count, 39.5 s for 4,000 literals in
+// one file (#1900). The file's interface declarations are now read once.
+func TestObjectLiteralToLambda_ManyLiteralsInOneFileIsNotQuadratic(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("package test\n\nfun interface Single {\n    fun one(x: Int)\n}\n\nval all = listOf(\n")
+	for i := range 3000 {
+		fmt.Fprintf(&b, "    object : Single { override fun one(x: Int) { println(x + %d) } },\n", i)
+	}
+	b.WriteString(")\n")
+	code := b.String()
+
+	done := make(chan int, 1)
+	go func() { done <- len(runRuleByName(t, "ObjectLiteralToLambda", code)) }()
+	select {
+	case n := <-done:
+		if n != 3000 {
+			t.Fatalf("findings = %d, want 3000 (one per literal)", n)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("ObjectLiteralToLambda took over 10s on 3,000 literals in one file")
 	}
 }
 

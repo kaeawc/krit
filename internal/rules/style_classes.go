@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/kaeawc/krit/internal/filefacts"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/typeinfer"
@@ -527,14 +528,6 @@ func isSAMConvertible(name string, file *scanner.File, resolver typeinfer.TypeRe
 		return true
 	}
 
-	// Check for "fun interface <Name>" in the same file (Kotlin fun interfaces)
-	fileText := string(file.Content)
-	// Look for "fun interface Name" pattern — handles the common case
-	target := "fun interface " + name
-	if strings.Contains(fileText, target) {
-		return true
-	}
-
 	// With type inference: check oracle for project-defined and dependency interfaces
 	// that have exactly one abstract function member (SAM interfaces).
 	// SAM conversion only works on Java interfaces or Kotlin "fun interface" —
@@ -623,14 +616,28 @@ func protectedMemberHasFixedVisibility(file *scanner.File, member uint32) bool {
 
 // fileDeclaresKotlinInterface reports whether the file declares `interface name`, and whether it is a `fun interface`.
 func fileDeclaresKotlinInterface(file *scanner.File, name string) (declared, isFun bool) {
-	re := regexp.MustCompile(`(?m)(\bfun\s+)?\binterface\s+` + regexp.QuoteMeta(name) + `\b`)
-	for _, m := range re.FindAllSubmatch(file.Content, -1) {
-		declared = true
-		if len(m[1]) > 0 {
-			isFun = true
-		}
-	}
+	isFun, declared = kotlinInterfaceDeclsIn(file)[name]
 	return declared, isFun
+}
+
+// kotlinInterfaceDeclRe matches an `interface Name` or `fun interface Name`
+// declaration, capturing the optional `fun` and the name.
+var kotlinInterfaceDeclRe = regexp.MustCompile("(?m)(\\bfun\\s+)?\\binterface\\s+(`[^`]+`|[\\p{L}_][\\p{L}\\p{N}_]*)")
+
+// kotlinInterfaceDeclsIn maps each interface name the file's text declares to
+// whether any of its declarations is a `fun interface`. It scans the file
+// once and is memoized per file: ObjectLiteralToLambda asks for every object
+// literal, and compiling a pattern and scanning the file per literal made
+// the rule quadratic in a file's literal count (#1900).
+func kotlinInterfaceDeclsIn(file *scanner.File) map[string]bool {
+	return filefacts.FileFact(fileFactsCache(), file, slotKotlinInterfaceDecls, func() map[string]bool {
+		decls := map[string]bool{}
+		for _, m := range kotlinInterfaceDeclRe.FindAllSubmatch(file.Content, -1) {
+			name := string(m[2])
+			decls[name] = decls[name] || len(m[1]) > 0
+		}
+		return decls
+	})
 }
 
 // abstractClassHasSubtypes reports an abstract class that some class in the project extends; it is a

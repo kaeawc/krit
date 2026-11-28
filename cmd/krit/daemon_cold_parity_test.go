@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kaeawc/krit/internal/daemon"
 )
 
 // runKritInDir runs the built binary from dir and returns stdout, stderr and
@@ -64,11 +66,14 @@ func parityFindings(t *testing.T, dir string, daemon bool, args ...string) strin
 func startParityDaemon(t *testing.T, repo string) {
 	t.Helper()
 	buildDaemonBinary(t)
+	// Registered before start: a start that fails after the daemon spawned
+	// (a timeout while it is still coming up) must not leak it. A stop with
+	// no daemon running is harmless.
+	t.Cleanup(func() { _, _, _ = runKrit(t, "daemon", "stop", "--repo", repo) })
 	if _, _, code := runKrit(t, "daemon", "start", "--repo", repo, "--timeout", "10s"); code != 0 {
 		log, _ := os.ReadFile(filepath.Join(repo, ".krit", "daemon.log"))
 		t.Fatalf("daemon start failed: exit=%d log=%q", code, log)
 	}
-	t.Cleanup(func() { _, _, _ = runKrit(t, "daemon", "stop", "--repo", repo) })
 }
 
 func writeRepoFile(t *testing.T, repo, rel, content string) string {
@@ -99,10 +104,12 @@ func TestDaemonScanAfterGradleScriptEditMatchesColdRun(t *testing.T) {
 	}
 	writeRepoFile(t, repo, "settings.gradle.kts",
 		"rootProject.name = \"demo\"\ninclude(\":a\", \":b\", \":c\", \":d\")\n")
-	// The daemon learns of the edit from its file watcher; give the event
-	// time to arrive before the next scan starts.
-	time.Sleep(time.Second)
-
+	// The daemon learns of the edit from its file watcher, asynchronously.
+	// Wait until the watcher has reported it, then compare one warm scan:
+	// retrying scans would hide a daemon that keeps the script's old parse
+	// (#1968), which only re-reads it once the edit is older than the racy
+	// window.
+	waitDaemonSawEdit(t, repo)
 	warm := parityFindings(t, repo, true, rules...)
 	cold := parityFindings(t, repo, false, rules...)
 	if !strings.Contains(cold, "has 4 arguments") {
@@ -134,5 +141,23 @@ func TestDaemonScanOfDotMatchesColdRunModuleNames(t *testing.T) {
 	}
 	if warm != cold {
 		t.Fatalf("daemon scan of . differs from a cold run:\ndaemon: %s\ncold:   %s", warm, cold)
+	}
+}
+
+// waitDaemonSawEdit polls the daemon's status until its watcher has reported
+// a changed path (DirtyFiles, which status does not drain), so the next scan
+// is the first one after the edit was seen. A fixed sleep failed on a loaded
+// machine where the event took longer to arrive (#1991).
+func waitDaemonSawEdit(t *testing.T, repo string) {
+	t.Helper()
+	socket := daemon.LocateSocketPath(repo)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var st daemon.StatusResult
+		if err := daemon.Call(socket, daemon.VerbStatus, nil, &st); err == nil && st.DirtyFiles > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon's watcher did not report the edit within 10s")
+		}
 	}
 }

@@ -673,6 +673,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- Parsing no longer crashes intermittently with `SIGSEGV` in `krit_symbol_name`. Flattening a tree kept the Go tree
+  alive only until the C fill call returned, but the symbol-name mapping after it still read the C tree, so under GC
+  pressure the tree could be freed mid-mapping (#2008).
 - A classpath entry that is a directory of classes (`build/classes/kotlin/main`, from `oracle.classpath`,
   `CLASSPATH` or a Gradle model) is fingerprinted by the classes inside it. The FIR check cache, the oracle cache and
   the Gradle classpath fingerprint keyed it by the directory's own size and modification time (or, for FIR, as a

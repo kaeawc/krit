@@ -175,6 +175,10 @@ func (c *symbolTypeCache) typeID(root C.TSNode, symbol uint16) uint16 {
 	return id
 }
 
+// flattenBeforeSymbolsHook, when set by a test, runs between krit_fill and
+// the symbol mapping, where the C tree must still be alive.
+var flattenBeforeSymbolsHook func()
+
 // flattenTree converts a tree-sitter tree into the struct-of-arrays FlatTree
 // with one cgo call to count and one to fill, instead of several per node.
 func flattenTree(root *sitter.Node) *FlatTree {
@@ -214,14 +218,23 @@ func flattenTree(root *sitter.Node) *FlatTree {
 	); rc != 0 {
 		panic("scanner: out of memory flattening tree")
 	}
-	// Only the C handle crossed cgo, so keep the Go tree from being finalized mid-call.
-	runtime.KeepAlive(root)
 
 	// Types holds raw grammar symbols until mapped to interned type IDs.
+	// symbolTypesFor and typeID read the language through node's C tree
+	// pointer (ts_tree_language(root.tree)).
+	if flattenBeforeSymbolsHook != nil {
+		flattenBeforeSymbolsHook()
+	}
 	cache := symbolTypesFor(node)
 	for i, sym := range t.Types {
 		t.Types[i] = cache.typeID(node, sym)
 	}
+	// Only the C handle crossed cgo, so keep the Go tree, whose finalizer
+	// frees the C tree, alive until the last call above has returned. Kept
+	// alive only through krit_fill, the tree was finalized under GC
+	// pressure while typeID still read through it: a SIGSEGV in
+	// krit_symbol_name (#2008).
+	runtime.KeepAlive(root)
 
 	t.buildNodesByType()
 	return normalizeBareReturnOperands(normalizeTopLevelAnnotations(t))

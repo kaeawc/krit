@@ -125,4 +125,29 @@ maven.install(
     known_contributing_modules = ["bazel_worker_java", "krit_fir_coverage_android"],
     repositories = ["https://maven-central.storage-download.googleapis.com/maven2"],
 )
+
+# rules_android resolves these two installs with Coursier too. Keep its
+# Google Maven repository and swap Maven Central for the mirror. The root
+# module's scalar attributes replace the dependency's, so repeat the ones
+# rules_android sets.
+maven.install(
+    name = "rules_android_maven",
+    aar_import_bzl_label = "@rules_android//rules:rules.bzl",
+    known_contributing_modules = ["rules_android", "krit_fir_coverage_android"],
+    repositories = [
+        "https://maven.google.com",
+        "https://maven-central.storage-download.googleapis.com/maven2",
+    ],
+    use_starlark_android_rules = True,
+)
+maven.install(
+    name = "android_ide_common_30_1_3",
+    aar_import_bzl_label = "@rules_android//rules:rules.bzl",
+    known_contributing_modules = ["rules_android", "krit_fir_coverage_android"],
+    repositories = [
+        "https://maven.google.com",
+        "https://maven-central.storage-download.googleapis.com/maven2",
+    ],
+    use_starlark_android_rules = True,
+)
 use_repo(maven, "maven")

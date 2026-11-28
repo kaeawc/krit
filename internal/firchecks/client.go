@@ -36,6 +36,7 @@ import (
 	"github.com/kaeawc/krit/internal/jvmaot"
 	"github.com/kaeawc/krit/internal/jvmargs"
 	"github.com/kaeawc/krit/internal/oracle"
+	"github.com/kaeawc/krit/internal/procfd"
 )
 
 // FirDaemon manages a long-lived krit-fir JVM process.
@@ -303,6 +304,9 @@ func startFirDaemonWithAOTMode(jarPath string, verbose bool, mode firAOTMode, ta
 	if err != nil {
 		return nil, fmt.Errorf("create stdout pipe: %w", err)
 	}
+	// The process outlives this run: keep the caller's stray
+	// descriptors (a pipe a wrapper waits on) out of it (#2016).
+	procfd.CloseOnExecInherited()
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start fir daemon: %w", err)
 	}

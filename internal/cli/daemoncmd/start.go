@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kaeawc/krit/internal/daemon"
+	"github.com/kaeawc/krit/internal/procfd"
 )
 
 // ExitForceKill is the exit code stop returns when SIGTERM did not
@@ -164,6 +165,9 @@ func spawnDaemon(binary, repo, socket string, idleTimeout time.Duration, clientB
 	cmd.Stdout = log
 	cmd.Stderr = log
 
+	// The process outlives this run: keep the caller's stray
+	// descriptors (a pipe a wrapper waits on) out of it (#2016).
+	procfd.CloseOnExecInherited()
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}

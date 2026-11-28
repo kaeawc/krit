@@ -1,7 +1,9 @@
 package typeinfer
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/kaeawc/krit/internal/scanner"
 )
@@ -72,5 +74,36 @@ fun use(provider: LocalStoreProvider) {
 		if got := r.ResolveFlatNode(call, file); got == nil || got.Name != "LocalStore" {
 			t.Errorf("%s typed as %+v, want LocalStore", text, got)
 		}
+	}
+}
+
+// Each level of a call or member chain resolves its receiver once.
+// Resolving it again per check doubled the work per level, so a long chain
+// the resolver cannot type took exponential time.
+func TestLongUnresolvedChainsResolveInLinearTime(t *testing.T) {
+	calls := "Calendar.getInstance()"
+	members := "Calendar.getInstance()"
+	for i := range 40 {
+		calls += fmt.Sprintf(".step%d()", i)
+		members += fmt.Sprintf(".field%d", i)
+	}
+	for name, chain := range map[string]string{"calls": calls, "members": members} {
+		t.Run(name, func(t *testing.T) {
+			file := parseTestFile(t, "package use\n\nimport java.util.Calendar\n\nfun f() {\n    val x = "+chain+"\n}\n")
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				r := NewResolver()
+				r.IndexFilesParallel([]*scanner.File{file}, 1)
+				if node := flatFirstOfTypeWithText(file, "property_declaration", "val x = "+chain); node != 0 {
+					r.ResolveFlatNode(file.FlatNamedChild(node, file.FlatNamedChildCount(node)-1), file)
+				}
+			}()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("indexing and resolving a 40-level %s chain did not finish in 10s", name)
+			}
+		})
 	}
 }

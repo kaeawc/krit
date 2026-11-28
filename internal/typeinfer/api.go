@@ -890,7 +890,12 @@ func (r *defaultResolver) inferCallExpressionTypeFlat(idx uint32, file *scanner.
 	}
 
 	if file.FlatType(firstChild) == "navigation_expression" && funcName != "" {
-		if t := r.inferCallOnNavigationExprFlat(idx, firstChild, funcName, file, it); t != nil {
+		// Resolve the receiver once: every check below reads it, and
+		// resolving it again per check doubles the work at each level of a
+		// call chain.
+		receiverIdx := flatNavigationReceiver(file, firstChild)
+		receiverType := r.ResolveFlatNode(receiverIdx, file)
+		if t := r.inferCallOnNavigationExprFlat(receiverIdx, receiverType, firstChild, funcName, file); t != nil {
 			return t
 		}
 		// The receiver is a type the project does not declare (a library
@@ -900,7 +905,7 @@ func (r *defaultResolver) inferCallExpressionTypeFlat(idx uint32, file *scanner.
 		// through a supertype or generic receiver lookupExtension does not
 		// match, so those keep the name lookup.
 		if !r.hasExtensionNamed(funcName) &&
-			r.receiverIsNonProjectType(flatNavigationReceiver(file, firstChild), file) {
+			r.isNonProjectType(receiverType) {
 			return UnknownType()
 		}
 	}
@@ -908,15 +913,14 @@ func (r *defaultResolver) inferCallExpressionTypeFlat(idx uint32, file *scanner.
 	return r.inferCallByFuncNameFlat(funcName, file, file.FlatStartByte(idx))
 }
 
-func (r *defaultResolver) inferCallOnNavigationExprFlat(_ uint32, navIdx uint32, funcName string, file *scanner.File, _ *ImportTable) *ResolvedType {
-	receiverIdx := flatNavigationReceiver(file, navIdx)
+// inferCallOnNavigationExprFlat types a call on an explicit receiver whose
+// node is receiverIdx and whose type the caller resolved as receiverType.
+func (r *defaultResolver) inferCallOnNavigationExprFlat(receiverIdx uint32, receiverType *ResolvedType, navIdx uint32, funcName string, file *scanner.File) *ResolvedType {
 	if funcName == "apply" || funcName == "also" {
-		receiverType := r.ResolveFlatNode(receiverIdx, file)
 		if receiverType != nil && receiverType.Kind != TypeUnknown {
 			return receiverType
 		}
 	}
-	receiverType := r.ResolveFlatNode(receiverIdx, file)
 	if receiverType != nil && receiverType.Kind != TypeUnknown {
 		if m := r.lookupReceiverStdlibMethod(receiverType, funcName); m != nil {
 			return r.applyStdlibReturnType(m, receiverType)
@@ -945,14 +949,10 @@ func (r *defaultResolver) hasExtensionNamed(name string) bool {
 	return false
 }
 
-// receiverIsNonProjectType reports whether the receiver node resolves to a
-// known type that no source file declares. An unknown receiver, or one typed
-// as a source class, is not: its members are indexed by name.
-func (r *defaultResolver) receiverIsNonProjectType(receiverIdx uint32, file *scanner.File) bool {
-	if receiverIdx == 0 {
-		return false
-	}
-	t := r.ResolveFlatNode(receiverIdx, file)
+// isNonProjectType reports whether t is a known type that no source file
+// declares. An unknown type, or a source class, is not: its members are
+// indexed by name.
+func (r *defaultResolver) isNonProjectType(t *ResolvedType) bool {
 	if t == nil || t.Kind == TypeUnknown || t.Name == "" {
 		return false
 	}
@@ -1011,13 +1011,14 @@ func (r *defaultResolver) inferNavigationExpressionTypeFlat(idx uint32, file *sc
 	memberName := flatLastIdentifierText(file, idx)
 	receiverIdx := flatNavigationReceiver(file, idx)
 	if memberName != "" && receiverIdx != 0 {
+		// Resolved once and reused below: resolving the receiver again per
+		// check doubles the work at each level of a member chain.
+		receiverType := r.ResolveFlatNode(receiverIdx, file)
 		if memberName == "apply" || memberName == "also" {
-			receiverType := r.ResolveFlatNode(receiverIdx, file)
 			if receiverType != nil && receiverType.Kind != TypeUnknown {
 				return receiverType
 			}
 		}
-		receiverType := r.ResolveFlatNode(receiverIdx, file)
 		if receiverType != nil && receiverType.Kind != TypeUnknown {
 			if m := r.lookupReceiverStdlibMethod(receiverType, memberName); m != nil {
 				return r.applyStdlibReturnType(m, receiverType)
@@ -1032,7 +1033,7 @@ func (r *defaultResolver) inferNavigationExpressionTypeFlat(idx uint32, file *sc
 				return knownOrUnknown(retType)
 			}
 		}
-		return r.ResolveFlatNode(receiverIdx, file)
+		return receiverType
 	}
 	return UnknownType()
 }

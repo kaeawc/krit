@@ -1,0 +1,2 @@
+- src/main/java/com/example/More.kt:33:22: UseKtx: Use the KTX extension function `String.toUri` instead? # context.getString() is annotated @NonNull in the SDK; krit does not read Java nullability annotations, so it cannot prove the argument non-null
+- src/main/java/com/example/More.kt:53:26: UseKtx: Use the KTX extension function `String.toUri` instead? # Intent.ACTION_VIEW is a Java String constant, non-null to Kotlin; krit does not see Java constants from source

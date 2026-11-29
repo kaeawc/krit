@@ -40,6 +40,7 @@ const (
 	ALCI18N          AndroidLintCategory = "i18n"
 	ALCIcons         AndroidLintCategory = "icons"
 	ALCMessages      AndroidLintCategory = "messages"
+	ALCProductivity  AndroidLintCategory = "productivity"
 	ALCUnknown       AndroidLintCategory = "unknown"
 )
 

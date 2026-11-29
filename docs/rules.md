@@ -774,8 +774,10 @@ A port of an Android Lint 32.4.1 check with recorded Lint output under `tests/fi
   `Range.intersect`, `Menu.getItem` and `Bitmap.getPixel` / `setPixel`. As in Lint, the call must resolve to the
   extension's overload, the argument that becomes the receiver must be definitely non-null, the file must not declare
   or import another symbol of the extension's name, and the extension's library must be available, which krit reads
-  from the module's declared dependencies (`androidx.core:core-ktx`, or activity, fragment, appcompat, material,
-  lifecycle-viewmodel-savedstate or navigation, which bring it onto the compile classpath). Non-null proof is from
+  from the dependencies declared anywhere in the project (`androidx.core:core-ktx`, or activity, fragment, appcompat,
+  material, lifecycle-viewmodel-savedstate or navigation, which bring it onto the compile classpath). Lint checks each
+  module's own classpath, so in a multi-module project krit also reports a module without core-ktx when another module
+  declares it (#2108). Non-null proof is from
   source: literals, `!!`, elvis, casts, null checks and declared types, but not Java nullability annotations. Lint's
   block extensions (`SharedPreferences.edit { }`, `withStyledAttributes`, `transaction`, `withSave`) are not ported
   yet.

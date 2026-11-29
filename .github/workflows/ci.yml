@@ -45,6 +45,30 @@ jobs:
           ./krit --generate-schema | diff -u schemas/krit-config.schema.json - \
             || { echo "::error::schemas/krit-config.schema.json is stale; run make schema and commit it"; exit 1; }
 
+  # Changelog entries are changelog.d/ fragments (#1807): a PR that adds lines
+  # under CHANGELOG.md's ## [Unreleased] conflicts with every other open PR on
+  # GitHub. The pre-push hook (scripts/pre-push.sh) runs the same checks. The
+  # direct-edit check reads the history back to the merge base and to the
+  # commit that added changelog.d/README.md, hence fetch-depth: 0.
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Changelog fragments are well-formed
+        run: go run ./internal/devtools/changelogfrag lint
+      - name: No direct CHANGELOG.md edits under [Unreleased]
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: go run ./internal/devtools/changelogfrag check -base "$BASE_SHA" -head "$HEAD_SHA"
+
   # Cross-vet the whole tree (including test files) for Windows so untagged
   # Unix-only syscalls (Flock, Stat_t, Setsid, ...) fail CI instead of
   # breaking the Windows release build. tree-sitter needs cgo, so use the

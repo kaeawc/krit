@@ -1,4 +1,3 @@
-# Git merges CHANGELOG.md additions from both sides instead of conflicting:
-# every PR appends to the same [Unreleased] lists, so parallel PRs otherwise
-# always conflict there on rebase. Review the result for duplicated entries.
-CHANGELOG.md merge=union
+# CHANGELOG.md has no merge=union on purpose (#1807). GitHub ignores merge drivers when it decides whether a PR can
+# merge, so union never spared a PR a conflict there, and local union merges silently kept the old lines of reworded
+# entries (#1813). Changelog entries are changelog.d/ fragments instead; see changelog.d/README.md.

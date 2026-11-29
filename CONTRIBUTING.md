@@ -50,7 +50,8 @@ changed files make it relevant:
 | `oraclefp`: `go run ./internal/devtools/oraclefpcheck` | rules, oracle, FIR checks, type inference, playground | build-verify |
 | `schema`: `schemas/krit-config.schema.json` matches `krit --generate-schema` | rules, schema, config, `cmd/krit/` | (generated file) |
 | `gomod`: `go mod tidy -diff` | go.mod / go.sum | build |
-| `test`: changed packages through `scripts/go-test.sh`, plus `./internal/rules` and `TestFirGoldenGoLines` for fixture edits, and `cmd/krit`'s `TestAndroidLintParityFixtures` (Android Lint fixtures) and `TestChangelogLintParityFixtureCounts` (those fixtures or `CHANGELOG.md`), and `internal/cache`'s `TestRulePathHeuristicsReadProjectPath` and `TestRulePathMarkersCoverRules`, which scan the rules' sources (`internal/rules/`; the markers gate also runs for the shared path classifiers it reads). A new test outside `internal/rules` that reads the rules' sources must also be planned in `test_targets`, or `TestRuleChangePlansRulesSourceGates` fails | Go files, fixtures, testdata, `CHANGELOG.md` | test |
+| `changelog`: `changelog.d/` fragments are well-formed, and the branch adds no lines under `CHANGELOG.md`'s `## [Unreleased]` by hand (see [Changelog](#changelog)) | `CHANGELOG.md`, `changelog.d/` | changelog |
+| `test`: changed packages through `scripts/go-test.sh`, plus `./internal/rules` and `TestFirGoldenGoLines` for fixture edits, and `cmd/krit`'s `TestAndroidLintParityFixtures` (Android Lint fixtures) and `TestChangelogLintParityFixtureCounts` (those fixtures, `CHANGELOG.md` or `changelog.d/`), and `internal/cache`'s `TestRulePathHeuristicsReadProjectPath` and `TestRulePathMarkersCoverRules`, which scan the rules' sources (`internal/rules/`; the markers gate also runs for the shared path classifiers it reads). A new test outside `internal/rules` that reads the rules' sources must also be planned in `test_targets`, or `TestRuleChangePlansRulesSourceGates` fails | Go files, fixtures, testdata, `CHANGELOG.md`, `changelog.d/` | test |
 | `actions`: `scripts/lint-actions.sh` | `.github/` | actionlint |
 | `docs`: `scripts/validate_mkdocs_nav.sh`, `mkdocs build --strict` if installed | docs, mkdocs.yml, docgen | Documentation |
 | `winvet`: `GOOS=windows go vet ./...` | Go files change and mingw-w64 is on PATH | windows-vet |
@@ -168,3 +169,21 @@ effective stability is `StabilityEvolving`.
   The pre-push hook (`make hooks`) runs the cheap subset on every push.
 - Use clear, descriptive commit messages.
 - New rules must use the v2 registry and the appropriate local base.
+- Add your changelog entry as a `changelog.d/` fragment; don't edit
+  `CHANGELOG.md` (see [Changelog](#changelog)).
+
+## Changelog
+
+Each PR adds one new file, `changelog.d/<issue>-<slug>.md`, with its entries
+as `- ` bullets under `### Added`, `### Changed`, `### Fixed` (or
+`Deprecated`, `Removed`, `Security`) headings. Don't add lines under
+`CHANGELOG.md`'s `## [Unreleased]`: every PR that does conflicts with all the
+other open PRs on GitHub, which ignores `.gitattributes` merge drivers when it
+decides whether a PR can merge (#1807). To reword an existing entry, delete it
+from `CHANGELOG.md` and put the new wording in a fragment.
+[`changelog.d/README.md`](changelog.d/README.md) has the format and an
+example. The pre-push hook and CI's `changelog` job validate fragments and
+reject direct `## [Unreleased]` additions; branches opened before fragments
+landed keep their own entries until they merge. A release folds the fragments into
+`CHANGELOG.md` with `scripts/changelog-assemble.sh X.Y.Z`
+([docs/release.md](docs/release.md)).

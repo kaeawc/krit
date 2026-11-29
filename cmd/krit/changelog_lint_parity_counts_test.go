@@ -22,11 +22,12 @@ var (
 	backtickedNameRe  = regexp.MustCompile("`([A-Za-z][A-Za-z0-9]*)`")
 )
 
-// lintParityCountClaims returns the claims in changelog's `## [Unreleased]` section. A released section is history and
-// is not re-counted. An entry is a top-level `- ` bullet and its indented continuation lines, sub-bullets included.
-func lintParityCountClaims(changelog string) []lintParityCountClaim {
+// lintParityCountClaims returns the claims in changelog's `## [Unreleased]` section, or in all of it when fragment is
+// set: a changelog.d/ fragment (#1807) is all unreleased. A released section is history and is not re-counted. An entry
+// is a top-level `- ` bullet and its indented continuation lines, sub-bullets included.
+func lintParityCountClaims(changelog string, fragment bool) []lintParityCountClaim {
 	var claims []lintParityCountClaim
-	inUnreleased := false
+	inUnreleased := fragment
 	var entry []string
 	entryLine := 0
 	flush := func() {
@@ -71,10 +72,11 @@ func lintParityCountClaims(changelog string) []lintParityCountClaim {
 
 // lintParityCountProblems checks each claim against the cases TestAndroidLintParityFixtures replays: the
 // <fixtures>/<RuleID>/<case>/lint-32.4.1.txt files of the rules the entry names. A backticked name without a fixture
-// directory (a Lint detector, a script) does not count.
-func lintParityCountProblems(changelog, fixtures string) ([]string, error) {
+// directory (a Lint detector, a script) does not count. file names the text in messages; fragment is as for
+// lintParityCountClaims.
+func lintParityCountProblems(file, changelog string, fragment bool, fixtures string) ([]string, error) {
 	var problems []string
-	for _, claim := range lintParityCountClaims(changelog) {
+	for _, claim := range lintParityCountClaims(changelog, fragment) {
 		total := 0
 		var parts []string
 		for _, name := range claim.names {
@@ -90,30 +92,67 @@ func lintParityCountProblems(changelog, fixtures string) ([]string, error) {
 		}
 		switch {
 		case len(parts) == 0:
-			problems = append(problems, fmt.Sprintf("CHANGELOG.md:%d says %d recorded project fixtures but names no rule "+
-				"with a tests/fixtures/android-lint/<RuleID>/ directory. Name the rules in backticks.", claim.line, claim.claimed))
+			problems = append(problems, fmt.Sprintf("%s:%d says %d recorded project fixtures but names no rule "+
+				"with a tests/fixtures/android-lint/<RuleID>/ directory. Name the rules in backticks.", file, claim.line, claim.claimed))
 		case total != claim.claimed:
-			problems = append(problems, fmt.Sprintf("CHANGELOG.md:%d says %d recorded project fixtures, but the rules it "+
+			problems = append(problems, fmt.Sprintf("%s:%d says %d recorded project fixtures, but the rules it "+
 				"names have %d (%s). Change the entry's count to %d, or name the rule whose fixtures it leaves out.",
-				claim.line, claim.claimed, total, strings.Join(parts, ", "), total))
+				file, claim.line, claim.claimed, total, strings.Join(parts, ", "), total))
 		}
 	}
 	return problems, nil
 }
 
-// TestChangelogLintParityFixtureCounts keeps each Unreleased CHANGELOG count of recorded Lint parity fixtures equal to
-// the cases on disk. Reviews kept recounting them by hand, and two entries had landed miscounted.
+// TestChangelogLintParityFixtureCounts keeps each Unreleased CHANGELOG count of recorded Lint parity fixtures, and
+// each count in a changelog.d/ fragment (#1807), equal to the cases on disk. Reviews kept recounting them by hand, and
+// two entries had landed miscounted.
 func TestChangelogLintParityFixtureCounts(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "CHANGELOG.md"))
+	root := filepath.Join("..", "..")
+	fixtures := filepath.Join(root, "tests", "fixtures", "android-lint")
+	fragments, err := filepath.Glob(filepath.Join(root, "changelog.d", "*.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	problems, err := lintParityCountProblems(string(data), filepath.Join("..", "..", "tests", "fixtures", "android-lint"))
+	files := []string{"CHANGELOG.md"}
+	for _, f := range fragments {
+		if filepath.Base(f) != "README.md" {
+			files = append(files, "changelog.d/"+filepath.Base(f))
+		}
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		problems, err := lintParityCountProblems(file, string(data), file != "CHANGELOG.md", fixtures)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range problems {
+			t.Error(p)
+		}
+	}
+}
+
+func TestLintParityCountProblemsInFragment(t *testing.T) {
+	fixtures := t.TempDir()
+	dir := filepath.Join(fixtures, "Alpha", "positive")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lint-32.4.1.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const fragment = "### Added\n- `Alpha` matches Lint on 2 recorded project fixtures (#1).\n" +
+		"- `Alpha` matches Lint on 1 recorded project fixtures (#2).\n"
+	problems, err := lintParityCountProblems("changelog.d/1-alpha.md", fragment, true, fixtures)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range problems {
-		t.Error(p)
+	want := "changelog.d/1-alpha.md:2 says 2 recorded project fixtures, but the rules it names have 1 (Alpha 1). " +
+		"Change the entry's count to 1, or name the rule whose fixtures it leaves out."
+	if got := strings.Join(problems, "\n"); got != want {
+		t.Errorf("problems differ\n--- got\n%s\n--- want\n%s", got, want)
 	}
 }
 
@@ -149,7 +188,7 @@ func TestLintParityCountProblems(t *testing.T) {
 
 - ` + "`Alpha`" + ` matches Lint on 9 recorded project fixtures.
 `
-	problems, err := lintParityCountProblems(changelog, fixtures)
+	problems, err := lintParityCountProblems("CHANGELOG.md", changelog, false, fixtures)
 	if err != nil {
 		t.Fatal(err)
 	}

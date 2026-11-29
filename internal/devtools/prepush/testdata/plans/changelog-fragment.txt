@@ -1,0 +1,7 @@
+# A changelog fragment is validated, and its Lint parity fixture counts are
+# checked like an Unreleased CHANGELOG entry's (#1807).
+changelog.d/1807-changelog-fragments.md
+---
+merge
+changelog
+test krit:TestChangelogLintParityFixtureCounts

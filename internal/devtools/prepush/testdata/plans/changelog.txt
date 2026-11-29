@@ -1,5 +1,7 @@
-# A CHANGELOG edit checks its Lint parity fixture counts, and nothing slower.
+# A CHANGELOG edit runs the direct-edit check and its Lint parity fixture
+# counts, and nothing slower.
 CHANGELOG.md
 ---
 merge
+changelog
 test krit:TestChangelogLintParityFixtureCounts

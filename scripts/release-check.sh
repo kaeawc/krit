@@ -20,6 +20,21 @@ check() {
     fi
 }
 
+# check_show is check, but prints the command's output when it fails, for checks whose output says what to fix.
+check_show() {
+    local name="$1" out
+    shift
+    echo -n "  $name... "
+    if out=$("$@" 2>&1); then
+        echo -e "${GREEN}PASS${NC}"
+        PASS=$((PASS + 1))
+    else
+        echo -e "${RED}FAIL${NC}"
+        printf '%s\n' "$out" | sed 's/^/      /'
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 echo "=== Krit Release Checklist ==="
 echo ""
 
@@ -59,6 +74,11 @@ check "README.md exists" test -f README.md
 check "LICENSE exists" test -f LICENSE
 check "CONTRIBUTING.md exists" test -f CONTRIBUTING.md
 check "CHANGELOG.md exists" test -f CHANGELOG.md
+check_show "changelog.d fragments are well-formed" go run ./internal/devtools/changelogfrag lint
+# A stable release folds the fragments in first: scripts/changelog-assemble.sh X.Y.Z (docs/release.md).
+check_show "changelog.d fragments assembled (scripts/changelog-assemble.sh X.Y.Z)" \
+    bash -c 'left=$(find changelog.d -maxdepth 1 -name "*.md" ! -name README.md ! -name ".*" 2>/dev/null | sort)
+        [ -z "$left" ] || { echo "not yet in CHANGELOG.md:"; echo "$left"; exit 1; }'
 check ".goreleaser.yml exists" test -f .goreleaser.yml
 check "mkdocs.yml exists" test -f mkdocs.yml
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/kaeawc/krit/internal/cache"
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
@@ -147,5 +148,45 @@ func TestRunDispatchOrLoadBundle_AnalysisCacheCrossFindingsDoNotShortCircuit(t *
 	}
 	if store.loadCalls < 1 {
 		t.Errorf("non-bundle WarmCrossFindings must let the regular dispatchBundleLoad fire; got loadCalls=%d", store.loadCalls)
+	}
+}
+
+// A full-bundle hit while the per-file cache lacks some of the run's files
+// must not serve the run: dispatch is the only step that writes per-file
+// entries, so the lost ones stayed missing on every later run (#1996). A
+// complete lookup still serves the bundle, and so does an empty one, the cache
+// of another configuration: repairing it would rewrite it on every switch.
+func TestRunDispatchOrLoadBundle_LostPerFileEntriesDeclineFullBundle(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result *cache.Result
+		hit    bool
+	}{
+		{"lost entries", &cache.Result{TotalFiles: 3, TotalCached: 2}, false},
+		{"complete", &cache.Result{TotalFiles: 3, TotalCached: 3}, true},
+		{"no lookup", nil, true},
+		{"another configuration's cache", &cache.Result{TotalFiles: 3}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &recordingPreviewStore{loaded: &scanner.FindingColumns{}}
+			host := ProjectHostState{FindingsBundleStore: store, FindingsBundleCacheRoot: "/repo"}
+			_, _, hit, _, err := runDispatchOrLoadBundle(
+				context.Background(),
+				ProjectArgs{},
+				host,
+				IndexResult{CacheResult: tc.result},
+				ParseResult{},
+				scanner.RunFingerprint{Version: "v1"},
+				true,
+				deltaManifestData{},
+				nil,
+			)
+			if err != nil {
+				t.Fatalf("runDispatchOrLoadBundle: %v", err)
+			}
+			if hit != tc.hit {
+				t.Fatalf("bundle hit = %v, want %v", hit, tc.hit)
+			}
+		})
 	}
 }

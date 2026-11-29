@@ -122,7 +122,7 @@ type countingUntrackedIndex struct {
 	roots []string
 }
 
-func (c *countingUntrackedIndex) Untracked(root string) ([]string, bool) {
+func (c *countingUntrackedIndex) Untracked(root string) ([]string, bool, error) {
 	c.roots = append(c.roots, root)
 	return c.CachedIndex.Untracked(root)
 }
@@ -235,5 +235,60 @@ func TestInterruptedDeltaRemovesItsWorktree(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(root, "tmp", "krit-delta-*")); len(left) > 0 {
 		t.Errorf("temporary directories left behind: %v", left)
+	}
+}
+
+// When git cannot list the untracked files, --diff shows every finding, as it
+// does when git diff fails, instead of silently dropping the findings in new
+// files (#2102 review). Both through the run's index and without one.
+func TestDiffFilterFailsOpenWhenUntrackedListingFails(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not on PATH")
+	}
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRepo(t, repo, map[string]string{"src/A.kt": "package a\n"})
+	tracked := filepath.Join(repo, "src/A.kt")
+	writeFile(t, tracked, "package a\n\nfun a() = 1\n")
+	newFile := filepath.Join(repo, "src/New.kt")
+	writeFile(t, newFile, "package a\n")
+	fakeDir := t.TempDir()
+	writeFile(t, filepath.Join(fakeDir, "git"), "#!/bin/sh\n"+
+		"case \" $* \" in *\" ls-files \"*\"--others\"*) echo 'fatal: listing failed' >&2; exit 128;; esac\n"+
+		"exec "+realGit+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(fakeDir, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Chdir(repo)
+
+	for name, idx := range map[string]trackedfiles.Index{"index": trackedfiles.NewUncachedGitIndex(), "no index": nil} {
+		t.Run(name, func(t *testing.T) {
+			r := &runner{f: freshScanFlags(t), paths: []string{repo}, trackedFiles: idx}
+			if idx != nil {
+				// The file walk asks first and keeps working without them.
+				if files, ok := idx.Files(repo); !ok || !slices.Contains(files, "src/A.kt") {
+					t.Fatalf("the walk's listing = %v, %v", files, ok)
+				}
+			}
+			if _, err := r.untrackedUnderScanPaths(); err == nil {
+				t.Error("a failed untracked listing is not reported")
+			}
+			if _, err := r.untrackedInRepo(); err == nil {
+				t.Error("a failed repository untracked listing is not reported")
+			}
+			cols := scanner.CollectFindings([]scanner.Finding{
+				{File: tracked, Line: 3, Col: 1, Rule: "R", RuleSet: "style", Severity: "warning", Message: "tracked"},
+				{File: newFile, Line: 1, Col: 1, Rule: "R", RuleSet: "style", Severity: "warning", Message: "new"},
+			})
+			r.allColumns = &cols
+			r.applyDiffFilter("HEAD")
+			if got := r.allColumns.Len(); got != 2 {
+				t.Errorf("--diff kept %d of 2 findings; a failed untracked listing must show all of them", got)
+			}
+		})
 	}
 }

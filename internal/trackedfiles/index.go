@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,20 +60,25 @@ type CachedIndex struct {
 	// ignore. They are merged into every successful listing but never
 	// persisted: the persisted listing is keyed on .git/index and HEAD,
 	// which a new untracked file does not change.
-	untracked func(root string) []string
+	untracked func(root string) ([]string, error)
 
 	mu    sync.Mutex
 	cache map[string]cachedEntry
 	// untrackedCache memoizes untracked's listing per root, shared by Files
 	// and Untracked.
-	untrackedCache map[string][]string
+	untrackedCache map[string]untrackedListing
+}
+
+type untrackedListing struct {
+	files []string
+	err   error
 }
 
 // UntrackedIndex is an Index that also reports a root's untracked files on
 // their own.
 type UntrackedIndex interface {
 	Index
-	Untracked(root string) ([]string, bool)
+	Untracked(root string) ([]string, bool, error)
 }
 
 type cachedEntry struct {
@@ -135,7 +141,7 @@ func NewCachedIndex(runner Runner) *CachedIndex {
 	return &CachedIndex{
 		runner:         runner,
 		cache:          make(map[string]cachedEntry),
-		untrackedCache: make(map[string][]string),
+		untrackedCache: make(map[string]untrackedListing),
 	}
 }
 
@@ -143,31 +149,38 @@ func NewCachedIndex(runner Runner) *CachedIndex {
 // tracks nor ignores. git lists them at most once per root for the index's
 // run, whether Files or Untracked asks first: --diff and --delta read the
 // listing the file walk already made (#1958). ok is false when the index
-// lists no untracked files.
-func (i *CachedIndex) Untracked(root string) ([]string, bool) {
+// lists no untracked files. A failed listing is an error here, while Files
+// goes on without the untracked files: --diff shows every finding then
+// rather than drop those in new files (#2102 review).
+func (i *CachedIndex) Untracked(root string) ([]string, bool, error) {
 	if i == nil || i.untracked == nil {
-		return nil, false
+		return nil, false, nil
 	}
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
-	return append([]string(nil), i.untrackedFor(root)...), true
+	listed := i.untrackedFor(root)
+	if listed.err != nil {
+		return nil, true, listed.err
+	}
+	return append([]string(nil), listed.files...), true, nil
 }
 
 // untrackedFor returns root's memoized untracked listing, listing it first
 // when no caller has.
-func (i *CachedIndex) untrackedFor(root string) []string {
+func (i *CachedIndex) untrackedFor(root string) untrackedListing {
 	i.mu.Lock()
-	files, ok := i.untrackedCache[root]
+	listed, ok := i.untrackedCache[root]
 	i.mu.Unlock()
 	if ok {
-		return files
+		return listed
 	}
-	files = i.untracked(root)
+	files, err := i.untracked(root)
+	listed = untrackedListing{files: files, err: err}
 	i.mu.Lock()
-	i.untrackedCache[root] = files
+	i.untrackedCache[root] = listed
 	i.mu.Unlock()
-	return files
+	return listed
 }
 
 // Files returns a defensive copy of the tracked files for root.
@@ -191,7 +204,7 @@ func (i *CachedIndex) Files(root string) ([]string, bool) {
 	var untracked chan []string
 	if i.untracked != nil {
 		untracked = make(chan []string, 1)
-		go func() { untracked <- i.untrackedFor(root) }()
+		go func() { untracked <- i.untrackedFor(root).files }()
 	}
 	files, ok := i.runner.List(root)
 	files = append([]string(nil), files...)
@@ -229,16 +242,20 @@ func (GitRunner) List(root string) ([]string, bool) {
 
 // GitUntrackedFiles lists the files under root that git does not track
 // and .gitignore does not exclude, relative to root.
-func GitUntrackedFiles(root string) []string {
+func GitUntrackedFiles(root string) ([]string, error) {
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out, err := exec.CommandContext(context.Background(), gitBin, "-C", root, "ls-files", "-z", "--others", "--exclude-standard").Output()
 	if err != nil {
-		return nil
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+			return nil, fmt.Errorf("git ls-files --others in %s: %w: %s", root, err, bytes.TrimSpace(exitErr.Stderr))
+		}
+		return nil, fmt.Errorf("git ls-files --others in %s: %w", root, err)
 	}
-	return splitNULFiles(out)
+	return splitNULFiles(out), nil
 }
 
 // appendMissing appends the entries of extra that files does not contain.

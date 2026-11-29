@@ -57,6 +57,7 @@ type runUntracked struct {
 	scanErr  error
 	repoOnce sync.Once
 	repo     []string
+	repoErr  error
 }
 
 // untrackedUnderScanPaths is the runner's untrackedFiles: each scan
@@ -80,7 +81,12 @@ func (r *runner) untrackedUnderScanPaths() ([]string, error) {
 				files = append(files, listed...)
 				continue
 			}
-			for _, name := range r.untrackedIn(abs) {
+			names, err := r.untrackedIn(abs)
+			if err != nil {
+				r.untracked.scanErr = err
+				return
+			}
+			for _, name := range names {
 				files = append(files, filepath.Join(abs, filepath.FromSlash(name)))
 			}
 		}
@@ -95,17 +101,18 @@ func (r *runner) untrackedUnderScanPaths() ([]string, error) {
 func (r *runner) untrackedInRepo() ([]string, error) {
 	r.untracked.repoOnce.Do(func() {
 		top := gitRootResolver()(".")
-		r.untracked.repo = r.untrackedIn(top)
+		r.untracked.repo, r.untracked.repoErr = r.untrackedIn(top)
 	})
-	return r.untracked.repo, nil
+	return r.untracked.repo, r.untracked.repoErr
 }
 
 // untrackedIn lists dir's untracked files relative to dir, through the run's
-// index when it has one.
-func (r *runner) untrackedIn(dir string) []string {
+// index when it has one. A failed listing is an error, so the --diff filter
+// shows every finding instead of dropping those in new files.
+func (r *runner) untrackedIn(dir string) ([]string, error) {
 	if idx, ok := r.trackedFiles.(trackedfiles.UntrackedIndex); ok {
-		if names, ok := idx.Untracked(dir); ok {
-			return names
+		if names, ok, err := idx.Untracked(dir); ok {
+			return names, err
 		}
 	}
 	return trackedfiles.GitUntrackedFiles(dir)

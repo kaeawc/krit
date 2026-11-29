@@ -152,19 +152,47 @@ func ParamAnnotationsOf(r TypeResolver) ParamAnnotationIndex {
 }
 
 // TopLevelFunctionIndex answers whether a non-private top-level source
-// function, one other files of its package can call, has an FQN. HasFunction
-// also answers for members, which the resolver records under pkg.name too.
+// function, one other files of its package can call without a receiver, has an
+// FQN. HasFunction also answers for members, which the resolver records under
+// pkg.name too. HasTopLevelFunctionTaking also requires that the function can
+// take nargs arguments.
 type TopLevelFunctionIndex interface {
 	HasTopLevelFunction(fqn string) bool
+	HasTopLevelFunctionTaking(fqn string, nargs int) bool
+	HasTopLevelExtension(fqn string) bool
+}
+
+// HasTopLevelExtension reports whether r, or the source resolver it wraps,
+// indexes a non-private top-level extension function fqn. A resolver without
+// the index answers false.
+func HasTopLevelExtension(r TypeResolver, fqn string) bool {
+	for cur := r; cur != nil; {
+		if t, ok := cur.(TopLevelFunctionIndex); ok {
+			return t.HasTopLevelExtension(fqn)
+		}
+		w, ok := cur.(interface{ Fallback() TypeResolver })
+		if !ok {
+			break
+		}
+		cur = w.Fallback()
+	}
+	return false
 }
 
 // HasTopLevelFunction reports whether r, or the source resolver it wraps,
 // indexes a top-level function fqn. A resolver without the index answers
 // HasFunction.
 func HasTopLevelFunction(r TypeResolver, fqn string) bool {
+	return HasTopLevelFunctionTaking(r, fqn, -1)
+}
+
+// HasTopLevelFunctionTaking is HasTopLevelFunction for a call passing nargs
+// arguments (a trailing lambda included): a function that cannot take that
+// many does not count. A negative nargs matches any arity.
+func HasTopLevelFunctionTaking(r TypeResolver, fqn string, nargs int) bool {
 	for cur := r; cur != nil; {
 		if t, ok := cur.(TopLevelFunctionIndex); ok {
-			return t.HasTopLevelFunction(fqn)
+			return t.HasTopLevelFunctionTaking(fqn, nargs)
 		}
 		w, ok := cur.(interface{ Fallback() TypeResolver })
 		if !ok {

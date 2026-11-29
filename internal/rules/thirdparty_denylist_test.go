@@ -415,3 +415,80 @@ func TestDenyListedApiShadowScopes(t *testing.T) {
 		})
 	}
 }
+
+// #1940 follow-ups. Each fails on the commit before the fix. The recorded parity case
+// testdata/slack_lint/denylist_scopes pins what Lint 0.11.1 reports for the same shapes; these add the neighbouring
+// cases krit must keep: what still shadows, and receivers krit cannot see into.
+func TestDenyListedApiScopeOrder(t *testing.T) {
+	const cal = "package com.ex\n\nimport java.util.Calendar\n\n"
+	for _, tc := range []struct {
+		name    string
+		sources map[string]string
+		want    int
+	}{
+		// Top-level functions shadow kotlin.runCatching only when a call without a receiver can reach them.
+		{"same-package extension does not shadow a plain call", map[string]string{
+			"Fns.kt": "package com.ex\n\nfun <T> String.runCatching(block: () -> T): T = block()\n",
+			"Use.kt": "package com.ex\n\nfun f() = runCatching { 1 }\n"}, 1},
+		{"same-package extension shadows kotlin's extension", map[string]string{
+			"Fns.kt": "package com.ex\n\nfun <T> String.runCatching(block: () -> T): T = block()\n",
+			"Use.kt": "package com.ex\n\nfun f() = \"x\".runCatching { 1 }\n"}, 0},
+		{"same-file extension shadows kotlin's extension", map[string]string{
+			"Use.kt": "package com.ex\n\nfun <T> String.runCatching(block: () -> T): T = block()\n\nfun f() = \"x\".runCatching { 1 }\n"}, 0},
+		{"explicitly imported kotlin.runCatching beats a package extension", map[string]string{
+			"Fns.kt": "package com.ex\n\nfun <T> String.runCatching(block: () -> T): T = block()\n",
+			"Use.kt": "package com.ex\n\nimport kotlin.runCatching\n\nfun f() = \"x\".runCatching { 1 }\n"}, 1},
+		{"two-parameter function cannot take one lambda", map[string]string{
+			"Fns.kt": "package com.ex\n\nfun runCatching(a: Int, b: Int): Int = a\n",
+			"Use.kt": "package com.ex\n\nfun f() = runCatching { 1 }\n"}, 1},
+		{"default parameter still takes one lambda", map[string]string{
+			"Fns.kt": "package com.ex\n\nfun <T> runCatching(block: () -> T, tag: String = \"\"): T = block()\n",
+			"Use.kt": "package com.ex\n\nfun f() = runCatching { 1 }\n"}, 0},
+		{"vararg takes one lambda", map[string]string{
+			"Use.kt": "package com.ex\n\nfun runCatching(vararg blocks: () -> Int): Int = 0\n\nfun f() = runCatching { 1 }\n"}, 0},
+		{"same-file two-parameter function", map[string]string{
+			"Use.kt": "package com.ex\n\nprivate fun runCatching(a: Int, b: Int): Int = a\n\nfun f() = runCatching { 1 }\n"}, 1},
+		// Import aliases.
+		{"alias of kotlin.runCatching", map[string]string{
+			"Use.kt": "package com.ex\n\nimport kotlin.runCatching as rc\n\nfun f() = rc { 1 }\n"}, 1},
+		{"alias shadowed by a local function", map[string]string{
+			"Use.kt": "package com.ex\n\nimport kotlin.runCatching as rc\n\nfun f(): Int {\n  fun rc(b: () -> Int) = b()\n  return rc { 1 }\n}\n"}, 0},
+		{"alias of an unlisted function", map[string]string{
+			"Use.kt": "package com.ex\n\nimport kotlin.run as rc\n\nfun f() = rc { 1 }\n"}, 0},
+		// Implicit receivers, innermost first.
+		{"lambda without a receiver passes to the outer apply", map[string]string{
+			"C.kt": cal + "fun f(cal: Calendar, xs: List<Long>) {\n  cal.apply { xs.forEach { timeInMillis = it } }\n}\n"}, 1},
+		{"implicit property read", map[string]string{
+			"C.kt": cal + "fun f(cal: Calendar): Long = cal.run { timeInMillis }\n"}, 1},
+		{"implicit read shadowed by a local", map[string]string{
+			"C.kt": cal + "fun f(cal: Calendar): Long = cal.run {\n  val timeInMillis = 0L\n  timeInMillis\n}\n"}, 0},
+		{"named argument label is not a read", map[string]string{
+			"C.kt": cal + "fun g(timeInMillis: Long) = timeInMillis\n\nfun f(cal: Calendar) = cal.run { g(timeInMillis = 1L) }\n"}, 0},
+		{"implicit read on a lookalike receiver", map[string]string{
+			"C.kt": "package com.ex\n\nclass Clock {\n  val timeInMillis = 0L\n}\n\nfun f(c: Clock) = c.run { timeInMillis }\n"}, 0},
+		{"enclosing class member ranks below the apply receiver", map[string]string{
+			"C.kt": cal + "class Foo {\n  fun set(a: Int, b: Int) {}\n  fun f(cal: Calendar) {\n    cal.apply { set(1, 2) }\n  }\n  fun g() {\n    set(1, 2)\n  }\n}\n"}, 1},
+		{"outer receiver after a source receiver without the member", map[string]string{
+			"Fns.kt": "package com.ex\n\nfun set(a: Int, b: Int) {}\n",
+			"C.kt":   cal + "class B\n\nfun f(cal: Calendar, b: B) {\n  with(cal) { with(b) { set(1, 2) } }\n}\n"}, 1},
+		{"inner source receiver declaring the member", map[string]string{
+			"C.kt": cal + "class B {\n  fun set(a: Int, b: Int) {}\n}\n\nfun f(cal: Calendar, b: B) {\n  with(cal) { with(b) { set(1, 2) } }\n}\n"}, 0},
+		{"inner receiver of a library type krit cannot see into", map[string]string{
+			"C.kt": cal + "import com.lib.Thing\n\nfun f(cal: Calendar, t: Thing) {\n  with(cal) { with(t) { set(1, 2) } }\n}\n"}, 0},
+		{"inner receiver extending a library type", map[string]string{
+			"C.kt": cal + "import com.lib.Thing\n\nclass B : Thing()\n\nfun f(cal: Calendar, b: B) {\n  with(cal) { with(b) { set(1, 2) } }\n}\n"}, 0},
+		{"extension receiver", map[string]string{
+			"C.kt": "package com.ex\n\nimport android.view.View\n\nfun View.clear() {\n  setOnClickListener(null)\n}\n"}, 1},
+		{"inner View subclass inside a class with the member", map[string]string{
+			"C.kt": "package com.ex\n\nimport android.content.Context\nimport android.view.View\n\nclass Outer {\n  fun setOnClickListener(x: Any?) {}\n  inner class In(c: Context) : View(c) {\n    init {\n      setOnClickListener(null)\n    }\n  }\n}\n"}, 1},
+		{"nested class does not see the outer receiver", map[string]string{
+			"C.kt": cal + "class Outer(val cal: Calendar) {\n  class Nested {\n    fun set(a: Int, b: Int) {}\n    fun f() = set(1, 2)\n  }\n}\n"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runRuleOnSourcesWithResolverAll(t, "DenyListedApi", tc.sources)
+			if len(got) != tc.want {
+				t.Errorf("want %d findings, got %v", tc.want, got)
+			}
+		})
+	}
+}

@@ -85,12 +85,6 @@ func slackFunctionShadows(file *scanner.File, idx uint32, name string, explicitl
 	return slackScopeShadows(file, idx, name, !explicitlyImported)
 }
 
-// slackLocalFunctionShadows is slackFunctionShadows without the file's top-level functions: what wins even over an
-// implicit receiver's member (#1940).
-func slackLocalFunctionShadows(file *scanner.File, idx uint32, name string) bool {
-	return slackScopeShadows(file, idx, name, false)
-}
-
 func slackScopeShadows(file *scanner.File, idx uint32, name string, topLevel bool) bool {
 	child := idx
 	for parent, ok := file.FlatParent(idx); ok; parent, ok = file.FlatParent(parent) {

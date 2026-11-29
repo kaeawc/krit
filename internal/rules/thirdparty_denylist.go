@@ -171,6 +171,8 @@ func checkDenyListedAPI(ctx *api.Context) {
 		hits = denyFieldHits(ctx, ctx.Idx)
 	case "import_header", "import_declaration":
 		hits = denyImportHits(ctx.File, ctx.Idx)
+	case "lambda_literal", "function_declaration":
+		hits = denyImplicitPropertyReads(ctx, ctx.Idx)
 	}
 	denyEmit(ctx, hits, slackDenyListedAPI)
 }
@@ -207,6 +209,9 @@ func denyCallHits(ctx *api.Context, idx uint32) []denyHit {
 	}
 	if !isJavaNew {
 		if name := slackCalleeNameNode(file, idx); name == 0 || !denyCallMayMatch(file, file.FlatNodeText(name)) {
+			if name != 0 {
+				return denyAliasedCallHits(ctx, idx, name)
+			}
 			return nil
 		}
 	}
@@ -225,15 +230,9 @@ func denyCallHits(ctx *api.Context, idx uint32) []denyHit {
 		// A Kotlin constructor call, `LinkedList<T>()` or `java.util.LinkedList()`.
 		return denyConstructorHits(denyClassFQN(ctx.Resolver, file, call.TypeText), call, name)
 	}
-	nargs := len(call.Args)
-	if denyTrailingLambda(file, idx) {
-		nargs++
-	}
-	if parent, ok := file.FlatParent(idx); ok && file.FlatType(parent) == "call_expression" && file.FlatFirstChild(parent) == idx && denyTrailingLambda(file, parent) {
-		nargs++
-	}
+	nargs := denyCallNargs(file, idx, call)
 	var out []denyHit
-	for _, owner := range denyCallOwners(ctx, call) {
+	for _, owner := range denyCallOwners(ctx, call, nargs) {
 		if msg, ok := denyAllMemberOwners[owner]; ok {
 			if denyDeclares(owner, call.Name) {
 				return []denyHit{{slackDenyListedAPI, msg, name}}
@@ -243,6 +242,45 @@ func denyCallHits(ctx *api.Context, idx uint32) []denyHit {
 		out = append(out, denyMatch(owner, call.Name, call, nargs, name)...)
 	}
 	return out
+}
+
+// denyCallNargs returns how many arguments a call passes, a trailing lambda included.
+func denyCallNargs(file *scanner.File, idx uint32, call lintCall) int {
+	nargs := len(call.Args)
+	if denyTrailingLambda(file, idx) {
+		nargs++
+	}
+	if parent, ok := file.FlatParent(idx); ok && file.FlatType(parent) == "call_expression" && file.FlatFirstChild(parent) == idx && denyTrailingLambda(file, parent) {
+		nargs++
+	}
+	return nargs
+}
+
+// denyAliasedCallHits matches an unqualified Kotlin call through an import alias of a listed top-level function,
+// `rc { 1 }` after `import kotlin.runCatching as rc`, unless a local declaration or parameter of the alias's name
+// shadows it.
+func denyAliasedCallHits(ctx *api.Context, idx, name uint32) []denyHit {
+	file := ctx.File
+	if file.Language != scanner.LangKotlin {
+		return nil
+	}
+	alias := file.FlatNodeText(name)
+	full, ok := lintImportsOf(file).bySimple[alias]
+	dot := strings.LastIndexByte(full, '.')
+	if !ok || dot <= 0 || full[dot+1:] == alias || !denyMemberNames[full[dot+1:]] {
+		return nil
+	}
+	call, ok := lintCallAt(file, idx)
+	if !ok || call.ReceiverNode != 0 || slackLocallyShadowed(file, idx, alias) {
+		return nil
+	}
+	owner, member := full[:dot], full[dot+1:]
+	for _, e := range denyEntries {
+		if e.topLevel && e.owner == owner && e.member == member {
+			return denyMatch(owner, member, call, denyCallNargs(file, idx, call), name)
+		}
+	}
+	return nil
 }
 
 func denyConstructorHits(owner string, call lintCall, at uint32) []denyHit {
@@ -311,10 +349,10 @@ func denyArgText(call lintCall, i int) string {
 
 // denyCallOwners returns the classes, or for Kotlin top-level functions the packages, a call is proven to belong
 // to.
-func denyCallOwners(ctx *api.Context, call lintCall) []string {
+func denyCallOwners(ctx *api.Context, call lintCall, nargs int) []string {
 	file := ctx.File
 	if call.ReceiverNode == 0 {
-		return denyUnqualifiedOwners(ctx, call)
+		return denyUnqualifiedOwners(ctx, call, nargs)
 	}
 	// A static call through the class name, unless the name is a variable or parameter in scope (`Object Date`).
 	if fqn := denyClassFQN(ctx.Resolver, file, call.ReceiverText); fqn != "" && !denyNamesVariable(file, call.ReceiverNode) {
@@ -336,27 +374,28 @@ func denyCallOwners(ctx *api.Context, call lintCall) []string {
 // denyUnqualifiedOwners returns the owners of a call without a receiver: a statically imported function, a Kotlin
 // top-level function of an on-demand-imported package or kotlin's default import (unless a declaration in scope or
 // in the file's package shadows it), or a Java superclass's method.
-func denyUnqualifiedOwners(ctx *api.Context, call lintCall) []string {
+func denyUnqualifiedOwners(ctx *api.Context, call lintCall, nargs int) []string {
 	file := ctx.File
 	imp := lintImportsOf(file)
 	full, imported := imp.bySimple[call.Name]
 	if !denyMemberNames[call.Name] && !denyMentionsAllMemberOwner(file) {
 		return nil
 	}
-	var implicit string
 	if file.Language == scanner.LangKotlin {
-		// Kotlin resolves an unqualified call to a local declaration first, then to a member of an implicit receiver
-		// (`cal.apply { set(...) }`, setOnClickListener(null) inside a View subclass), and only then to an imported
-		// or top-level function of the file or its package (#1940).
-		if slackLocalFunctionShadows(file, call.Idx, call.Name) {
+		// Kotlin resolves an unqualified call to a local declaration first, then to a member of an implicit
+		// receiver, innermost first (`cal.apply { }`, an extension's receiver, `this` of the enclosing class and of
+		// the classes an inner class is nested in), and only then to an imported or top-level function of the file
+		// or its package (#1940).
+		if slackLocallyShadowed(file, call.Idx, call.Name) {
 			return nil
 		}
-		if implicit = denyImplicitReceiverType(ctx, call.Idx); implicit != "" {
-			if owner := denyMethodOwner(ctx, implicit); denyHasMember(owner, call.Name) {
-				return []string{owner}
+		if owner, found := denyImplicitMemberOwner(ctx, call.Idx, call.Name, false); found {
+			if owner == "" {
+				return nil
 			}
+			return []string{owner}
 		}
-		if slackFunctionShadows(file, call.Idx, call.Name, imported) || (!imported && denyPackageDeclaresFunction(ctx, call.Name)) {
+		if !imported && (denyFileTopLevelShadows(file, call.Name, nargs) || denyPackageDeclaresFunction(ctx, call.Name, nargs)) {
 			return nil
 		}
 	}
@@ -369,9 +408,6 @@ func denyUnqualifiedOwners(ctx *api.Context, call lintCall) []string {
 	owners := append([]string(nil), imp.stars...)
 	switch file.Language {
 	case scanner.LangKotlin:
-		if implicit != "" {
-			owners = append(owners, denyMethodOwner(ctx, implicit))
-		}
 		owners = append(owners, "kotlin")
 	case scanner.LangJava:
 		if cls := denyEnclosingJavaSuperclass(ctx.Resolver, file, call.Idx); cls != "" {
@@ -381,12 +417,97 @@ func denyUnqualifiedOwners(ctx *api.Context, call lintCall) []string {
 	return owners
 }
 
-// denyPackageDeclaresFunction reports whether the file's package declares a top-level function called name in any
-// file, which wins over a default import.
-func denyPackageDeclaresFunction(ctx *api.Context, name string) bool {
+// denyFileTopLevelShadows reports whether the file declares a top-level function called name that a call passing
+// nargs arguments without a receiver can resolve to: not an extension, and taking that many arguments.
+func denyFileTopLevelShadows(file *scanner.File, name string, nargs int) bool {
+	for member := file.FlatFirstChild(0); member != 0; member = file.FlatNextSib(member) {
+		if file.FlatType(member) != "function_declaration" || extractIdentifierFlat(file, member) != name ||
+			denyExtensionReceiverText(file, member) != "" {
+			continue
+		}
+		if minArgs, maxArgs := denyFunctionArity(file, member); nargs >= minArgs && (maxArgs < 0 || nargs <= maxArgs) {
+			return true
+		}
+	}
+	return false
+}
+
+// denyFileTopLevelExtension reports whether the file declares a top-level extension function called name.
+func denyFileTopLevelExtension(file *scanner.File, name string) bool {
+	for member := file.FlatFirstChild(0); member != 0; member = file.FlatNextSib(member) {
+		if file.FlatType(member) == "function_declaration" && extractIdentifierFlat(file, member) == name &&
+			denyExtensionReceiverText(file, member) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// denyFunctionArity returns how many arguments a call can pass a Kotlin function: at least its parameters without a
+// default value or vararg, at most all of them, or -1 with a vararg.
+func denyFunctionArity(file *scanner.File, fn uint32) (minArgs, maxArgs int) {
+	params, ok := file.FlatFindChild(fn, "function_value_parameters")
+	if !ok {
+		return 0, 0
+	}
+	vararg := false
+	for c := file.FlatFirstChild(params); c != 0; c = file.FlatNextSib(c) {
+		switch file.FlatType(c) {
+		case "parameter_modifiers":
+			vararg = vararg || strings.Contains(file.FlatNodeText(c), "vararg")
+		case "parameter":
+			hasDefault := false
+			for n := file.FlatNextSib(c); n != 0 && file.FlatType(n) != "," && file.FlatType(n) != ")"; n = file.FlatNextSib(n) {
+				hasDefault = hasDefault || file.FlatType(n) == "="
+			}
+			switch {
+			case vararg:
+				maxArgs = -1
+			case maxArgs >= 0:
+				maxArgs++
+			}
+			if !vararg && !hasDefault {
+				minArgs++
+			}
+			vararg = false
+		}
+	}
+	return minArgs, maxArgs
+}
+
+// denyExtensionReceiverText returns the receiver type a Kotlin extension function declares (`View` in
+// `fun View.g()`), or "".
+func denyExtensionReceiverText(file *scanner.File, fn uint32) string {
+	for c := file.FlatFirstChild(fn); c != 0; c = file.FlatNextSib(c) {
+		switch file.FlatType(c) {
+		case "user_type", "nullable_type":
+			if next := file.FlatNextSib(c); next != 0 && file.FlatType(next) == "." {
+				return denyKotlinTypeText(file, c)
+			}
+		case "simple_identifier", "function_value_parameters":
+			return ""
+		}
+	}
+	return ""
+}
+
+// denyPackageDeclaresFunction reports whether the file's package declares, in any file, a top-level function called
+// name that a call passing nargs arguments without a receiver can resolve to, which wins over a default import. An
+// extension or a function taking another number of arguments does not.
+func denyPackageDeclaresFunction(ctx *api.Context, name string, nargs int) bool {
 	pkg := moshiFilePackage(ctx.File)
 	// A member of a class in the package is recorded under pkg.name too, but only shadows inside its class.
-	return ctx.Resolver != nil && pkg != "" && typeinfer.HasTopLevelFunction(ctx.Resolver, pkg+"."+name)
+	return ctx.Resolver != nil && pkg != "" && typeinfer.HasTopLevelFunctionTaking(ctx.Resolver, pkg+"."+name, nargs)
+}
+
+// denyPackageDeclaresExtension reports whether the file or its package declares a top-level extension function
+// called name, which wins over kotlin's default-imported or a star-imported extension of that name.
+func denyPackageDeclaresExtension(ctx *api.Context, name string) bool {
+	if denyFileTopLevelExtension(ctx.File, name) {
+		return true
+	}
+	pkg := moshiFilePackage(ctx.File)
+	return ctx.Resolver != nil && pkg != "" && typeinfer.HasTopLevelExtension(ctx.Resolver, pkg+"."+name)
 }
 
 // denyExtensionOwners returns the packages of the listed Kotlin extension functions a qualified call can be: through
@@ -401,8 +522,16 @@ func denyExtensionOwners(ctx *api.Context, call lintCall) []string {
 	full := imp.bySimple[call.Name]
 	var owners []string
 	for _, e := range denyEntries {
-		if e.topLevel && e.member == call.Name && (full == e.owner+"."+call.Name || e.owner == "kotlin" || denyHasStar(imp, e.owner)) &&
-			!denyReceiverDeclaresMember(ctx, call) {
+		if !e.topLevel || e.member != call.Name || denyReceiverDeclaresMember(ctx, call) {
+			continue
+		}
+		if full == e.owner+"."+call.Name {
+			owners = append(owners, e.owner)
+			continue
+		}
+		// An extension of the file's package wins over a default or on-demand import; krit does not match receiver
+		// types, so any such extension makes the call unproven.
+		if (e.owner == "kotlin" || denyHasStar(imp, e.owner)) && !denyPackageDeclaresExtension(ctx, call.Name) {
 			owners = append(owners, e.owner)
 		}
 	}
@@ -702,11 +831,108 @@ func denyImplicitPropertyWriteHits(ctx *api.Context, idx uint32) ([]denyHit, boo
 	if slackLocallyShadowed(file, idx, name) {
 		return nil, true
 	}
-	owner := denyImplicitReceiverType(ctx, idx)
-	if msg, ok := denyAllMemberOwners[owner]; ok && denyDeclaresProperty(owner, name) {
-		return []denyHit{{slackDenyListedAPI, msg, id}}, true
+	if owner, found := denyImplicitMemberOwner(ctx, idx, name, true); found && owner != "" {
+		return []denyHit{{slackDenyListedAPI, denyAllMemberOwners[owner], id}}, true
 	}
 	return nil, true
+}
+
+// denyImplicitPropertyNames are the Kotlin property names of denyAllMemberOwners' getters and setters (`time`,
+// `timeInMillis`, `isLenient`), the only unqualified identifiers denyImplicitPropertyReadHits looks at.
+var denyImplicitPropertyNames = func() map[string]bool {
+	m := map[string]bool{}
+	for owner := range denyAllMemberOwners {
+		for method := range denyDeclaredMethods[owner] {
+			for _, prefix := range []string{"get", "set"} {
+				if rest, ok := strings.CutPrefix(method, prefix); ok && rest != "" && rest[0] >= 'A' && rest[0] <= 'Z' {
+					m[strings.ToLower(rest[:1])+rest[1:]] = true
+				}
+			}
+			if strings.HasPrefix(method, "is") {
+				m[method] = true
+			}
+		}
+	}
+	return m
+}()
+
+// denyImplicitPropertyReads matches the unqualified property reads in the body of a scope-function lambda or an
+// extension function, the declarations that bring an implicit receiver a listed getter can belong to. A nested
+// lambda or function that brings its own receiver is visited on its own, and a nested class's body is not this
+// receiver's; each identifier is still resolved through every receiver in scope at it.
+func denyImplicitPropertyReads(ctx *api.Context, decl uint32) []denyHit {
+	file := ctx.File
+	if file.Language != scanner.LangKotlin || !denyMentionsAllMemberOwner(file) || !denyBringsReceiver(file, decl) {
+		return nil
+	}
+	var hits []denyHit
+	var walk func(n uint32)
+	walk = func(n uint32) {
+		for c := file.FlatFirstChild(n); c != 0; c = file.FlatNextSib(c) {
+			switch file.FlatType(c) {
+			case "simple_identifier":
+				hits = append(hits, denyImplicitPropertyReadHits(ctx, c)...)
+				continue
+			case "lambda_literal", "function_declaration":
+				if denyBringsReceiver(file, c) {
+					continue
+				}
+			case "class_declaration", "object_declaration", "object_literal", "companion_object":
+				continue
+			}
+			walk(c)
+		}
+	}
+	walk(decl)
+	return hits
+}
+
+// denyBringsReceiver reports a scope-function lambda (`x.apply { }`, `x.run { }`, `with(x) { }`) or an extension
+// function.
+func denyBringsReceiver(file *scanner.File, n uint32) bool {
+	switch file.FlatType(n) {
+	case "lambda_literal":
+		return denyScopeReceiver(file, n) != 0
+	case "function_declaration":
+		return denyExtensionReceiverText(file, n) != ""
+	}
+	return false
+}
+
+// denyImplicitPropertyReadHits matches an unqualified Kotlin property read, `timeInMillis` inside `cal.run { }`,
+// against the implicit receiver's listed getters. A local or parameter of that name, a declaration's own name, a
+// selector after a dot, a callee, a named argument's label and an assignment target are not reads of it.
+func denyImplicitPropertyReadHits(ctx *api.Context, idx uint32) []denyHit {
+	file := ctx.File
+	if file.Language != scanner.LangKotlin || !denyImplicitPropertyNames[string(file.FlatNodeBytes(idx))] || !denyMentionsAllMemberOwner(file) {
+		return nil
+	}
+	name := file.FlatNodeText(idx)
+	parent, ok := file.FlatParent(idx)
+	if !ok {
+		return nil
+	}
+	switch file.FlatType(parent) {
+	case "navigation_suffix", "directly_assignable_expression", "variable_declaration", "parameter", "class_parameter",
+		"function_declaration", "class_declaration", "object_declaration", "identifier", "type_alias", "enum_entry",
+		"callable_reference", "label", "import_alias", "annotated_lambda", "infix_expression":
+		return nil
+	case "call_expression":
+		if file.FlatFirstChild(parent) == idx {
+			return nil
+		}
+	case "value_argument":
+		if next := file.FlatNextSib(idx); next != 0 && file.FlatType(next) == "=" {
+			return nil
+		}
+	}
+	if slackLocallyShadowed(file, idx, name) {
+		return nil
+	}
+	if owner, found := denyImplicitMemberOwner(ctx, idx, name, true); found && owner != "" {
+		return []denyHit{{slackDenyListedAPI, denyAllMemberOwners[owner], idx}}
+	}
+	return nil
 }
 
 // denyDeclaredMethods are the public methods each of denyAllMemberOwners declares (JDK 17). Lint matches the class
@@ -1005,18 +1231,30 @@ func denyJavaTypeText(file *scanner.File, decl uint32) string {
 	return ""
 }
 
-// denyImplicitReceiverType returns the class of the implicit receiver an unqualified Kotlin call inside idx's
-// innermost scope reaches: the receiver of an enclosing `x.apply { }` / `x.run { }` / `with(x) { }`, or, with no
-// lambda in between, the enclosing class. It returns "" when neither is shown.
-func denyImplicitReceiverType(ctx *api.Context, idx uint32) string {
+// denyImplicitReceiver is one implicit receiver in scope at an unqualified Kotlin call: typ is its class's FQN, ""
+// when krit cannot type it, and decl is the class declaration for `this@Class`, 0 otherwise.
+type denyImplicitReceiver struct {
+	typ  string
+	decl uint32
+}
+
+// denyImplicitReceivers returns the implicit receivers in scope at idx, innermost first, as Kotlin ranks them: the
+// receiver a scope-function lambda binds (`x.apply { }`, `x.run { }`, `with(x) { }`), an extension function's
+// receiver, and `this` of the enclosing class or object, then of each class an `inner` class is nested in. A lambda
+// that binds no receiver (`xs.forEach { }`) adds none.
+func denyImplicitReceivers(ctx *api.Context, idx uint32) []denyImplicitReceiver {
 	file := ctx.File
+	var out []denyImplicitReceiver
 	for p, ok := file.FlatParent(idx); ok; p, ok = file.FlatParent(p) {
 		switch file.FlatType(p) {
 		case "lambda_literal":
 			if recv := denyScopeReceiver(file, p); recv != 0 {
-				return denyReceiverType(ctx, recv)
+				out = append(out, denyImplicitReceiver{typ: denyReceiverType(ctx, recv)})
 			}
-			return ""
+		case "function_declaration":
+			if text := denyExtensionReceiverText(file, p); text != "" {
+				out = append(out, denyImplicitReceiver{typ: denyAnyClassFQN(ctx.Resolver, file, text)})
+			}
 		case "class_declaration", "object_declaration":
 			pkg := moshiFilePackage(file)
 			owner, _ := slackDeclOwner(file, p, pkg)
@@ -1027,10 +1265,116 @@ func denyImplicitReceiverType(ctx *api.Context, idx uint32) string {
 			case pkg != "":
 				name = pkg + "." + name
 			}
-			return name
+			// The source index keys a nested class by package and simple name; SourceClass maps the nested FQN
+			// to its entry, so the class's supertypes can be followed.
+			if finder, ok := ctx.Resolver.(typeinfer.SourceClassFinder); ok && owner != "" {
+				if info := finder.SourceClass(name); info != nil && info.FQN != "" {
+					name = info.FQN
+				}
+			}
+			out = append(out, denyImplicitReceiver{typ: name, decl: p})
+			// Only an inner class sees its outer class's `this`.
+			if file.FlatType(p) == "object_declaration" || !file.FlatHasModifier(p, "inner") {
+				return out
+			}
 		}
 	}
-	return ""
+	return out
+}
+
+// denyImplicitMemberOwner returns the listed owner of the function (or, with property set, the property) called name
+// that an unqualified Kotlin reference at idx reaches through its implicit receivers, innermost first. found with an
+// empty owner means a receiver krit can see declares the member itself, so nothing listed is reached. found is false
+// when no receiver is proven to have or to lack it: krit then stops looking outward, so a receiver it cannot type
+// never lets the search reach a listed member of an outer one.
+func denyImplicitMemberOwner(ctx *api.Context, idx uint32, name string, property bool) (owner string, found bool) {
+	for _, r := range denyImplicitReceivers(ctx, idx) {
+		if r.decl != 0 && denyClassBodyDeclares(ctx.File, r.decl, name, property) {
+			return "", true
+		}
+		if r.typ == "" {
+			return "", false
+		}
+		o := denyMethodOwner(ctx, r.typ)
+		if property {
+			if _, listed := denyAllMemberOwners[o]; listed && denyDeclaresProperty(o, name) {
+				return o, true
+			}
+		} else if denyHasMember(o, name) {
+			return o, true
+		}
+		if !denyReceiverLacks(ctx, r.typ, name, property, map[string]bool{}) {
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// denyClassBodyDeclares reports whether a Kotlin class or object declares a function (or, with property set, a
+// property, constructor properties included) called name in its body.
+func denyClassBodyDeclares(file *scanner.File, decl uint32, name string, property bool) bool {
+	if property {
+		if ctor, ok := file.FlatFindChild(decl, "primary_constructor"); ok {
+			for p := file.FlatFirstChild(ctor); p != 0; p = file.FlatNextSib(p) {
+				if file.FlatType(p) == "class_parameter" && extractIdentifierFlat(file, p) == name {
+					if _, isProperty := file.FlatFindChild(p, "binding_pattern_kind"); isProperty {
+						return true
+					}
+				}
+			}
+		}
+	}
+	body, ok := file.FlatFindChild(decl, "class_body")
+	if !ok {
+		return false
+	}
+	for m := file.FlatFirstChild(body); m != 0; m = file.FlatNextSib(m) {
+		switch file.FlatType(m) {
+		case "function_declaration":
+			if !property && extractIdentifierFlat(file, m) == name {
+				return true
+			}
+		case "property_declaration":
+			if v, ok := file.FlatFindChild(m, "variable_declaration"); property && ok && extractIdentifierFlat(file, v) == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// denyReceiverLacks reports whether krit can prove that the class fqn has no member called name, so an unqualified
+// reference passes it by: a listed class whose methods krit knows in full, or a source class that declares no such
+// member and whose supertypes all lack it too. A property lookup also reads a same-file class's constructor
+// properties, which the resolver does not record.
+func denyReceiverLacks(ctx *api.Context, fqn, name string, property bool, seen map[string]bool) bool {
+	switch {
+	case fqn == "kotlin.Any" || fqn == "java.lang.Object":
+		return true
+	case denyDeclaredMethods[fqn] != nil:
+		return !denyDeclares(fqn, name) && !denyDeclaresProperty(fqn, name)
+	case ctx.Resolver == nil || seen[fqn]:
+		return seen[fqn]
+	}
+	seen[fqn] = true
+	info := ctx.Resolver.ClassHierarchy(fqn)
+	if info == nil || info.FQN != fqn || info.File == "" {
+		return false
+	}
+	for _, m := range info.Members {
+		if m.Name == name {
+			return false
+		}
+	}
+	if property && info.File == ctx.File.Path && denySameFilePropertyType(ctx, info.Name, name) != "" {
+		return false
+	}
+	for _, super := range slackRecordedSupertypes(info) {
+		if !denyReceiverLacks(ctx, slackSupertypeFQN(ctx.Resolver, info, super), name, property, seen) {
+			return false
+		}
+	}
+	return true
 }
 
 // denyScopeReceiver returns the receiver expression a lambda passed to `x.apply { }`, `x.run { }` or `with(x) { }`

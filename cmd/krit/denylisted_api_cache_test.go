@@ -1,0 +1,68 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// TestDenyListedApiWarmRunAfterShadowSignatureChanges edits only another file's top-level runCatching: its
+// parameters, then whether it is an extension, keeping its return type. Whether it shadows kotlin.runCatching in Use.kt depends on both
+// (#1940), so each warm run must match --no-cache.
+func TestDenyListedApiWarmRunAfterShadowSignatureChanges(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("src/main/kotlin/p/Fns.kt", "package p\n\nfun runCatching(a: Int, b: Int): Int = a + b\n")
+	write("src/main/kotlin/p/Use.kt", "package p\n\nfun f() = runCatching { 1 }\n")
+	scan := func(extra ...string) []string {
+		t.Helper()
+		args := append([]string{"--no-daemon", "--no-type-oracle", "--enable-rules", "DenyListedApi", "-f", "json", "-q"}, extra...)
+		stdout, stderr, code := runKrit(t, append(args, dir)...)
+		if code > 1 {
+			t.Fatalf("krit exited %d: %s", code, stderr)
+		}
+		var report struct {
+			Findings []scopeFinding `json:"findings"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+		}
+		var keys []string
+		for _, f := range report.Findings {
+			if f.Rule == "DenyListedApi" {
+				keys = append(keys, fmt.Sprintf("%s:%d", filepath.Base(f.File), f.Line))
+			}
+		}
+		sort.Strings(keys)
+		return keys
+	}
+	check := func(step string, want []string) {
+		t.Helper()
+		warm := scan()
+		uncached := scan("--no-cache")
+		if strings.Join(warm, "\n") != strings.Join(uncached, "\n") {
+			t.Fatalf("%s: warm scan differs from --no-cache:\nwarm:     %v\nno-cache: %v", step, warm, uncached)
+		}
+		if strings.Join(uncached, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("%s: want %v, got %v", step, want, uncached)
+		}
+	}
+	check("cold: two Int parameters cannot take the lambda", []string{"Use.kt:3"})
+	write("src/main/kotlin/p/Fns.kt", "package p\n\nfun runCatching(block: () -> Int): Int = block()\n")
+	check("one lambda parameter shadows", nil)
+	write("src/main/kotlin/p/Fns.kt", "package p\n\nfun String.runCatching(block: () -> Int): Int = block()\n")
+	check("an extension does not", []string{"Use.kt:3"})
+}

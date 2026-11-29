@@ -15,6 +15,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/buildid"
 	"github.com/kaeawc/krit/internal/config"
+	"github.com/kaeawc/krit/internal/experiment"
 	"github.com/kaeawc/krit/internal/fsutil"
 	"github.com/kaeawc/krit/internal/hashutil"
 	"github.com/kaeawc/krit/internal/projectroot"
@@ -525,7 +526,21 @@ func ComputeCacheKeyHash(ruleNames []string, cfg *config.Config, editorConfigEna
 }
 
 func computeCacheKeyHashWithToken(ruleNames []string, cfg *config.Config, editorConfigEnabled bool, token string) string {
-	return hashutil.HashHex([]byte(ComputeConfigHash(ruleNames, cfg, editorConfigEnabled) + "|build=" + token))[:16]
+	return hashutil.HashHex([]byte(ComputeConfigHash(ruleNames, cfg, editorConfigEnabled) + "|build=" + token + experimentsKey()))[:16]
+}
+
+// experimentsKey names the process's active experiment set
+// (--experiment / --experiment-off), which rules read while they run. Every
+// findings cache derives its key from ComputeCacheKeyHash, so a warm run
+// under another experiment set misses instead of replaying findings
+// computed without it (#1972). The names are sorted, so the key is the same
+// in every process.
+func experimentsKey() string {
+	names := experiment.Current().Names()
+	if len(names) == 0 {
+		return ""
+	}
+	return "|experiments=" + strings.Join(names, ",")
 }
 
 // mixConfigData mixes the resolved config map into h. On marshal

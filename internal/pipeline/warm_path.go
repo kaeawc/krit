@@ -30,7 +30,25 @@ func CacheMissPaths(paths []string, cacheResult *cache.Result) []string {
 	return misses
 }
 
+// ParsedSourceBlockReason names the first active rule that makes
+// RulesNeedParsedSource true, for the warm-path verbose log; "unknown" only
+// when nothing does.
 func ParsedSourceBlockReason(activeRules []*api.Rule, allowCrossFileWithoutParsed bool, allowResourceSourceWithoutParsed bool) string {
+	if reason := parsedSourceReason(activeRules, allowCrossFileWithoutParsed, allowResourceSourceWithoutParsed); reason != "" {
+		return reason
+	}
+	return "unknown"
+}
+
+func RulesNeedParsedSource(activeRules []*api.Rule, allowCrossFileWithoutParsed bool, allowResourceSourceWithoutParsed bool) bool {
+	return parsedSourceReason(activeRules, allowCrossFileWithoutParsed, allowResourceSourceWithoutParsed) != ""
+}
+
+// parsedSourceReason returns why the active rules need every file parsed
+// on a warm run, or "" when parsing only the cache misses is enough. The gate
+// and its log both read it, so the log cannot say "unknown" for a gate
+// that fired (#1957).
+func parsedSourceReason(activeRules []*api.Rule, allowCrossFileWithoutParsed bool, allowResourceSourceWithoutParsed bool) string {
 	for _, ru := range activeRules {
 		if ru == nil {
 			continue
@@ -38,59 +56,44 @@ func ParsedSourceBlockReason(activeRules []*api.Rule, allowCrossFileWithoutParse
 		if resourceBackedSourceRule(ru) && !allowResourceSourceWithoutParsed {
 			return ru.ID + " needs resource-backed source"
 		}
-		if !allowCrossFileWithoutParsed && ru.Needs.Has(api.NeedsParsedFiles) {
-			return ru.ID + " needs parsed files"
-		}
-		if !allowCrossFileWithoutParsed && ru.Needs.Has(api.NeedsCrossFile) {
-			return ru.ID + " needs cross-file source"
-		}
-		if ru.Needs.Has(api.NeedsAggregate) {
-			return ru.ID + " is aggregate"
-		}
-		if ru.JavaFacts != nil {
-			return ru.ID + " needs Java semantic facts"
-		}
-	}
-	if api.NeedsJavaFacts(activeRules) {
-		return "Java semantic facts"
-	}
-	return "unknown"
-}
-
-func RulesNeedParsedSource(activeRules []*api.Rule, allowCrossFileWithoutParsed bool, allowResourceSourceWithoutParsed bool) bool {
-	caps := api.Capabilities(0)
-	for _, ru := range activeRules {
-		if ru == nil {
-			continue
-		}
-		caps |= ru.Needs
-		if resourceBackedSourceRule(ru) && !allowResourceSourceWithoutParsed {
-			return true
-		}
 		if ru.Needs.Has(api.NeedsResolver) || ru.OptionalResolver {
 			// The resolver is indexed from the parsed files; built from the
 			// cache misses alone it lacks every unchanged file's
 			// declarations, and a re-analyzed file resolves differently
 			// than on a cold run (#1778).
-			return true
+			return ru.ID + " needs the type resolver"
 		}
 	}
-	if (!allowCrossFileWithoutParsed && caps.Has(api.NeedsParsedFiles)) ||
-		(!allowCrossFileWithoutParsed && caps.Has(api.NeedsCrossFile)) ||
-		caps.Has(api.NeedsAggregate) ||
-		caps.Has(api.NeedsModuleIndex) {
-		// NeedsModuleIndex rules (ModuleDeadCode, PackageDependencyCycle,
-		// VersionCatalogUnused, ...) build their per-module index from
-		// parseResult.SourceFiles(). On a warm rerun with no source
-		// changes the cache-miss-only parse path leaves SourceFiles
-		// empty, the per-module ModuleFiles map ends up empty, and the
-		// module-aware phase silently emits zero findings even though
-		// the cached global code index still holds every symbol. Treat
-		// module-aware rules as needing parsed source so the warm path
-		// re-parses on rerun.
-		return true
+	for _, ru := range activeRules {
+		if ru == nil {
+			continue
+		}
+		switch {
+		case !allowCrossFileWithoutParsed && ru.Needs.Has(api.NeedsParsedFiles):
+			return ru.ID + " needs parsed files"
+		case !allowCrossFileWithoutParsed && ru.Needs.Has(api.NeedsCrossFile):
+			return ru.ID + " needs cross-file source"
+		case ru.Needs.Has(api.NeedsAggregate):
+			return ru.ID + " is aggregate"
+		case ru.Needs.Has(api.NeedsModuleIndex):
+			// NeedsModuleIndex rules (ModuleDeadCode, PackageDependencyCycle,
+			// VersionCatalogUnused, ...) build their per-module index from
+			// parseResult.SourceFiles(). On a warm rerun with no source
+			// changes the cache-miss-only parse path leaves SourceFiles
+			// empty, the per-module ModuleFiles map ends up empty, and the
+			// module-aware phase silently emits zero findings even though
+			// the cached global code index still holds every symbol. Treat
+			// module-aware rules as needing parsed source so the warm path
+			// re-parses on rerun.
+			return ru.ID + " needs the module index"
+		}
 	}
-	return api.NeedsJavaFacts(activeRules)
+	for _, ru := range activeRules {
+		if ru != nil && api.NeedsJavaFacts([]*api.Rule{ru}) {
+			return ru.ID + " needs Java semantic facts"
+		}
+	}
+	return ""
 }
 
 func RulesNeedCrossOrParsedFiles(activeRules []*api.Rule) bool {

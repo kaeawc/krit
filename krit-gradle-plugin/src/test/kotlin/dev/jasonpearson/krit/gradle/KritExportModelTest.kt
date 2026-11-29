@@ -1183,6 +1183,14 @@ class KritExportModelTest {
         // dependencies are opt in` pins that, and the application's (#2047).
         assertFalse(check.output.contains("RFile"), check.output)
         assertTrue(check.output.contains(":processDebugAndroidTestResources SKIPPED"), check.output)
+        // The check leaves out the production and unit-test R tasks of a resources-off library even when the
+        // build registers them (#2059): the tasks exist here, so only the plugin's gate keeps them out.
+        val tasks = runWithFakeAndroid(root, "tasks", "--all", "-PfakeNoResources", "-PfakeRTasksWithoutResources")
+        assertTrue(tasks.output.contains("generateDebugRFile"), "the fake must register the R task: ${tasks.output}")
+        val registered = runWithFakeAndroid(root, "kritCheck", "--dry-run", "-PfakeNoResources", "-PfakeRTasksWithoutResources")
+        assertFalse(registered.output.contains(":generateDebugRFile SKIPPED"), registered.output)
+        assertFalse(registered.output.contains(":generateDebugUnitTestStubRFile SKIPPED"), registered.output)
+        assertTrue(registered.output.contains(":processDebugAndroidTestResources SKIPPED"), registered.output)
     }
 
     // #2042 review: AGP 8.x has no androidResources { enable }; a library turns its resources off with

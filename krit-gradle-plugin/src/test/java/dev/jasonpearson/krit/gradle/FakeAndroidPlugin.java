@@ -343,7 +343,9 @@ public class FakeAndroidPlugin implements Plugin<Project> {
             });
         }
         project.getPluginManager().withPlugin("com.android.library", plugin -> {
-            if (!android.resourcesEnabled(project)) return;
+            // -PfakeRTasksWithoutResources keeps the R tasks of a resources-off library, standing in for an AGP
+            // version or plugin that registers them anyway, so a test can pin that the check does not wire them (#2059).
+            if (!android.resourcesEnabled(project) && !project.hasProperty("fakeRTasksWithoutResources")) return;
             registerOnce(project, "generateDebugRFile");
             registerOnce(project, android.getTestOptions().getUnitTests().isIncludeAndroidResources()
                     ? "processDebugUnitTestResources" : "generateDebugUnitTestStubRFile");

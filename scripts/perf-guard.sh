@@ -67,17 +67,19 @@ git worktree add -q --detach "$work/base-tree" "$base_sha"
 (cd "$work/base-tree" && go build -o "$work/bin/krit-base" ./cmd/krit/)
 if [ "$fir" = 1 ]; then
 	# Each side runs the krit-fir its own sources build; the same sources
-	# hash to the same cached jar.
-	base_jar=$(cd "$work/base-tree" && bash scripts/build-dev-jar.sh krit-fir | tail -n 1)
-	# A jar build leaves its Gradle (and Kotlin) daemons running; stop them
-	# so they do not share the CPU with the timed runs.
-	(cd "$work/base-tree/tools/krit-fir" && ./gradlew -q --stop)
+	# hash to the same cached jar, and a cached jar runs no Gradle. A build
+	# runs --no-daemon: its Gradle daemon exits with it, and Kotlin's compile
+	# daemon stops with the Gradle daemon, so nothing is left to share the
+	# CPU with the timed runs. (`gradlew --stop` instead stopped every daemon
+	# of that Gradle version for the user, other worktrees' builds included.)
+	# The head's script builds the base tree, so an older base's script,
+	# which ignores KRIT_DEV_JAR_GRADLE_ARGS, never runs.
+	base_jar=$(KRIT_DEV_JAR_ROOT="$work/base-tree" KRIT_DEV_JAR_GRADLE_ARGS=--no-daemon bash scripts/build-dev-jar.sh krit-fir | tail -n 1)
 fi
 git worktree remove --force "$work/base-tree"
 
 if [ "$fir" = 1 ]; then
-	head_jar=$(bash scripts/build-dev-jar.sh krit-fir | tail -n 1)
-	(cd tools/krit-fir && ./gradlew -q --stop)
+	head_jar=$(KRIT_DEV_JAR_GRADLE_ARGS=--no-daemon bash scripts/build-dev-jar.sh krit-fir | tail -n 1)
 	for jar in "$base_jar" "$head_jar"; do
 		[ -f "$jar" ] || { echo "perf-guard: no krit-fir jar at '$jar'" >&2; exit 2; }
 	done
@@ -91,7 +93,7 @@ if [ "$fir" = 1 ]; then
 		-title "FIR and type oracle: base ${base_sha:0:10} vs head" >/dev/null || status=$?
 	[ "$status" -le 1 ] || exit 2
 	# The runner's shape, for comparing timings across runs and runners.
-	printf '\nRunner: %s CPUs, %s.\n' "$(getconf _NPROCESSORS_ONLN)" "$(java -version 2>&1 | head -n 1)" >>"$work/fir.md"
+	printf '\nRunner: %s CPUs (%s), %s.\n' "$(getconf _NPROCESSORS_ONLN)" "$(bash scripts/cpu-model.sh)" "$(java -version 2>&1 | head -n 1)" >>"$work/fir.md"
 	cat "$work/fir.md"
 	if [ "$status" = 1 ]; then
 		echo "perf-guard: FIR regression (report: $work/fir.md)" >&2

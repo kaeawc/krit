@@ -35,3 +35,21 @@ func TestAnalyzeProjectArgsKotlinSettingsWire(t *testing.T) {
 		t.Fatalf("diagnostics were dropped: %+v", out.OracleKotlin)
 	}
 }
+
+// #2063 review: a delegated scan keeps a known empty generated-root list
+// apart from an unknown one, since krit-fir compiles the two differently.
+func TestAnalyzeProjectArgsGeneratedRootsWire(t *testing.T) {
+	for _, in := range [][]string{nil, {}, {"/repo/build/generated/ksp/metadata/commonMain/kotlin"}} {
+		data, err := json.Marshal(AnalyzeProjectArgs{OracleGeneratedSourceDirs: in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out AnalyzeProjectArgs
+		if err := json.Unmarshal(data, &out); err != nil {
+			t.Fatal(err)
+		}
+		if (out.OracleGeneratedSourceDirs == nil) != (in == nil) || len(out.OracleGeneratedSourceDirs) != len(in) {
+			t.Fatalf("generated roots %#v came back as %#v: %s", in, out.OracleGeneratedSourceDirs, data)
+		}
+	}
+}

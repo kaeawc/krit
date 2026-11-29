@@ -28,12 +28,14 @@ type CompileTarget struct {
 	// generated (under each project's build directory). krit-fir compiles a
 	// generated root of a common source set as common only when it is one of
 	// these (#1998), so they change verdicts and are part of sameCompileTarget
-	// and the check fingerprint. Empty when unknown: krit-fir then judges each
-	// root by its own path.
+	// and the check fingerprint. Nil when unknown (no Gradle model): krit-fir
+	// then judges each root by its path below the project. Empty, not nil, when
+	// the model lists none, so no root is a generated common root.
 	GeneratedSourceDirs []string
 }
 
-// generatedRoots is GeneratedSourceDirs absolute, sorted and without duplicates.
+// generatedRoots is GeneratedSourceDirs absolute, sorted and without
+// duplicates; nil exactly when GeneratedSourceDirs is.
 func (t CompileTarget) generatedRoots() []string {
 	roots := oracle.AbsolutePaths(t.GeneratedSourceDirs)
 	slices.Sort(roots)
@@ -55,6 +57,7 @@ func (t CompileTarget) kotlinArgs() []string { return t.Kotlin.CompilerArgs() }
 // JVM target, the same semantic Kotlin settings and the same generated roots.
 func sameCompileTarget(a, b CompileTarget) bool {
 	return a.JvmTarget == b.JvmTarget && a.Kotlin.Identity() == b.Kotlin.Identity() &&
+		(a.GeneratedSourceDirs == nil) == (b.GeneratedSourceDirs == nil) &&
 		oracle.SamePaths(a.generatedRoots(), b.generatedRoots())
 }
 

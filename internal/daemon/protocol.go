@@ -382,9 +382,11 @@ type AnalyzeProjectArgs struct {
 	// supplied the resolved OracleClasspath for this request.
 	FirPreflightPassed bool `json:"fir_preflight_passed,omitempty"`
 	// OracleClasspath is the caller-resolved model, config, and environment classpath.
-	OracleClasspath           []string `json:"oracle_classpath,omitempty"`
-	OracleSourceDirs          []string `json:"oracle_source_dirs,omitempty"`
-	OracleGeneratedSourceDirs []string `json:"oracle_generated_source_dirs,omitempty"`
+	OracleClasspath  []string `json:"oracle_classpath,omitempty"`
+	OracleSourceDirs []string `json:"oracle_source_dirs,omitempty"`
+	// OracleGeneratedSourceDirs is null when unknown and [] when the model
+	// lists none; krit-fir treats the two differently (#1998).
+	OracleGeneratedSourceDirs []string `json:"oracle_generated_source_dirs"`
 	OracleJvmTarget           string   `json:"oracle_jvm_target,omitempty"`
 	// OracleKotlin is the caller-resolved effective Kotlin compiler settings of
 	// the Gradle model; part of the daemon's analysis and cache identity.

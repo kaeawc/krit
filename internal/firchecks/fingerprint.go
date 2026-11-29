@@ -137,8 +137,9 @@ func firInvocationFingerprintAt(root string, classpath []string, jarPath string,
 		fingerprint += "\x00kotlinSettings:" + id
 	}
 	// Appended only when known, so a project with no Gradle model keeps its
-	// fingerprint shape. Keyed under root like the other paths.
-	if roots := firstTarget(target).generatedRoots(); len(roots) > 0 {
+	// fingerprint shape; a known empty list is appended as [], since krit-fir
+	// then promotes no generated root. Keyed under root like the other paths.
+	if roots := firstTarget(target).generatedRoots(); roots != nil {
 		keyed := make([]string, len(roots))
 		for i, r := range roots {
 			keyed[i] = r

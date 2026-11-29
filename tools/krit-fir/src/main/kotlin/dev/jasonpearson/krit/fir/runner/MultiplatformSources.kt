@@ -53,7 +53,10 @@ internal object MultiplatformSources {
      * `-Xcommon-sources` entry matches the free argument.
      */
     fun configure(
-        args: K2JVMCompilerArguments, sourceDirs: List<String>, sourceFiles: List<String>, generated: Collection<String>? = null,
+        args: K2JVMCompilerArguments,
+        sourceDirs: List<String>,
+        sourceFiles: List<String>,
+        generated: Collection<String>? = null,
     ) {
         val common = commonSources(sourceDirs, sourceFiles, generated)
         if (common.isEmpty()) return
@@ -66,10 +69,12 @@ internal object MultiplatformSources {
      * The subset of [sourceFiles] K2 should compile as common sources. [generated] are the roots the
      * Gradle model lists as generated, null when unknown (see [generatedCommonRoots]).
      */
-    fun commonSources(sourceDirs: List<String>, sourceFiles: List<String>, generated: Collection<String>? = null): List<String> {
+    fun commonSources(
+        sourceDirs: List<String>, sourceFiles: List<String>, generated: Collection<String>? = null,
+    ): List<String> {
         val bySourceSet = sourceDirs.map { it to sourceSetName(it) }
         if (bySourceSet.none { (_, name) -> name in commonSourceSets }) return emptyList()
-        val generatedCommon = generatedCommonRoots(sourceDirs, generated)
+        val generatedCommon = promotedGeneratedRoots(sourceDirs, generated)
         val commonRoots = bySourceSet.mapNotNull { (dir, name) ->
             when {
                 name == null -> dir.takeIf { it in generatedCommon }
@@ -94,29 +99,70 @@ internal object MultiplatformSources {
     }
 
     /**
+     * The roots [commonSources] compiles as generated common roots: [generatedCommonRoots], or none when no root of
+     * [sourceDirs] is a common source set (the compile is not multiplatform). Two sets of [generated] roots compile
+     * [sourceDirs] alike exactly when they give the same result here.
+     */
+    fun promotedGeneratedRoots(sourceDirs: List<String>, generated: Collection<String>?): Set<String> {
+        if (sourceDirs.none { sourceSetName(it) in commonSourceSets }) return emptySet()
+        return generatedCommonRoots(sourceDirs, generated)
+    }
+
+    /**
      * The generator output roots of common source sets among [sourceDirs] (see the class comment): a root with a
-     * `commonMain` / `commonTest` segment below its own last `generated` directory. Each root is judged on its own
-     * path, so no other root of the request changes its verdict: an out-of-tree root (`--generated-srcjars`, a build
-     * directory outside the project) or an empty one does not (#1998). Any build directory counts: `build/`, `out/`,
-     * the root build directory's `<module>/`.
+     * `commonMain` / `commonTest` segment below its own last `generated` directory. Any build directory counts:
+     * `build/`, `out/`, the root build directory's `<module>/`. A root's verdict ignores the request's roots outside
+     * the `src/<sourceSet>/` layout, so an out-of-tree root (`--generated-srcjars`, a build directory outside the
+     * project) or an empty one changes no other verdict (#1998).
      *
      * [generated] are the roots the Gradle model lists as generated (under each project's real build directory):
      * when known, only those can be generated roots, so a hand-written root under a checkout directory named
-     * `generated` is never promoted, whatever the checkout's location (#1987). Null when unknown (the type oracle,
-     * no Gradle model): any root with a `generated` directory of its own is judged.
+     * `generated` is never promoted, whatever the checkout's location (#1987). Empty when the model lists none.
+     *
+     * Null when unknown (the type oracle, no Gradle model). A root is then judged only on its segments below the
+     * nearest directory known to be inside the project ([projectAnchors]), never on the directories the checkout
+     * sits under, which the FIR check cache key ignores (#1987). A root under no such directory is not promoted.
      */
     internal fun generatedCommonRoots(sourceDirs: List<String>, generated: Collection<String>? = null): Set<String> {
-        val known = generated?.flatMap { listOf(normalized(it), canonicalOrSelf(it)) }?.toSet()
+        if (generated == null) {
+            val anchors = projectAnchors(sourceDirs)
+            return sourceDirs.filter { dir ->
+                val segments = segments(dir)
+                val anchor = anchors.filter { isPrefix(it, segments) }.maxOfOrNull { it.size } ?: return@filter false
+                hasGeneratedCommonSegment(segments.drop(anchor))
+            }.toSet()
+        }
+        val known = generated.flatMap { listOf(normalized(it), canonicalOrSelf(it)) }.toSet()
         return sourceDirs.filter { dir ->
-            (known == null || normalized(dir) in known || canonicalOrSelf(dir) in known) && isGeneratedCommonPath(dir)
+            (normalized(dir) in known || canonicalOrSelf(dir) in known) && hasGeneratedCommonSegment(segments(dir))
         }.toSet()
     }
 
-    private fun isGeneratedCommonPath(dir: String): Boolean {
-        val segments = normalized(dir).split(File.separatorChar)
+    /**
+     * Directories known to be inside the project, as path segments: the module directory of each
+     * `<module>/src/<sourceSet>/<language>` root, the deepest directory every such module shares (the project
+     * directory of a whole-repo request), and that directory's parent, which holds a root build directory's
+     * `<module>/` when the request names one module. A root's verdict then reads no segment at or above the
+     * checkout: below the parent, its first segment is a sibling of the module, never one of its ancestors.
+     */
+    private fun projectAnchors(sourceDirs: List<String>): List<List<String>> {
+        val modules = sourceDirs.filter { sourceSetName(it) != null }.map { segments(it).dropLast(3) }.distinct()
+        val shared = modules.reduceOrNull { prefix, next ->
+            prefix.zip(next).takeWhile { (a, b) -> a == b }.map { it.first }
+        } ?: return emptyList()
+        return modules + listOf(shared) + listOfNotNull(shared.dropLast(1).takeIf { shared.isNotEmpty() })
+    }
+
+    private fun isPrefix(prefix: List<String>, segments: List<String>): Boolean =
+        prefix.size <= segments.size && segments.subList(0, prefix.size) == prefix
+
+    private fun hasGeneratedCommonSegment(segments: List<String>): Boolean {
         val generated = segments.lastIndexOf("generated")
         return generated >= 0 && segments.drop(generated + 1).any { it in commonSourceSets }
     }
+
+    private fun segments(dir: String): List<String> =
+        normalized(dir).split(File.separatorChar).filter { it.isNotEmpty() }
 
     private fun normalized(dir: String): String = File(dir).absoluteFile.normalize().path
 

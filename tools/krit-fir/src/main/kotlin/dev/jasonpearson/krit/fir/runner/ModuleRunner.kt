@@ -71,7 +71,7 @@ internal data class ModuleCompilation(
         // Module IDs can contain ':' and other filesystem-unsafe characters.
         args.moduleName = "krit_" + digest(spec.id)
         if (legacy || spec.fragments.isEmpty()) {
-            MultiplatformSources.configure(args, spec.roots, sources, spec.generatedSourceRoots.takeIf { it.isNotEmpty() })
+            MultiplatformSources.configure(args, spec.roots, sources, spec.generatedSourceRoots)
         } else {
             // Verified against kotlin-compiler 2.3.21 CommonCompilerArguments annotations.
             // Use one mapping per FILE (not a directory); spelling must match freeArgs.
@@ -310,7 +310,8 @@ internal class ModuleRunner(
                     val compiling = component + merged
                     val spec = component.first().copy(
                         sourceRoots = compiling.flatMap { it.roots },
-                        generatedSourceRoots = emptyList(),
+                        // Still the generated roots: an empty list says none is (#1998).
+                        generatedSourceRoots = compiling.flatMap { it.generatedSourceRoots }.distinct(),
                         fragments = if (cycle) emptyList() else fallbackFragments(component.first(), merged),
                     )
                     val paths = compiling.flatMap { sources.getValue(it.id) }.distinct().toMutableList()

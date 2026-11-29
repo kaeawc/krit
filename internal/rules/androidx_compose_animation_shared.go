@@ -302,9 +302,9 @@ func axlLocalInitializer(file *scanner.File, id uint32) uint32 {
 
 // axlNameDeclaredAt reports whether a same-file declaration named name is visible at use, whatever its initializer
 // and whether or not it is reassigned: a parameter or lambda or loop variable, a local declared earlier in an
-// enclosing block, a member of an enclosing class, or a top-level property.
+// enclosing block, a member of an enclosing class, a primary-constructor parameter in scope, or a top-level property.
 func axlNameDeclaredAt(file *scanner.File, use uint32, name string) bool {
-	if lintNameBinderAt(file, use, name) != 0 {
+	if lintNameBinderAt(file, use, name) != 0 || axlConstructorParameterAt(file, use, name) {
 		return true
 	}
 	for _, d := range lintDeclarationsNamed(file)[name] {
@@ -318,6 +318,38 @@ func axlNameDeclaredAt(file *scanner.File, use uint32, name string) bool {
 		}
 	}
 	return false
+}
+
+// axlConstructorParameterAt reports whether an enclosing class's primary constructor declares a parameter named
+// name that is visible at use: a `val`/`var` property anywhere in the class body, a plain parameter only in a
+// property initializer or an init block of that class (#2112 review).
+func axlConstructorParameterAt(file *scanner.File, use uint32, name string) bool {
+	member, inAccessor := uint32(0), false
+	for child, p := use, uint32(0); ; child = p {
+		var ok bool
+		if p, ok = file.FlatParent(child); !ok {
+			return false
+		}
+		switch file.FlatType(p) {
+		case "getter", "setter":
+			inAccessor = true
+		case "class_body":
+			member = child
+			owner, _ := file.FlatParent(p)
+			ctor, ok := file.FlatFindChild(owner, "primary_constructor")
+			if !ok {
+				break
+			}
+			initializer := !inAccessor && (file.FlatType(member) == "property_declaration" || file.FlatType(member) == "anonymous_initializer")
+			for param := file.FlatFirstChild(ctor); param != 0; param = file.FlatNextSib(param) {
+				if file.FlatType(param) == "class_parameter" && file.FlatChildTextOrEmpty(param, "simple_identifier") == name &&
+					(initializer || file.FlatHasChildOfType(param, "binding_pattern_kind")) {
+					return true
+				}
+			}
+			inAccessor = false
+		}
+	}
 }
 
 // axlSameFileQualifiedConst returns the initializer of the `const val` that `Owner.NAME` names, when Owner is a

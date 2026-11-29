@@ -102,3 +102,50 @@ fun QualifiedAliases(names: List<String>, visible: Boolean) {
         }
     }
 }
+
+// #2112 review: a primary-constructor property named like the object shadows it in the class body; a plain
+// constructor parameter does in property initializers, not in member functions.
+class PropertyScreen(val Keys: RuntimeKey) {
+    @OptIn(ExperimentalSharedTransitionApi::class)
+    @Composable
+    fun Member(names: List<String>, visible: Boolean) {
+        SharedTransitionLayout {
+            AnimatedVisibility(visible) {
+                LazyColumn {
+                    items(names) { name ->
+                        Box(Modifier.sharedElement(rememberSharedContentState(Keys.K), this@AnimatedVisibility))
+                    }
+                }
+            }
+        }
+    }
+}
+
+class ParameterScreen(Keys: RuntimeKey) {
+    @OptIn(ExperimentalSharedTransitionApi::class)
+    val initialized: @Composable (List<String>, Boolean) -> Unit = { names, visible ->
+        SharedTransitionLayout {
+            AnimatedVisibility(visible) {
+                LazyColumn {
+                    items(names) { name ->
+                        Box(Modifier.sharedElement(rememberSharedContentState(Keys.K), this@AnimatedVisibility))
+                    }
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalSharedTransitionApi::class)
+    @Composable
+    fun Member(names: List<String>, visible: Boolean) {
+        SharedTransitionLayout {
+            AnimatedVisibility(visible) {
+                LazyColumn {
+                    items(names) { name ->
+                        Box(Modifier.sharedElement(rememberSharedContentState(Keys.K), this@AnimatedVisibility))
+                    }
+                }
+            }
+        }
+    }
+}

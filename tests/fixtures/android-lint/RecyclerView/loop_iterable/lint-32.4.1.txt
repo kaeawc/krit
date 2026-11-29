@@ -1,0 +1,3 @@
+src/main/java/com/example/JLoops.java:20:50: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later
+src/main/java/com/example/Loops.kt:15:52: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later
+src/main/java/com/example/Loops.kt:26:52: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later

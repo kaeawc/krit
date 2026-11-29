@@ -16,8 +16,10 @@ package rules
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 
+	"github.com/kaeawc/krit/internal/filefacts"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/typeinfer"
@@ -25,6 +27,8 @@ import (
 
 const (
 	slackSerializableUsage = "SerializableUsage"
+
+	slotSerializableInherits = "serializableUsageInherits:"
 
 	serializableUsageMessage = "Don't use Serializable: it's brittle, relies on reflection and doesn't work well with " +
 		"Kotlin. Implement Parcelable or use a safer serialization mechanism."
@@ -73,6 +77,7 @@ func (r *SerializableUsageRule) check(ctx *api.Context) {
 	if serializableDeclarationIsExempt(file, idx) {
 		return
 	}
+	resolver := serializableIndexingResolver(ctx.Resolver, file)
 	if !serializableUsagePackageMatches(r.Packages, moshiFilePackage(file)) {
 		return
 	}
@@ -82,11 +87,11 @@ func (r *SerializableUsageRule) check(ctx *api.Context) {
 			// A supertype krit cannot name (a function type is the only one) is not a Parcelable.
 			continue
 		}
-		fqn := serializableResolveInFile(ctx.Resolver, file, idx, super)
+		fqn := serializableResolveInFile(resolver, file, idx, super)
 		switch {
 		case fqn == fqnJavaSerializable || fqn == fqnJavaExternalizable:
 			names = true
-		case !serializableProvenNotParcelable(ctx.Resolver, fqn, map[string]bool{}):
+		case !serializableProvenNotParcelable(resolver, fqn, map[string]bool{}):
 			return
 		}
 	}
@@ -100,6 +105,22 @@ func (r *SerializableUsageRule) check(ctx *api.Context) {
 			return
 		}
 	}
+}
+
+// serializableIndexingResolver returns resolver when it indexed file's sources, else nil. The pipeline builds no
+// source index for a project without Kotlin files, so there a source class is indistinguishable from a library one;
+// the rule then proves only what it can without the resolver (#2065 review).
+func serializableIndexingResolver(resolver typeinfer.TypeResolver, file *scanner.File) typeinfer.TypeResolver {
+	r := resolver
+	if c, ok := r.(interface{ Fallback() typeinfer.TypeResolver }); ok {
+		r = c.Fallback()
+	}
+	if infos, ok := r.(interface {
+		FileTypeInfoOf(path string) *typeinfer.FileTypeInfo
+	}); ok && infos.FileTypeInfoOf(file.Path) == nil {
+		return nil
+	}
+	return resolver
 }
 
 // serializableDeclarationIsExempt reports a Kotlin enum or annotation class. Java enums and annotation types have
@@ -175,7 +196,7 @@ func serializableResolveInFile(resolver typeinfer.TypeResolver, file *scanner.Fi
 	if head == "" {
 		return ""
 	}
-	if local, declared := serializableTypeInScope(file, decl, head); declared {
+	if local, declared := serializableTypeInScope(resolver, file, decl, head); declared {
 		if qualified || local == 0 {
 			// A nested name under a same-file class, or a typealias: krit does not follow either.
 			return ""
@@ -224,8 +245,11 @@ func serializableJoin(pkg, name string) string {
 
 // serializableTypeInScope returns the type named name that a simple name written on decl's supertype list can see
 // in the file: a declaration among the direct children of decl, of an enclosing class body or block, or of the
-// file. A Kotlin typealias is returned as 0 with true. A type nested in an unrelated class is not in scope.
-func serializableTypeInScope(file *scanner.File, decl uint32, name string) (uint32, bool) {
+// file, or a nested type an enclosing class inherits from its supertypes, which in both languages wins over the
+// file's imports. It returns 0 with true for a Kotlin typealias, an inherited nested type, and an enclosing class
+// whose supertypes krit cannot place, so the name resolves to nothing. A type nested in an unrelated class is not
+// in scope, and neither are the nested types decl itself inherits: its own supertype list cannot see them.
+func serializableTypeInScope(resolver typeinfer.TypeResolver, file *scanner.File, decl uint32, name string) (uint32, bool) {
 	// decl's own members are conservatively treated as visible too, so its body is searched first.
 	for _, bodyType := range []string{"class_body", "interface_body"} {
 		if body, ok := file.FlatFindChild(decl, bodyType); ok {
@@ -238,11 +262,150 @@ func serializableTypeInScope(file *scanner.File, decl uint32, name string) (uint
 		if n, found := serializableChildDeclaresType(file, scope, name); found {
 			return n, true
 		}
+		if serializableIsClassLike(file, scope) {
+			if found, unknown := serializableInheritsNestedType(resolver, file, scope, name, map[string]bool{}); found || unknown {
+				return 0, true
+			}
+		}
 		if scope == 0 {
 			break
 		}
 	}
 	return 0, false
+}
+
+// serializableIsClassLike reports a declaration whose supertypes' nested types are in scope in its body.
+func serializableIsClassLike(file *scanner.File, n uint32) bool {
+	switch file.FlatType(n) {
+	case "class_declaration", "object_declaration", "companion_object", "object_literal", "interface_declaration",
+		"record_declaration", "enum_declaration":
+		return true
+	case "object_creation_expression":
+		// A Java anonymous class.
+		_, ok := file.FlatFindChild(n, "class_body")
+		return ok
+	}
+	return false
+}
+
+// serializableClassLikeSupertypes returns cls's supertypes as written; a Java anonymous class's is its created type.
+func serializableClassLikeSupertypes(file *scanner.File, cls uint32) []string {
+	if file.FlatType(cls) != "object_creation_expression" {
+		return serializableWrittenSupertypes(file, cls)
+	}
+	for child := file.FlatFirstChild(cls); child != 0; child = file.FlatNextSib(child) {
+		switch file.FlatType(child) {
+		case "type_identifier", "scoped_type_identifier", "generic_type":
+			return []string{serializableTypeText(file, child)}
+		}
+	}
+	return []string{"?"}
+}
+
+// serializableInheritsNestedType reports whether the class-like declaration cls inherits a nested type called name
+// from a supertype: one declared in the file, followed through its body and supertypes, or a source class the
+// resolver indexes, followed through its recorded supertypes. unknown is true when a supertype cannot be placed,
+// or when one is a project class and there is no resolver to look inside it. A library supertype is taken to declare
+// no such type.
+func serializableInheritsNestedType(resolver typeinfer.TypeResolver, file *scanner.File, cls uint32, name string, seen map[string]bool) (found, unknown bool) {
+	// Each enclosing class re-asks this while its nested declarations resolve their own supertypes; the answer
+	// depends only on the class and the name, so it is computed once per file.
+	memo := filefacts.NodeFact(fileFactsCache(), file, cls, slotSerializableInherits+name, func() [2]bool {
+		found, unknown := serializableInheritsNestedTypeUncached(resolver, file, cls, name, seen)
+		return [2]bool{found, unknown}
+	})
+	return memo[0], memo[1]
+}
+
+func serializableInheritsNestedTypeUncached(resolver typeinfer.TypeResolver, file *scanner.File, cls uint32, name string, seen map[string]bool) (found, unknown bool) {
+	for _, super := range serializableClassLikeSupertypes(file, cls) {
+		if super == "" {
+			continue
+		}
+		head, _, qualified := strings.Cut(super, ".")
+		if !qualified && head != "" {
+			if local, declared := serializableTypeInScope(resolver, file, cls, head); declared {
+				if local == 0 {
+					return false, true
+				}
+				key := "\x00" + file.Path + "\x00" + strconv.FormatUint(uint64(local), 10)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				for _, bodyType := range []string{"class_body", "interface_body", "enum_class_body", "enum_body"} {
+					if body, ok := file.FlatFindChild(local, bodyType); ok {
+						if _, declares := serializableChildDeclaresType(file, body, name); declares {
+							return true, false
+						}
+					}
+				}
+				if found, unknown := serializableInheritsNestedType(resolver, file, local, name, seen); found || unknown {
+					return found, unknown
+				}
+				continue
+			}
+		}
+		fqn := serializableResolveInFile(resolver, file, cls, super)
+		if fqn == "" && !qualified && serializableNoSourceClassNamed(resolver, file, head) {
+			// Not declared in scope, imported, or a source class of the package or a wildcard-imported package: a
+			// library class, such as Fragment through `import androidx.fragment.app.*`, taken to declare no
+			// nested type of the name.
+			continue
+		}
+		if found, unknown := serializableFQNDeclaresNestedType(resolver, fqn, name, seen); found || unknown {
+			return found, unknown
+		}
+	}
+	return false, false
+}
+
+// serializableNoSourceClassNamed reports whether the resolver indexes no source class called name in the file's
+// package or a wildcard-imported package. Without a resolver nothing is known, so it reports false.
+func serializableNoSourceClassNamed(resolver typeinfer.TypeResolver, file *scanner.File, name string) bool {
+	if resolver == nil || name == "" || name[0] < 'A' || name[0] > 'Z' {
+		return false
+	}
+	if serializableSourceClassFQN(resolver, serializableJoin(moshiFilePackage(file), name)) != "" {
+		return false
+	}
+	for _, star := range lintImportsOf(file).stars {
+		if serializableSourceClassFQN(resolver, star+"."+name) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// serializableFQNDeclaresNestedType reports whether the type fqn, or a supertype of it, declares a nested type called
+// name, as serializableInheritsNestedType does for a supertype resolved to an FQN.
+func serializableFQNDeclaresNestedType(resolver typeinfer.TypeResolver, fqn, name string, seen map[string]bool) (found, unknown bool) {
+	switch {
+	case fqn == "":
+		return false, true
+	case seen[fqn] || strings.HasPrefix(fqn, "java.") || strings.HasPrefix(fqn, "javax.") || strings.HasPrefix(fqn, "kotlin."):
+		return false, false
+	}
+	seen[fqn] = true
+	if resolver == nil {
+		// A project class's nested types cannot be ruled out without the resolver.
+		return false, true
+	}
+	info := resolver.ClassHierarchy(fqn)
+	if info == nil || info.FQN != fqn || info.File == "" {
+		return false, false
+	}
+	if finder, ok := resolver.(typeinfer.SourceClassFinder); !ok {
+		return false, true
+	} else if finder.SourceClass(fqn+"."+name) != nil {
+		return true, false
+	}
+	for _, super := range slackRecordedSupertypes(info) {
+		if found, unknown := serializableFQNDeclaresNestedType(resolver, serializableAncestorFQN(resolver, info, super), name, seen); found || unknown {
+			return found, unknown
+		}
+	}
+	return false, false
 }
 
 // serializableChildDeclaresType looks for a type called name among scope's direct children.
@@ -306,6 +469,14 @@ var serializableKotlinDefaults = map[string]string{
 	"Map": "kotlin.collections.Map", "Iterator": "kotlin.collections.Iterator", "Cloneable": "kotlin.Cloneable",
 	"IllegalStateException": "kotlin.IllegalStateException", "IllegalArgumentException": "kotlin.IllegalArgumentException",
 	"UnsupportedOperationException": "kotlin.UnsupportedOperationException",
+	// kotlin.collections typealiases of the java.util classes, and its abstract bases.
+	"ArrayList": "kotlin.collections.ArrayList", "HashMap": "kotlin.collections.HashMap",
+	"LinkedHashMap": "kotlin.collections.LinkedHashMap", "HashSet": "kotlin.collections.HashSet",
+	"LinkedHashSet": "kotlin.collections.LinkedHashSet", "AbstractList": "kotlin.collections.AbstractList",
+	"AbstractMutableList": "kotlin.collections.AbstractMutableList", "AbstractMap": "kotlin.collections.AbstractMap",
+	"AbstractMutableMap": "kotlin.collections.AbstractMutableMap", "AbstractSet": "kotlin.collections.AbstractSet",
+	"AbstractMutableSet": "kotlin.collections.AbstractMutableSet", "AbstractCollection": "kotlin.collections.AbstractCollection",
+	"AbstractMutableCollection": "kotlin.collections.AbstractMutableCollection",
 }
 
 // serializableDefaultImport resolves a simple name through the language's default imports (java.lang for Java;
@@ -378,13 +549,20 @@ func serializableAncestorFQN(resolver typeinfer.TypeResolver, info *typeinfer.Cl
 		}
 		return fqn
 	}
+	pkg := slackClassPackage(info)
 	if nested {
 		if head[0] >= 'a' && head[0] <= 'z' {
 			return super
 		}
+		// `Outer.Inner` under an unimported class of the declaring file's package.
+		if pkg != "" {
+			if outer := serializableSourceClassFQN(resolver, pkg+"."+head); outer != "" {
+				return outer + "." + rest
+			}
+		}
 		return ""
 	}
-	if pkg := slackClassPackage(info); pkg != "" {
+	if pkg != "" {
 		if same := serializableSourceClassFQN(resolver, pkg+"."+super); same != "" {
 			return same
 		}

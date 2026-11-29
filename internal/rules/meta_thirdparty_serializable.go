@@ -23,6 +23,8 @@ func (r *SerializableUsageRule) Meta() api.RuleDescriptor {
 				"classes, or exceptions that are Serializable only through Throwable.",
 			"Abstains when another supertype might be Parcelable: a library class other than a `java.`, `javax.` or " +
 				"`kotlin.` type, a typealias, or a name the source resolver cannot place.",
+			"A `Serializable` nested in a supertype of an enclosing class shadows the import, as in the compiler, when " +
+				"that supertype is in the project; a library supertype is taken to declare no nested `Serializable`.",
 		},
 		Options: []api.ConfigOption{
 			api.StringListOption(api.StringListOptionSpec[SerializableUsageRule]{

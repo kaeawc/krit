@@ -680,6 +680,10 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- `SerializableUsage` no longer reports a class whose `Serializable` supertype is a type nested in a supertype of an
+  enclosing class, such as `Inner` in `class Sub : Base() { class Inner : Serializable }` when `Base` declares
+  `interface Serializable`. As in the compiler, that inherited nested type wins over the `java.io.Serializable`
+  import, whether the supertype is in the same file or another source file (#2052).
 - The daemon forgets a rule's `excludes` once `krit.yml` no longer sets them. After the config was deleted, the next
   scan that re-ran rules (a new source file was enough) still applied the old globs and wrote those findings to the
   on-disk cache, so a later `--no-daemon` warm run reported them too (#2045).

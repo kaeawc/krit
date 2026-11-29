@@ -358,8 +358,9 @@ The rule reports only what the source proves:
 
 - the supertype must resolve to java.io's interface, through an explicit import or alias, its full name, or a
   `java.io.*` import that no class of the file's package shadows. A `Serializable` declared where the supertype list
-  can see it (in the file, an enclosing class or an enclosing block) or in the same package, kotlinx.serialization's
-  `@Serializable` annotation, and a typealias do not count;
+  can see it (in the file, an enclosing class or an enclosing block, or nested in a project supertype of an enclosing
+  class) or in the same package, kotlinx.serialization's `@Serializable` annotation, and a typealias do not count. A
+  library supertype is taken to declare no nested `Serializable`;
 - every other supertype must be shown not to be Parcelable: a `java.`, `javax.` or `kotlin.` type, or a source class
   whose own supertypes all are. A library supertype, which might be Parcelable, makes the rule abstain;
 - only the declaration that names the interface is reported, at its name (an unnamed companion object at its

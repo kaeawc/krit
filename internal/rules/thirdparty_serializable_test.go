@@ -311,3 +311,51 @@ func TestSerializableUsageAgreesWithSerialVersionUID(t *testing.T) {
 		t.Fatal("no SerializableUsage findings")
 	}
 }
+
+// A nested type an enclosing class inherits from its supertypes wins over the import in both languages, as an
+// unqualified MeasureSpec does inside a custom View (#2052). The supertype may be in the file or in another one.
+func TestSerializableUsageInheritedNestedTypes(t *testing.T) {
+	const imp = "package a\n\nimport java.io.Serializable\n\n"
+	for _, tc := range []struct {
+		name string
+		srcs map[string]string
+		want []string
+	}{
+		{"kotlin same-file superclass", map[string]string{
+			"a/A.kt": imp + "open class Base {\n  interface Serializable\n}\n\nclass Sub : Base() {\n  class Inner : Serializable\n}\n"}, nil},
+		{"kotlin superclass in another file", map[string]string{
+			"a/Base.kt": "package a\n\nopen class Base {\n  interface Serializable\n}\n",
+			"a/Sub.kt":  imp + "class Sub : Base() {\n  class Inner : Serializable\n}\n"}, nil},
+		{"kotlin grandparent in another file", map[string]string{
+			"a/Root.kt": "package a\n\nopen class Root {\n  interface Serializable\n}\n",
+			"a/Base.kt": "package a\n\nopen class Base : Root()\n",
+			"a/Sub.kt":  imp + "class Sub : Base() {\n  class Inner : Serializable\n}\n"}, nil},
+		{"kotlin inherited through an interface", map[string]string{
+			"a/A.kt": imp + "interface Holder {\n  interface Serializable\n}\n\nclass Sub : Holder {\n  companion object : Serializable\n}\n"}, nil},
+		{"kotlin outer class's superclass", map[string]string{
+			"a/A.kt": imp + "open class Base {\n  interface Serializable\n}\n\nclass Sub : Base() {\n  class Mid {\n    class Inner : Serializable\n  }\n}\n"}, nil},
+		{"java same-file superclass", map[string]string{
+			"a/A.java": "package a;\n\nimport java.io.Serializable;\n\nclass Base {\n  interface Serializable {}\n}\n\nclass Sub extends Base {\n  static class Inner implements Serializable {}\n}\n"}, nil},
+		{"java superclass in another file", map[string]string{
+			"a/Base.java": "package a;\n\npublic class Base {\n  public interface Serializable {}\n}\n",
+			"a/Sub.java":  "package a;\n\nimport java.io.Serializable;\n\nclass Sub extends Base {\n  static class Inner implements Serializable {}\n}\n"}, nil},
+		{"enclosing class with an unplaceable supertype", map[string]string{
+			"a/A.kt": imp + "class Sub : Unknown() {\n  class Inner : Serializable\n}\n"}, nil},
+		// Neighbouring behaviour that must not change.
+		{"superclass without the nested type", map[string]string{
+			"a/Base.kt": "package a\n\nopen class Base {\n  class Other\n}\n",
+			"a/Sub.kt":  imp + "class Sub : Base() {\n  class Inner : Serializable\n}\n"}, []string{"a/Sub.kt:6:9"}},
+		{"library superclass", map[string]string{
+			"a/A.kt": imp + "import android.app.Activity\n\nclass Screen : Activity() {\n  data class State(val id: Int) : Serializable\n}\n"}, []string{"a/A.kt:8:14"}},
+		{"java library superclass", map[string]string{
+			"a/A.java": "package a;\n\nimport android.app.Activity;\nimport java.io.Serializable;\n\nclass Screen extends Activity {\n  static class State implements Serializable {}\n}\n"}, []string{"a/A.java:7:16"}},
+		{"sibling class's superclass is not in scope", map[string]string{
+			"a/A.kt": imp + "open class Base {\n  interface Serializable\n}\n\nclass Sub : Base()\n\nclass Other {\n  class Inner : Serializable\n}\n"}, []string{"a/A.kt:12:9"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runSerializableUsage(t, tc.srcs, true); !slices.Equal(got, tc.want) {
+				t.Errorf("want %v, got %v", tc.want, got)
+			}
+		})
+	}
+}

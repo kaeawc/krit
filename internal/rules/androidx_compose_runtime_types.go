@@ -20,6 +20,8 @@ const acrFlowPackage = "kotlinx.coroutines.flow"
 // catch parameter to its catch_block, so they shadow an outer declaration of the name (#1838). It returns 0 when a
 // lambda parameter or anything else it cannot see might bind the name.
 func acrValueDeclaration(file *scanner.File, ref uint32, name string) uint32 {
+	// `x` and x name the same declaration.
+	name = strings.Trim(name, "`")
 	for p, ok := file.FlatParent(ref); ok; p, ok = file.FlatParent(p) {
 		var decl uint32
 		switch file.FlatType(p) {
@@ -88,7 +90,7 @@ func acrBlockDeclaration(file *scanner.File, block, ref uint32, name string) uin
 // acrNamedIn returns the parameter of params called name, or 0.
 func acrNamedIn(file *scanner.File, params []uint32, name string) uint32 {
 	for _, param := range params {
-		if file.FlatChildTextOrEmpty(param, "simple_identifier") == name {
+		if strings.Trim(file.FlatChildTextOrEmpty(param, "simple_identifier"), "`") == name {
 			return param
 		}
 	}

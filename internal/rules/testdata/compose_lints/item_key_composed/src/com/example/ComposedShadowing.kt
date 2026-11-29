@@ -43,3 +43,10 @@ class ShadowHolder(val m: Modifier) {
 
     fun outerThroughLambda(others: List<Other>) = others.map { o -> m.composed { this } }
 }
+
+// `{ -> }` takes no parameters, so `it` is the outer one; a loop variable is not in scope in the iterated expression.
+fun emptyParameterList(it: Modifier) = run { -> it.composed { this } }
+
+fun loopIterable(m: Modifier) {
+    for (m in listOf(m.composed { this })) println(m)
+}

@@ -471,10 +471,11 @@ func composeLintsNameDeclaredAsModifier(file *scanner.File, node uint32, name st
 			}
 		case "lambda_literal":
 			// A lambda parameter shadows outer declarations: `{ m: Modifier -> }` is one, `{ m: Other -> }` or an
-			// untyped `{ m -> }` is not provably one. Without declared parameters, `it` may be the lambda's own.
+			// untyped `{ m -> }` is not provably one. Without declared parameters, `it` may be the lambda's own, unless
+			// an explicit `{ -> }` says it takes none.
 			params, ok := file.FlatFindChild(p, "lambda_parameters")
 			if !ok {
-				if name == "it" {
+				if name == "it" && !file.FlatHasChildOfType(p, "->") {
 					return false
 				}
 				continue
@@ -483,6 +484,11 @@ func composeLintsNameDeclaredAsModifier(file *scanner.File, node uint32, name st
 				return isModifier
 			}
 		case "for_statement":
+			// The loop variable is in scope in the body only; the iterated expression sees the outer declarations.
+			body, ok := file.FlatFindChild(p, "control_structure_body")
+			if !ok || !flatNodeContains(file, body, node) {
+				continue
+			}
 			if declared, isModifier := composeLintsBindingIsModifier(file, p, name); declared {
 				return isModifier
 			}

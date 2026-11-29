@@ -81,6 +81,12 @@ fun shadowedInCatch(m: Modifier) {
     }
 }
 
+fun emptyParameterList(it: Modifier) = run { -> it.composed { this } } // want ComposeModifierComposed
+
+fun loopIterable(m: Modifier) {
+    for (m in listOf(m.composed { this })) println(m) // want ComposeModifierComposed
+}
+
 class Holder(val m: Modifier) {
     fun shadowedMember(others: List<Other>) = others.map { m: Other -> m.composed { } }
 

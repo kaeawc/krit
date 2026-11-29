@@ -71,7 +71,9 @@ func (r *UnusedSharedTransitionModifierParameterRule) Meta() api.RuleDescriptor 
 func (r *ConstantContentStateKeyInItemsCallRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ConstantContentStateKeyInItemsCall", RuleSet: "compose", DefaultActive: true,
 		KnownLimitations: []string{
-			"The key must fold to a constant from literals, + concatenation and same-file constants.",
+			"The key must fold to a constant from literals, + concatenation and same-file constants: unqualified ones, " +
+				"and `Object.CONST` or `Class.CONST` of a same-file object or companion. Constants declared in other files " +
+				"are not folded, so a key built from one is not reported.",
 			"The call between sharedElement/sharedBounds and items must be a same-file @Composable function or an " +
 				"upper-case function imported from androidx.compose.",
 		}}
@@ -88,6 +90,8 @@ func (r *ArcAnimationSpecTypeIssueRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ArcAnimationSpecTypeIssue", RuleSet: "compose", DefaultActive: true,
 		KnownLimitations: []string{
 			"As in Lint, only an explicit type argument is checked; `ArcAnimationSpec()` with an inferred type is not.",
+			"A type argument that is a type alias declared in another file (`typealias Pos = Offset`) is not resolved, so " +
+				"it is reported where Lint, which sees the aliased type, is not.",
 		}}
 }
 
@@ -163,34 +167,117 @@ func axlEnclosingCallUAST(file *scanner.File, node uint32) uint32 {
 }
 
 // axlIsConstant mirrors UExpression.evaluate() != null for a key: a literal, or a string or integer folded from
-// literals, `+` and same-file constants.
+// literals, `+` and constants: unqualified ones the file declares, and same-file `Object.CONST` / `Class.CONST`
+// (an object's or a companion's `const val`).
 func axlIsConstant(file *scanner.File, expr uint32) bool {
+	return axlIsConstantDepth(file, expr, 0)
+}
+
+func axlIsConstantDepth(file *scanner.File, expr uint32, depth int) bool {
 	expr = acrUnwrapParens(file, expr)
-	if expr == 0 {
+	if expr == 0 || depth > 6 {
 		return false
 	}
 	switch file.FlatType(expr) {
 	case "boolean_literal", "character_literal", "real_literal", "null":
 		return true
+	case "navigation_expression":
+		if init := axlSameFileQualifiedConst(file, expr); init != 0 {
+			return axlIsConstantDepth(file, init, depth+1)
+		}
 	}
-	// evaluate() follows a `val` but not a `var`, even one never reassigned (which lintEvalStringStrict accepts).
-	followsVar := false
+	// evaluate() follows a `val` but not a `var`, even one never reassigned (which lintEvalStringStrict accepts),
+	// nor a `val` whose initializer reads one.
+	if !axlFollowsVar(file, expr, 0) {
+		if _, ok := lintEvalStringStrict(file, expr); ok {
+			return true
+		}
+		if _, ok := lintEvalInt(file, expr, nil); ok {
+			return true
+		}
+	}
+	// `Keys.A + "x"`: the evaluators above do not see same-file qualified constants, so fold each operand.
+	if file.FlatType(expr) == "additive_expression" {
+		for child := file.FlatFirstChild(expr); child != 0; child = file.FlatNextSib(child) {
+			if !file.FlatIsNamed(child) {
+				if file.FlatNodeText(child) != "+" {
+					return false
+				}
+				continue
+			}
+			if !axlIsConstantDepth(file, child, depth+1) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// axlFollowsVar reports whether a name in expr (not a selector) does not resolve to a same-file `val`, directly or
+// through the initializers of the vals it names: a `var`, a parameter or anything else evaluate() does not fold.
+func axlFollowsVar(file *scanner.File, expr uint32, depth int) bool {
+	if depth > 6 {
+		return true
+	}
+	follows := false
 	file.FlatWalkNodes(expr, "simple_identifier", func(id uint32) {
+		if follows {
+			return
+		}
 		if p, ok := file.FlatParent(id); ok && file.FlatType(p) == "navigation_suffix" {
 			return
 		}
-		if lintInitializerOf(file, id, file.FlatNodeText(id), false) == 0 {
-			followsVar = true
-		}
+		init := lintInitializerOf(file, id, file.FlatNodeText(id), false)
+		follows = init == 0 || axlFollowsVar(file, init, depth+1)
 	})
-	if followsVar {
-		return false
+	return follows
+}
+
+// axlSameFileQualifiedConst returns the initializer of the `const val` that `Owner.NAME` names, when Owner is a
+// top-level object of this file or a top-level class whose companion object declares it, or 0.
+func axlSameFileQualifiedConst(file *scanner.File, nav uint32) uint32 {
+	owner := file.FlatFirstChild(nav)
+	suffix := flatLastNamedChild(file, nav)
+	if owner == 0 || file.FlatType(owner) != "simple_identifier" || suffix == 0 || file.FlatType(suffix) != "navigation_suffix" {
+		return 0
 	}
-	if _, ok := lintEvalStringStrict(file, expr); ok {
-		return true
+	name := file.FlatChildTextOrEmpty(suffix, "simple_identifier")
+	ownerName := file.FlatNodeText(owner)
+	if name == "" || lintNameBinderAt(file, nav, ownerName) != 0 || lintInitializerOf(file, nav, ownerName, true) != 0 {
+		return 0 // a parameter or local named like the class
 	}
-	_, ok := lintEvalInt(file, expr, nil)
-	return ok
+	for decl := file.FlatFirstChild(0); decl != 0; decl = file.FlatNextSib(decl) {
+		var body uint32
+		switch file.FlatType(decl) {
+		case "object_declaration":
+			if acrDeclarationName(file, decl) == ownerName {
+				body, _ = file.FlatFindChild(decl, "class_body")
+			}
+		case "class_declaration":
+			if acrDeclarationName(file, decl) != ownerName {
+				continue
+			}
+			if classBody, ok := file.FlatFindChild(decl, "class_body"); ok {
+				for child := file.FlatFirstChild(classBody); child != 0; child = file.FlatNextSib(child) {
+					if file.FlatType(child) == "companion_object" {
+						body, _ = file.FlatFindChild(child, "class_body")
+					}
+				}
+			}
+		}
+		if body == 0 {
+			continue
+		}
+		for prop := file.FlatFirstChild(body); prop != 0; prop = file.FlatNextSib(prop) {
+			if file.FlatType(prop) == "property_declaration" && acrPropertyName(file, prop) == name &&
+				file.FlatHasModifier(prop, "const") {
+				return lintInitializerAfterEquals(file, prop)
+			}
+		}
+		return 0
+	}
+	return 0
 }
 
 // axlCallIsComposable proves that a call targets a @Composable function: a same-file @Composable declaration, or
@@ -214,6 +301,9 @@ func axlCallIsComposable(file *scanner.File, call uint32) bool {
 	facts := fileFactsCache().Imports(file)
 	if target, ok := facts.Aliases[name]; ok {
 		return strings.HasPrefix(target, "androidx.compose.")
+	}
+	if acrFileDeclaresTopLevel(file, name) {
+		return false // a same-file class (a `Card` constructor) beats a star import
 	}
 	for w := range facts.Wildcards {
 		if strings.HasPrefix(w, "androidx.compose.") {

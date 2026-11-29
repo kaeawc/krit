@@ -560,3 +560,41 @@ func (f *fakeResidentCache) StoreParsed(path string, _ []byte, file *scanner.Fil
 	}
 	f.entries[path] = file
 }
+
+// TestParsePhase_Run_ReportsBodyRepairs: --perf shows how often the Kotlin
+// same-line-body repair re-parsed a file (#1916); a run with only clean
+// files adds no entry.
+func TestParsePhase_Run_ReportsBodyRepairs(t *testing.T) {
+	run := func(files map[string]string) []perf.TimingEntry {
+		t.Helper()
+		dir := t.TempDir()
+		for name, src := range files {
+			writeKt(t, filepath.Join(dir, name), src)
+		}
+		tracker := perf.New(true)
+		if _, err := (ParsePhase{}).Run(context.Background(), ParseInput{Paths: []string{dir}, Tracker: tracker}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		return tracker.GetTimings()
+	}
+	find := func(entries []perf.TimingEntry) *perf.TimingEntry {
+		for i := range entries {
+			if entries[i].Name == "kotlinBodyRepair" {
+				return &entries[i]
+			}
+		}
+		return nil
+	}
+	clean := "class Clean {\n    fun f() = 1\n}\n"
+	if e := find(run(map[string]string{"Clean.kt": clean})); e != nil {
+		t.Fatalf("clean files reported a body repair: %+v", *e)
+	}
+	e := find(run(map[string]string{"Clean.kt": clean, "Repair.kt": "class H { companion object { val X = 1 } }\n"}))
+	if e == nil {
+		t.Fatal("a file needing the same-line-body repair added no kotlinBodyRepair entry")
+	}
+	m := e.Metrics
+	if m["files"] != 1 || m["rounds"] < 1 || m["kept"] < 1 || m["kept"]+m["discarded"] != m["rounds"] {
+		t.Errorf("kotlinBodyRepair metrics = %v; want files=1, rounds>=1, kept>=1, kept+discarded=rounds", m)
+	}
+}

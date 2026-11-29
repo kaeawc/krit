@@ -59,7 +59,7 @@ const maxSameLineBodyReparses = 3
 // bytes are mapped out of it (dropInsertedBytes). It also returns the source
 // the tree matches, which has the replaced spaces but no inserted bytes, and
 // the offsets of the replaced spaces for trimInsertedSemicolons.
-func closeSameLineBodies(ctx context.Context, parser *sitter.Parser, ft *FlatTree, src, content []byte) (*FlatTree, []byte, []uint32) {
+func closeSameLineBodies(ctx context.Context, parser *sitter.Parser, ft *FlatTree, src, content []byte, counts *bodyRepairCounts) (*FlatTree, []byte, []uint32) {
 	best, bestSrc := ft, src
 	var bestSemis, semis, inserts []uint32
 	bestInserts := 0
@@ -85,11 +85,14 @@ func closeSameLineBodies(ctx context.Context, parser *sitter.Parser, ft *FlatTre
 		ft = normalizeExplicitBackingFields(flat, content)
 		src = next
 		semis = append(semis, spaces...)
-		if errorExtentLess(ft, best) {
-			best, bestSrc, bestSemis, bestInserts = ft, src, append([]uint32(nil), semis...), len(inserts)
-			if covered, nodes := errorExtent(best); covered == 0 && nodes == 0 {
-				break
-			}
+		if !errorExtentLess(ft, best) {
+			counts.discarded++
+			continue
+		}
+		counts.kept++
+		best, bestSrc, bestSemis, bestInserts = ft, src, append([]uint32(nil), semis...), len(inserts)
+		if covered, nodes := errorExtent(best); covered == 0 && nodes == 0 {
+			break
 		}
 	}
 	if bestInserts > 0 {

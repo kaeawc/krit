@@ -50,3 +50,27 @@ fun emptyParameterList(it: Modifier) = run { -> it.composed { this } }
 fun loopIterable(m: Modifier) {
     for (m in listOf(m.composed { this })) println(m)
 }
+
+// A catch parameter or a `when` subject binding shadows the outer Modifier in its scope; the subject's initializer
+// still sees the outer one.
+fun Throwable.composed(block: () -> Unit) = block()
+
+fun shadowedInCatch(m: Modifier) {
+    try {
+        println()
+    } catch (m: Exception) {
+        m.composed { }
+    }
+}
+
+fun shadowedByWhenSubject(m: Modifier, other: Other) = when (val m = other) {
+    else -> m.composed { }
+}
+
+fun typedWhenSubject(x: Any) = when (val m: Modifier = x as Modifier) {
+    else -> m.composed { this }
+}
+
+fun whenSubjectInitializer(m: Modifier) = when (val m = m.composed { this }) {
+    else -> m
+}

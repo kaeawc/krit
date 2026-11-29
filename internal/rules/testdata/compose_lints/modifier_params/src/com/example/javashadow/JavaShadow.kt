@@ -15,3 +15,8 @@ fun JavaShadowedFunctionLast(text: String, modifier: Modifier = Modifier, block:
 fun JavaShadowedComparatorLast(text: String, modifier: Modifier = Modifier, cmp: Comparator<String>) {
     Text(text, modifier)
 }
+
+@Composable
+fun JavaShadowedRunnableLast(text: String, modifier: Modifier = Modifier, task: Runnable) {
+    Text(text, modifier)
+}

@@ -58,9 +58,8 @@ func acrValueDeclaration(file *scanner.File, ref uint32, name string) uint32 {
 				}
 			}
 		case "source_file":
-			for child := file.FlatFirstChild(p); child != 0; child = file.FlatNextSib(child) {
-				if file.FlatType(child) == "property_declaration" && acrPropertyName(file, child) == name &&
-					!flatNodeContains(file, child, ref) {
+			for _, child := range acrTopLevelProperties(file, p)[name] {
+				if !flatNodeContains(file, child, ref) {
 					return child
 				}
 			}
@@ -68,6 +67,22 @@ func acrValueDeclaration(file *scanner.File, ref uint32, name string) uint32 {
 		}
 	}
 	return 0
+}
+
+// acrTopLevelProperties indexes a file's top-level property declarations by name, in source order, once per file: a
+// file with thousands of top-level vals resolved each reference by rescanning them all (#1861).
+func acrTopLevelProperties(file *scanner.File, root uint32) map[string][]uint32 {
+	return filefacts.FileFact(fileFactsCache(), file, slotAcrTopLevelProperties, func() map[string][]uint32 {
+		out := map[string][]uint32{}
+		for child := file.FlatFirstChild(root); child != 0; child = file.FlatNextSib(child) {
+			if file.FlatType(child) == "property_declaration" {
+				if name := acrPropertyName(file, child); name != "" {
+					out[name] = append(out[name], child)
+				}
+			}
+		}
+		return out
+	})
 }
 
 // acrBlockProperties indexes a statements block's property declarations by name, in source order, once per file,

@@ -717,7 +717,8 @@ Ports of Android Lint 32.4.1 checks with recorded Lint output under `tests/fixtu
   `ViewTreeObserver` or `Drawable.Callback` removal method. Removal methods are named `remove*`, `unregister*` or
   `stop*` and either end in `Listener` or have a paired add method in their class, as in Lint; the SDK's come from
   `lint_sam_tables_gen.go` (`tools/lintdata/regen-sam-tables.sh`) and those of classes and `fun interface`s declared
-  in the same file count too. Methods of the project's Java classes are not seen from a Kotlin file.
+  in the same file count too. Removal methods of project classes declared in other files (Java or Kotlin) and of
+  libraries other than the SDK, such as `LiveData.removeObserver`, are not seen, so their calls are not reported.
 
 ## AndroidX Library Lint Checks
 

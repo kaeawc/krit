@@ -13,7 +13,7 @@ func (r *ViewBindingTypeRule) Meta() api.RuleDescriptor {
 func (r *ImplicitSamInstanceRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ImplicitSamInstance", RuleSet: "android-lint", DefaultActive: true,
 		KnownLimitations: []string{
-			"Removal methods are the SDK's (generated from android.jar) and those of classes declared in the same Kotlin file; the receiver's type must be visible in source. Lint also checks methods of the project's Java classes, which a Kotlin file does not declare, so those are not reported.",
+			"Removal methods are the SDK's (generated from android.jar) and those of classes declared in the same Kotlin file; the receiver's type must be visible in source. Lint also checks the removal methods of project classes declared in other files (Java or Kotlin) and of libraries other than the SDK, such as `LiveData.removeObserver`; krit does not see those, so their calls are not reported.",
 			"As in Lint, a lambda stored in a variable and then passed to an SDK removal method is reported only through the removal check (the implicit SAM conversion message), not as an implicit Runnable instance.",
 		}}
 }

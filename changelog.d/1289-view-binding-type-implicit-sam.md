@@ -4,4 +4,6 @@
   generated from android-37.0 by `tools/lintdata/regen-api-tables.sh` and `tools/lintdata/regen-sam-tables.sh`.
   Findings match Lint on 7 recorded project fixtures, apart from the calls of a project Java class that
   ImplicitSamInstance/project_java's divergences.txt records and ViewBindingType's "conflict" between two spellings of
-  one class, which Lint reports (#1289, #1257).
+  one class, which Lint reports. ImplicitSamInstance sees only the SDK's removal methods and those declared in the same
+  file, so it misses removal methods of project classes in other files (Java or Kotlin) and of other libraries, such as
+  `LiveData.removeObserver` (#1289, #1257).

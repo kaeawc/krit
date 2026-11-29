@@ -304,6 +304,11 @@ func ResidualUnits(model *gradlemodel.Model, units []Unit, files []string) []Uni
 		spec.ID = projectPath + ":residual:" + filepath.ToSlash(root)
 		spec.SourceRoots = []string{root}
 		spec.SourceFiles = nil
+		if len(template.Spec.SourceFiles) > 0 {
+			// Exact files: the root may be a directory other targets share, whose files are
+			// not this group's to compile as sources.
+			spec.SourceFiles = sortedCopy(fs)
+		}
 		spec.GeneratedSourceRoots = []string{}
 		spec.Fragments = nil
 		out = append(out, Unit{Spec: spec, Files: len(fs), ContextFiles: template.ContextFiles})

@@ -328,11 +328,65 @@ func TestGroupUnitWithExactSourceFilesKeepsSharedContextRoots(t *testing.T) {
 	if !reflect.DeepEqual(u.Spec.ContextSourceRoots, []string{"/r/pkg"}) {
 		t.Fatalf("ContextSourceRoots = %v", u.Spec.ContextSourceRoots)
 	}
-	// One unit without exact files makes the whole group compile every file of its roots.
-	b := settingsUnit(":b:main", "main", []string{"-Xfoo"}, nil, "/r/b/b.kt")
+	// A unit without exact files contributes the files under its roots, so the group still
+	// compiles exactly its units' files and never a directory it shares with other targets.
+	root := t.TempDir()
+	bFile := filepath.Join(root, "b.kt")
+	if err := os.WriteFile(bFile, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := settingsUnit(":b:main", "main", []string{"-Xfoo"}, nil, bFile)
+	b.Spec.SourceRoots = []string{root}
 	groups, _ = groupBySettings([]Unit{a, b})
-	if u := groupUnit(1, groups[0]); len(u.Spec.SourceFiles) != 0 {
-		t.Fatalf("SourceFiles = %v, want none", u.Spec.SourceFiles)
+	u = groupUnit(1, groups[0])
+	if want := []string{"/r/pkg/a.kt", bFile}; !reflect.DeepEqual(u.Spec.SourceFiles, want) {
+		t.Fatalf("mixed group SourceFiles = %v, want %v", u.Spec.SourceFiles, want)
+	}
+}
+
+// A file moves from one target to another in the same directory with no content change: the
+// facts of both targets change with it (#1775).
+func TestUnitKeyChangesWhenAFileMovesBetweenTargets(t *testing.T) {
+	root := t.TempDir()
+	a, b := filepath.Join(root, "a.kt"), filepath.Join(root, "b.kt")
+	for _, f := range []string{a, b} {
+		if err := os.WriteFile(f, []byte("package p\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := func(files ...string) string {
+		u := Unit{Spec: firchecks.ModuleSpec{ID: "//p:t", SourceRoots: []string{root}, SourceFiles: files, ContextSourceRoots: []string{root}}}
+		k, _ := unitKey(u, "", newIdentities(), nil)
+		return k
+	}
+	if key(a) != key(a) {
+		t.Fatal("key is not stable for unchanged files")
+	}
+	if key(a) == key(a, b) {
+		t.Error("gaining b.kt from another target must change the key")
+	}
+	if key(a) == key(b) {
+		t.Error("swapping a.kt for b.kt must change the key")
+	}
+}
+
+func TestResidualUnitsNameTheirOwnFilesWhenTheModelDoes(t *testing.T) {
+	for _, withFiles := range []bool{true, false} {
+		model, pkg := writeSharedDirModel(t, withFiles)
+		root := filepath.Dir(pkg)
+		units, _ := Plan(model, root, []string{pkg}, nil)
+		stray := filepath.Join(pkg, "stray.kt")
+		got := ResidualUnits(model, units, []string{stray})
+		if len(got) != 1 {
+			t.Fatalf("withFiles=%v: %d residual units, want 1", withFiles, len(got))
+		}
+		var want []string
+		if withFiles {
+			want = []string{stray}
+		}
+		if !reflect.DeepEqual(got[0].Spec.SourceFiles, want) {
+			t.Errorf("withFiles=%v: SourceFiles = %v, want %v", withFiles, got[0].Spec.SourceFiles, want)
+		}
 	}
 }
 

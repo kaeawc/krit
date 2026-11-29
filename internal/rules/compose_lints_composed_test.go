@@ -164,6 +164,19 @@ fun DefaultFunctionLast(text: String, modifier: Modifier = Modifier, block: Func
 		"FiRunnable.java":    "package demo.fi;\n\nimport demo.ann.FunctionalInterface;\n\n@FunctionalInterface\npublic interface Runnable {\n    void run();\n}\n",
 		"FiFunction2.kt":     "package demo.fi\n\n@java.lang.FunctionalInterface\ninterface Function2<A, R> {\n    fun invoke(a: A): R\n}\n",
 		"AnnFunctional.java": "package demo.ann;\n\npublic @interface FunctionalInterface {}\n",
+		// A bare @FunctionalInterface under a star import of a package with its own FunctionalInterface names
+		// that one in Kotlin (#2097).
+		"StarFunction1.kt": "package demo.star\n\nimport demo.ann.*\n\n@FunctionalInterface\ninterface Function1<A, R> {\n    fun invoke(a: A): R\n}\n",
+		"Star.kt": `package demo.star
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+
+@Composable
+fun StarAnnotationShadowLast(text: String, modifier: Modifier = Modifier, block: Function1<String, Unit>) { // want ComposeParameterOrder
+    println(text + modifier + block)
+}
+`,
 		"Functional.kt": `package demo.fi
 
 import androidx.compose.runtime.Composable

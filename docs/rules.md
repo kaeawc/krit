@@ -674,10 +674,12 @@ which `tools/lintdata/regen-annotation-tables.sh` regenerates from androidx.webk
   ternary, `&&` or `||`, negated or not, as an earlier `if (!check) return` statement of an enclosing block, through a
   same-file helper whose single expression is a check, and around a lambda passed to a same-file function that runs it
   inside one. The enforcement call must be on its class, or on an instance whose declared type is it. The feature name
-  can be a literal, a `WebViewFeature` constant (qualified or imported, singly or on demand; its value can differ from
-  its name, `SPECULATIVE_LOADING` is `"SPECULATIVE_LOADING_STATUS"`) or a local val holding one; a name krit cannot
-  evaluate, such as `PackageManager.FEATURE_CAMERA`, counts. Like Lint, a Boolean local holding the check does not
-  count. Unlike Lint, an early return nested in a lambda or local function does not count.
+  can be a literal, a `WebViewFeature` or `PackageManager.FEATURE_*` constant (qualified or imported, singly or on
+  demand; a value can differ from its name, `SPECULATIVE_LOADING` is `"SPECULATIVE_LOADING_STATUS"`) or a local val
+  holding one. A parameter, field or call, whose value krit cannot see, counts as the feature's name, though Lint
+  evaluates some of these; any other name krit cannot evaluate names another feature. Like Lint, a Boolean local
+  holding the check does not count. Unlike Lint, an early return inside an earlier statement's lambda
+  (`return@forEach`) or local function does not count; one before a lambda holding the call does.
 - `RequiresWindowSdk` (error, Kotlin and Java) reports a call, property read, constructor or callable reference of an
   androidx.window 1.5.1 API annotated `@RequiresWindowSdkExtension(version = N)` (`WindowInfoTracker.supportedPostures`,
   `SplitController.pinTopActivityStack`, ...) when the module depends on androidx.window and nothing proves level N:

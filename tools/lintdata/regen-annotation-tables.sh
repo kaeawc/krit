@@ -1,6 +1,7 @@
 #!/bin/bash
 # Regenerates internal/rules/lint_annotation_tables_gen.go: the @RequiresFeature APIs of androidx.webkit, the
-# @RequiresWindowSdkExtension APIs of androidx.window and the @HalfFloat members of android.util.Half.
+# @RequiresWindowSdkExtension APIs of androidx.window, the @HalfFloat members of android.util.Half and the SDK's
+# PackageManager FEATURE_ names.
 # usage: tools/lintdata/regen-annotation-tables.sh
 # WEBKIT_VERSION and WINDOW_VERSION pick the artifacts (defaults below). The SDK annotations come from the newest
 # platform under $ANDROID_HOME (or ~/Library/Android/sdk). The Lint classpath (for ASM) comes from lint-classpath.sh.
@@ -24,6 +25,6 @@ mkdir "$work/webkit" "$work/webkit-ann" "$work/window" "$work/sdk-ann"
 (cd "$work/sdk-ann" && jar xf "$platform/data/annotations.zip" android/util/annotations.xml)
 javac -cp "$cp" -d "$work" "$here/GenAnnotationTables.java"
 java -cp "$work:$cp" GenAnnotationTables "$work/webkit-ann/androidx/webkit/annotations.xml" "$work/webkit/classes.jar" \
-	"$work/window/classes.jar" "$work/sdk-ann/android/util/annotations.xml" \
+	"$work/window/classes.jar" "$work/sdk-ann/android/util/annotations.xml" "$platform/android.jar" \
 	> "$repo/internal/rules/lint_annotation_tables_gen.go"
 gofmt -w "$repo/internal/rules/lint_annotation_tables_gen.go"

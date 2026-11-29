@@ -1,0 +1,7 @@
+src/main/java/com/example/Round2.kt:24:13: RequiresFeature: `open` should only be called if the feature `android.hardware.camera` is present; to check call `android.content.pm.PackageManager#hasSystemFeature`
+src/main/java/com/example/Round2.kt:33:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`
+src/main/java/com/example/Round2.kt:40:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`
+src/main/java/com/example/Round2.kt:48:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`
+src/main/java/com/example/Round2.kt:55:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`
+src/main/java/com/example/Round2.kt:58:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`
+src/main/java/com/example/Round2.kt:61:13: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`

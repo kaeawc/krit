@@ -22,6 +22,7 @@ import org.w3c.dom.NodeList;
  * read, as Go source. See regen-annotation-tables.sh.
  *
  * <p>usage: GenAnnotationTables webkit-annotations.xml webkit-classes.jar window-classes.jar sdk-util-annotations.xml
+ * android.jar
  */
 public class GenAnnotationTables {
   static String q(String s) { return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""; }
@@ -164,6 +165,14 @@ public class GenAnnotationTables {
     sb.append("var lintWebViewFeatureValues = map[string]string{\n");
     constants(args[1], "androidx/webkit/WebViewFeature").forEach((k, v) ->
         sb.append("\t").append(q(k)).append(": ").append(q(v)).append(",\n"));
+    sb.append("}\n\n");
+
+    // The SDK's feature names, which a @RequiresFeature checked with PackageManager#hasSystemFeature uses.
+    sb.append("// lintPackageManagerFeatures maps an android.content.pm.PackageManager FEATURE_ constant to its value.\n");
+    sb.append("var lintPackageManagerFeatures = map[string]string{\n");
+    constants(args[4], "android/content/pm/PackageManager").forEach((k, v) -> {
+      if (k.startsWith("FEATURE_")) sb.append("\t").append(q(k)).append(": ").append(q(v)).append(",\n");
+    });
     sb.append("}\n\n");
 
     // RequiresWindowSdk: androidx.window keeps @RequiresWindowSdkExtension (BINARY retention) in its class files.

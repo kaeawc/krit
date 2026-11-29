@@ -50,6 +50,16 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+# The krit module's @krit//:krit-lsp and :krit-mcp alias these names; this
+# checkout builds neither, so they are incompatible (a wildcard build skips
+# them).
+[filegroup(
+    name = tool,
+    srcs = [],
+    target_compatible_with = ["@platforms//:incompatible"],
+    visibility = ["//visibility:public"],
+) for tool in ("krit-lsp", "krit-mcp")]
+
 krit_toolchain(
     name = "krit_toolchain",
     krit = ":krit_exe",

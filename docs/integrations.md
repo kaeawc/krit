@@ -174,7 +174,9 @@ need a whole-repository run.
 
 To test an unreleased checkout of the module, point `KRIT_BAZEL_LOCAL_DIST`
 at a directory with a locally built `krit` and `krit-fir.jar`; it replaces
-the release download (the local build becomes the one krit toolchain). `scripts/bazel-e2e-local.sh` does that for
+the release download (the local build becomes the one krit toolchain). `krit-lsp` and `krit-mcp` are optional in it: without
+one, `@krit//:krit-lsp` (or `:krit-mcp`) is incompatible with every platform, so `bazel build @krit//:all` still works and
+naming it fails. `scripts/bazel-e2e-local.sh` does that for
 `bazel/e2e`, and checks that a second run after `bazel clean` is served
 entirely from the disk cache.
 

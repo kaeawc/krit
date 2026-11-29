@@ -74,6 +74,41 @@ run() {
     "$@" //...
 }
 
+# The dist has no krit-lsp or krit-mcp, so the hub's aliases of them must not
+# dangle: `bazel build @krit//:all` works, and naming a missing tool fails as
+# incompatible. With the tools in the dist, they build.
+echo "== @krit//:all with a local dist that lacks krit-lsp and krit-mcp"
+# The dist outlives runs: drop servers an earlier run left in it.
+rm -f "$DIST/krit-lsp" "$DIST/krit-mcp"
+hub_build() {
+  # shellcheck disable=SC2086
+  env -u KRIT_BAZEL_RELEASE -u KRIT_FIR_JAR $BAZEL build \
+    --lockfile_mode=off --noshow_progress --symlink_prefix=/ "$@"
+}
+missing_tool_fails() {
+  if out="$(hub_build "$@" @krit//:krit-lsp 2>&1)"; then
+    echo "ERROR: @krit//:krit-lsp built although the local dist has no krit-lsp" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$out" | grep -q 'incompatible'; then
+    printf '%s\n' "$out" >&2
+    echo "ERROR: building a missing local tool did not fail as incompatible" >&2
+    exit 1
+  fi
+}
+hub_build "$@" @krit//:all
+missing_tool_fails "$@"
+
+# Adding the tools to the same dist, then removing them, re-fetches the hub
+# (the repository rules watch the paths they test).
+cp "$DIST/krit" "$DIST/krit-lsp"
+cp "$DIST/krit" "$DIST/krit-mcp"
+hub_build "$@" @krit//:all @krit//:krit-lsp @krit//:krit-mcp
+rm -f "$DIST/krit-lsp" "$DIST/krit-mcp"
+hub_build "$@" @krit//:all
+missing_tool_fails "$@"
+echo "OK: local hub aliases follow the tools in the dist"
+
 extra=("$@")
 echo "== bazel test (first run)"
 run "$@"

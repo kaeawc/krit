@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <include
+        layout="@layout/included"
+        tools:viewBindingType="View" />
+
+    <TextView
+        android:id="@+id/not_a_view"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="String" />
+
+    <TextView
+        android:id="@+id/qualified_not_a_view"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="java.lang.String" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="TextView" />
+
+    <TextView
+        android:id="@+id/incompatible"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="ImageView" />
+
+    <view
+        class="android.widget.EditText"
+        android:id="@+id/view_tag"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="android.widget.Button" />
+
+    <EditText
+        android:id="@+id/varies"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="TextView" />
+</LinearLayout>

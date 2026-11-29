@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <EditText
+        android:id="@+id/edit"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="TextView" />
+
+    <view
+        class="android.widget.EditText"
+        android:id="@+id/view_tag"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="android.widget.TextView" />
+
+    <ImageButton
+        android:id="@+id/image"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="View" />
+
+    <WebView
+        android:id="@+id/web"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="android.view.ViewGroup" />
+
+    <Button
+        android:id="@+id/same"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        tools:viewBindingType="TextView" />
+
+    <!-- Not the tools namespace. -->
+    <TextView
+        xmlns:other="http://example.com/other"
+        android:id="@+id/other_ns"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        other:viewBindingType="String" />
+</LinearLayout>

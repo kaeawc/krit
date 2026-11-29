@@ -30,6 +30,28 @@ public class GenApiTables {
     }
     for (java.util.Map.Entry<String, Integer> e : sorted.entrySet()) sb.append("\t" + q(e.getKey()) + ": " + e.getValue() + ",\n");
     sb.append("}\n");
+
+    // The superclass of every SDK class, to find the android.view.View subclasses.
+    java.util.Map<String, String> superOf = new java.util.HashMap<>();
+    Matcher c = Pattern.compile("<class name=\"([^\"]+)\"[^>]*>(.*?)</class>", Pattern.DOTALL).matcher(xml);
+    Pattern ext = Pattern.compile("<extends name=\"([^\"]+)\"(?![^>]*removed=)");
+    while (c.find()) {
+      Matcher x = ext.matcher(c.group(2));
+      if (x.find()) superOf.put(c.group(1), x.group(1));
+    }
+    java.util.TreeMap<String, String> views = new java.util.TreeMap<>();
+    for (String cls : superOf.keySet()) {
+      for (String cur = cls; cur != null; cur = superOf.get(cur)) {
+        if (cur.equals("android/view/View")) {
+          views.put(cls.replace('/', '.').replace('$', '.'), superOf.get(cls).replace('/', '.').replace('$', '.'));
+          break;
+        }
+      }
+    }
+    sb.append("\n// lintViewSuperclass maps each android.view.View subclass of the SDK to its superclass.\n");
+    sb.append("var lintViewSuperclass = map[string]string{\n");
+    for (java.util.Map.Entry<String, String> e : views.entrySet()) sb.append("\t" + q(e.getKey()) + ": " + q(e.getValue()) + ",\n");
+    sb.append("}\n");
     System.out.print(sb);
   }
 }

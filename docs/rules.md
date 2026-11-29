@@ -612,8 +612,9 @@ Ports of Android Lint 32.4.1 checks with recorded Lint output under `tests/fixtu
 
 - `RecyclerView` (error, Kotlin and Java) reports the `position` parameter of an adapter's `onBindViewHolder` when it
   is assigned to a field (directly or through a local, and in Java through `holder.field`) or read inside an anonymous
-  or inner class. Lambdas do not count, as in Lint, and neither does a read of a name the inner class declares again
-  (a parameter, an earlier local, or a Java field).
+  or inner class. A compound assignment (`+=`, `-=`, ...) counts as an assignment. Lambdas do not count, as in Lint,
+  and neither does a read of a name the inner class declares again (a parameter, destructured ones and Kotlin `catch`
+  parameters included, an earlier local, or a Java field).
 - `FindViewByIdCast` (warning, Java, autofix) reports an unqualified `findViewById`/`requireViewById` passed to a
   generic method `<T> T m(T)` whose result is dereferenced, which needs a `(View)` cast on Java 8. Known library
   identities (`Objects.requireNonNull`, Guava/AndroidX `checkNotNull`, `Verify.verifyNotNull`) and same-file generic

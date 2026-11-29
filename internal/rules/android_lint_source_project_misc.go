@@ -261,7 +261,7 @@ func recyclerResolve(file *scanner.File, at, body uint32, name string) uint32 {
 	for cur, ok := file.FlatParent(at); ok; cur, ok = file.FlatParent(cur) {
 		switch file.FlatType(cur) {
 		case "function_declaration", "method_declaration", "lambda_literal", "lambda_expression", "for_statement",
-			"enhanced_for_statement", "catch_clause", "anonymous_function":
+			"enhanced_for_statement", "catch_clause", "catch_block", "anonymous_function":
 			if cur != body && recyclerDeclaresName(file, cur, name) {
 				return cur
 			}
@@ -327,15 +327,21 @@ func recyclerLocalBefore(file *scanner.File, block uint32, name string, offset u
 	return found
 }
 
-// recyclerDeclaresName reports a parameter (of a function, lambda, loop or catch) declared directly by scope.
+// recyclerDeclaresName reports a parameter (of a function, lambda, loop or catch) declared directly by scope,
+// destructured ones included: `{ (a, position) -> }`, `for ((a, position) in pairs)`.
 func recyclerDeclaresName(file *scanner.File, scope uint32, name string) bool {
+	if file.FlatType(scope) == "catch_block" {
+		// Kotlin `catch (position: Exception)`: the parameter is the block's own identifier.
+		id, ok := file.FlatFindChild(scope, "simple_identifier")
+		return ok && file.FlatNodeText(id) == name
+	}
 	found := false
 	var visit func(c uint32, depth int)
 	visit = func(c uint32, depth int) {
 		for ch := file.FlatFirstChild(c); ch != 0 && !found; ch = file.FlatNextSib(ch) {
 			switch file.FlatType(ch) {
 			case "function_value_parameters", "formal_parameters", "lambda_parameters", "parameter", "formal_parameter",
-				"variable_declaration", "catch_formal_parameter", "inferred_parameters":
+				"variable_declaration", "multi_variable_declaration", "catch_formal_parameter", "inferred_parameters":
 				if depth < 3 {
 					visit(ch, depth+1)
 				}
@@ -361,11 +367,11 @@ func recyclerDeclaresName(file *scanner.File, scope uint32, name string) bool {
 	return found
 }
 
-// recyclerAssignSides returns the simple names of an assignment's target (a name, or the field of a Java
-// `holder.name` or `this.name`) and of its value when that is a plain name. field reports a qualified Java target: it
-// resolves to a field, never to a local of the same name, and Lint counts it as an escape. A qualified Kotlin target
-// (`holder.name`, `this.name`) goes through the property's setter, which Lint does not count, so it returns no
-// target (recorded in RecyclerView/field_escape).
+// recyclerAssignSides returns the simple names of a plain or compound assignment's target (a name, or the field of a
+// Java `holder.name` or `this.name`) and of its value when that is a plain name. field reports a qualified Java
+// target: it resolves to a field, never to a local of the same name, and Lint counts it as an escape. A qualified
+// Kotlin target (`holder.name`, `this.name`) goes through the property's setter, which Lint does not count, so it
+// returns no target (recorded in RecyclerView/field_escape).
 func recyclerAssignSides(file *scanner.File, n uint32) (lhs, rhs string, field bool) {
 	var parts []uint32
 	for c := file.FlatFirstChild(n); c != 0; c = file.FlatNextSib(c) {
@@ -390,8 +396,10 @@ func recyclerAssignSides(file *scanner.File, n uint32) (lhs, rhs string, field b
 		}
 		target, field = file.FlatNodeText(last), true
 	}
+	// A compound assignment counts as one: Lint 32.4.1 reports `field += position`, tracks a local after
+	// `x += position`, and stops tracking one after `p += 1` (recorded in RecyclerView/compound_and_scopes).
 	op := strings.TrimSpace(string(file.Content[file.FlatEndByte(parts[0]):file.FlatStartByte(parts[len(parts)-1])]))
-	if op != "=" {
+	if !recyclerAssignOps[op] {
 		return "", "", false
 	}
 	value := strings.TrimSpace(file.FlatNodeText(parts[len(parts)-1]))
@@ -399,6 +407,12 @@ func recyclerAssignSides(file *scanner.File, n uint32) (lhs, rhs string, field b
 		value = ""
 	}
 	return target, value, field
+}
+
+// recyclerAssignOps are the Kotlin and Java assignment operators, plain and compound.
+var recyclerAssignOps = map[string]bool{
+	"=": true, "+=": true, "-=": true, "*=": true, "/=": true, "%=": true,
+	"&=": true, "|=": true, "^=": true, "<<=": true, ">>=": true, ">>>=": true,
 }
 
 // recyclerFieldNames lists the properties and fields declared directly in the class and its same-file superclasses.

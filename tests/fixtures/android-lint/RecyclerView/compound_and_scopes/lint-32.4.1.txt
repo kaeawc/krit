@@ -1,0 +1,8 @@
+src/main/java/com/example/Compound.kt:14:52: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later
+src/main/java/com/example/Compound.kt:24:52: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later
+src/main/java/com/example/Compound.kt:34:52: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later
+src/main/java/com/example/Compound.kt:44:52: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later
+src/main/java/com/example/JCompound.java:21:50: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later
+src/main/java/com/example/JCompound.java:40:50: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later
+src/main/java/com/example/JCompound.java:59:50: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later
+src/main/java/com/example/Scopes.kt:55:52: RecyclerView: Do not treat position as fixed; only use immediately and call `holder.getAdapterPosition()` to look it up later

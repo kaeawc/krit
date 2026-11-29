@@ -311,7 +311,8 @@ def krit_spawns(path):
         entry, pos = decoder.raw_decode(text, pos)
         if entry.get("mnemonic") == "Krit":
             props = {p.get("name"): p.get("value") for p in entry.get("platform", {}).get("properties", [])}
-            out.append((entry.get("targetLabel", "?"), bool(entry.get("cacheHit") or entry.get("remoteCacheHit")), props))
+            env = {e.get("name"): e.get("value") for e in entry.get("environmentVariables", [])}
+            out.append((entry.get("targetLabel", "?"), bool(entry.get("cacheHit") or entry.get("remoteCacheHit")), props, env))
     return out
 large, small = krit_spawns(sys.argv[1]), krit_spawns(sys.argv[2])
 ran = [s for s in large if not s[1]]
@@ -319,6 +320,10 @@ if not ran:
     sys.exit("ERROR: no Krit action executed in the krit_large exec group: %s" % large)
 if any(s[2].get("krit-e2e-large") != "1" for s in ran):
     sys.exit("ERROR: a large Krit action ran without the platform's krit_large property: %s" % ran)
+# The JDK comes from the exec group's runtime toolchain, not from an attribute
+# configured for the default exec platform (#1933).
+if any(not s[3].get("JAVA_HOME") for s in ran):
+    sys.exit("ERROR: a large Krit action has no JAVA_HOME: %s" % ran)
 if not small or any("krit-e2e-large" in s[2] for s in small):
     sys.exit("ERROR: a Krit action below large_target_sources got the krit_large property: %s" % small)
 print("OK: krit_large (%d large Krit actions ran with the property, %d other without)" % (len(ran), len(small)))

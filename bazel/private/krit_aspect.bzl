@@ -8,7 +8,6 @@ the build when a target has findings.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("@rules_java//java/common:java_common.bzl", "java_common")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 load(":android.bzl", "android_inputs", "krit_android_sdk_aspect", "resource_dirs_build_file", "sdk_level_args")
 load(":kotlin.bzl", "KT_TOOLCHAIN")
@@ -16,6 +15,11 @@ load(":model.bzl", "krit_model_json", "label_name", "target_source_set")
 load(":toolchain.bzl", "KRIT_TOOLCHAIN_TYPE")
 
 _SOURCE_EXTENSIONS = ["kt", "kts", "java"]
+
+# The JDK krit-fir runs on, resolved per exec group like the krit binary: a
+# `krit_large` action that lands on another execution platform than the
+# default group gets that platform's JAVA_HOME.
+JAVA_RUNTIME_TOOLCHAIN_TYPE = "@bazel_tools//tools/jdk:runtime_toolchain_type"
 
 KritReportInfo = provider(
     doc = "The krit reports of one target, written by krit_aspect.",
@@ -172,7 +176,6 @@ def _krit_aspect_impl(target, ctx):
         "plain=" + plain.path,
     ]
     if _flag(ctx, "_fir"):
-        runtime = ctx.attr._java_runtime[java_common.JavaRuntimeInfo]
         fir_jar = ctx.file._krit_fir_jar
         model_set = target_source_set(ctx, target, path = _exec_path, srcjars = srcjars)
         model = ctx.actions.declare_file(name + ".krit-model/model.json")
@@ -180,7 +183,6 @@ def _krit_aspect_impl(target, ctx):
             output = model,
             content = krit_model_json(label = target.label, source_sets = [model_set.source_set]),
         )
-        env["JAVA_HOME"] = runtime.java_home
         env["KRIT_FIR_JAR"] = fir_jar.path
 
         # No --no-fir-daemon: `krit bazel-worker` adds it unless it runs as
@@ -191,7 +193,7 @@ def _krit_aspect_impl(target, ctx):
             model.dirname,
         ]
         inputs += [model, fir_jar]
-        transitive += [model_set.inputs, runtime.files]
+        transitive.append(model_set.inputs)
     else:
         krit_args += ["--no-fir", "--no-type-oracle"]
 
@@ -224,8 +226,13 @@ def _krit_aspect_impl(target, ctx):
     size = _size(len(scan), ctx.attr._large_sources[BuildSettingInfo].value)
     exec_group = _LARGE_EXEC_GROUP if size == "large" else None
 
-    # The krit binary for the platform that runs this action's exec group.
+    # The krit binary and the JDK for the platform that runs this action's
+    # exec group.
     toolchains = ctx.exec_groups[exec_group].toolchains if exec_group else ctx.toolchains
+    if _flag(ctx, "_fir"):
+        runtime = toolchains[JAVA_RUNTIME_TOOLCHAIN_TYPE].java_runtime
+        env["JAVA_HOME"] = runtime.java_home
+        transitive.append(runtime.files)
     ctx.actions.run(
         executable = toolchains[KRIT_TOOLCHAIN_TYPE].krit,
         arguments = ["bazel-worker", args],
@@ -274,8 +281,8 @@ below re-runs only the targets whose classpath changed. `.srcjar` files in
 `srcs` are compiled as generated-source context and not reported on.
 
 The action's inputs are the sources, the classpath, krit, the krit-fir jar,
-Bazel's Java runtime and the configured krit.yml and baseline; it needs no
-network, `$HOME` or daemon, so Bazel caches it locally or remotely and can
+the JDK of its exec group's Java runtime toolchain and the configured
+krit.yml and baseline; it needs no network, `$HOME` or daemon, so Bazel caches it locally or remotely and can
 execute it remotely. A FIR pass that cannot run fails the action
 (`--fail-on-degraded`).
 
@@ -297,18 +304,13 @@ Flags:
   files run in the `krit_large` exec group, so an execution platform's
   `krit_large.<key>` exec_properties apply to them only.
 """,
-    toolchains = [KT_TOOLCHAIN, KRIT_TOOLCHAIN_TYPE],
-    exec_groups = {_LARGE_EXEC_GROUP: exec_group(toolchains = [KRIT_TOOLCHAIN_TYPE])},
+    toolchains = [KT_TOOLCHAIN, KRIT_TOOLCHAIN_TYPE, JAVA_RUNTIME_TOOLCHAIN_TYPE],
+    exec_groups = {_LARGE_EXEC_GROUP: exec_group(toolchains = [KRIT_TOOLCHAIN_TYPE, JAVA_RUNTIME_TOOLCHAIN_TYPE])},
     requires = [krit_android_sdk_aspect],
     attrs = {
         "_krit_fir_jar": attr.label(
             default = Label("//:krit_fir_jar"),
             allow_single_file = [".jar"],
-        ),
-        "_java_runtime": attr.label(
-            default = Label("@bazel_tools//tools/jdk:current_java_runtime"),
-            cfg = "exec",
-            providers = [java_common.JavaRuntimeInfo],
         ),
         "_config": attr.label(
             default = Label("//:config"),

@@ -155,6 +155,9 @@ func readManifestGradleInfo(dir string) manifestGradleInfo {
 		info.minSdk = cfg.MinSdkVersion
 		info.namespace = cfg.Namespace
 	}
+	if info.targetSdk == 0 || info.minSdk == 0 {
+		info.targetSdk, info.minSdk = catalogSdkLevels(path, content, info.targetSdk, info.minSdk)
+	}
 	if m := gradleVersionCodePattern.FindStringSubmatch(content); m != nil {
 		info.versionCode = m[1]
 	}
@@ -214,6 +217,27 @@ func catalogDeclaresDependency(gradlePath, content, group, name string) bool {
 		}
 	}
 	return false
+}
+
+// catalogSdkLevels fills in a targetSdk or minSdk the build script takes from a version catalog
+// (`targetSdk = libs.versions.targetSdk.get().toInt()`), keeping the literal levels it already has. The catalog is one
+// BuildScriptCatalogReads reports for a script with a libs. accessor, so the caches that key on those reads cover it.
+func catalogSdkLevels(gradlePath, content string, targetSdk, minSdk int) (int, int) {
+	if _, dependencyAliases := BuildScriptCatalogReads(content); !dependencyAliases {
+		return targetSdk, minSdk
+	}
+	catalog, ok := loadGradleVersionCatalog(fileFactsCache(), gradlePath)
+	if !ok {
+		return targetSdk, minSdk
+	}
+	profile := librarymodel.ProfileFromGradleContentWithCatalog(gradlePath, content, catalog)
+	if targetSdk == 0 {
+		targetSdk = profile.TargetSdkVersion
+	}
+	if minSdk == 0 {
+		minSdk = profile.MinSdkVersion
+	}
+	return targetSdk, minSdk
 }
 
 // catalogPluginIDs resolves `alias(<accessor>.plugins.x.y)` entries in a build script to plugin ids through the

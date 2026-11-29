@@ -8,16 +8,16 @@ import (
 
 // Shared helpers for the Android Lint manifest ports.
 
-// manifestTargetSdk returns the manifest's target SDK, falling back to the owning module's build script, or 0
-// when neither declares one.
+// manifestTargetSdk returns the target SDK of the manifest's module: the build script's (a literal, or a version
+// catalog entry it names), which AGP merges over the manifest's uses-sdk as Lint's build model does, else the
+// manifest's, or 0 when neither declares one.
 func manifestTargetSdk(m *manifest.Manifest) int {
-	if m.TargetSDK > 0 {
-		return m.TargetSDK
+	if m.Path != "" {
+		if target := lookupManifestGradleInfo(m.Path).targetSdk; target > 0 {
+			return target
+		}
 	}
-	if m.Path == "" {
-		return 0
-	}
-	return lookupManifestGradleInfo(m.Path).targetSdk
+	return m.TargetSDK
 }
 
 // manifestMinSdk returns the manifest's minimum SDK, falling back to the owning module's build script, or 1 as

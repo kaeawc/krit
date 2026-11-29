@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The build script's targetSdk 30 overrides this one, as AGP merges it. -->
+    <uses-sdk android:targetSdkVersion="28" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <application android:label="App" />
+</manifest>

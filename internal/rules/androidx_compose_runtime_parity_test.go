@@ -13,6 +13,7 @@ import (
 	"github.com/kaeawc/krit/internal/rules"
 	"github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/typeinfer"
 )
 
 // TestAndroidxComposeRuntimeLintParity checks the AndroidX Compose runtime Lint ports against the real detectors.
@@ -68,7 +69,11 @@ func TestAndroidxComposeRuntimeLintParity(t *testing.T) {
 func runParityChecks(t *testing.T, dir string, checks []string) []string {
 	t.Helper()
 	deps := parityDependencies(t, dir)
-	var out []string
+	type parsed struct {
+		rel  string
+		file *scanner.File
+	}
+	var files []parsed
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -86,15 +91,26 @@ func runParityChecks(t *testing.T, dir string, checks []string) []string {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, path)
-		for _, check := range checks {
-			for _, f := range runParityRule(t, check, file, deps) {
-				out = append(out, fmt.Sprintf("%s:%d:%d: %s: %s", filepath.ToSlash(rel), f.Line, f.Col, f.Rule, f.Message))
-			}
-		}
+		files = append(files, parsed{filepath.ToSlash(rel), file})
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Rules that read the resolver get one indexed over the whole case, as a project scan gives them.
+	all := make([]*scanner.File, len(files))
+	for i, f := range files {
+		all[i] = f.file
+	}
+	resolver := typeinfer.NewResolver()
+	resolver.IndexFilesParallel(all, 1)
+	var out []string
+	for _, f := range files {
+		for _, check := range checks {
+			for _, finding := range runParityRule(t, check, f.file, deps, resolver) {
+				out = append(out, fmt.Sprintf("%s:%d:%d: %s: %s", f.rel, finding.Line, finding.Col, finding.Rule, finding.Message))
+			}
+		}
 	}
 	sort.Strings(out)
 	return out
@@ -116,17 +132,22 @@ func parityDependencies(t *testing.T, dir string) []librarymodel.Dependency {
 }
 
 // runParityRule runs one rule on file, with library facts declaring deps when there are any.
-func runParityRule(t *testing.T, ruleID string, file *scanner.File, deps []librarymodel.Dependency) []scanner.Finding {
+func runParityRule(t *testing.T, ruleID string, file *scanner.File, deps []librarymodel.Dependency, resolver typeinfer.TypeResolver) []scanner.Finding {
 	t.Helper()
-	if len(deps) == 0 {
-		return runRuleByNameOnFile(t, ruleID, file)
-	}
 	rule := buildRuleIndex()[ruleID]
 	if rule == nil {
 		t.Fatalf("rule %q not found in registry", ruleID)
 	}
-	d := rules.NewDispatcher([]*api.Rule{rule}, nil)
-	d.SetLibraryFacts(librarymodel.FactsForProfile(librarymodel.ProjectProfile{Dependencies: deps}))
+	if !rule.Needs.Has(api.NeedsResolver) && !rule.OptionalResolver {
+		resolver = nil
+	}
+	if len(deps) == 0 && resolver == nil {
+		return runRuleByNameOnFile(t, ruleID, file)
+	}
+	d := rules.NewDispatcher([]*api.Rule{rule}, resolver)
+	if len(deps) > 0 {
+		d.SetLibraryFacts(librarymodel.FactsForProfile(librarymodel.ProjectProfile{Dependencies: deps}))
+	}
 	cols := d.Run(file)
 	return cols.Findings()
 }

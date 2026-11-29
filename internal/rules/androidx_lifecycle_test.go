@@ -45,16 +45,22 @@ func runAxlRuleWithResolver(t *testing.T, ruleID string, sources map[string]stri
 	return nil
 }
 
-// The per-file findings cache is keyed by the file's own content (#1778), so the ViewModel ancestry is proven from
-// the file alone: a ViewModel declared in another file is not reported even when the resolver indexes it, and a
-// same-file one is.
-func TestViewModelConstructorInComposableIsFileLocal(t *testing.T) {
+// ViewModel ancestry is proven across files through the resolver (#1781): a ViewModel declared in another file,
+// through a project base class there, is reported, as is a same-file one. A class extending an imported lookalike
+// ViewModel in another file, or one the resolver cannot place, is not.
+func TestViewModelConstructorInComposableAcrossFiles(t *testing.T) {
 	models := `package com.example
 
 import androidx.lifecycle.ViewModel
 
 open class BaseViewModel : ViewModel()
 class ChildViewModel : BaseViewModel()
+`
+	lookalikes := `package com.example
+
+import com.mycorp.mvvm.ViewModel
+
+class LookalikeViewModel : ViewModel()
 `
 	screen := `package com.example
 
@@ -67,12 +73,65 @@ class LocalViewModel : ViewModel()
 fun Screen() {
     val vm = ChildViewModel()
     val local = LocalViewModel()
+    val lookalike = LookalikeViewModel()
+    val unknown = UnknownViewModel()
 }
 `
 	got := runAxlRuleWithResolver(t, "ViewModelConstructorInComposable",
-		map[string]string{"Models.kt": models, "Screen.kt": screen}, "Screen.kt")
+		map[string]string{"Models.kt": models, "Lookalikes.kt": lookalikes, "Screen.kt": screen}, "Screen.kt")
+	var lines []int
+	for _, f := range got {
+		lines = append(lines, f.Line)
+	}
+	if len(lines) != 2 || lines[0] != 10 || lines[1] != 11 {
+		t.Fatalf("want the cross-file ChildViewModel (line 10) and the same-file LocalViewModel (line 11), got lines %v", lines)
+	}
+	// Without a resolver only the same-file proof is available.
+	if got := runAxlRuleWithResolver(t, "ViewModelConstructorInComposable", map[string]string{"Screen.kt": screen}, "Screen.kt"); len(got) != 1 || got[0].Line != 11 {
+		t.Fatalf("with Screen.kt alone, want only line 11, got %v", got)
+	}
+}
+
+// RepeatOnLifecycleWrongUsage proves Fragment ancestry across files too (#1781); a lookalike Fragment base does not
+// count.
+func TestRepeatOnLifecycleWrongUsageAcrossFiles(t *testing.T) {
+	base := `package com.example
+
+import androidx.fragment.app.Fragment
+
+open class BaseFragment : Fragment()
+`
+	lookalike := `package com.example
+
+import com.mycorp.ui.Fragment
+
+open class LookalikeFragment : Fragment()
+`
+	frags := `package com.example
+
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
+
+class MyFragment : BaseFragment() {
+    override fun onStart() {
+        super.onStart()
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) {} }
+    }
+}
+
+class OtherFragment : LookalikeFragment() {
+    override fun onStart() {
+        super.onStart()
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) {} }
+    }
+}
+`
+	got := runAxlRuleWithResolver(t, "RepeatOnLifecycleWrongUsage",
+		map[string]string{"Base.kt": base, "Lookalike.kt": lookalike, "Frags.kt": frags}, "Frags.kt")
 	if len(got) != 1 || got[0].Line != 11 {
-		t.Fatalf("want only the same-file LocalViewModel (line 11), got %v", got)
+		t.Fatalf("want only MyFragment's repeatOnLifecycle (line 11), got %v", got)
 	}
 }
 

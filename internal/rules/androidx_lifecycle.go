@@ -5,6 +5,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/typeinfer"
 )
 
 // Ports of ComposableLifecycleCurrentStateDetector (lifecycle-runtime-compose), ViewModelConstructorInComposableDetector
@@ -71,9 +72,8 @@ func (r *LifecycleCurrentStateInCompositionRule) Meta() api.RuleDescriptor {
 func (r *ViewModelConstructorInComposableRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ViewModelConstructorInComposable", RuleSet: "compose", DefaultActive: true,
 		KnownLimitations: append([]string{
-			"The constructed class must be declared in the same file and extend androidx.lifecycle.ViewModel through " +
-				"same-file classes and imports; a ViewModel declared in another file is not checked until the per-file " +
-				"cache tracks cross-file inputs (#1778).",
+			"ViewModel ancestry is followed through same-file classes and the classes the type resolver indexes; a " +
+				"class whose chain passes through a library class krit does not know is not reported.",
 		}, acrCompositionLimitations...)}
 }
 
@@ -91,9 +91,8 @@ func (r *RepeatOnLifecycleWrongUsageRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "RepeatOnLifecycleWrongUsage", RuleSet: "android-lint", DefaultActive: true,
 		KnownLimitations: []string{
 			"Calls are followed into functions declared in the same file; Lint also follows them into other files.",
-			"The Fragment or Activity ancestry is proven from the file alone (a supertype imported from androidx, or " +
-				"a same-file base class); a base class declared in another file is not followed until the per-file cache " +
-				"tracks cross-file inputs (#1778).",
+			"The Fragment or Activity ancestry is followed through same-file classes and the classes the type " +
+				"resolver indexes; a base class that passes through a library class krit does not know is not followed.",
 		}}
 }
 
@@ -257,16 +256,17 @@ func (r *ViewModelConstructorInComposableRule) check(ctx *api.Context) {
 	ctx.EmitAtNode(nameNode, "Constructing a view model in a composable")
 }
 
-// axlClassReachesViewModel reports whether the class a constructor call names extends androidx.lifecycle.ViewModel,
-// proven from this file alone: a same-file class whose supertype chain reaches ViewModel or AndroidViewModel through
-// same-file classes and imports. The per-file findings cache is keyed by the file's own content (#1778), so a
-// hierarchy declared in another file is not used.
+// axlClassReachesViewModel reports whether the class a constructor call names extends androidx.lifecycle.ViewModel:
+// a same-file class whose supertype chain reaches ViewModel or AndroidViewModel, or a class the resolver indexes
+// (another project file, or a library class it knows) that does. The per-file cache re-analyzes the file when a
+// declaration it resolves through changes (#1778, #1781).
 func axlClassReachesViewModel(ctx *api.Context, name, simple string) bool {
-	if name != simple {
-		return false
+	if name == simple {
+		if local := lintSameFileClass(ctx.File, simple); local != 0 {
+			return axlExtends(ctx, local, axlViewModelFQNs, 0)
+		}
 	}
-	local := lintSameFileClass(ctx.File, simple)
-	return local != 0 && axlFileOnlyExtends(ctx.File, local, axlViewModelFQNs, 0)
+	return axlSourceClassReaches(ctx.Resolver, axlTypeFQN(ctx, name, simple), axlViewModelFQNs, map[string]bool{})
 }
 
 // axlViewModelFQNs are the library ViewModel classes.
@@ -285,38 +285,80 @@ var axlLifecycleHostFQNs = map[string]bool{
 	"androidx.appcompat.app.AppCompatActivity": true,
 }
 
-// axlFileOnlyExtends reports whether a class reaches one of targets through its written supertypes, using only the
-// file: a qualified name, an explicit import (aliases included) or a star import naming a target, or a same-file
-// class that does. A simple name the file imports from another package (a lookalike such as
-// com.mycorp.mvvm.ViewModel), or does not import at all, does not count.
-func axlFileOnlyExtends(file *scanner.File, cls uint32, targets map[string]bool, depth int) bool {
+// axlExtends reports whether a class reaches one of targets through its written supertypes: a same-file class that
+// does, or a supertype resolved to its FQN (qualified, an explicit import with aliases, a class of the file's
+// package, a star import) that is a target or a class the resolver indexes that reaches one. Only FQNs match, so a
+// lookalike the file imports from another package (com.mycorp.mvvm.ViewModel) counts only if it really extends a
+// target.
+func axlExtends(ctx *api.Context, cls uint32, targets map[string]bool, depth int) bool {
 	if depth > 6 {
 		return false
 	}
-	facts := fileFactsCache().Imports(file)
+	file := ctx.File
 	for _, ref := range lintDirectSupertypeRefs(file, cls) {
-		if ref.qualified {
-			if targets[ref.name] {
-				return true
+		if !ref.qualified {
+			if local := lintSameFileClass(file, ref.simple); local != 0 && local != cls {
+				if axlExtends(ctx, local, targets, depth+1) {
+					return true
+				}
+				continue
 			}
-			continue
 		}
-		if local := lintSameFileClass(file, ref.simple); local != 0 && local != cls {
-			if axlFileOnlyExtends(file, local, targets, depth+1) {
-				return true
-			}
-			continue
+		if axlSourceClassReaches(ctx.Resolver, axlTypeFQN(ctx, ref.name, ref.simple), targets, map[string]bool{}) {
+			return true
 		}
-		if target, ok := facts.Aliases[ref.simple]; ok {
-			if targets[target] {
-				return true
-			}
-			continue
+	}
+	return false
+}
+
+// axlTypeFQN resolves a type name written in the file to an FQN in Kotlin's order: a qualified name as written, an
+// explicit import (aliases included), a class of the file's package the resolver indexes, a star import that names a
+// target or an indexed class; "" when none does.
+func axlTypeFQN(ctx *api.Context, name, simple string) string {
+	if name != simple {
+		return name
+	}
+	facts := fileFactsCache().Imports(ctx.File)
+	if target, ok := facts.Aliases[simple]; ok {
+		return target
+	}
+	if pkg := filePackageName(ctx.File); ctx.Resolver != nil {
+		if info := ctx.Resolver.ClassHierarchy(composeLintsJoin(pkg, simple)); info != nil && info.FQN == composeLintsJoin(pkg, simple) {
+			return info.FQN
 		}
-		for w := range facts.Wildcards {
-			if targets[strings.TrimSuffix(w, ".*")+"."+ref.simple] {
-				return true
+	}
+	for w := range facts.Wildcards {
+		candidate := strings.TrimSuffix(w, ".*") + "." + simple
+		if axlViewModelFQNs[candidate] || axlLifecycleHostFQNs[candidate] {
+			return candidate
+		}
+		if ctx.Resolver != nil {
+			if info := ctx.Resolver.ClassHierarchy(candidate); info != nil && info.FQN == candidate {
+				return candidate
 			}
+		}
+	}
+	return ""
+}
+
+// axlSourceClassReaches reports whether the class fqn is one of targets or, through classes the resolver indexes
+// under exactly that FQN, a subtype of one; each recorded supertype is resolved through its declaring file's imports
+// (slackSupertypeFQN). A class the resolver does not know ends the walk.
+func axlSourceClassReaches(resolver typeinfer.TypeResolver, fqn string, targets map[string]bool, seen map[string]bool) bool {
+	if targets[fqn] {
+		return true
+	}
+	if resolver == nil || fqn == "" || seen[fqn] || len(seen) > 16 {
+		return false
+	}
+	seen[fqn] = true
+	info := resolver.ClassHierarchy(fqn)
+	if info == nil || info.FQN != fqn {
+		return false
+	}
+	for _, super := range slackRecordedSupertypes(info) {
+		if axlSourceClassReaches(resolver, slackSupertypeFQN(resolver, info, super), targets, seen) {
+			return true
 		}
 	}
 	return false
@@ -496,7 +538,7 @@ func axlSameFileCallee(file *scanner.File, cls uint32, name string) uint32 {
 
 // axlClassIsLifecycleHost reports whether a class extends androidx.fragment.app.Fragment or
 // androidx.core.app.ComponentActivity (which androidx.activity.ComponentActivity, FragmentActivity and
-// AppCompatActivity extend), proven from the file alone (see axlClassReachesViewModel).
+// AppCompatActivity extend), through same-file classes or classes the resolver indexes (see axlClassReachesViewModel).
 func axlClassIsLifecycleHost(ctx *api.Context, cls uint32) bool {
-	return ctx.File.FlatType(cls) == "class_declaration" && axlFileOnlyExtends(ctx.File, cls, axlLifecycleHostFQNs, 0)
+	return ctx.File.FlatType(cls) == "class_declaration" && axlExtends(ctx, cls, axlLifecycleHostFQNs, 0)
 }

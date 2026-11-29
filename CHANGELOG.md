@@ -686,6 +686,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- The daemon puts every rule option back to its default once `krit.yml` stops setting it. Options that
+  `default-krit.yml` does not list (88 of them) kept a deleted or edited config's value, as did rules that derive
+  state from their options once, until the daemon restarted (#2055).
 - The daemon forgets a rule's `excludes` once `krit.yml` no longer sets them. After the config was deleted, the next
   scan that re-ran rules (a new source file was enough) still applied the old globs and wrote those findings to the
   on-disk cache, so a later `--no-daemon` warm run reported them too (#2045).

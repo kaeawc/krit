@@ -2,6 +2,7 @@ package trackedfiles
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -303,9 +304,9 @@ func TestCachedIndex_UntrackedListsOncePerRoot(t *testing.T) {
 	for _, filesFirst := range []bool{true, false} {
 		var listings int
 		idx := NewCachedIndex(&fakeRunner{files: []string{"A.kt"}, ok: true})
-		idx.untracked = func(string) []string {
+		idx.untracked = func(string) ([]string, error) {
 			listings++
-			return []string{"New.kt"}
+			return []string{"New.kt"}, nil
 		}
 		if filesFirst {
 			if files, _ := idx.Files("/repo"); !reflect.DeepEqual(files, []string{"A.kt", "New.kt"}) {
@@ -313,8 +314,8 @@ func TestCachedIndex_UntrackedListsOncePerRoot(t *testing.T) {
 			}
 		}
 		for range 2 {
-			if got, ok := idx.Untracked("/repo"); !ok || !reflect.DeepEqual(got, []string{"New.kt"}) {
-				t.Fatalf("Untracked = %v, %v", got, ok)
+			if got, ok, err := idx.Untracked("/repo"); !ok || err != nil || !reflect.DeepEqual(got, []string{"New.kt"}) {
+				t.Fatalf("Untracked = %v, %v, %v", got, ok, err)
 			}
 		}
 		if !filesFirst {
@@ -326,7 +327,20 @@ func TestCachedIndex_UntrackedListsOncePerRoot(t *testing.T) {
 			t.Errorf("filesFirst=%v: untracked listed %d times, want 1", filesFirst, listings)
 		}
 	}
-	if _, ok := NewCachedIndex(&fakeRunner{ok: true}).Untracked("/repo"); ok {
+	if _, ok, _ := NewCachedIndex(&fakeRunner{ok: true}).Untracked("/repo"); ok {
 		t.Error("an index without an untracked lister reports a listing")
+	}
+}
+
+// A failed untracked listing leaves Files with the tracked files, as before,
+// and is an error from Untracked, so --diff fails open (#2102 review).
+func TestCachedIndex_UntrackedReportsAFailedListing(t *testing.T) {
+	idx := NewCachedIndex(&fakeRunner{files: []string{"A.kt"}, ok: true})
+	idx.untracked = func(string) ([]string, error) { return nil, errors.New("listing failed") }
+	if files, ok := idx.Files("/repo"); !ok || !reflect.DeepEqual(files, []string{"A.kt"}) {
+		t.Fatalf("Files = %v, %v; want the tracked files", files, ok)
+	}
+	if got, ok, err := idx.Untracked("/repo"); !ok || err == nil || got != nil {
+		t.Fatalf("Untracked = %v, %v, %v; want the listing's error", got, ok, err)
 	}
 }

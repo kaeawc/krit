@@ -39,7 +39,8 @@ internal fun parseModuleRequest(json: String, oneShot: Boolean = false): CheckRe
             m.strings("sourceRoots"), m.strings("generatedSourceRoots"), m.strings("classpath"),
             m.strings("dependsOn"), m.strings("friends"), m.strings("compilerArgs"),
             m.optionalString("jvmTarget", ""), fragments,
-            m.strings("compilerPluginClasspath"), m.strings("compilerPluginOptions"), m.strings("contextSourceRoots"))
+            m.strings("compilerPluginClasspath"), m.strings("compilerPluginOptions"), m.strings("contextSourceRoots"),
+            m.strings("sourceFiles"))
     }
     @Suppress("UNCHECKED_CAST")
     val configs = (payload["ruleConfigs"] as? Map<String, Map<String, Any?>>).orEmpty()

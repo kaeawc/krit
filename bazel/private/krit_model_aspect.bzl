@@ -10,10 +10,10 @@ Kotlin settings and Android inputs.
 
 Each file has one project per target, in the Gradle model's schema: the
 target's label is the project path, its deps' labels are projectDeps, and
-its source set lists the directories of its srcs. Paths are written with
-placeholders, @@WORKSPACE@@ for source files of the main repository and
-@@EXECROOT@@ for everything else (bazel-out, external), which export_model
-replaces with absolute paths.
+its source set lists the directories of its srcs and the srcs themselves.
+Paths are written with placeholders, @@WORKSPACE@@ for source files of the
+main repository and @@EXECROOT@@ for everything else (bazel-out, external),
+which export_model replaces with absolute paths.
 """
 
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
@@ -53,6 +53,10 @@ def _krit_model_aspect_impl(target, ctx):
         return []
     source_set = dict(model.source_set)
     source_set["sourceDirs"] = sorted({WORKSPACE + f.dirname: True for f in srcs if f.is_source}.keys())
+
+    # The target's own files: targets of one package share its directory, so
+    # sourceDirs alone would give each of them every file there (#1775).
+    source_set["sourceFiles"] = sorted([_model_path(f) for f in srcs if f.is_source and not f.owner.workspace_root])
     source_set["projectDeps"] = _project_deps(ctx.rule.attr)
     out = ctx.actions.declare_file(target.label.name + ".krit-model.json")
     ctx.actions.write(

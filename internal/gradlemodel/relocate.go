@@ -121,6 +121,7 @@ func relocateProject(project *Project, rewrites []relocation) {
 	for i := range project.SourceSets {
 		set := &project.SourceSets[i]
 		all(set.SourceDirs)
+		all(set.SourceFiles)
 		all(set.GeneratedSourceDirs)
 		all(set.GeneratedSourceJars)
 		all(set.ClasspathEntries)

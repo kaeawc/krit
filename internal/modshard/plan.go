@@ -161,7 +161,7 @@ func planWith(model *gradlemodel.Model, repoRoot string, scanPaths []string, out
 			}
 		}
 		spec.DependsOn = []string{}
-		sources := sourceFiles(append(append([]string{}, spec.SourceRoots...), spec.GeneratedSourceRoots...))
+		sources := ownSources(spec)
 		units = append(units, Unit{Spec: spec, Files: len(sources), ContextFiles: maxContextFiles - contextBudget, Sources: sources, ContextDropped: contextDropped})
 	}
 	sort.Slice(units, func(i, j int) bool { return units[i].Spec.ID < units[j].Spec.ID })
@@ -303,6 +303,12 @@ func ResidualUnits(model *gradlemodel.Model, units []Unit, files []string) []Uni
 		spec := template.Spec
 		spec.ID = projectPath + ":residual:" + filepath.ToSlash(root)
 		spec.SourceRoots = []string{root}
+		spec.SourceFiles = nil
+		if len(template.Spec.SourceFiles) > 0 {
+			// Exact files: the root may be a directory other targets share, whose files are
+			// not this group's to compile as sources.
+			spec.SourceFiles = sortedCopy(fs)
+		}
 		spec.GeneratedSourceRoots = []string{}
 		spec.Fragments = nil
 		out = append(out, Unit{Spec: spec, Files: len(fs), ContextFiles: template.ContextFiles})

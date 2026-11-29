@@ -121,6 +121,7 @@ func variantUnit(g *variantGroup, t *Unit, exportedVariant string) (Unit, bool) 
 	spec := t.Spec
 	spec.ID = g.project + ":variant-" + g.set
 	spec.SourceRoots = own
+	spec.SourceFiles = nil
 	spec.GeneratedSourceRoots = []string{}
 	spec.Fragments = nil
 	exported := map[string]bool{}

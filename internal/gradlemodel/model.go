@@ -36,6 +36,11 @@ type SourceSet struct {
 	Variant             string   `json:"variant"`
 	SourceDirs          []string `json:"sourceDirs"`
 	GeneratedSourceDirs []string `json:"generatedSourceDirs"`
+	// SourceFiles, when present, are exactly the files the source set compiles
+	// under SourceDirs. A Bazel target lists its own srcs, so two targets can
+	// share a directory without sharing files (#1775); a Gradle source set owns
+	// every file under its directories and leaves this empty.
+	SourceFiles []string `json:"sourceFiles,omitempty"`
 	// GeneratedSourceJars are .srcjar archives of generated sources (KSP, kapt,
 	// Wire, SQLDelight, view binding). Load unpacks each one (internal/srcjar)
 	// and appends the resulting root to GeneratedSourceDirs, so every consumer

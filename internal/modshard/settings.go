@@ -166,10 +166,14 @@ func groupUnit(index int, g *settingsGroup) Unit {
 		spec.CompilerArgs = []string{}
 	}
 	allMain := true
+	exact := false // some unit names its own source files
 	own := map[string]bool{}
 	for _, u := range g.units {
 		if u.Spec.Kind != "main" {
 			allMain = false
+		}
+		if len(u.Spec.SourceFiles) > 0 {
+			exact = true
 		}
 		for _, root := range append(append([]string{}, u.Spec.SourceRoots...), u.Spec.GeneratedSourceRoots...) {
 			own[filepath.Clean(root)] = true
@@ -191,14 +195,29 @@ func groupUnit(index int, g *settingsGroup) Unit {
 		}
 		return dst
 	}
+	// A context root a group's own root shares is skipped: the group compiles it already. With
+	// exact source files it holds other targets' files too, which krit-fir compiles as context
+	// and leaves out the group's own. A group mixing units with and without source files lists
+	// the latter's files under their roots, so it compiles exactly the files of its units.
+	skipOwn := own
+	if exact {
+		skipOwn = nil
+	}
 	var files int
 	var sources []string
 	for _, u := range g.units {
 		spec.SourceRoots = appendNew(spec.SourceRoots, u.Spec.SourceRoots, nil)
+		if exact {
+			ownFiles := u.Spec.SourceFiles
+			if len(ownFiles) == 0 {
+				ownFiles = sourceFiles(u.Spec.SourceRoots)
+			}
+			spec.SourceFiles = appendNew(spec.SourceFiles, ownFiles, nil)
+		}
 		spec.GeneratedSourceRoots = appendNew(spec.GeneratedSourceRoots, u.Spec.GeneratedSourceRoots, nil)
 		spec.Classpath = appendNew(spec.Classpath, u.Spec.Classpath, nil)
 		spec.Friends = appendNew(spec.Friends, u.Spec.Friends, nil)
-		spec.ContextSourceRoots = appendNew(spec.ContextSourceRoots, u.Spec.ContextSourceRoots, own)
+		spec.ContextSourceRoots = appendNew(spec.ContextSourceRoots, u.Spec.ContextSourceRoots, skipOwn)
 		files += u.Files
 		sources = append(sources, u.Sources...)
 	}

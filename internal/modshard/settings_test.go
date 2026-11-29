@@ -246,3 +246,167 @@ func TestPlanSettingsSessionsSplitsOnJvmTargetOnlyWhenEnabled(t *testing.T) {
 		t.Fatalf("units=%+v split=%+v; want one session for :b:main at JVM target 11", units, split)
 	}
 }
+
+// writeSharedDirModel writes a model whose two source sets (Bazel targets) live in one directory,
+// each naming its own file, and returns the loaded model and that directory.
+func writeSharedDirModel(t *testing.T, withSourceFiles bool) (*gradlemodel.Model, string) {
+	t.Helper()
+	root := t.TempDir()
+	pkg := filepath.Join(root, "pkg")
+	if err := os.MkdirAll(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var projects []string
+	for _, c := range []struct {
+		name string
+		args []string
+	}{{"annotation", nil}, {"settings", []string{"-Xcontext-sensitive-resolution"}}} {
+		file := filepath.Join(pkg, c.name+".kt")
+		if err := os.WriteFile(file, []byte("package pkg\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files := "[]"
+		if withSourceFiles {
+			files = fmt.Sprintf("[%q]", file)
+		}
+		argsJSON, _ := json.Marshal(c.args)
+		projects = append(projects, fmt.Sprintf(`{"path":"//pkg:%s","dir":%q,"sourceSets":[{"name":"main","kind":"main","platform":"jvm","sourceDirs":[%q],"sourceFiles":%s,"kotlin":{"optIn":[],"freeCompilerArgs":%s}}]}`, c.name, pkg, pkg, files, argsJSON))
+	}
+	modelDir := filepath.Join(root, ".krit", "bazel-model")
+	if err := os.MkdirAll(modelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modelDir, "m.json"), []byte(`{"schema":2,"projects":[`+strings.Join(projects, ",")+`]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	model, _, err := gradlemodel.Load(modelDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return model, pkg
+}
+
+// Two Bazel targets share a package directory but not files (#1775): the one whose settings differ
+// from the merged session gets its own session, as if they lived in separate directories.
+func TestPlanSettingsSessionsSplitsTargetsSharingADirectory(t *testing.T) {
+	model, pkg := writeSharedDirModel(t, true)
+	// The merged session intersected the flags away, so :settings differs from it.
+	check := &checkContext{}
+	units, split := planSettingsSessions(Input{ScanPaths: []string{pkg}}, model, filepath.Dir(pkg), check, func(string, ...any) {})
+	if len(units) != 1 || split.Sessions != 2 || !strings.Contains(split.Labels[0], "//pkg:settings:main") {
+		t.Fatalf("units=%d split=%+v; want one session for //pkg:settings:main", len(units), split)
+	}
+	if want := []string{filepath.Join(pkg, "settings.kt")}; !reflect.DeepEqual(units[0].Sources, want) {
+		t.Fatalf("Sources = %v, want only the target's own file %v", units[0].Sources, want)
+	}
+	if want := []string{filepath.Join(pkg, "settings.kt")}; !reflect.DeepEqual(units[0].Spec.SourceFiles, want) {
+		t.Fatalf("SourceFiles = %v, want %v", units[0].Spec.SourceFiles, want)
+	}
+}
+
+// Without exported source files (Gradle), the shared directory still means shared files.
+func TestPlanSettingsSessionsKeepsMergedVerdictsForSharedDirectoryWithoutSourceFiles(t *testing.T) {
+	model, pkg := writeSharedDirModel(t, false)
+	units, _ := planSettingsSessions(Input{ScanPaths: []string{pkg}}, model, filepath.Dir(pkg), &checkContext{}, func(string, ...any) {})
+	if len(units) != 0 {
+		t.Fatalf("got %d sessions; both source sets list every file under the shared directory", len(units))
+	}
+}
+
+func TestGroupUnitWithExactSourceFilesKeepsSharedContextRoots(t *testing.T) {
+	a := settingsUnit(":a:main", "main", []string{"-Xfoo"}, nil, "/r/pkg/a.kt")
+	a.Spec.SourceRoots = []string{"/r/pkg"}
+	a.Spec.SourceFiles = []string{"/r/pkg/a.kt"}
+	a.Spec.ContextSourceRoots = []string{"/r/pkg"}
+	groups, _ := groupBySettings([]Unit{a})
+	u := groupUnit(1, groups[0])
+	if !reflect.DeepEqual(u.Spec.SourceFiles, []string{"/r/pkg/a.kt"}) {
+		t.Fatalf("SourceFiles = %v", u.Spec.SourceFiles)
+	}
+	// krit-fir leaves the group's own files out of the context walk, so the other targets'
+	// files in the shared directory stay visible to it.
+	if !reflect.DeepEqual(u.Spec.ContextSourceRoots, []string{"/r/pkg"}) {
+		t.Fatalf("ContextSourceRoots = %v", u.Spec.ContextSourceRoots)
+	}
+	// A unit without exact files contributes the files under its roots, so the group still
+	// compiles exactly its units' files and never a directory it shares with other targets.
+	root := t.TempDir()
+	bFile := filepath.Join(root, "b.kt")
+	if err := os.WriteFile(bFile, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := settingsUnit(":b:main", "main", []string{"-Xfoo"}, nil, bFile)
+	b.Spec.SourceRoots = []string{root}
+	groups, _ = groupBySettings([]Unit{a, b})
+	u = groupUnit(1, groups[0])
+	if want := []string{"/r/pkg/a.kt", bFile}; !reflect.DeepEqual(u.Spec.SourceFiles, want) {
+		t.Fatalf("mixed group SourceFiles = %v, want %v", u.Spec.SourceFiles, want)
+	}
+}
+
+// A file moves from one target to another in the same directory with no content change: the
+// facts of both targets change with it (#1775).
+func TestUnitKeyChangesWhenAFileMovesBetweenTargets(t *testing.T) {
+	root := t.TempDir()
+	a, b := filepath.Join(root, "a.kt"), filepath.Join(root, "b.kt")
+	for _, f := range []string{a, b} {
+		if err := os.WriteFile(f, []byte("package p\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := func(files ...string) string {
+		u := Unit{Spec: firchecks.ModuleSpec{ID: "//p:t", SourceRoots: []string{root}, SourceFiles: files, ContextSourceRoots: []string{root}}}
+		k, _ := unitKey(u, "", newIdentities(), nil)
+		return k
+	}
+	first := key(a)
+	if first != key(a) {
+		t.Fatal("key is not stable for unchanged files")
+	}
+	if first == key(a, b) {
+		t.Error("gaining b.kt from another target must change the key")
+	}
+	if first == key(b) {
+		t.Error("swapping a.kt for b.kt must change the key")
+	}
+}
+
+func TestResidualUnitsNameTheirOwnFilesWhenTheModelDoes(t *testing.T) {
+	for _, withFiles := range []bool{true, false} {
+		model, pkg := writeSharedDirModel(t, withFiles)
+		root := filepath.Dir(pkg)
+		units, _ := Plan(model, root, []string{pkg}, nil)
+		stray := filepath.Join(pkg, "stray.kt")
+		got := ResidualUnits(model, units, []string{stray})
+		if len(got) != 1 {
+			t.Fatalf("withFiles=%v: %d residual units, want 1", withFiles, len(got))
+		}
+		var want []string
+		if withFiles {
+			want = []string{stray}
+		}
+		if !reflect.DeepEqual(got[0].Spec.SourceFiles, want) {
+			t.Errorf("withFiles=%v: SourceFiles = %v, want %v", withFiles, got[0].Spec.SourceFiles, want)
+		}
+	}
+}
+
+func TestOwnSourcesNarrowsRootsToSourceFiles(t *testing.T) {
+	root := t.TempDir()
+	gen := t.TempDir()
+	for _, f := range []string{filepath.Join(root, "a.kt"), filepath.Join(root, "b.kt"), filepath.Join(root, "c.java"), filepath.Join(gen, "G.kt")} {
+		if err := os.WriteFile(f, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := firchecks.ModuleSpec{SourceRoots: []string{root}, GeneratedSourceRoots: []string{gen}}
+	if got := ownSources(spec); len(got) != 4 {
+		t.Fatalf("without SourceFiles every file under the roots is the module's: %v", got)
+	}
+	spec.SourceFiles = []string{filepath.Join(root, "b.kt"), filepath.Join(root, "missing.kt"), filepath.Join(root, "notes.txt")}
+	want := []string{filepath.Join(gen, "G.kt"), filepath.Join(root, "b.kt")}
+	sort.Strings(want)
+	if got := ownSources(spec); !reflect.DeepEqual(got, want) {
+		t.Fatalf("ownSources = %v, want %v", got, want)
+	}
+}

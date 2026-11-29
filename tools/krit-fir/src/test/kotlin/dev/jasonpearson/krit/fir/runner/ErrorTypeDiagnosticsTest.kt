@@ -1,7 +1,5 @@
 package dev.jasonpearson.krit.fir.runner
 
-import org.junit.jupiter.api.Assumptions.assumeTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -18,14 +16,7 @@ class ErrorTypeDiagnosticsTest {
     @TempDir
     lateinit var tmp: Path
 
-    private lateinit var stdlibClasspath: List<String>
-
-    @BeforeEach
-    fun resolveStdlib() {
-        val stdlib = findKotlinStdlib()
-        assumeTrue(stdlib != null, "kotlin-stdlib jar not found; set KOTLIN_STDLIB_JAR")
-        stdlibClasspath = listOfNotNull(stdlib)
-    }
+    private val stdlibClasspath = listOf(TestJars.kotlinStdlib)
 
     private class Case(val name: String, val source: String, val keeps: String?)
 
@@ -121,17 +112,5 @@ class ErrorTypeDiagnosticsTest {
         assertEquals(listOf("capitalize"), guessed.map { it.callTarget })
         assertEquals(listOf("<error>"), guessed.map { it.type })
         assertEquals(listOf("kotlin.text.capitalize"), resolved.map { it.callTarget })
-    }
-
-    private fun findKotlinStdlib(): String? {
-        System.getenv("KOTLIN_STDLIB_JAR")?.let { override -> if (File(override).isFile) return override }
-        val home = System.getProperty("user.home") ?: return null
-        val cacheRoot = File(home, ".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib")
-        if (!cacheRoot.isDirectory) return null
-        return cacheRoot.walkTopDown()
-            .filter { it.isFile && it.name.startsWith("kotlin-stdlib-") && it.name.endsWith(".jar") }
-            .filter { !it.name.contains("sources") && !it.name.contains("javadoc") }
-            .sortedByDescending { it.name }
-            .firstOrNull()?.absolutePath
     }
 }

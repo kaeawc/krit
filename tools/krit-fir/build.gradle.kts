@@ -40,6 +40,22 @@ val testComposePlugin by configurations.creating {
     isCanBeResolved = true
 }
 
+// The jars the AnalysisSession tests compile their sources against, handed to the test JVM by path
+// (krit.fir.test.kotlinStdlib, .kotlinTest, .junit4; read by TestJars) so the tests never walk a Gradle cache: with
+// GRADLE_USER_HOME elsewhere that walk found nothing, and six classes skipped every test and still passed (#2057).
+val testAnalysisKotlinStdlib by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+val testAnalysisKotlinTest by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+val testAnalysisJunit4 by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
 val bundledStdlibResources = layout.buildDirectory.dir("generated/kotlin-stdlib-resources")
 val copyKotlinStdlib by tasks.registering(Copy::class) {
     from(bundledKotlinStdlib)
@@ -73,6 +89,9 @@ dependencies {
     add(testCompilerPlugin.name, "org.jetbrains.kotlin:kotlin-serialization-compiler-plugin-embeddable:$kotlinVersion") { isTransitive = false }
     add(testCompilerPluginRuntime.name, "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.11.0") { isTransitive = false }
     add(testComposePlugin.name, "org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:$kotlinVersion") { isTransitive = false }
+    add(testAnalysisKotlinStdlib.name, "org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion") { isTransitive = false }
+    add(testAnalysisKotlinTest.name, "org.jetbrains.kotlin:kotlin-test:$kotlinVersion") { isTransitive = false }
+    add(testAnalysisJunit4.name, "junit:junit:4.13.2") { isTransitive = false }
 
     testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
     testImplementation(kotlin("test"))
@@ -272,14 +291,21 @@ tasks.test {
     // Sessions that snapshot a module write under krit's cache dir: keep tests out of the user's.
     systemProperty("krit.fir.cache.dir", layout.buildDirectory.dir("test-krit-cache").get().asFile.absolutePath)
     inputs.files(testCompilerPlugin, testCompilerPluginRuntime, testComposePlugin).withPropertyName("testCompilerPlugins")
+    inputs.files(testAnalysisKotlinStdlib, testAnalysisKotlinTest, testAnalysisJunit4).withPropertyName("testAnalysisJars")
     val pluginJars = files(testCompilerPlugin)
     val pluginRuntime = files(testCompilerPluginRuntime)
     val composeJar = files(testComposePlugin)
+    val analysisStdlib = files(testAnalysisKotlinStdlib)
+    val analysisKotlinTest = files(testAnalysisKotlinTest)
+    val analysisJunit4 = files(testAnalysisJunit4)
     jvmArgumentProviders += CommandLineArgumentProvider {
         listOf(
             "-Dkrit.fir.test.serializationPlugin=" + pluginJars.singleFile.absolutePath,
             "-Dkrit.fir.test.serializationRuntime=" + pluginRuntime.singleFile.absolutePath,
             "-Dkrit.fir.test.composePlugin=" + composeJar.singleFile.absolutePath,
+            "-Dkrit.fir.test.kotlinStdlib=" + analysisStdlib.singleFile.absolutePath,
+            "-Dkrit.fir.test.kotlinTest=" + analysisKotlinTest.singleFile.absolutePath,
+            "-Dkrit.fir.test.junit4=" + analysisJunit4.singleFile.absolutePath,
         )
     }
 }

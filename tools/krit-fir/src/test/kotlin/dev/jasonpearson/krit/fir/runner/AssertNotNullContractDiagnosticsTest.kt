@@ -1,6 +1,5 @@
 package dev.jasonpearson.krit.fir.runner
 
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -48,8 +47,7 @@ class AssertNotNullContractDiagnosticsTest {
         )
         val dir = tmp.toFile()
         val paths = sources.mapValues { (name, text) -> File(dir, "app/$name.kt").also { it.parentFile.mkdirs(); it.writeText(text) } }
-        val classpath = listOfNotNull(jar("kotlin-stdlib-2", "kotlin-stdlib"), jar("kotlin-test-2", "kotlin-test"), jar("junit-4.13.2", "junit"))
-        assumeTrue(classpath.size == 3, "kotlin-stdlib, kotlin-test and junit jars not in the Gradle cache")
+        val classpath = listOf(TestJars.kotlinStdlib, TestJars.kotlinTest, TestJars.junit4)
         val result = AnalysisSession(sourceDirs = listOf(dir.absolutePath), classpath = classpath).analyze(emptyList())
         val reported = paths.mapValues { (_, f) ->
             result.files[f.absolutePath]?.diagnostics.orEmpty().map { it.factoryName }.filter { it.startsWith("UNNECESSARY") }.sorted()
@@ -107,8 +105,7 @@ class AssertNotNullContractDiagnosticsTest {
         """.trimIndent()
         val dir = tmp.toFile()
         val file = File(dir, "shapes/Shapes.kt").also { it.parentFile.mkdirs(); it.writeText(source) }
-        val classpath = listOfNotNull(jar("kotlin-stdlib-2", "kotlin-stdlib"))
-        assumeTrue(classpath.isNotEmpty(), "kotlin-stdlib jar not in the Gradle cache")
+        val classpath = listOf(TestJars.kotlinStdlib)
         val result = AnalysisSession(sourceDirs = listOf(dir.absolutePath), classpath = classpath).analyze(emptyList())
         val lines = source.lines()
         fun lineOf(text: String, nth: Int = 0) = lines.withIndex().filter { text in it.value }[nth].index + 1
@@ -122,13 +119,5 @@ class AssertNotNullContractDiagnosticsTest {
             ),
             reported,
         )
-    }
-
-    private fun jar(prefix: String, artifact: String): String? {
-        val root = File(System.getProperty("user.home") ?: return null, ".gradle/caches/modules-2/files-2.1")
-        return root.walkTopDown().maxDepth(4).filter { it.isDirectory && it.name == artifact }
-            .flatMap { it.walkTopDown() }
-            .filter { it.isFile && it.name.startsWith(prefix) && it.name.endsWith(".jar") && !it.name.contains("sources") }
-            .sortedByDescending { it.path }.firstOrNull()?.absolutePath
     }
 }

@@ -57,3 +57,28 @@ class JRawSetter extends JSetter {
         return new JRawSetter();
     }
 }
+
+class JReader<T> {
+    @ReturnThis
+    JReader<T> readAll(java.util.List<? extends T> values) {
+        return this;
+    }
+
+    @ReturnThis
+    JReader<T> sortWith(java.util.Comparator<? super T> comparator) {
+        return this;
+    }
+}
+
+// A wildcard bound keeps T apart from `extends` and `super`: these override readAll and sortWith.
+class JTextReader extends JReader<CharSequence> {
+    @Override
+    JReader<CharSequence> readAll(java.util.List<? extends CharSequence> values) {
+        return new JTextReader();
+    }
+
+    @Override
+    JReader<CharSequence> sortWith(java.util.Comparator<? super CharSequence> comparator) {
+        return new JTextReader();
+    }
+}

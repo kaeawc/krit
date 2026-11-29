@@ -193,7 +193,8 @@ func returnThisApplies(ctx *api.Context, fn uint32) bool {
 	return false
 }
 
-// returnThisSuper is a supertype a class names: its simple name and its type arguments as written, whitespace removed.
+// returnThisSuper is a supertype a class names: its simple name and its type arguments, normalized by
+// returnThisTypeText.
 type returnThisSuper struct {
 	simple string
 	args   []string
@@ -254,7 +255,7 @@ func returnThisSupertypes(file *scanner.File, cls uint32) []returnThisSuper {
 		if args, ok := file.FlatFindChild(t, "type_arguments"); ok {
 			for a := file.FlatFirstChild(args); a != 0; a = file.FlatNextSib(a) {
 				if file.FlatIsNamed(a) && !returnThisIsComment(file, a) {
-					st.args = append(st.args, strings.Join(strings.Fields(file.FlatNodeText(a)), ""))
+					st.args = append(st.args, returnThisTypeText(file.FlatNodeText(a)))
 				}
 			}
 		}
@@ -317,15 +318,15 @@ func returnThisSubstitution(file *scanner.File, decl uint32, args []string, oute
 					}
 				}
 			}
-			subst[file.FlatNodeText(id)] = strings.Join(strings.Fields(erased), "")
+			subst[file.FlatNodeText(id)] = returnThisTypeText(erased)
 		}
 		i++
 	}
 	return subst
 }
 
-// returnThisSubstitute rewrites each type-parameter name in a type written without whitespace, skipping the segments
-// of qualified names; a nullable parameter given a nullable type stays singly nullable.
+// returnThisSubstitute rewrites each type-parameter name in a type normalized by returnThisTypeText, skipping the
+// segments of qualified names; a nullable parameter given a nullable type stays singly nullable.
 func returnThisSubstitute(typ string, subst map[string]string) string {
 	if len(subst) == 0 {
 		return typ
@@ -399,8 +400,26 @@ func returnThisParamsMatch(file *scanner.File, m uint32, params []string, subst 
 	return true
 }
 
-// returnThisParamTypes returns the declared type of each parameter, whitespace removed: a Kotlin parameter's type
-// after its name, a Java formal parameter's type before it.
+// returnThisTypeText normalizes a type as written: whitespace goes, except one space between two words, so a
+// use-site variance or wildcard bound stays apart from its type (`List<out T>`, `Comparator<in T>`, Java
+// `List<? extends T>`) and returnThisSubstitute still sees T.
+func returnThisTypeText(text string) string {
+	var b strings.Builder
+	for _, field := range strings.Fields(text) {
+		if b.Len() > 0 && returnThisWordByte(b.String()[b.Len()-1]) && returnThisWordByte(field[0]) {
+			b.WriteByte(' ')
+		}
+		b.WriteString(field)
+	}
+	return b.String()
+}
+
+func returnThisWordByte(c byte) bool {
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// returnThisParamTypes returns the declared type of each parameter, normalized by returnThisTypeText: a Kotlin
+// parameter's type after its name, a Java formal parameter's type before it.
 func returnThisParamTypes(file *scanner.File, fn uint32) []string {
 	params := recyclerParams(file, fn)
 	types := make([]string, 0, len(params))
@@ -415,7 +434,7 @@ func returnThisParamTypes(file *scanner.File, fn uint32) []string {
 			case "modifiers", "parameter_modifiers", "annotation", "marker_annotation", "line_comment", "block_comment", "multiline_comment":
 				continue
 			}
-			typ.WriteString(strings.Join(strings.Fields(file.FlatNodeText(c)), ""))
+			typ.WriteString(returnThisTypeText(file.FlatNodeText(c)))
 		}
 		types = append(types, typ.String())
 	}

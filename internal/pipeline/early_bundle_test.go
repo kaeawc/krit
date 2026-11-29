@@ -3,6 +3,7 @@ package pipeline
 import (
 	"testing"
 
+	"github.com/kaeawc/krit/internal/cache"
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
@@ -137,29 +138,28 @@ func TestBundleFingerprintRefusesSkippedParse(t *testing.T) {
 // populate warmPlan.cross and skip IndexPhase's codeIndexBuild.
 //
 // Post-#605 the preview also gates on prior.Fingerprint == fp — so
-// the test wires a manifestLoader that returns a manifest whose
-// Fingerprint matches whatever the preview computes by querying the
-// helper itself through a probe loader. The probe captures the fp
-// the preview built, then a second invocation (with that fp in the
-// manifest) verifies the Load fires.
+// previewHitFixture's manifest records the fingerprint the preview
+// computes for its empty parse, built from the same helpers.
 func TestPreviewPostParseBundleHit_LoadHitReturnsColumns(t *testing.T) {
+	args, host, parseResult, store, cached := previewHitFixture()
+
+	got := previewPostParseBundleHit(args, host, parseResult)
+	if got != cached {
+		t.Errorf("store Load returned hit; preview should pass it through. got=%v want=%v", got, cached)
+	}
+	if store.loadCalls != 1 {
+		t.Errorf("preview must call Load once; got loadCalls=%d", store.loadCalls)
+	}
+}
+
+// previewHitFixture is a host whose prior manifest records the fingerprint
+// the preview computes for an empty parse, and whose store holds a bundle,
+// so previewPostParseBundleHit hits.
+func previewHitFixture() (ProjectArgs, ProjectHostState, ParseResult, *recordingPreviewStore, *scanner.FindingColumns) {
 	cached := &scanner.FindingColumns{}
 	args := ProjectArgs{Paths: []string{"/repo"}, Version: "test"}
 	parseResult := ParseResult{}
 	priorContent := map[string]string{"/repo/Foo.kt": "h1"}
-
-	// Pass 1: capture the fp the preview computes by wiring a probe
-	// store whose Load records the fp it was called with — then make
-	// the first invocation pass the gate via a deliberately matching
-	// manifest fingerprint.
-	var capturedFP scanner.RunFingerprint
-	captureStore := &fpCapturingStore{onLoad: func(fp scanner.RunFingerprint) {
-		capturedFP = fp
-	}}
-	// Bootstrap: temporary manifest with any fingerprint — won't gate
-	// open, but it lets us peek at the preview
-	// pipeline. Easier path: construct the fp via
-	// the exposed helper and use it directly.
 	rulesHash := projectRuleHash(args.ActiveRules, args.Config)
 	androidFP, libraryFactsFP := preparseProjectFingerprints(args, ProjectHostState{
 		FindingsBundleCacheRoot: "/tmp/cache",
@@ -174,8 +174,6 @@ func TestPreviewPostParseBundleHit_LoadHitReturnsColumns(t *testing.T) {
 		Android:      androidFP,
 		LibraryFacts: libraryFactsFP,
 	}
-	_ = captureStore
-	_ = capturedFP
 	prior := scanner.FindingsBundleManifest{
 		Fingerprint:   wantFP,
 		ContentHashes: priorContent,
@@ -189,33 +187,35 @@ func TestPreviewPostParseBundleHit_LoadHitReturnsColumns(t *testing.T) {
 			return prior, true
 		},
 	}
-
-	got := previewPostParseBundleHit(args, host, parseResult)
-	if got != cached {
-		t.Errorf("store Load returned hit; preview should pass it through. got=%v want=%v", got, cached)
-	}
-	if store.loadCalls != 1 {
-		t.Errorf("preview must call Load once; got loadCalls=%d", store.loadCalls)
-	}
+	return args, host, parseResult, store, cached
 }
 
-// fpCapturingStore is a FindingsBundleStore that calls a hook on
-// every Load so tests can capture the RunFingerprint the preview
-// computed. Helper for the LoadHitReturnsColumns test which has to
-// mirror the preview's fp construction exactly.
-type fpCapturingStore struct {
-	onLoad func(scanner.RunFingerprint)
-}
-
-func (s *fpCapturingStore) Load(_ string, fp scanner.RunFingerprint) (*scanner.FindingColumns, bool) {
-	if s.onLoad != nil {
-		s.onLoad(fp)
+// A preview hit skips the code index, so the preview must not hit while the
+// per-file cache lacks some of the run's files: the dispatch that writes them
+// back needs that index (#1996). A complete lookup, none (--no-cache, oracle
+// runs), or an empty one (another configuration's cache) keeps the preview.
+func TestPreviewBundleUnlessRepairDeclinesLostEntries(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result *cache.Result
+		hit    bool
+	}{
+		{"lost entries", &cache.Result{TotalFiles: 3, TotalCached: 2}, false},
+		{"complete", &cache.Result{TotalFiles: 3, TotalCached: 3}, true},
+		{"no lookup", nil, true},
+		{"another configuration's cache", &cache.Result{TotalFiles: 3}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args, host, parseResult, _, cached := previewHitFixture()
+			got := previewBundleUnlessRepair(args, host, parseResult, tc.result)
+			if tc.hit && got != cached {
+				t.Fatalf("previewBundleUnlessRepair = %v, want the stored bundle", got)
+			}
+			if !tc.hit && got != nil {
+				t.Fatalf("previewBundleUnlessRepair = %v, want nil", got)
+			}
+		})
 	}
-	return nil, false
-}
-
-func (s *fpCapturingStore) Save(string, scanner.RunFingerprint, *scanner.FindingColumns) error {
-	return nil
 }
 
 // TestPreviewPostParseBundleHit_LoadMissReturnsNil is the fall-through

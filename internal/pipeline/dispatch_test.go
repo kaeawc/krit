@@ -277,6 +277,34 @@ func TestCanSkipCacheSave_BlockedByParsedMiss(t *testing.T) {
 	}
 }
 
+// A git-dirty run with one per-file miss writes the cache file. #1967 skipped
+// that save for a small git-dirty delta, and a later bundle hit then never
+// stored the entry; a reintroduced skip fails here in well under a second,
+// not only in the CLI tests.
+func TestWriteCacheBack_GitDirtyMissWritesTheCacheFile(t *testing.T) {
+	dir := t.TempDir()
+	file := writeKotlin(t, dir, "Edited.kt", classDeclKotlin)
+	cachePath := filepath.Join(dir, "krit.cache")
+	in := IndexResult{
+		ParseResult:   ParseResult{KotlinFiles: []*scanner.File{file}},
+		Cache:         &cache.Cache{Files: make(map[string]cache.FileEntry)},
+		CacheFilePath: cachePath,
+		CacheResult: &cache.Result{
+			CachedPaths:        map[string]bool{},
+			TotalFiles:         1,
+			GitDirtyPathsKnown: true,
+			GitDirtyPathCount:  1,
+		},
+	}
+	DispatchPhase{}.writeCacheBack(in, nil)
+	if _, err := os.Stat(cachePath); err != nil {
+		t.Fatalf("cache file not written: %v", err)
+	}
+	if _, ok := cache.Load(cachePath).Files[file.Path]; !ok {
+		t.Fatalf("written cache has no entry for %s", file.Path)
+	}
+}
+
 func TestDispatchPhase_Run_ContextCancel(t *testing.T) {
 	file := writeKotlin(t, t.TempDir(), "Sample.kt", classDeclKotlin)
 

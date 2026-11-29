@@ -207,3 +207,79 @@ func findingKeys(t *testing.T, report string) []string {
 	sort.Strings(keys)
 	return keys
 }
+
+// The per-file cache file holds one run configuration, while the findings
+// bundle keeps one per configuration. After a run with other rules every file
+// misses without any entry being lost, so the lost-save repair must not
+// decline the bundle then: two alternating configurations would rewrite the
+// cache on each switch and never hit their bundles again (#1996).
+func TestAlternatingConfigurationsKeepTheirBundles(t *testing.T) {
+	root := filepath.Join(neutralTempDir(t), "proj")
+	writeRepoFile(t, root, "src/main/kotlin/demo/A.kt", "package demo\n\nclass A {\n    fun a() = 1\n}\n")
+	writeRepoFile(t, root, "src/main/kotlin/demo/B.kt", "package demo\n\nprivate fun unused() = 2\n")
+	gitIn(t, root, "init", "-q")
+	gitIn(t, root, "add", ".")
+	gitIn(t, root, "commit", "-q", "-m", "seed")
+	scan := func(extra ...string) string {
+		t.Helper()
+		args := append([]string{"--no-daemon", "--no-fir", "--no-type-oracle", "--perf", "-f", "json"}, extra...)
+		stdout, stderr, code := runKritInDir(t, root, append(args, ".")...)
+		if code > 1 {
+			t.Fatalf("krit %v: exit=%d stderr=%q", args, code, stderr)
+		}
+		return stdout
+	}
+	configs := [][]string{nil, {"--all-rules"}}
+	for round := 0; round < 2; round++ {
+		for _, extra := range configs {
+			scan(extra...)
+		}
+	}
+	for _, extra := range configs {
+		report := scan(extra...)
+		if strings.Contains(report, "perFileCacheRepair") || !bundleServed(t, report) {
+			t.Fatalf("krit %v after the other configuration was not served from its bundle:\n%s", extra, report)
+		}
+	}
+}
+
+// bundleServed reports whether a --perf JSON report's run was served from the
+// findings bundle: the pre-parse shortcut's bundleOutcome or the post-index
+// dispatchPath says so.
+func bundleServed(t *testing.T, report string) bool {
+	t.Helper()
+	var out struct {
+		PerfTiming json.RawMessage `json:"perfTiming"`
+	}
+	if err := json.Unmarshal([]byte(report), &out); err != nil {
+		t.Fatalf("invalid JSON report: %v", err)
+	}
+	var served bool
+	var walk func(any)
+	walk = func(node any) {
+		switch v := node.(type) {
+		case map[string]any:
+			name, _ := v["name"].(string)
+			for _, key := range []string{"attributes", "details"} {
+				if attrs, ok := v[key].(map[string]any); ok {
+					if name == "bundleOutcome" && attrs["outcome"] == "hit" || name == "dispatchPath" && attrs["path"] == "cacheHitFullBundle" {
+						served = true
+					}
+				}
+			}
+			for _, child := range v {
+				walk(child)
+			}
+		case []any:
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	var tree any
+	if err := json.Unmarshal(out.PerfTiming, &tree); err != nil {
+		t.Fatalf("invalid perfTiming: %v", err)
+	}
+	walk(tree)
+	return served
+}

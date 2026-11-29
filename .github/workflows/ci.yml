@@ -1080,12 +1080,22 @@ jobs:
       # restores the newest such cache (restore-keys falls back to main's
       # scope), so one that leaves krit-fir alone builds no jar, and one that
       # changes it builds only the head jar. A base older than main's last
-      # krit-fir change still builds its own.
+      # krit-fir change still builds its own. The key is the jar's own source
+      # hash (internal/devjar), which also covers LICENSE, the notices, the
+      # Gradle properties and resources; hashFiles over .kt/.kts kept main's
+      # key when only those changed, so main never saved the new jar (#1980).
+      - name: krit-fir dev jar source hash
+        id: fir-jar-hash
+        # Assigned first: bash -e ignores a failed substitution inside echo's
+        # arguments, which would key the cache on the bare prefix.
+        run: |
+          hash=$(go run ./cmd/krit-dev-jar-hash krit-fir)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - name: Cache krit-fir dev jars
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.krit/jars/dev
-          key: perf-guard-fir-jars-${{ hashFiles('tools/krit-fir/**/*.kt', 'tools/krit-fir/**/*.kts', 'tools/krit-rule-api/**/*.kt', 'tools/krit-rule-api/**/*.kts') }}
+          key: perf-guard-fir-jars-${{ steps.fir-jar-hash.outputs.hash }}
           restore-keys: perf-guard-fir-jars-
       # restore-keys brings back main's previous jars too; keep only the
       # current one so the saved cache holds one jar, not one per krit-fir

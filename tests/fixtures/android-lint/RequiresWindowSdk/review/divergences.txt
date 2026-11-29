@@ -1,0 +1,1 @@
+- src/main/java/com/example/Review.kt:11:21: RequiresWindowSdk: Field requires window SDK extension level 6: `androidx.window.layout.WindowInfoTracker#getSupportedPostures` # Lint does not resolve Kotlin's extensionVersion property; krit counts the check, like Java's getExtensionVersion()

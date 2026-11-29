@@ -1,0 +1,2 @@
+src/main/java/com/example/StarGuard.kt:43:13: RequiresFeature: `open` should only be called if the feature `android.hardware.camera` is present; to check call `android.content.pm.PackageManager#hasSystemFeature`
+src/main/java/com/example/StarGuard.kt:52:9: RequiresFeature: `startSafeBrowsing` should only be called if the feature `START_SAFE_BROWSING` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`

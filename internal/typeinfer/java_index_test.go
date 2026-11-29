@@ -225,9 +225,9 @@ func TestIndexFilesParallel_JavaSupertypeLookupOrder(t *testing.T) {
 		{"nor without an on-demand import", map[string]string{
 			"j/sub/B.java": "package j.sub;\n\npublic class B extends A {}\n", "j/A.kt": "package j\n\nopen class A\n",
 		}, "j.sub.B", "j.sub.A"},
-		{"a java.lang name stays as written", map[string]string{
+		{"a java.lang name is java.lang's", map[string]string{
 			"j/B.java": "package j;\n\npublic class B extends Thread {}\n", "k/Thread.kt": "package k\n\nopen class Thread\n",
-		}, "j.B", "Thread"},
+		}, "j.B", "java.lang.Thread"},
 		{"a single-type import wins", map[string]string{
 			"j/B.java": "package j;\n\nimport k.A;\n\npublic class B extends A {}\n", "j/A.java": "package j;\n\npublic class A {}\n", "k/A.kt": kotlinA,
 		}, "j.B", "k.A"},
@@ -247,9 +247,12 @@ func TestIndexFilesParallel_JavaSupertypeLookupOrder(t *testing.T) {
 		{"a top-level class still takes the single-type import over another class's member type", map[string]string{
 			"j/Outer.java": "package j;\n\nimport k.A;\n\npublic class Outer {\n  static class A {}\n}\n\nclass C extends A {}\n", "k/A.kt": kotlinA,
 		}, "j.C", "k.A"},
-		{"a java.lang name Kotlin does not auto-import stays as written", map[string]string{
+		{"a java.lang name another package's source class has is java.lang's", map[string]string{
 			"j/B.java": "package j;\n\nimport android.widget.*;\n\npublic class B implements Runnable {}\n", "k/Runnable.kt": "package k\n\ninterface Runnable\n",
-		}, "j.B", "Runnable"},
+		}, "j.B", "java.lang.Runnable"},
+		{"a java.lang name Kotlin auto-imports is java.lang's too", map[string]string{
+			"j/B.java": "package j;\n\npublic class B extends Exception {}\n", "k/Exception.kt": "package k\n\nopen class Exception\n",
+		}, "j.B", "java.lang.Exception"},
 		{"a same-package class still wins over java.lang", map[string]string{
 			"j/B.java": "package j;\n\npublic class B implements Runnable {}\n", "j/Runnable.java": "package j;\n\npublic interface Runnable {}\n",
 		}, "j.B", "j.Runnable"},

@@ -513,10 +513,11 @@ func (r *defaultResolver) resolveSupertypes() {
 // supertypes as javac does: a member type of an enclosing class, then a
 // class of the same package (never a parent package), then one an on-demand
 // import names. A name none of them declares stays as written, unless a
-// source class elsewhere has that simple name: then it is qualified with the
-// file's only on-demand import, or else with its package, so a simple-name
-// lookup can't take an unrelated class of another package (a Kotlin k.A for
-// Java j.B extends A).
+// source class elsewhere has that simple name: then it is java.lang's when
+// java.lang declares it, else the known library class an on-demand import
+// names, else qualified with the file's only on-demand import or its package,
+// so a simple-name lookup can't take an unrelated class of another package (a
+// Kotlin k.A for Java j.B extends A).
 func (r *defaultResolver) resolveJavaSupertypes() {
 	for path, classes := range r.javaClasses {
 		fi := r.fileInfos[path]
@@ -556,8 +557,11 @@ func (r *defaultResolver) resolveJavaSupertype(ci *ClassInfo, fi *FileTypeInfo, 
 	if r.classes[name] == nil {
 		return name
 	}
+	// A source class elsewhere has the name, so the bare name would reach it
+	// through the simple-name lookups (ClassHierarchy); java.lang's FQN reaches
+	// only the framework tables.
 	if javaLangTypeNames[name] {
-		return name
+		return "java.lang." + name
 	}
 	// With several on-demand imports, one that names a library class krit
 	// knows (android.widget.* for ImageView) is the one javac would use, so a
@@ -676,6 +680,9 @@ func javaClassInfo(facts *javafacts.JavaFileFacts, class javafacts.JavaClassFact
 // A member type of an enclosing class wins over a single-type import, as in
 // javac (JLS §6.4.1): `import k.A; class Outer { static class A {} static
 // class B extends A {} }` names Outer.A, which resolveJavaSupertypes finds.
+// Only member types the file declares count: one an enclosing class inherits
+// (Outer extends Base, Base declares A) also shadows the import in javac, but
+// it can live in another file, which this per-file, cached step can't read.
 func javaSupertypeNames(facts *javafacts.JavaFileFacts, class javafacts.JavaClassFact, written []string) []string {
 	if len(written) == 0 {
 		return nil

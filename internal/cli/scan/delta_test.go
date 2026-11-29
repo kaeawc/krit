@@ -482,3 +482,106 @@ func captureStderr(t *testing.T, fn func()) string {
 	_ = reader.Close()
 	return out
 }
+
+// A model file the current scan's gradlemodel.Load skips (malformed JSON, or
+// trailing data after the object) is copied as it is, so the base scan's Load
+// skips it too and both sides read the other files' projects (#1966). Before,
+// one bad file dropped the whole forwarded model.
+func TestDeltaModelCopiesAFileLoadSkipsAsItIs(t *testing.T) {
+	for name, bad := range map[string]string{
+		"malformed": `{"schema":2,`,
+		"trailing":  `{"schema":2,"projects":[]} {"extra":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newDeltaModelFixture(t, "gradle-model")
+			writeFile(t, filepath.Join(fx.repo, ".krit", "gradle-model", "broken.json"), bad)
+			got, err := forwardModelToBase(freshScanFlags(t), []string{fx.repo}, fx.repo, fx.tmp, fx.scratch)
+			if err != nil || !got.Forwarded {
+				t.Fatalf("one bad file dropped the model: %+v %v", got, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(fx.tmp, ".krit", "gradle-model", "broken.json")); err != nil || string(data) != bad {
+				t.Errorf("bad file copied as %q (%v), want it unchanged", data, err)
+			}
+			m := readForwardedModel(t, filepath.Join(fx.tmp, ".krit", "gradle-model", "model.json"))
+			if m.Projects[0].Dir != filepath.ToSlash(filepath.Join(fx.tmp, "app")) {
+				t.Errorf("the good file was not rewritten: project dir %q", m.Projects[0].Dir)
+			}
+		})
+	}
+}
+
+// The forwarded copy rebases a recorded rootDir onto the model's checkout only
+// where gradlemodel.Load does, so both sides read the same paths (#1966): a
+// restored .krit/gradle-model is rebased, a .krit/bazel-model is read as
+// written by Load and so is copied as written.
+func TestDeltaModelRebasesTheRecordedRootLikeLoad(t *testing.T) {
+	for name, wantRebased := range map[string]bool{"gradle-model": true, "bazel-model": false} {
+		t.Run(name, func(t *testing.T) {
+			fx := newDeltaModelFixture(t, name)
+			moved := filepath.Join(filepath.Dir(fx.repo), "exported-elsewhere")
+			model := `{"schema":2,"rootDir":"` + moved + `","projects":[{"path":":app","dir":"` + filepath.Join(moved, "app") +
+				`","sourceSets":[{"name":"main","sourceDirs":["` + filepath.Join(moved, "app/src/main/kotlin") + `"]}]}]}`
+			writeFile(t, filepath.Join(fx.repo, ".krit", name, "model.json"), model)
+			if _, err := forwardModelToBase(freshScanFlags(t), []string{fx.repo}, fx.repo, fx.tmp, fx.scratch); err != nil {
+				t.Fatal(err)
+			}
+			m := readForwardedModel(t, filepath.Join(fx.tmp, ".krit", name, "model.json"))
+			want := filepath.ToSlash(filepath.Join(moved, "app"))
+			if wantRebased {
+				want = filepath.ToSlash(filepath.Join(fx.tmp, "app"))
+			}
+			if m.Projects[0].Dir != want {
+				t.Fatalf("project dir = %q, want %q (Load rebases %s: %v)", m.Projects[0].Dir, want, name, wantRebased)
+			}
+		})
+	}
+}
+
+// A compiler plugin's file option (`plugin:<id>:<key>=<path>`, such as
+// Compose's stabilityConfigurationPath) under the repository is the base
+// ref's when the worktree has the file, and stays this checkout's when it
+// does not, like any other path the model names (#1966).
+func TestDeltaModelRewritesCompilerPluginFileOptions(t *testing.T) {
+	const prefix = "plugin:androidx.compose.compiler.plugins.kotlin:stabilityConfigurationPath="
+	for name, inWorktree := range map[string]bool{"present": true, "missing": false} {
+		t.Run(name, func(t *testing.T) {
+			fx := newDeltaModelFixture(t, "gradle-model")
+			writeFile(t, filepath.Join(fx.repo, "compose-stability.conf"), "a.B\n")
+			if inWorktree {
+				writeFile(t, filepath.Join(fx.tmp, "compose-stability.conf"), "a.B\n")
+			}
+			model := `{"schema":2,"rootDir":"` + fx.repo + `","projects":[{"path":":app","dir":"` + filepath.Join(fx.repo, "app") +
+				`","sourceSets":[{"name":"main","sourceDirs":[],"kotlin":{"compilerPluginOptions":["` +
+				prefix + filepath.Join(fx.repo, "compose-stability.conf") + `","plugin:x:flag=true"]}}]}]}`
+			writeFile(t, filepath.Join(fx.repo, ".krit", "gradle-model", "model.json"), model)
+			if _, err := forwardModelToBase(freshScanFlags(t), []string{fx.repo}, fx.repo, fx.tmp, fx.scratch); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(fx.tmp, ".krit", "gradle-model", "model.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m struct {
+				Projects []struct {
+					SourceSets []struct {
+						Kotlin struct {
+							Options []string `json:"compilerPluginOptions"`
+						} `json:"kotlin"`
+					} `json:"sourceSets"`
+				} `json:"projects"`
+			}
+			if err := json.Unmarshal(data, &m); err != nil {
+				t.Fatal(err)
+			}
+			want := fx.repo
+			if inWorktree {
+				want = fx.tmp
+			}
+			got := m.Projects[0].SourceSets[0].Kotlin.Options
+			wantOpts := []string{prefix + filepath.ToSlash(filepath.Join(want, "compose-stability.conf")), "plugin:x:flag=true"}
+			if !slices.Equal(got, wantOpts) {
+				t.Fatalf("compilerPluginOptions = %q, want %q", got, wantOpts)
+			}
+		})
+	}
+}

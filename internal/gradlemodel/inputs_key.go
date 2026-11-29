@@ -257,7 +257,7 @@ func CheckInputsStamp(modelDir, root string) (stamped bool, changed string, err 
 // <root>/.krit/gradle-model, otherwise (a model passed with --gradle-model) the
 // nearest settings root above the first scan path.
 func ModelRoot(modelDir string, scanPaths []string) string {
-	if root, ok := modelDirRoot(modelDir); ok {
+	if root, ok := ModelDirRoot(modelDir); ok {
 		return root
 	}
 	if len(scanPaths) > 0 {

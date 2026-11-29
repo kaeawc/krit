@@ -736,3 +736,246 @@ fun Clicks(actions: List<() -> Unit>) {
 }
 `}, "ComposeRedundantComposable")
 }
+
+// TestComposeRedundantComposableQualifiedValueTypes checks that `.value` on a qualified type resolves the qualified
+// name: a project `model.Result` with a composable getter is not kotlin.Result (#1990).
+func TestComposeRedundantComposableQualifiedValueTypes(t *testing.T) {
+	checkComposeLintsWants(t, map[string]string{
+		"Model.kt": `package model
+
+import androidx.compose.runtime.Composable
+
+class Result {
+    val value: Int
+        @Composable get() = 1 // want ComposeRedundantComposable
+}
+`,
+		"Show.kt": `package demo
+
+import androidx.compose.runtime.Composable
+
+@Composable
+fun Show(result: model.Result) = result.value
+
+@Composable
+fun ShowNullable(result: model.Result?) = result?.value
+
+@Composable // want ComposeRedundantComposable
+fun ShowLazy(l: kotlin.Lazy<Int>) = l.value
+
+@Composable // want ComposeRedundantComposable
+fun ShowSimpleLazy(l: Lazy<Int>) = l.value
+`,
+	}, "ComposeRedundantComposable")
+}
+
+// TestComposeRedundantComposableTypedReceiverMembers checks that a call on a receiver declared as a project class
+// considers only that class's members and its supertypes', so a same-named member elsewhere doesn't make krit
+// abstain; a receiver krit cannot type still abstains (#1990).
+func TestComposeRedundantComposableTypedReceiverMembers(t *testing.T) {
+	checkComposeLintsWants(t, map[string]string{"Members.kt": `package demo
+
+import androidx.compose.runtime.Composable
+import vendor.widgets.VendorWidget
+
+class A(val content: @Composable () -> Unit)
+
+class B(val content: () -> Unit)
+
+open class Base(val content: @Composable () -> Unit)
+
+class C(slot: @Composable () -> Unit) : Base(slot)
+
+class D : VendorWidget()
+
+fun pick(): A = A {}
+
+@Composable // want ComposeRedundantComposable
+fun UseB(b: B) {
+    b.content()
+}
+
+@Composable // want ComposeRedundantComposable
+fun UseNullableB(b: B?) {
+    b?.content?.invoke()
+}
+
+@Composable // want ComposeRedundantComposable
+fun UseLocalB() {
+    val b: B = B {}
+    b.content()
+}
+
+@Composable
+fun UseA(a: A) {
+    a.content()
+}
+
+@Composable
+fun UseInherited(c: C) {
+    c.content()
+}
+
+@Composable
+fun UseLibrarySubclass(d: D) {
+    d.content()
+}
+
+@Composable
+fun UseUntyped() {
+    val b = pick()
+    b.content()
+}
+
+@Composable
+fun UseShadowed(b: B) {
+    val inner = { b: A -> b.content() }
+    inner(A {})
+}
+`}, "ComposeRedundantComposable")
+}
+
+// TestComposeRedundantComposableInvokedElements checks invoking an element of a kotlin.collections container: a
+// plain function element is no composable use, while a composable element, a shadowed container type or accessor,
+// or an unscanned star import abstains (#1990).
+func TestComposeRedundantComposableInvokedElements(t *testing.T) {
+	checkComposeLintsWants(t, map[string]string{"Elements.kt": `package demo
+
+import androidx.compose.runtime.Composable
+
+class Holder(val cbs: List<() -> Unit>)
+
+@Composable // want ComposeRedundantComposable
+fun RunFirst(cbs: List<() -> Unit>) {
+    cbs.first()()
+}
+
+@Composable // want ComposeRedundantComposable
+fun RunValue(screens: Map<String, () -> Unit>) {
+    screens.getValue("home")()
+}
+
+@Composable // want ComposeRedundantComposable
+fun RunCovariant(cbs: List<out () -> Unit>) {
+    cbs.last()()
+}
+
+@Composable
+fun RunComposable(cbs: List<@Composable () -> Unit>) {
+    cbs.first()()
+}
+
+@Composable
+fun RunComposableValues(screens: Map<String, @Composable () -> Unit>) {
+    screens.getValue("home")()
+}
+
+@Composable
+fun RunHolder(holder: Holder) {
+    holder.cbs.first()()
+}
+
+@Composable
+fun RunUntyped() {
+    val cbs = listOf({ })
+    cbs.first()()
+}
+`}, "ComposeRedundantComposable")
+	for name, src := range map[string]string{
+		"project accessor": `package demo
+
+import androidx.compose.runtime.Composable
+
+fun List<() -> Unit>.first(): @Composable () -> Unit = {}
+
+@Composable
+fun RunFirst(cbs: List<() -> Unit>) {
+    cbs.first()()
+}
+`,
+		"project container type": `package demo
+
+import androidx.compose.runtime.Composable
+
+class List<T>(val item: T)
+
+@Composable
+fun RunFirst(cbs: List<() -> Unit>) {
+    cbs.first()()
+}
+`,
+		"unscanned star import": `package demo
+
+import androidx.compose.runtime.Composable
+import vendor.collections.*
+
+@Composable
+fun RunFirst(cbs: List<() -> Unit>) {
+    cbs.first()()
+}
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			checkComposeLintsWants(t, map[string]string{"Elements.kt": src}, "ComposeRedundantComposable")
+		})
+	}
+}
+
+// TestComposeReadOnlyComposableStarImportOrder pins that the classification of a name visible through several star
+// imports does not depend on their order: every permutation of the imports gives the same result, for both rules
+// (picking the project's plain overload would make the function redundant instead) (#1990).
+func TestComposeReadOnlyComposableStarImportOrder(t *testing.T) {
+	permutations := func(items []string) [][]string {
+		var out [][]string
+		var permute func(int)
+		permute = func(k int) {
+			if k == len(items) {
+				out = append(out, append([]string(nil), items...))
+				return
+			}
+			for i := k; i < len(items); i++ {
+				items[k], items[i] = items[i], items[k]
+				permute(k + 1)
+				items[k], items[i] = items[i], items[k]
+			}
+		}
+		permute(0)
+		return out
+	}
+	project := `package demo.res
+
+fun stringResource(id: Int): String = id.toString()
+`
+	cases := []struct {
+		name    string
+		imports []string
+		want    bool
+	}{
+		// An unscanned package may declare a better overload: abstain whatever comes first.
+		{"unscanned", []string{"androidx.compose.ui.res.*", "com.squareup.picasso.*", "demo.other.*"}, false},
+		// The project's plain stringResource and the library's read-only one disagree: abstain.
+		{"disagreeing", []string{"androidx.compose.ui.res.*", "demo.res.*", "demo.other.*"}, false},
+		// Only the scanned library declares it: read-only.
+		{"scanned only", []string{"androidx.compose.ui.res.*", "demo.other.*"}, true},
+	}
+	for _, c := range cases {
+		for _, order := range permutations(c.imports) {
+			marker := ""
+			if c.want {
+				marker = " // want ComposeReadOnlyComposable"
+			}
+			var imports strings.Builder
+			for _, imp := range order {
+				imports.WriteString("import " + imp + "\n")
+			}
+			t.Run(c.name+"/"+strings.Join(order, ","), func(t *testing.T) {
+				checkComposeLintsWants(t, map[string]string{
+					"Res.kt":   project,
+					"Other.kt": "package demo.other\n\nval unrelated = 1\n",
+					"Label.kt": "package demo\n\nimport androidx.compose.runtime.Composable\n" + imports.String() +
+						"\n@Composable" + marker + "\nfun label(): String = stringResource(1)\n",
+				}, "ComposeReadOnlyComposable", "ComposeRedundantComposable")
+			})
+		}
+	}
+}

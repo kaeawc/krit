@@ -67,9 +67,48 @@ class MainActivity : Activity() {
     }
 }
 `)
+	w.file("app/src/main/kotlin/com/example/app/Registrations.kt", registrationsKotlin(spec.Modules*registrationsPerModule))
 	w.file("app/src/main/res/values/strings.xml", "<resources>\n    <string name=\"app_name\">Synthetic</string>\n</resources>\n")
 	w.file("app/src/main/res/layout/main.xml", layoutXML(0))
 	return w.err
+}
+
+// registrationsPerModule sizes the app's one function of registerReceiver calls by the number of modules, so a rule
+// that walks the whole function for each registration grows with the square of the project in perfguard scale
+// (#1835).
+const registrationsPerModule = 20
+
+// registrationsKotlin is a function holding n registerReceiver calls: a third with an inline filter, a third with a
+// broadcast permission, and a third through a filter variable that gets an addAction.
+func registrationsKotlin(n int) string {
+	var b strings.Builder
+	b.WriteString(`package com.example.app
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+
+class AppReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {}
+}
+
+class Registrations(private val context: Context) {
+    fun registerAll() {
+`)
+	for i := 0; i < n; i++ {
+		switch i % 3 {
+		case 0:
+			fmt.Fprintf(&b, "        context.registerReceiver(AppReceiver(), IntentFilter(\"custom%d\"))\n", i)
+		case 1:
+			fmt.Fprintf(&b, "        context.registerReceiver(AppReceiver(), IntentFilter(\"custom%d\"), \"com.example.PERM%d\", null)\n", i, i)
+		default:
+			fmt.Fprintf(&b, "        val filter%d = IntentFilter(\"custom%d\")\n        filter%d.addAction(\"more%d\")\n", i, i, i, i)
+			fmt.Fprintf(&b, "        context.registerReceiver(AppReceiver(), filter%d)\n", i)
+		}
+	}
+	b.WriteString("    }\n}\n")
+	return b.String()
 }
 
 func androidBuild(plugin, namespace, deps string) string {

@@ -1,6 +1,9 @@
 package rules_test
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Expected lines come from running Android Lint 32.4.1 on the same sources.
 func TestUnspecifiedRegisterReceiverFlagJavaLintParity(t *testing.T) {
@@ -194,5 +197,46 @@ public class J extends android.app.Activity {
 `))
 	if want := "11:5,17:7"; got != want {
 		t.Fatalf("java positions = %s, want %s", got, want)
+	}
+}
+
+// #1835: a private read-only member filter gets its actions from the whole class, so a custom action another member
+// adds is reported, and one handed to another function is "an IntentFilter that cannot be inspected by lint", as Lint
+// 32.4.1 reports them (recorded on tests/fixtures/android-lint/UnsafeIntentLaunch/property_filter: lines 48 and 58 of
+// Registrars.kt). The protected private member and `this.filter` stay silent.
+func TestUnspecifiedRegisterReceiverFlagPrivateMemberFilters(t *testing.T) {
+	findings := runRuleByName(t, "UnspecifiedRegisterReceiverFlag", `package com.example
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+class Custom(private val c: Context, private val r: BroadcastReceiver) {
+  private val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+  init { filter.addAction("com.example.CUSTOM") }
+  fun register() { c.registerReceiver(r, filter) }
+}
+class Passed(private val c: Context, private val r: BroadcastReceiver) {
+  private val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+  fun register() {
+    configure(filter)
+    c.registerReceiver(r, filter)
+  }
+  private fun configure(f: IntentFilter) {}
+}
+class Protected(private val c: Context, private val r: BroadcastReceiver) {
+  private val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+  init { this.filter.addAction(Intent.ACTION_SCREEN_ON) }
+  fun register() {
+    c.registerReceiver(r, filter)
+    c.registerReceiver(r, this.filter)
+  }
+}
+`)
+	if got, want := findingPositions(findings), "9:20,15:5"; got != want {
+		t.Fatalf("positions = %s, want %s", got, want)
+	}
+	if !strings.Contains(findings[0].Message, "registered for com.example.CUSTOM") ||
+		!strings.Contains(findings[1].Message, "an IntentFilter that cannot be inspected by lint") {
+		t.Fatalf("messages = %q / %q", findings[0].Message, findings[1].Message)
 	}
 }

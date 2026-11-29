@@ -9,6 +9,7 @@ package rules
 import (
 	"strings"
 
+	"github.com/kaeawc/krit/internal/filefacts"
 	"github.com/kaeawc/krit/internal/lazyre"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
@@ -239,6 +240,15 @@ func broadcastReceiverAnyArgHasExportedConstant(args []string) bool {
 
 // fileDeclaresRegisterReceiver reports whether the file declares its own registerReceiver function or function-type parameter.
 func fileDeclaresRegisterReceiver(file *scanner.File) bool {
+	// Each registration of the file asks, so the walk runs once per file (#1835).
+	return filefacts.FileFact(fileFactsCache(), file, slotFileDeclaresRegisterReceiver, func() bool {
+		return walkFileDeclaresRegisterReceiver(file)
+	})
+}
+
+const slotFileDeclaresRegisterReceiver = "fileDeclaresRegisterReceiver"
+
+func walkFileDeclaresRegisterReceiver(file *scanner.File) bool {
 	found := false
 	file.FlatWalkAllNodes(0, func(n uint32) {
 		if found {

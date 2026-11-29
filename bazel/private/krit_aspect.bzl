@@ -172,7 +172,6 @@ def _krit_aspect_impl(target, ctx):
         "plain=" + plain.path,
     ]
     if _flag(ctx, "_fir"):
-        runtime = ctx.attr._java_runtime[java_common.JavaRuntimeInfo]
         fir_jar = ctx.file._krit_fir_jar
         model_set = target_source_set(ctx, target, path = _exec_path, srcjars = srcjars)
         model = ctx.actions.declare_file(name + ".krit-model/model.json")
@@ -180,7 +179,6 @@ def _krit_aspect_impl(target, ctx):
             output = model,
             content = krit_model_json(label = target.label, source_sets = [model_set.source_set]),
         )
-        env["JAVA_HOME"] = runtime.java_home
         env["KRIT_FIR_JAR"] = fir_jar.path
 
         # No --no-fir-daemon: `krit bazel-worker` adds it unless it runs as
@@ -191,7 +189,7 @@ def _krit_aspect_impl(target, ctx):
             model.dirname,
         ]
         inputs += [model, fir_jar]
-        transitive += [model_set.inputs, runtime.files]
+        transitive.append(model_set.inputs)
     else:
         krit_args += ["--no-fir", "--no-type-oracle"]
 
@@ -226,6 +224,15 @@ def _krit_aspect_impl(target, ctx):
 
     # The krit binary for the platform that runs this action's exec group.
     toolchains = ctx.exec_groups[exec_group].toolchains if exec_group else ctx.toolchains
+    if _flag(ctx, "_fir"):
+        # The JDK krit-fir runs on, selected for the same platform: each
+        # runtime attribute is built in the exec configuration of its group,
+        # so --tool_java_runtime_version applies and a JDK for another
+        # platform is never picked (resolving runtime_toolchain_type here
+        # would select by the target platform and --java_runtime_version).
+        runtime = (ctx.attr._java_runtime_large if exec_group else ctx.attr._java_runtime)[java_common.JavaRuntimeInfo]
+        env["JAVA_HOME"] = runtime.java_home
+        transitive.append(runtime.files)
     ctx.actions.run(
         executable = toolchains[KRIT_TOOLCHAIN_TYPE].krit,
         arguments = ["bazel-worker", args],
@@ -274,9 +281,9 @@ below re-runs only the targets whose classpath changed. `.srcjar` files in
 `srcs` are compiled as generated-source context and not reported on.
 
 The action's inputs are the sources, the classpath, krit, the krit-fir jar,
-Bazel's Java runtime and the configured krit.yml and baseline; it needs no
-network, `$HOME` or daemon, so Bazel caches it locally or remotely and can
-execute it remotely. A FIR pass that cannot run fails the action
+Bazel's Java runtime (the one of its exec group's platform) and the
+configured krit.yml and baseline; it needs no network, `$HOME` or daemon, so
+Bazel caches it locally or remotely and can execute it remotely. A FIR pass that cannot run fails the action
 (`--fail-on-degraded`).
 
 Output group `krit`: `<target>.krit.sarif` and `<target>.krit.txt`.
@@ -308,6 +315,11 @@ Flags:
         "_java_runtime": attr.label(
             default = Label("@bazel_tools//tools/jdk:current_java_runtime"),
             cfg = "exec",
+            providers = [java_common.JavaRuntimeInfo],
+        ),
+        "_java_runtime_large": attr.label(
+            default = Label("@bazel_tools//tools/jdk:current_java_runtime"),
+            cfg = config.exec(_LARGE_EXEC_GROUP),
             providers = [java_common.JavaRuntimeInfo],
         ),
         "_config": attr.label(

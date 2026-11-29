@@ -118,15 +118,21 @@ When the Kotlin JVM plugin or Android Gradle Plugin is applied, krit automatical
 ```bash
 ./gradlew kritCheckMain   # Analyze src/main/kotlin
 ./gradlew kritCheckTest   # Analyze src/test/kotlin
-./gradlew kritCheck       # Analyze all sources
+./gradlew kritCheck       # Analyze `source`: src/main/kotlin and src/test/kotlin by default
 ```
 
 **Android projects:**
 ```bash
 ./gradlew kritCheckDebug    # Analyze debug variant sources
 ./gradlew kritCheckRelease  # Analyze release variant sources
-./gradlew kritCheck         # Analyze all sources
+./gradlew kritCheck         # Analyze `source`: src/main/kotlin and src/test/kotlin by default
 ```
+
+On Android, the default `kritCheck` does not read `src/main/java` (where Android Studio's templates
+put Kotlin), `src/androidTest`, or variant and flavor roots such as `src/debug`. Add the roots you
+want to `source` (`source.from("src/main/java")`), run the per-variant tasks, or run the root
+project's `kritCheckAll`, which reads every exported source set. With FIR on, a check runs the R
+task of an androidTest component only when its `source` includes one of that component's roots.
 
 ## Tasks
 

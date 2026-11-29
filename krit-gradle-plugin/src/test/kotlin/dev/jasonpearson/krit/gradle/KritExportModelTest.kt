@@ -1038,24 +1038,35 @@ class KritExportModelTest {
 
     // #1724: the model predicts R jars for the unit-test and androidTest components, so with FIR on
     // the check runs the R tasks that write them, and none when test source sets are not exported.
+    // #1992 (owner decision): kritCheck's default source is src/main/kotlin + src/test/kotlin, so it
+    // runs the androidTest R task only when its source includes an androidTest root.
     @Test
-    fun `kritCheck runs the test components' R tasks when FIR is on`() {
+    fun `kritCheck runs the R tasks of the test components its source reads when FIR is on`() {
         val root = File(directory, "test-r-jars").also { it.mkdirs() }
         File(root, "settings.gradle.kts").writeText("rootProject.name = \"test-r-jars\"\n")
         val build = File(root, "build.gradle.kts")
         build.writeText("plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n")
-        val testRTasks = listOf(":generateDebugUnitTestStubRFile", ":processDebugAndroidTestResources")
+        val unitTestR = ":generateDebugUnitTestStubRFile"
+        val androidTestR = ":processDebugAndroidTestResources"
 
         val check = runWithFakeAndroid(root, "kritCheck", "--dry-run")
-        (testRTasks + ":generateDebugRFile").forEach {
+        listOf(unitTestR, ":generateDebugRFile").forEach {
             assertTrue(check.output.contains("$it SKIPPED"), "$it\n${check.output}")
         }
+        assertFalse(check.output.contains("$androidTestR SKIPPED"), check.output)
+        val baseline = runWithFakeAndroid(root, "kritBaseline", "--dry-run")
+        assertFalse(baseline.output.contains("$androidTestR SKIPPED"), baseline.output)
         val export = runWithFakeAndroid(root, "kritExportModel", "--dry-run")
-        testRTasks.forEach { assertFalse(export.output.contains("$it SKIPPED"), export.output) }
+        listOf(unitTestR, androidTestR).forEach { assertFalse(export.output.contains("$it SKIPPED"), export.output) }
 
-        build.appendText("krit { exportTests = false }\n")
+        val plugins = build.readText()
+        build.writeText(plugins + "krit { advanced { source.from(\"src/androidTest/kotlin\") } }\n")
+        val reading = runWithFakeAndroid(root, "kritCheck", "--dry-run")
+        listOf(unitTestR, androidTestR).forEach { assertTrue(reading.output.contains("$it SKIPPED"), "$it\n${reading.output}") }
+
+        build.writeText(plugins + "krit { exportTests = false }\n")
         val mainOnly = runWithFakeAndroid(root, "kritCheck", "--dry-run")
-        testRTasks.forEach { assertFalse(mainOnly.output.contains("$it SKIPPED"), mainOnly.output) }
+        listOf(unitTestR, androidTestR).forEach { assertFalse(mainOnly.output.contains("$it SKIPPED"), mainOnly.output) }
         assertTrue(mainOnly.output.contains(":generateDebugRFile SKIPPED"), mainOnly.output)
     }
 
@@ -1089,6 +1100,8 @@ class KritExportModelTest {
         assertEquals(emptyList<Any>(), sets.single { it["kind"] == "main" }["generatedClasspath"])
         assertEquals(emptyList<Any>(), sets.single { it["kind"] == "test" }["generatedClasspath"])
         assertEquals(1, (sets.single { it["kind"] == "androidTest" }["generatedClasspath"] as List<*>).size)
+        // A check reading the androidTest root runs that component's R task (#1992).
+        File(root, "build.gradle.kts").appendText("krit { advanced { source.from(\"src/androidTest/kotlin\") } }\n")
         val check = runWithFakeAndroid(root, "kritCheck", "--dry-run", "-PfakeNoResources")
         // A library has no processDebugResources task at all (AGP 9.5.3); `generated task
         // dependencies are opt in` pins that, and the application's (#2047).
@@ -1171,6 +1184,8 @@ class KritExportModelTest {
             "build/intermediates/compile_and_runtime_not_namespaced_r_class_jar/debug/processDebugResources/R.jar").canonicalPath),
             mainJar)
         assertEquals(mainJar, sets.single { it["kind"] == "test" }["generatedClasspath"])
+        // A check reading the androidTest root runs that component's R task (#1992).
+        File(root, "build.gradle.kts").appendText("krit { advanced { source.from(\"src/androidTest/kotlin\") } }\n")
         val check = runWithFakeAndroidPlugin(root, "com.android.application", "kritCheck", "--dry-run")
         assertFalse(check.output.contains("StubRFile"), check.output)
         assertTrue(check.output.contains(":processDebugResources SKIPPED"), check.output)

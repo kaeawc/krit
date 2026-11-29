@@ -12,8 +12,8 @@ import (
 
 // TestAndroidxLifecycleWarmRunAfterOtherFileEdit runs a cold scan, changes a supertype in *another* file, and checks
 // that the warm (cached) scan reports exactly what an uncached scan does for the lifecycle rules whose verdicts
-// depend on class ancestry (#1759 review; #1778). The per-file findings cache is keyed by the file's own content,
-// so these rules must not read hierarchy facts from other files.
+// depend on class ancestry (#1759 review; #1778). The rules prove ancestry across files through the resolver
+// (#1781); the per-file cache re-analyzes a file when a declaration it resolves through changes.
 func TestAndroidxLifecycleWarmRunAfterOtherFileEdit(t *testing.T) {
 	dir := t.TempDir()
 	write := func(rel, content string) {
@@ -89,16 +89,40 @@ class MyFragment : BaseFragment() {
 		sort.Strings(keys)
 		return keys
 	}
-	cold := scan()
-	if strings.Join(cold, "\n") != "ViewModelConstructorInComposable Screen.kt:11" {
-		t.Fatalf("cold scan: want only the same-file LocalViewModel, got %v", cold)
+	const ancestry = "RepeatOnLifecycleWrongUsage Frag.kt:11\nViewModelConstructorInComposable Screen.kt:10\n" +
+		"ViewModelConstructorInComposable Screen.kt:11"
+	const localOnly = "ViewModelConstructorInComposable Screen.kt:11"
+	if cold := strings.Join(scan(), "\n"); cold != ancestry {
+		t.Fatalf("cold scan: want the cross-file ChildViewModel and BaseFragment subclass too, got:\n%s", cold)
 	}
-	// The other files' classes stop being a ViewModel and a Fragment; Screen.kt and Frag.kt are unchanged.
-	write("src/main/kotlin/p/Models.kt", "package p\n\nopen class BaseViewModel\nclass ChildViewModel : BaseViewModel()\n")
-	write("src/main/kotlin/p/Base.kt", "package p\n\nopen class BaseFragment\n")
-	warm := scan()
-	uncached := scan("--no-cache")
-	if strings.Join(warm, "\n") != strings.Join(uncached, "\n") {
-		t.Fatalf("warm scan after another file changed differs from --no-cache:\nwarm:     %v\nno-cache: %v", warm, uncached)
+	viewModels := "package p\n\nimport androidx.lifecycle.ViewModel\n\nopen class BaseViewModel : ViewModel()\nclass ChildViewModel : BaseViewModel()\n"
+	fragments := "package p\n\nimport androidx.fragment.app.Fragment\n\nopen class BaseFragment : Fragment()\n"
+	childOnly := "package p\n\nclass ChildViewModel : BaseViewModel()\n"
+	baseViewModel := "package p\n\nimport androidx.lifecycle.ViewModel\n\nopen class BaseViewModel : ViewModel()\n"
+	for _, step := range []struct {
+		name, models, base, baseModels, want string
+	}{
+		// The other files' classes stop being a ViewModel and a Fragment; Screen.kt and Frag.kt are unchanged.
+		{"supertypes dropped", "package p\n\nopen class BaseViewModel\nclass ChildViewModel : BaseViewModel()\n", "package p\n\nopen class BaseFragment\n", "package p\n", localOnly},
+		{"supertypes restored", viewModels, fragments, "package p\n", ancestry},
+		// An imported lookalike in the other file is not androidx's ViewModel or Fragment.
+		{"lookalike supertypes", strings.Replace(viewModels, "androidx.lifecycle.ViewModel", "com.mycorp.mvvm.ViewModel", 1),
+			strings.Replace(fragments, "androidx.fragment.app.Fragment", "com.mycorp.ui.Fragment", 1), "package p\n", localOnly},
+		// Transitively: BaseViewModel moves to a third file, which alone then stops extending ViewModel.
+		{"base in a third file", childOnly, fragments, baseViewModel, ancestry},
+		{"third file drops ViewModel", childOnly, fragments, "package p\n\nopen class BaseViewModel\n",
+			"RepeatOnLifecycleWrongUsage Frag.kt:11\n" + localOnly},
+	} {
+		write("src/main/kotlin/p/Models.kt", step.models)
+		write("src/main/kotlin/p/Base.kt", step.base)
+		write("src/main/kotlin/p/BaseModels.kt", step.baseModels)
+		warm := strings.Join(scan(), "\n")
+		uncached := strings.Join(scan("--no-cache"), "\n")
+		if uncached != step.want {
+			t.Fatalf("%s: --no-cache findings:\n%s\nwant:\n%s", step.name, uncached, step.want)
+		}
+		if warm != uncached {
+			t.Fatalf("%s: warm scan after another file changed differs from --no-cache:\nwarm:     %s\nno-cache: %s", step.name, warm, uncached)
+		}
 	}
 }

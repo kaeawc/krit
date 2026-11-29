@@ -281,7 +281,7 @@ func isBuildInput(rel string) bool {
 // name too (a build script moved to a non-build name is still a build
 // change), and -z keeps git from quoting non-ASCII names, which would hide
 // their suffix. A new build file not yet `git add`ed is a change too (#1958).
-func changedBuildInputs(ref string, repoRoot string) ([]string, error) {
+func changedBuildInputs(ref string, repoRoot string, untracked untrackedRepoFiles) ([]string, error) {
 	out, err := exec.CommandContext(context.Background(), "git", "-C", repoRoot, "diff", "--name-only", "--no-renames", "-z", ref, "--").Output()
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -290,12 +290,12 @@ func changedBuildInputs(ref string, repoRoot string) ([]string, error) {
 		}
 		return nil, err
 	}
-	untracked, err := pipeline.GitUntrackedFiles(repoRoot, nil)
+	newFiles, err := untracked()
 	if err != nil {
 		return nil, err
 	}
 	var changed []string
-	for _, name := range append(strings.Split(string(out), "\x00"), untracked...) {
+	for _, name := range append(strings.Split(string(out), "\x00"), newFiles...) {
 		if name != "" && isBuildInput(name) {
 			changed = append(changed, name)
 		}

@@ -23,7 +23,7 @@ import (
 )
 
 func (r *runner) filterColumnsByDelta(ref string) (scanner.FindingColumns, error) {
-	baseIDs, err := deltaBaseFindingIDsForFlags(ref, r.f, r.paths, r.prFiles)
+	baseIDs, err := deltaBaseFindingIDsForFlags(ref, r.f, r.paths, r.prFiles, r.untrackedInRepo)
 	if err != nil {
 		return scanner.FindingColumns{}, err
 	}
@@ -41,7 +41,9 @@ func (r *runner) filterColumnsByDelta(ref string) (scanner.FindingColumns, error
 // compare like for like. The current run's build model goes to the base scan
 // too (forwardModelToBase: it is untracked, so the checkout has none), so the
 // base compiles the same modules against this checkout's build outputs.
-func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFiles []string) (map[string]bool, error) {
+// untracked lists the repository's untracked files for the build-change
+// warning; nil lists them with git.
+func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFiles []string, untracked untrackedRepoFiles) (map[string]bool, error) {
 	repoRoot, err := gitRepoRoot()
 	if err != nil {
 		return nil, err
@@ -84,10 +86,7 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 	}
 	base.GradleModel = model.GradleModelArg
 	if model.Forwarded {
-		if changed, err := changedBuildInputs(ref, repoRoot); err == nil && len(changed) > 0 {
-			fmt.Fprintf(os.Stderr, "warning: --delta: build files changed since %s (%s); the base-ref scan compiles with this checkout's build model, so findings the build change causes (dependencies, compiler options, plugins) are not reported as new\n",
-				ref, strings.Join(firstN(changed, 3), ", "))
-		}
+		warnBuildChangesUnderForwardedModel(ref, repoRoot, untracked)
 	}
 	if prFiles != nil {
 		base.PRFileList = filepath.Join(listDir, "pr-files.txt")
@@ -133,6 +132,20 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 		ids[deltaFindingID(file, finding.Rule, finding.Message)] = true
 	}
 	return ids, nil
+}
+
+// warnBuildChangesUnderForwardedModel warns when build inputs changed since
+// ref: the base scan compiles with this checkout's model, so what the change
+// causes is not reported as new. untracked nil lists the untracked files with
+// git.
+func warnBuildChangesUnderForwardedModel(ref, repoRoot string, untracked untrackedRepoFiles) {
+	if untracked == nil {
+		untracked = gitUntrackedRepo(repoRoot)
+	}
+	if changed, err := changedBuildInputs(ref, repoRoot, untracked); err == nil && len(changed) > 0 {
+		fmt.Fprintf(os.Stderr, "warning: --delta: build files changed since %s (%s); the base-ref scan compiles with this checkout's build model, so findings the build change causes (dependencies, compiler options, plugins) are not reported as new\n",
+			ref, strings.Join(firstN(changed, 3), ", "))
+	}
 }
 
 // deltaBaseExecutable is the krit the base scan runs; tests replace it.

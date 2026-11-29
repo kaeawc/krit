@@ -304,7 +304,7 @@ func TestChangedBuildInputsSeesRenamesAndNonASCIIPaths(t *testing.T) {
 		git("commit", "-qm", "base")
 		change(repo, git)
 		git("add", "-A")
-		got, err := changedBuildInputs("HEAD", repo)
+		got, err := changedBuildInputs("HEAD", repo, gitUntrackedRepo(repo))
 		if err != nil {
 			t.Fatal(err)
 		}

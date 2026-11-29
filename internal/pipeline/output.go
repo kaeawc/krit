@@ -220,17 +220,29 @@ func filterColumnsByParsedErrorRegions(columns *scanner.FindingColumns, kotlinFi
 // Errors (non-git repos, unknown ref, git not on PATH) are returned to the
 // caller; Output treats any error as "no filter" and emits all findings.
 func GitChangedFiles(ref string, scanPaths []string) (map[string]bool, error) {
+	// The untracked listing walks the worktree, which takes longer than the
+	// diff on a large checkout; run the two side by side.
+	type listing struct {
+		files []string
+		err   error
+	}
+	untrackedCh := make(chan listing, 1)
+	go func() {
+		files, err := GitUntrackedFiles("", scanPaths)
+		untrackedCh <- listing{files, err}
+	}()
 	args := []string{"diff", "--name-only", "--diff-filter=ACMR", ref, "--"}
 	args = append(args, scanPaths...)
 	cmd := exec.CommandContext(context.Background(), "git", args...)
 	out, err := cmd.Output()
+	listed := <-untrackedCh
 	if err != nil {
 		return nil, fmt.Errorf("git diff %s: %w", ref, err)
 	}
-	untracked, err := GitUntrackedFiles("", scanPaths)
-	if err != nil {
-		return nil, err
+	if listed.err != nil {
+		return nil, listed.err
 	}
+	untracked := listed.files
 
 	result := make(map[string]bool)
 	for _, line := range append(strings.Split(strings.TrimSpace(string(out)), "\n"), untracked...) {

@@ -295,3 +295,38 @@ func TestDiskStore_ParseableDamagedEntryIsMiss(t *testing.T) {
 		t.Fatalf("damaged entry loaded as %v, want miss", files)
 	}
 }
+
+// Untracked shares the file walk's untracked listing: git lists a root's
+// untracked files once per index, whichever of Files and Untracked asks
+// first, so --diff and --delta add no git call of their own (#1958).
+func TestCachedIndex_UntrackedListsOncePerRoot(t *testing.T) {
+	for _, filesFirst := range []bool{true, false} {
+		var listings int
+		idx := NewCachedIndex(&fakeRunner{files: []string{"A.kt"}, ok: true})
+		idx.untracked = func(string) []string {
+			listings++
+			return []string{"New.kt"}
+		}
+		if filesFirst {
+			if files, _ := idx.Files("/repo"); !reflect.DeepEqual(files, []string{"A.kt", "New.kt"}) {
+				t.Fatalf("Files = %v", files)
+			}
+		}
+		for range 2 {
+			if got, ok := idx.Untracked("/repo"); !ok || !reflect.DeepEqual(got, []string{"New.kt"}) {
+				t.Fatalf("Untracked = %v, %v", got, ok)
+			}
+		}
+		if !filesFirst {
+			if files, _ := idx.Files("/repo"); !reflect.DeepEqual(files, []string{"A.kt", "New.kt"}) {
+				t.Fatalf("Files = %v", files)
+			}
+		}
+		if listings != 1 {
+			t.Errorf("filesFirst=%v: untracked listed %d times, want 1", filesFirst, listings)
+		}
+	}
+	if _, ok := NewCachedIndex(&fakeRunner{ok: true}).Untracked("/repo"); ok {
+		t.Error("an index without an untracked lister reports a listing")
+	}
+}

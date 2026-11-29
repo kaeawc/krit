@@ -1086,7 +1086,11 @@ jobs:
       # key when only those changed, so main never saved the new jar (#1980).
       - name: krit-fir dev jar source hash
         id: fir-jar-hash
-        run: echo "hash=$(go run ./cmd/krit-dev-jar-hash krit-fir)" >> "$GITHUB_OUTPUT"
+        # Assigned first: bash -e ignores a failed substitution inside echo's
+        # arguments, which would key the cache on the bare prefix.
+        run: |
+          hash=$(go run ./cmd/krit-dev-jar-hash krit-fir)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - name: Cache krit-fir dev jars
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:

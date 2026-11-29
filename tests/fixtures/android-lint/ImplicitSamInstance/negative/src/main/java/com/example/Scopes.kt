@@ -56,6 +56,12 @@ class Functions {
     fun removeFn(f: () -> Unit) {}
 }
 
+// A same-file class whose parameter type is not a functional interface.
+class Things {
+    fun addThing(x: Any) {}
+    fun removeThing(x: Any) {}
+}
+
 // The lambda resolves to the function-type overload.
 class Overloaded {
     fun addListener(r: Runnable) {}
@@ -63,7 +69,8 @@ class Overloaded {
     fun removeListener(f: () -> Unit) {}
 }
 
-fun useFunctions(functions: Functions, overloaded: Overloaded) {
+fun useFunctions(functions: Functions, overloaded: Overloaded, things: Things) {
     functions.removeFn { }
+    things.removeThing { }
     overloaded.removeListener { }
 }

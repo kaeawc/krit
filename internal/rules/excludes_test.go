@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/rules"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
@@ -253,5 +254,33 @@ func TestExcludes_FallbackFilterMatchesRootRelativePath(t *testing.T) {
 	}
 	if findings := d.Run(write("app/src/test/kotlin/Foo.kt")); findings.Len() != 0 {
 		t.Errorf("a test/ folder inside the project must still exclude, got %d findings", findings.Len())
+	}
+}
+
+// Applying a config that no longer sets a rule's excludes drops the globs an
+// earlier config set. The daemon re-applies its config to the same process
+// after krit.yml changes; the deleted file's excludes stayed in force and
+// were written to the findings cache (#2045).
+func TestApplyConfigDropsExcludesTheConfigNoLongerSets(t *testing.T) {
+	const id = "SerialVersionUIDInSerializableClass"
+	saved := rules.GetRuleExcludes(id)
+	t.Cleanup(func() {
+		rules.ApplyConfig(config.NewConfigFromData(map[string]interface{}{}))
+		rules.SetRuleExcludes(id, saved)
+	})
+	rules.ApplyConfig(config.NewConfigFromData(map[string]interface{}{
+		"style": map[string]interface{}{
+			id: map[string]interface{}{"excludes": []interface{}{"**/A.kt"}},
+		},
+	}))
+	if got := rules.GetRuleExcludes(id); len(got) != 1 {
+		t.Fatalf("excludes after a config that sets them = %v, want [**/A.kt]", got)
+	}
+	rules.ApplyConfig(config.NewConfigFromData(map[string]interface{}{}))
+	if got := rules.GetRuleExcludes(id); len(got) != 0 {
+		t.Fatalf("excludes after a config without them = %v, want none", got)
+	}
+	if _, ok := rules.GetAllRuleExcludes()[id]; ok {
+		t.Fatal("GetAllRuleExcludes still lists the dropped excludes")
 	}
 }

@@ -13,50 +13,39 @@ import (
 
 const acrFlowPackage = "kotlinx.coroutines.flow"
 
-// acrValueDeclaration finds the same-file declaration a simple name refers to at ref: a local property declared
-// before ref in an enclosing block, a parameter of an enclosing function, a property or constructor property of an
-// enclosing class, or a top-level property. It returns 0 when a lambda parameter, destructuring or anything else
-// it cannot see might bind the name.
+// acrValueDeclaration finds the same-file declaration a simple name refers to at ref: a local property (or
+// destructured name) declared before ref in an enclosing block, a for-loop variable in the loop body, a catch
+// parameter in its block, a parameter of an enclosing function, a property or constructor property of an enclosing
+// class, or a top-level property. A loop variable or destructured name resolves to its variable_declaration and a
+// catch parameter to its catch_block, so they shadow an outer declaration of the name (#1838). It returns 0 when a
+// lambda parameter or anything else it cannot see might bind the name.
 func acrValueDeclaration(file *scanner.File, ref uint32, name string) uint32 {
 	for p, ok := file.FlatParent(ref); ok; p, ok = file.FlatParent(p) {
+		var decl uint32
 		switch file.FlatType(p) {
 		case "statements":
-			var found uint32
-			for _, child := range acrBlockProperties(file, p)[name] {
-				if file.FlatStartByte(child) >= file.FlatStartByte(ref) {
-					break
-				}
-				// A declaration does not see itself: `val items = items.map { }` refers to an outer `items`.
-				if !flatNodeContains(file, child, ref) {
-					found = child
-				}
+			decl = acrBlockDeclaration(file, p, ref, name)
+		case "for_statement":
+			// The loop variable (destructured too) is in scope in the body, not in the iterated expression.
+			if body, ok := file.FlatFindChild(p, "control_structure_body"); ok && flatNodeContains(file, body, ref) {
+				decl = acrLoopVariable(file, p, name)
 			}
-			if found != 0 {
-				return found
+		case "catch_block":
+			// `catch (name: T) { }` declares name for its block; the block resolves it to the catch, whose type is T.
+			if id, ok := file.FlatFindChild(p, "simple_identifier"); ok && strings.Trim(file.FlatNodeText(id), "`") == name &&
+				!flatNodeContains(file, id, ref) {
+				decl = p
 			}
 		case "lambda_literal":
 			if acrLambdaDeclaresParameter(file, p, name) {
 				return 0
 			}
 		case "function_declaration", "anonymous_function":
-			for _, param := range acrFunctionParameters(file, p) {
-				if file.FlatChildTextOrEmpty(param, "simple_identifier") == name {
-					return param
-				}
-			}
+			decl = acrNamedIn(file, acrFunctionParameters(file, p), name)
 		case "class_body":
-			for child := file.FlatFirstChild(p); child != 0; child = file.FlatNextSib(child) {
-				if file.FlatType(child) == "property_declaration" && acrPropertyName(file, child) == name &&
-					!flatNodeContains(file, child, ref) {
-					return child
-				}
-			}
+			decl = acrClassBodyProperty(file, p, ref, name)
 		case "class_declaration":
-			for _, cp := range acrClassParameters(file, p) {
-				if file.FlatChildTextOrEmpty(cp, "simple_identifier") == name {
-					return cp
-				}
-			}
+			decl = acrNamedIn(file, acrClassParameters(file, p), name)
 		case "source_file":
 			for _, child := range acrTopLevelProperties(file, p)[name] {
 				if !flatNodeContains(file, child, ref) {
@@ -64,6 +53,54 @@ func acrValueDeclaration(file *scanner.File, ref uint32, name string) uint32 {
 				}
 			}
 			return 0
+		}
+		if decl != 0 {
+			return decl
+		}
+	}
+	return 0
+}
+
+// acrBlockDeclaration returns the local of a statements block, declared before ref, that ref's name refers to: the
+// last property, or destructured name (`val (name, _) = pair`, resolved to its own variable_declaration), declared
+// before it. A declaration does not see itself: `val items = items.map { }` refers to an outer `items`.
+func acrBlockDeclaration(file *scanner.File, block, ref uint32, name string) uint32 {
+	var found, foundAt uint32
+	for _, child := range acrBlockProperties(file, block)[name] {
+		if file.FlatStartByte(child) >= file.FlatStartByte(ref) {
+			break
+		}
+		if !flatNodeContains(file, child, ref) {
+			found, foundAt = child, file.FlatStartByte(child)
+		}
+	}
+	for _, d := range acrBlockDestructured(file, block)[name] {
+		if file.FlatStartByte(d.prop) >= file.FlatStartByte(ref) {
+			break
+		}
+		if !flatNodeContains(file, d.prop, ref) && (found == 0 || file.FlatStartByte(d.prop) > foundAt) {
+			found, foundAt = d.variable, file.FlatStartByte(d.prop)
+		}
+	}
+	return found
+}
+
+// acrNamedIn returns the parameter of params called name, or 0.
+func acrNamedIn(file *scanner.File, params []uint32, name string) uint32 {
+	for _, param := range params {
+		if file.FlatChildTextOrEmpty(param, "simple_identifier") == name {
+			return param
+		}
+	}
+	return 0
+}
+
+// acrClassBodyProperty returns the property of a class body called name that does not contain ref, or 0.
+func acrClassBodyProperty(file *scanner.File, body, ref uint32, name string) uint32 {
+	for child := file.FlatFirstChild(body); child != 0; child = file.FlatNextSib(child) {
+		if file.FlatType(child) == "property_declaration" && acrPropertyName(file, child) == name &&
+			!flatNodeContains(file, child, ref) {
+			return child
 		}
 	}
 	return 0
@@ -99,6 +136,58 @@ func acrBlockProperties(file *scanner.File, block uint32) map[string][]uint32 {
 		}
 		return out
 	})
+}
+
+// acrDestructured is one name a destructuring declaration (`val (a, b) = p`) declares.
+type acrDestructured struct {
+	prop, variable uint32
+}
+
+// acrBlockDestructured indexes a statements block's destructured names, in source order, once per file.
+func acrBlockDestructured(file *scanner.File, block uint32) map[string][]acrDestructured {
+	return filefacts.NodeFact(fileFactsCache(), file, block, slotAcrBlockDestructured, func() map[string][]acrDestructured {
+		out := map[string][]acrDestructured{}
+		for child := file.FlatFirstChild(block); child != 0; child = file.FlatNextSib(child) {
+			if file.FlatType(child) != "property_declaration" {
+				continue
+			}
+			multi, ok := file.FlatFindChild(child, "multi_variable_declaration")
+			if !ok {
+				continue
+			}
+			for v := file.FlatFirstChild(multi); v != 0; v = file.FlatNextSib(v) {
+				if file.FlatType(v) == "variable_declaration" {
+					if n := strings.Trim(file.FlatChildTextOrEmpty(v, "simple_identifier"), "`"); n != "" && n != "_" {
+						out[n] = append(out[n], acrDestructured{prop: child, variable: v})
+					}
+				}
+			}
+		}
+		return out
+	})
+}
+
+const slotAcrBlockDestructured = "acrBlockDestructured"
+
+// acrLoopVariable returns the variable_declaration a for loop declares as name, plain or destructured, or 0.
+func acrLoopVariable(file *scanner.File, loop uint32, name string) uint32 {
+	for c := file.FlatFirstChild(loop); c != 0; c = file.FlatNextSib(c) {
+		switch file.FlatType(c) {
+		case "variable_declaration":
+			if strings.Trim(file.FlatChildTextOrEmpty(c, "simple_identifier"), "`") == name {
+				return c
+			}
+		case "multi_variable_declaration":
+			for v := file.FlatFirstChild(c); v != 0; v = file.FlatNextSib(v) {
+				if file.FlatType(v) == "variable_declaration" && strings.Trim(file.FlatChildTextOrEmpty(v, "simple_identifier"), "`") == name {
+					return v
+				}
+			}
+		case "control_structure_body":
+			return 0
+		}
+	}
+	return 0
 }
 
 // acrPropertyName returns a property declaration's simple name ("" for destructuring).

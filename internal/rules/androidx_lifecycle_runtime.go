@@ -3,6 +3,7 @@ package rules
 import (
 	"strings"
 
+	"github.com/kaeawc/krit/internal/filefacts"
 	"github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/typeinfer"
@@ -45,11 +46,15 @@ func (r *NullSafeMutableLiveDataRule) Meta() api.RuleDescriptor {
 			"The LiveData's type argument comes from a same-file declaration (declared type, MutableLiveData<T>() " +
 				"initializer, or a same-file subclass); a nullable value is a name declared nullable, or a call of a " +
 				"same-file function with a nullable return type.",
-			"A nullable name is skipped when a smart cast may apply: an enclosing if/when condition testing it " +
-				"(`!= null`, `is`), the lambda of a safe call on it, or an earlier statement in an enclosing block " +
-				"(`!!`, `?: return`, requireNotNull/require(x != null), `if (x == null || ...) return`, isNullOrEmpty " +
-				"exits, a when entry `x == null -> return`). Lint follows the exact smart cast, so a proof outside " +
-				"these shapes is reported.",
+			"A nullable name is skipped when a smart cast may apply: the then branch of an if whose condition is a " +
+				"conjunction with a non-null test of it (`!= null`, `is`, `!isNullOrEmpty()`), the else branch of one " +
+				"whose condition is a disjunction with a null test, a when branch after such a test or `null ->`, the " +
+				"lambda of a safe call on it, or an earlier statement in an enclosing block (`!!`, `?: return`, " +
+				"`?: error()`, requireNotNull/require(x != null), `if (x == null || ...) return`, a when entry " +
+				"`x == null -> return`) outside lambdas and local functions, unless the name is assigned between the " +
+				"proof and the value. Lint follows the exact smart cast, so a proof outside these shapes is reported; " +
+				"an error() or TODO() declared in another file of the package, or inherited, is still taken for " +
+				"Kotlin's.",
 			"Lint's quick fixes are not ported.",
 		}}
 }
@@ -57,7 +62,9 @@ func (r *NullSafeMutableLiveDataRule) Meta() api.RuleDescriptor {
 func (r *UnsafeLifecycleWhenUsageRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "UnsafeLifecycleWhenUsage", RuleSet: "android-lint", DefaultActive: true,
 		KnownLimitations: []string{
-			"Suspend calls are calls of same-file suspend functions, of the kotlinx.coroutines top-level suspend " +
+			"Suspend calls are calls of same-file suspend functions the call can reach (receiverless calls of " +
+				"functions in an enclosing scope, calls on a value declared as that same-file class, and same-file " +
+				"extensions), of the kotlinx.coroutines top-level suspend " +
 				"functions, and of suspend members (await, first, collect, send, ...) on a value declared as a " +
 				"kotlinx.coroutines Flow, Channel, Deferred or Job; " +
 				"View access is a call or property on a value declared as an android.view.View subclass. Calls are " +
@@ -249,44 +256,43 @@ func axlExprIsNullable(file *scanner.File, expr uint32) bool {
 	return false
 }
 
-// axlNameNullChecked reports whether a smart cast may make name non-null at node: an enclosing if (or when branch)
-// whose condition tests it against null or with `is`, the lambda of a safe call on it (`name?.let { }`), or an
-// earlier statement of an enclosing block that proves it non-null (see axlStatementProvesNonNull).
+// axlNameNullChecked reports whether a smart cast may make name non-null at node: the then branch of an enclosing if
+// whose condition is a conjunction with a non-null test of name, the else branch of one whose condition is a
+// disjunction with a null test of it, a when branch after its non-null test or after `null ->`, the lambda of a safe
+// call on it (`name?.let { }`), or an earlier statement of an enclosing block that proves it non-null (see
+// axlStatementProvesNonNull). A proof no longer holds once name is assigned between it and node (#1838).
 func axlNameNullChecked(file *scanner.File, node uint32, name string) bool {
-	guard := []string{name + "!=null", "null!=" + name, name + "is", "requireNotNull(" + name, "checkNotNull(" + name,
-		"!" + name + ".isNullOrEmpty()", "!" + name + ".isNullOrBlank()"}
 	child := node
 	for p, ok := file.FlatParent(node); ok; p, ok = file.FlatParent(p) {
 		switch file.FlatType(p) {
-		case "if_expression", "when_entry":
-			// The condition is the first named child; a guard counts for the branches after it.
+		case "if_expression":
 			if cond := flatFirstNamedChild(file, p); cond != 0 && cond != child {
-				text := axlCompactText(file, cond)
-				for _, g := range guard {
-					if strings.Contains(text, g) {
-						return true
-					}
-				}
-				// The else branch of `if (name == null || …)` only runs when name is non-null.
-				if file.FlatType(p) == "if_expression" && axlIsElseBranch(file, p, child) && axlNullTestDisjunction(file, cond, name) {
+				proven := (axlIsThenBranch(file, p, child) && axlConditionProvesNonNull(file, cond, name)) ||
+					(axlIsElseBranch(file, p, child) && axlNullTestDisjunction(file, cond, name))
+				if proven && !axlAssignedBetween(file, node, name, file.FlatEndByte(cond)) {
 					return true
 				}
 			}
+		case "when_entry":
+			if cond := flatFirstNamedChild(file, p); cond != 0 && cond != child && file.FlatType(cond) == "when_condition" &&
+				axlWhenConditionProvesNonNull(file, p, name) && !axlAssignedBetween(file, node, name, file.FlatEndByte(cond)) {
+				return true
+			}
 			// In `when (name) { null -> …; else -> … }` the entries after the null entry see name non-null.
-			if file.FlatType(p) == "when_entry" && axlWhenEntryAfterNull(file, p, name) {
+			if axlWhenEntryAfterNull(file, p, name) && !axlAssignedBetween(file, node, name, file.FlatStartByte(p)) {
 				return true
 			}
 		case "lambda_literal":
 			// The lambda of `name?.f { }` only runs when name is non-null.
 			if arg, ok := acrLambdaArgumentOf(file, p); ok &&
-				strings.HasPrefix(axlCompactText(file, acrCalleeExpression(file, arg.Call)), name+"?.") {
+				strings.HasPrefix(axlCompactText(file, acrCalleeExpression(file, arg.Call)), name+"?.") &&
+				!axlAssignedBetween(file, node, name, file.FlatStartByte(p)) {
 				return true
 			}
 		case "statements":
-			for st := file.FlatFirstChild(p); st != 0 && st != child; st = file.FlatNextSib(st) {
-				if axlStatementProvesNonNull(file, st, name) {
-					return true
-				}
+			if proof := axlLastProofBefore(file, p, name, file.FlatStartByte(child)); proof != 0 &&
+				!axlAssignedBetween(file, node, name, proof) {
+				return true
 			}
 		case "function_declaration", "class_body", "source_file":
 			return false
@@ -296,20 +302,70 @@ func axlNameNullChecked(file *scanner.File, node uint32, name string) bool {
 	return false
 }
 
-// axlStatementProvesNonNull reports whether name is non-null after a statement: `name!!`, `name ?: return|throw`,
-// requireNotNull/checkNotNull(name), require/check(name != null), or an early exit taken when name is null:
-// `if (name == null || ...) return` (also `name.isNullOrEmpty()`/`isNullOrBlank()`), or a subject-less when whose
-// entries up to a `name == null -> return` entry all exit.
-func axlStatementProvesNonNull(file *scanner.File, st uint32, name string) bool {
-	text := axlCompactText(file, st)
-	for _, proof := range []string{name + "!!", name + "?:return", name + "?:throw", "requireNotNull(" + name,
-		"checkNotNull(" + name, "require(" + name + "!=null", "require(null!=" + name, "check(" + name + "!=null",
-		"check(null!=" + name, name + "?:error(", name + "?:TODO("} {
-		if strings.Contains(text, proof) {
+// axlLastProofBefore returns the end offset of the last statement of block, ending before offset, that proves name
+// non-null, or 0. The proving statements of a block are found once per name, so a function with many assignments of
+// one value checks each statement once rather than once per assignment (#1838).
+func axlLastProofBefore(file *scanner.File, block uint32, name string, offset uint32) uint32 {
+	ends := filefacts.NodeFact(fileFactsCache(), file, block, slotAxlBlockProofs+name, func() []uint32 {
+		var out []uint32
+		for st := file.FlatFirstChild(block); st != 0; st = file.FlatNextSib(st) {
+			if axlStatementProvesNonNull(file, st, name) {
+				out = append(out, file.FlatEndByte(st))
+			}
+		}
+		return out
+	})
+	var last uint32
+	for _, end := range ends {
+		if end > offset {
+			break
+		}
+		last = end
+	}
+	return last
+}
+
+const slotAxlBlockProofs = "axlBlockProofs:"
+
+// axlAssignedBetween reports whether name is assigned (`name = …`, in a lambda too) in the function holding node,
+// after offset from and before node.
+func axlAssignedBetween(file *scanner.File, node uint32, name string, from uint32) bool {
+	scope := uint32(0)
+	for p, ok := file.FlatParent(node); ok; p, ok = file.FlatParent(p) {
+		if t := file.FlatType(p); t == "function_declaration" || t == "anonymous_function" {
+			scope = p
+			break
+		}
+	}
+	at := filefacts.NodeFact(fileFactsCache(), file, scope, slotAxlAssignments+name, func() []uint32 {
+		var out []uint32
+		file.FlatWalkNodes(scope, "assignment", func(a uint32) {
+			target := file.FlatFirstChild(a)
+			if target != 0 && file.FlatType(target) == "directly_assignable_expression" && axlCompactText(file, target) == name {
+				out = append(out, file.FlatStartByte(a))
+			}
+		})
+		return out
+	})
+	to := file.FlatStartByte(node)
+	for _, a := range at {
+		if a > from && a < to {
 			return true
 		}
 	}
-	if axlElvisRunExits(file, st, name) {
+	return false
+}
+
+const slotAxlAssignments = "axlAssignments:"
+
+// axlStatementProvesNonNull reports whether name is non-null after a statement: `name!!`, `name ?: return|throw|
+// break|continue`, `name ?: error(…)|TODO()` (Kotlin's, not a lookalike), `name ?: run { …; exit }`,
+// requireNotNull/checkNotNull(name), require/check(name != null), or an early exit taken when name is null:
+// `if (name == null || ...) return` (also `name.isNullOrEmpty()`/`isNullOrBlank()`), or a subject-less when whose
+// entries up to a `name == null -> return` entry all exit. The search does not enter lambdas, local functions or
+// classes, whose code may never run (#1838).
+func axlStatementProvesNonNull(file *scanner.File, st uint32, name string) bool {
+	if axlSubtreeProvesNonNull(file, st, name) {
 		return true
 	}
 	switch file.FlatType(st) {
@@ -337,23 +393,183 @@ func axlStatementProvesNonNull(file *scanner.File, st uint32, name string) bool 
 	return false
 }
 
-// axlNullTestDisjunction reports whether a condition is true whenever name is null: one of its top-level `||` terms
-// is `name == null`, `null == name`, `name.isNullOrEmpty()` or `name.isNullOrBlank()`.
-func axlNullTestDisjunction(file *scanner.File, cond uint32, name string) bool {
-	if cond == 0 {
+// axlSubtreeProvesNonNull looks for a proof expression in n, outside lambdas, functions and classes.
+func axlSubtreeProvesNonNull(file *scanner.File, n uint32, name string) bool {
+	switch file.FlatType(n) {
+	case "lambda_literal", "anonymous_function", "function_declaration", "class_declaration", "object_literal",
+		"object_declaration":
 		return false
+	case "postfix_expression":
+		if operand := flatFirstNamedChild(file, n); axlCompactText(file, operand) == name &&
+			strings.HasSuffix(axlCompactText(file, n), "!!") && file.FlatType(operand) == "simple_identifier" {
+			return true
+		}
+	case "elvis_expression":
+		if file.FlatNamedChildCount(n) == 2 && axlCompactText(file, file.FlatNamedChild(n, 0)) == name &&
+			axlExpressionExits(file, file.FlatNamedChild(n, 1)) {
+			return true
+		}
+	case "call_expression":
+		callee, _, hasReceiver := acrCallCallee(file, n)
+		if !hasReceiver && len(acrFunctionDecls(file, callee)) == 0 {
+			first := acrCallValueArgument(file, n, 0, "")
+			switch callee {
+			case "requireNotNull", "checkNotNull":
+				if first != 0 && axlCompactText(file, first) == name {
+					return true
+				}
+			case "require", "check":
+				if first != 0 && axlConditionProvesNonNull(file, first, name) {
+					return true
+				}
+			}
+		}
 	}
-	for _, term := range strings.Split(axlCompactText(file, cond), "||") {
-		switch term {
-		case name + "==null", "null==" + name, name + ".isNullOrEmpty()", name + ".isNullOrBlank()":
+	for c := file.FlatFirstChild(n); c != 0; c = file.FlatNextSib(c) {
+		if axlSubtreeProvesNonNull(file, c, name) {
 			return true
 		}
 	}
 	return false
 }
 
-// axlBodyExits reports whether an if/when body ends in return, throw, break or continue, or a call of the
-// Nothing-returning error() or TODO() (unless the file declares its own).
+// axlExpressionExits reports whether the right side of an elvis never completes normally: a jump (return, throw,
+// break, continue), a call of Kotlin's Nothing-returning error() or TODO(), or `run { …; exit }`.
+func axlExpressionExits(file *scanner.File, e uint32) bool {
+	e = acrUnwrapParens(file, e)
+	switch file.FlatType(e) {
+	case "jump_expression":
+		return true
+	case "call_expression":
+		return axlIsNothingCall(file, e) || axlRunExits(file, e)
+	}
+	return false
+}
+
+// axlIsNothingCall reports a receiverless call of Kotlin's error() or TODO(): neither a same-file function nor an
+// explicitly imported one of that name (`import com.example.util.error`) replaces them.
+func axlIsNothingCall(file *scanner.File, call uint32) bool {
+	name, _, hasReceiver := acrCallCallee(file, call)
+	if hasReceiver || (name != "error" && name != "TODO") || len(acrFunctionDecls(file, name)) != 0 {
+		return false
+	}
+	imported, ok := lintImportsOf(file).bySimple[name]
+	return !ok || imported == "kotlin."+name
+}
+
+// axlConditionProvesNonNull reports whether a condition is false whenever name is null: one of its top-level `&&`
+// terms is `name != null`, `null != name`, `name is T` (T not nullable), `!name.isNullOrEmpty()` or
+// `!name.isNullOrBlank()`.
+func axlConditionProvesNonNull(file *scanner.File, cond uint32, name string) bool {
+	for _, term := range axlBooleanTerms(file, cond, "conjunction_expression") {
+		switch file.FlatType(term) {
+		case "equality_expression":
+			if axlNullComparison(file, term, name, "!=") {
+				return true
+			}
+		case "check_expression":
+			if file.FlatNamedChildCount(term) == 2 && axlCompactText(file, file.FlatNamedChild(term, 0)) == name &&
+				!strings.Contains(axlCompactText(file, term), "!is") && file.FlatType(file.FlatNamedChild(term, 1)) != "nullable_type" {
+				return true
+			}
+		default:
+			switch axlCompactText(file, term) {
+			case "!" + name + ".isNullOrEmpty()", "!" + name + ".isNullOrBlank()":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// axlNullTestDisjunction reports whether a condition is true whenever name is null: one of its top-level `||` terms
+// is `name == null`, `null == name`, `name.isNullOrEmpty()` or `name.isNullOrBlank()`.
+func axlNullTestDisjunction(file *scanner.File, cond uint32, name string) bool {
+	if cond == 0 {
+		return false
+	}
+	if file.FlatType(cond) == "when_condition" {
+		cond = flatFirstNamedChild(file, cond)
+	}
+	for _, term := range axlBooleanTerms(file, cond, "disjunction_expression") {
+		if file.FlatType(term) == "equality_expression" && axlNullComparison(file, term, name, "==") {
+			return true
+		}
+		switch axlCompactText(file, term) {
+		case name + ".isNullOrEmpty()", name + ".isNullOrBlank()":
+			return true
+		}
+	}
+	return false
+}
+
+// axlBooleanTerms splits a condition into the terms an operator node kind (conjunction_expression for &&,
+// disjunction_expression for ||) joins, through parentheses.
+func axlBooleanTerms(file *scanner.File, cond uint32, kind string) []uint32 {
+	cond = acrUnwrapParens(file, cond)
+	if cond == 0 {
+		return nil
+	}
+	if file.FlatType(cond) != kind {
+		return []uint32{cond}
+	}
+	var out []uint32
+	for c := file.FlatFirstChild(cond); c != 0; c = file.FlatNextSib(c) {
+		if file.FlatIsNamed(c) {
+			out = append(out, axlBooleanTerms(file, c, kind)...)
+		}
+	}
+	return out
+}
+
+// axlNullComparison reports `name op null` or `null op name` for an equality expression.
+func axlNullComparison(file *scanner.File, eq uint32, name, op string) bool {
+	text := axlCompactText(file, eq)
+	return text == name+op+"null" || text == "null"+op+name
+}
+
+// axlWhenConditionProvesNonNull reports whether a when entry with one condition sees name non-null in its body: a
+// subject-less when whose condition proves it, or `when (name) { is T -> }` with T not nullable.
+func axlWhenConditionProvesNonNull(file *scanner.File, entry uint32, name string) bool {
+	var conds []uint32
+	for c := file.FlatFirstChild(entry); c != 0; c = file.FlatNextSib(c) {
+		if file.FlatType(c) == "when_condition" {
+			conds = append(conds, c)
+		}
+	}
+	if len(conds) != 1 {
+		return false
+	}
+	expr := flatFirstNamedChild(file, conds[0])
+	when, ok := file.FlatParent(entry)
+	if !ok {
+		return false
+	}
+	if subject, ok := file.FlatFindChild(when, "when_subject"); ok {
+		if strings.Trim(axlCompactText(file, subject), "()") != name || file.FlatType(expr) != "type_test" {
+			return false
+		}
+		text := axlCompactText(file, expr)
+		return strings.HasPrefix(text, "is") && !strings.HasSuffix(text, "?")
+	}
+	return axlConditionProvesNonNull(file, expr, name)
+}
+
+// axlIsThenBranch reports whether child is the body an if_expression runs when its condition holds.
+func axlIsThenBranch(file *scanner.File, ifExpr, child uint32) bool {
+	for c := file.FlatFirstChild(ifExpr); c != 0; c = file.FlatNextSib(c) {
+		switch file.FlatType(c) {
+		case "else":
+			return false
+		case "control_structure_body":
+			return c == child
+		}
+	}
+	return false
+}
+
+// axlBodyExits reports whether an if/when body ends in return, throw, break or continue, or a call of Kotlin's
+// Nothing-returning error() or TODO().
 func axlBodyExits(file *scanner.File, body uint32) bool {
 	if body == 0 {
 		return false
@@ -366,40 +582,27 @@ func axlBodyExits(file *scanner.File, body uint32) bool {
 	case "jump_expression":
 		return true
 	case "call_expression":
-		name, _, hasReceiver := acrCallCallee(file, last)
-		return !hasReceiver && (name == "error" || name == "TODO") && len(acrFunctionDecls(file, name)) == 0
+		return axlIsNothingCall(file, last)
 	}
 	return false
 }
 
-// axlElvisRunExits reports whether a statement contains `name ?: run { …; exit }`: an elvis whose right side is a
-// receiverless `run` call (not a same-file lookalike) and whose lambda ends in an exit. `return@run` only leaves
-// the lambda, so it is not an exit.
-func axlElvisRunExits(file *scanner.File, st uint32, name string) bool {
-	found := false
-	file.FlatWalkNodes(st, "elvis_expression", func(elvis uint32) {
-		if found || file.FlatNamedChildCount(elvis) != 2 || axlCompactText(file, file.FlatNamedChild(elvis, 0)) != name {
-			return
-		}
-		call := file.FlatNamedChild(elvis, 1)
-		if file.FlatType(call) != "call_expression" {
-			return
-		}
-		callee, _, hasReceiver := acrCallCallee(file, call)
-		if callee != "run" || hasReceiver || len(acrFunctionDecls(file, "run")) != 0 {
-			return
-		}
-		lambda := axlTrailingLambda(file, call)
-		body, ok := file.FlatFindChild(lambda, "statements")
-		if lambda == 0 || !ok {
-			return
-		}
-		if last := flatLastNamedChild(file, body); strings.HasPrefix(axlCompactText(file, last), "return@run") {
-			return
-		}
-		found = axlBodyExits(file, lambda)
-	})
-	return found
+// axlRunExits reports whether a call is a receiverless `run { …; exit }` (not a same-file lookalike) whose lambda
+// ends in an exit. `return@run` only leaves the lambda, so it is not an exit.
+func axlRunExits(file *scanner.File, call uint32) bool {
+	callee, _, hasReceiver := acrCallCallee(file, call)
+	if callee != "run" || hasReceiver || len(acrFunctionDecls(file, "run")) != 0 {
+		return false
+	}
+	lambda := axlTrailingLambda(file, call)
+	body, ok := file.FlatFindChild(lambda, "statements")
+	if lambda == 0 || !ok {
+		return false
+	}
+	if last := flatLastNamedChild(file, body); strings.HasPrefix(axlCompactText(file, last), "return@run") {
+		return false
+	}
+	return axlBodyExits(file, lambda)
 }
 
 // axlIsElseBranch reports whether child is the else body of an if_expression.
@@ -571,7 +774,7 @@ func axlBlockSuspends(ctx *api.Context, block uint32) bool {
 			return
 		}
 		name, _, hasReceiver := acrCallCallee(file, call)
-		decls := acrFunctionDecls(file, name)
+		decls := axlCalledSameFileFunctions(file, call, name, hasReceiver)
 		for _, fn := range decls {
 			if acrFunctionHasModifier(file, fn, "suspend") {
 				found = true
@@ -590,6 +793,62 @@ func axlBlockSuspends(ctx *api.Context, block uint32) bool {
 		found = axlSuspendMembers[name] && axlExprIsCoroutineType(file, file.FlatFirstChild(acrCalleeExpression(file, call)))
 	})
 	return found
+}
+
+// axlCalledSameFileFunctions returns the same-file functions called name that a call can reach (#1838): for a
+// receiverless call, those declared in a scope holding the call (the file, an enclosing class or block); for a call
+// on a name declared as a same-file class, that class's members; and same-file extension functions for any receiver.
+// A same-named member of an unrelated class is not the callee, so `items.first()` on a List does not count as a
+// class's `suspend fun first()`, nor does a class's non-suspend `fun delay()` hide kotlinx.coroutines.delay.
+func axlCalledSameFileFunctions(file *scanner.File, call uint32, name string, hasReceiver bool) []uint32 {
+	all := acrFunctionDecls(file, name)
+	if len(all) == 0 {
+		return nil
+	}
+	var receiverClassBody uint32
+	if hasReceiver {
+		if recv := acrUnwrapParens(file, file.FlatFirstChild(acrCalleeExpression(file, call))); recv != 0 &&
+			file.FlatType(recv) == "simple_identifier" {
+			if decl := acrValueDeclaration(file, recv, file.FlatNodeText(recv)); decl != 0 {
+				if class := acrSameFileClass(file, acrDeclaredType(file, decl)); class != 0 {
+					receiverClassBody, _ = file.FlatFindChild(class, "class_body")
+				}
+			}
+		}
+	}
+	var out []uint32
+	for _, fn := range all {
+		container, ok := file.FlatParent(fn)
+		if !ok {
+			continue
+		}
+		switch {
+		case axlIsExtensionFunction(file, fn):
+			if hasReceiver {
+				out = append(out, fn)
+			}
+		case hasReceiver:
+			if receiverClassBody != 0 && container == receiverClassBody {
+				out = append(out, fn)
+			}
+		case flatNodeContains(file, container, call):
+			out = append(out, fn)
+		}
+	}
+	return out
+}
+
+// axlIsExtensionFunction reports whether a function declaration names a receiver type before its name.
+func axlIsExtensionFunction(file *scanner.File, fn uint32) bool {
+	for c := file.FlatFirstChild(fn); c != 0; c = file.FlatNextSib(c) {
+		switch file.FlatType(c) {
+		case "user_type", "nullable_type", "parenthesized_type":
+			return true
+		case "simple_identifier", "function_value_parameters":
+			return false
+		}
+	}
+	return false
 }
 
 // axlExprIsCoroutineType reports whether a name is declared as one of axlCoroutineTypes.

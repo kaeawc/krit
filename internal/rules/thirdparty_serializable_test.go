@@ -349,6 +349,11 @@ func TestSerializableUsageInheritedNestedTypes(t *testing.T) {
 			"a/A.kt": imp + "import android.app.Activity\n\nclass Screen : Activity() {\n  data class State(val id: Int) : Serializable\n}\n"}, []string{"a/A.kt:8:14"}},
 		{"java library superclass", map[string]string{
 			"a/A.java": "package a;\n\nimport android.app.Activity;\nimport java.io.Serializable;\n\nclass Screen extends Activity {\n  static class State implements Serializable {}\n}\n"}, []string{"a/A.java:7:16"}},
+		{"enclosing superclass's ancestor is a same-package nested type", map[string]string{
+			"lib/Span.java": "package lib;\n\npublic class Span {\n  public interface Layout {}\n}\n",
+			"lib/Base.java": "package lib;\n\nimport android.widget.EditText;\n\npublic abstract class Base extends EditText implements Span.Layout {}\n",
+			"a/A.java":      "package a;\n\nimport java.io.Serializable;\nimport lib.Base;\n\nclass Screen extends Base {\n  static class State implements Serializable {}\n}\n"},
+			[]string{"a/A.java:7:16"}},
 		{"sibling class's superclass is not in scope", map[string]string{
 			"a/A.kt": imp + "open class Base {\n  interface Serializable\n}\n\nclass Sub : Base()\n\nclass Other {\n  class Inner : Serializable\n}\n"}, []string{"a/A.kt:12:9"}},
 	} {

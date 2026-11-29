@@ -487,13 +487,20 @@ func serializableAncestorFQN(resolver typeinfer.TypeResolver, info *typeinfer.Cl
 		}
 		return fqn
 	}
+	pkg := slackClassPackage(info)
 	if nested {
 		if head[0] >= 'a' && head[0] <= 'z' {
 			return super
 		}
+		// `Outer.Inner` under an unimported class of the declaring file's package.
+		if pkg != "" {
+			if outer := serializableSourceClassFQN(resolver, pkg+"."+head); outer != "" {
+				return outer + "." + rest
+			}
+		}
 		return ""
 	}
-	if pkg := slackClassPackage(info); pkg != "" {
+	if pkg != "" {
 		if same := serializableSourceClassFQN(resolver, pkg+"."+super); same != "" {
 			return same
 		}

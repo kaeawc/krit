@@ -61,6 +61,8 @@ const (
 	slotDeclaredFunctionNames       = "declaredFunctionNames"
 	slotCallExpressionsByName       = "callExpressionsByName"
 	slotCatalogDiscovery            = "catalogDiscovery"
+	slotLintFunctionsByName         = "lintFunctionsByName"
+	slotTraceThrowingProperties     = "traceThrowingProperties"
 )
 
 // catalogDiscoveryKey is the RequestFact key of the catalog discovery memo, which

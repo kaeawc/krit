@@ -918,27 +918,46 @@ func lintResolvedClassName(file *scanner.File, text string) string {
 // lintSameFileFunction returns the function of the file with that name (and arity, unless -1) that a call at use
 // runs, as sdkSameFileCheckFunction does for parameterless ones.
 func lintSameFileFunction(file *scanner.File, name string, arity int, use uint32) uint32 {
+	return lintPickSameFileFunction(file, lintFunctionsByName(file)[name], arity, use)
+}
+
+// lintFunctionsByName indexes the file's function and method declarations by name, each list in tree order (Kotlin
+// functions before Java methods), so a lookup costs the candidates of one name rather than a walk of the whole file.
+func lintFunctionsByName(file *scanner.File) map[string][]uint32 {
+	return filefacts.FileFact(fileFactsCache(), file, slotLintFunctionsByName, func() map[string][]uint32 {
+		out := map[string][]uint32{}
+		for _, kind := range []string{"function_declaration", "method_declaration"} {
+			file.FlatWalkNodes(0, kind, func(fn uint32) {
+				name := recyclerName(file, fn)
+				out[name] = append(out[name], fn)
+			})
+		}
+		return out
+	})
+}
+
+// lintPickSameFileFunction chooses, among the functions named for a call at use, the one of that arity (unless -1) in
+// the innermost scope enclosing use; 0 when two in one scope match.
+func lintPickSameFileFunction(file *scanner.File, candidates []uint32, arity int, use uint32) uint32 {
 	var found, foundScope uint32
 	ambiguous := false
-	for _, kind := range []string{"function_declaration", "method_declaration"} {
-		file.FlatWalkNodes(0, kind, func(fn uint32) {
-			if recyclerName(file, fn) != name || (arity >= 0 && len(recyclerParams(file, fn)) != arity) {
-				return
-			}
-			scope, ok := file.FlatParent(fn)
-			if !ok {
-				return
-			}
-			inScope := file.FlatStartByte(use) >= file.FlatStartByte(scope) && file.FlatEndByte(use) <= file.FlatEndByte(scope)
-			switch {
-			case found == 0:
-				found, foundScope = fn, scope
-			case inScope && file.FlatStartByte(scope) > file.FlatStartByte(foundScope):
-				found, foundScope, ambiguous = fn, scope, false
-			case scope == foundScope:
-				ambiguous = true
-			}
-		})
+	for _, fn := range candidates {
+		if arity >= 0 && len(recyclerParams(file, fn)) != arity {
+			continue
+		}
+		scope, ok := file.FlatParent(fn)
+		if !ok {
+			continue
+		}
+		inScope := file.FlatStartByte(use) >= file.FlatStartByte(scope) && file.FlatEndByte(use) <= file.FlatEndByte(scope)
+		switch {
+		case found == 0:
+			found, foundScope = fn, scope
+		case inScope && file.FlatStartByte(scope) > file.FlatStartByte(foundScope):
+			found, foundScope, ambiguous = fn, scope, false
+		case scope == foundScope:
+			ambiguous = true
+		}
 	}
 	if ambiguous {
 		return 0

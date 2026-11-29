@@ -262,7 +262,7 @@ func recyclerResolve(file *scanner.File, at, body uint32, name string) uint32 {
 		switch file.FlatType(cur) {
 		case "function_declaration", "method_declaration", "lambda_literal", "lambda_expression", "for_statement",
 			"enhanced_for_statement", "catch_clause", "catch_block", "anonymous_function":
-			if cur != body && recyclerDeclaresName(file, cur, name) {
+			if cur != body && recyclerDeclaresName(file, cur, name) && recyclerInLoopBody(file, cur, at) {
 				return cur
 			}
 		case "statements", "block":
@@ -285,6 +285,22 @@ func recyclerResolve(file *scanner.File, at, body uint32, name string) uint32 {
 		}
 	}
 	return 0
+}
+
+// recyclerInLoopBody reports whether at is in the body of a for loop scope, where its variable is declared; the
+// iterated expression runs before the variable exists, so a read there is the outer name (#2095 review). Any other
+// scope holds at wherever it is.
+func recyclerInLoopBody(file *scanner.File, scope, at uint32) bool {
+	var loopBody uint32
+	switch file.FlatType(scope) {
+	case "for_statement":
+		loopBody, _ = file.FlatFindChild(scope, "control_structure_body")
+	case "enhanced_for_statement":
+		loopBody = flatLastNamedChild(file, scope)
+	default:
+		return true
+	}
+	return loopBody != 0 && flatNodeContains(file, loopBody, at)
 }
 
 // recyclerIsLocal reports a declaration recyclerResolve returned for a local variable.

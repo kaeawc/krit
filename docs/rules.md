@@ -628,7 +628,8 @@ Ports of Android Lint 32.4.1 checks with recorded Lint output under `tests/fixtu
   the same name; another module's layout is read only when the calling module has none, and, as with Lint's
   `LOCAL_DEPENDENCIES` scope, only from a module it depends on through local, non-test project dependencies,
   transitively. Modules and their edges come from the Gradle settings and build scripts, so a caller in a custom
-  source directory belongs to the module whose directory holds it. Without a Gradle module graph, the module is
+  source directory belongs to the module whose directory holds it. A dependency declared outside the module's build
+  script, such as one a convention plugin or `buildSrc` adds, is not followed, so that module's layouts are not read. Without a Gradle module graph, the module is
   guessed from the `src/<set>/` path and every other module's layout counts. Resource directories other than
   `src/main/res` are not indexed, so layouts in custom `res.srcDirs` are not read.
 - `DefaultUncaughtExceptionDelegation` (warning, Kotlin and Java) reports `Thread.setDefaultUncaughtExceptionHandler`

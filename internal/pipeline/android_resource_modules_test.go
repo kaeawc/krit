@@ -1,8 +1,10 @@
 package pipeline
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -57,5 +59,32 @@ func TestProjectResourceModules(t *testing.T) {
 		t.Fatalf("no Gradle build: fingerprint %q, want none", fp)
 	} else if _, _, ok := resolve("x"); ok {
 		t.Fatal("no Gradle build: resolver answered ok")
+	}
+}
+
+// The resolver computes a module's closure on its first lookup and keeps it; dispatcher workers call it concurrently,
+// and every caller sees the same closure (#2100 review).
+func TestResourceModulesResolverConcurrentLookups(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "build")
+	graph := syntheticModuleGraph(root, 50)
+	resolve, _ := resourceModulesResolver(root, graph)
+	var wg sync.WaitGroup
+	for w := 0; w < 8; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				mod, deps, ok := resolve(filepath.Join(root, fmt.Sprintf("m%04d", (i+w)%50), "src", "A.kt"))
+				want := 49 - (i+w)%50
+				if !ok || mod == "" || len(deps) != want {
+					t.Errorf("resolve(m%04d) = %q with %d deps, want %d", (i+w)%50, mod, len(deps), want)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	if mod, deps, ok := resolve(filepath.Join(t.TempDir(), "outside.kt")); !ok || mod != "" || deps != nil {
+		t.Fatalf("resolve(outside) = %q, %v, %v", mod, deps, ok)
 	}
 }

@@ -9,4 +9,5 @@
 ### Changed
 - Resolving a name to its same-file declaration and checking whether it is reassigned read per-file indexes
   instead of walking the file for each name; with `ConstantContentStateKeyInItemsCall` alone, a 5,000-line file with
-  1,000 keys went from about 4 s to 0.35 s (#1840).
+  1,000 keys went from about 3.4 s to 0.4-0.6 s, and a 20,000-line file with 4,000 keys from 51-55 s to 1.2-2 s
+  (#1840).

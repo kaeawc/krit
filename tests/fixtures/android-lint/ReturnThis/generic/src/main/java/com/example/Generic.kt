@@ -66,3 +66,18 @@ open class Shadow<T> {
 class IntShadow : Shadow<Int>() {
     override fun <T> put(value: T): Shadow<*> = IntShadow()
 }
+
+open class Reader<T> {
+    @ReturnThis
+    open fun readAll(values: List<out T>): Reader<T> = this
+
+    @ReturnThis
+    open fun sortWith(comparator: Comparator<in T>): Reader<T> = this
+}
+
+// Use-site variance keeps T apart from `out` and `in`: these override readAll and sortWith.
+class TextReader : Reader<CharSequence>() {
+    override fun readAll(values: List<out CharSequence>): Reader<CharSequence> = TextReader()
+
+    override fun sortWith(comparator: Comparator<in CharSequence>): Reader<CharSequence> = TextReader()
+}

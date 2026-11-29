@@ -3,9 +3,9 @@ package rules
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -162,23 +162,30 @@ func returnThisApplies(ctx *api.Context, fn uint32) bool {
 	if cls == 0 {
 		return false
 	}
-	// Every supertype a class names counts, breadth first, as far as eight levels up.
+	// Every supertype a class names counts, breadth first, as far as eight levels up. Each level carries what its
+	// class's type parameters stand for in the overriding class, so set(value: Int) in a Setter<Int> overrides
+	// set(value: T).
+	type returnThisLevel struct {
+		decl  uint32
+		subst map[string]string
+	}
 	seen := map[uint32]bool{cls: true}
-	level := []uint32{cls}
+	level := []returnThisLevel{{decl: cls}}
 	for depth := 0; depth < 8 && len(level) > 0; depth++ {
-		var next []uint32
+		var next []returnThisLevel
 		for _, c := range level {
-			for _, simple := range returnThisSupertypes(file, c) {
+			for _, st := range returnThisSupertypes(file, c.decl) {
 				// A Java interface is an interface_declaration; Kotlin parses every class and interface as a class.
-				decl := lintSameFileClassOrObjectJS(file, simple)
+				decl := lintSameFileClassOrObjectJS(file, st.simple)
 				if decl == 0 || seen[decl] {
 					continue
 				}
 				seen[decl] = true
-				if returnThisDeclares(file, decl, name, params) {
+				subst := returnThisSubstitution(file, decl, st.args, c.subst)
+				if returnThisDeclares(file, decl, name, params, subst) {
 					return true
 				}
-				next = append(next, decl)
+				next = append(next, returnThisLevel{decl: decl, subst: subst})
 			}
 		}
 		level = next
@@ -186,41 +193,172 @@ func returnThisApplies(ctx *api.Context, fn uint32) bool {
 	return false
 }
 
-// returnThisSupertypes returns the simple names of the direct supertypes of a class or interface: for Java the
-// superclass and the interfaces it implements, or that an interface extends.
-func returnThisSupertypes(file *scanner.File, cls uint32) []string {
-	var names []string
-	for _, ref := range lintDirectSupertypeRefs(file, cls) {
-		names = append(names, ref.simple)
-	}
+// returnThisSuper is a supertype a class names: its simple name and its type arguments as written, whitespace removed.
+type returnThisSuper struct {
+	simple string
+	args   []string
+}
+
+// returnThisSupertypes returns the direct supertypes of a class, interface or object: for Java the superclass and the
+// interfaces it implements, or that an interface extends.
+func returnThisSupertypes(file *scanner.File, cls uint32) []returnThisSuper {
+	var types []uint32
 	if file.Language != scanner.LangJava {
-		return names
-	}
-	for _, kind := range []string{"super_interfaces", "extends_interfaces"} {
-		list, ok := file.FlatFindChild(cls, kind)
-		if !ok {
-			continue
-		}
-		if types, ok := file.FlatFindChild(list, "type_list"); ok {
-			list = types
-		}
-		for t := file.FlatFirstChild(list); t != 0; t = file.FlatNextSib(t) {
-			switch file.FlatType(t) {
-			case "type_identifier", "scoped_type_identifier", "generic_type":
-				name := file.FlatNodeText(t)
-				if i := strings.Index(name, "<"); i >= 0 {
-					name = name[:i]
+		for child := file.FlatFirstChild(cls); child != 0; child = file.FlatNextSib(child) {
+			switch file.FlatType(child) {
+			case "delegation_specifier":
+				types = append(types, returnThisDelegationType(file, child))
+			case "delegation_specifiers":
+				for spec := file.FlatFirstChild(child); spec != 0; spec = file.FlatNextSib(spec) {
+					if file.FlatType(spec) == "delegation_specifier" {
+						types = append(types, returnThisDelegationType(file, spec))
+					}
 				}
-				names = append(names, androidSimpleName(strings.TrimSpace(name)))
+			}
+		}
+	} else {
+		lists := []uint32{cls}
+		if file.FlatType(cls) != "object_creation_expression" {
+			lists = lists[:0]
+			if sc, ok := file.FlatFindChild(cls, "superclass"); ok {
+				lists = append(lists, sc)
+			}
+			for _, kind := range []string{"super_interfaces", "extends_interfaces"} {
+				if list, ok := file.FlatFindChild(cls, kind); ok {
+					if t, ok := file.FlatFindChild(list, "type_list"); ok {
+						list = t
+					}
+					lists = append(lists, list)
+				}
+			}
+		}
+		for _, list := range lists {
+			for t := file.FlatFirstChild(list); t != 0; t = file.FlatNextSib(t) {
+				switch file.FlatType(t) {
+				case "type_identifier", "scoped_type_identifier", "generic_type":
+					types = append(types, t)
+				}
 			}
 		}
 	}
-	return names
+	var out []returnThisSuper
+	for _, t := range types {
+		if t == 0 {
+			continue
+		}
+		name := file.FlatNodeText(t)
+		if i := strings.Index(name, "<"); i >= 0 {
+			name = name[:i]
+		}
+		st := returnThisSuper{simple: androidSimpleName(strings.TrimSpace(name))}
+		if args, ok := file.FlatFindChild(t, "type_arguments"); ok {
+			for a := file.FlatFirstChild(args); a != 0; a = file.FlatNextSib(a) {
+				if file.FlatIsNamed(a) && !returnThisIsComment(file, a) {
+					st.args = append(st.args, strings.Join(strings.Fields(file.FlatNodeText(a)), ""))
+				}
+			}
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+// returnThisDelegationType returns the user_type of a Kotlin supertype, written alone or as a constructor call.
+func returnThisDelegationType(file *scanner.File, spec uint32) uint32 {
+	if ut, ok := file.FlatFindChild(spec, "user_type"); ok {
+		return ut
+	}
+	if call, ok := file.FlatFindChild(spec, "constructor_invocation"); ok {
+		ut, _ := file.FlatFindChild(call, "user_type")
+		return ut
+	}
+	return 0
+}
+
+func returnThisIsComment(file *scanner.File, n uint32) bool {
+	switch file.FlatType(n) {
+	case "line_comment", "block_comment", "multiline_comment":
+		return true
+	}
+	return false
+}
+
+// returnThisSubstitution maps the type parameters of decl to the type arguments a subclass wrote for them, themselves
+// rewritten through the subclass's own substitution. A raw Java supertype erases each parameter to its first bound, or
+// Object.
+func returnThisSubstitution(file *scanner.File, decl uint32, args []string, outer map[string]string) map[string]string {
+	tps, ok := file.FlatFindChild(decl, "type_parameters")
+	if !ok {
+		return nil
+	}
+	subst := map[string]string{}
+	i := 0
+	for tp := file.FlatFirstChild(tps); tp != 0; tp = file.FlatNextSib(tp) {
+		if file.FlatType(tp) != "type_parameter" {
+			continue
+		}
+		id, ok := file.FlatFindChild(tp, "type_identifier")
+		if !ok {
+			continue
+		}
+		switch {
+		case i < len(args):
+			subst[file.FlatNodeText(id)] = returnThisSubstitute(args[i], outer)
+		case len(args) == 0 && file.Language == scanner.LangJava:
+			erased := "Object"
+			if bound, ok := file.FlatFindChild(tp, "type_bound"); ok {
+				for b := file.FlatFirstChild(bound); b != 0; b = file.FlatNextSib(b) {
+					if file.FlatIsNamed(b) {
+						erased = file.FlatNodeText(b)
+						if j := strings.Index(erased, "<"); j >= 0 {
+							erased = erased[:j]
+						}
+						break
+					}
+				}
+			}
+			subst[file.FlatNodeText(id)] = strings.Join(strings.Fields(erased), "")
+		}
+		i++
+	}
+	return subst
+}
+
+// returnThisSubstitute rewrites each type-parameter name in a type written without whitespace, skipping the segments
+// of qualified names; a nullable parameter given a nullable type stays singly nullable.
+func returnThisSubstitute(typ string, subst map[string]string) string {
+	if len(subst) == 0 {
+		return typ
+	}
+	var b strings.Builder
+	for i := 0; i < len(typ); {
+		j := i
+		for j < len(typ) && (typ[j] == '_' || typ[j] == '$' || typ[j] >= '0' && typ[j] <= '9' ||
+			typ[j] >= 'a' && typ[j] <= 'z' || typ[j] >= 'A' && typ[j] <= 'Z') {
+			j++
+		}
+		if j == i {
+			b.WriteByte(typ[i])
+			i++
+			continue
+		}
+		word := typ[i:j]
+		if to, ok := subst[word]; ok && (i == 0 || typ[i-1] != '.') && (j == len(typ) || typ[j] != '.') {
+			word = to
+			if strings.HasSuffix(to, "?") && j < len(typ) && typ[j] == '?' {
+				word = strings.TrimSuffix(to, "?")
+			}
+		}
+		b.WriteString(word)
+		i = j
+	}
+	return b.String()
 }
 
 // returnThisDeclares reports a method of the class or interface annotated @ReturnThis with the name and parameter
-// types given: an override of an overload with other parameters doesn't inherit the annotation.
-func returnThisDeclares(file *scanner.File, decl uint32, name string, params []string) bool {
+// types given, its own type parameters read through subst: an override of an overload with other parameters doesn't
+// inherit the annotation.
+func returnThisDeclares(file *scanner.File, decl uint32, name string, params []string, subst map[string]string) bool {
 	for _, kind := range []string{"class_body", "interface_body"} {
 		body, ok := file.FlatFindChild(decl, kind)
 		if !ok {
@@ -228,7 +366,7 @@ func returnThisDeclares(file *scanner.File, decl uint32, name string, params []s
 		}
 		for m := file.FlatFirstChild(body); m != 0; m = file.FlatNextSib(m) {
 			if t := file.FlatType(m); (t == "function_declaration" || t == "method_declaration") && recyclerName(file, m) == name &&
-				slices.Equal(returnThisParamTypes(file, m), params) {
+				returnThisParamsMatch(file, m, params, subst) {
 				if _, ok := annotationNamed(file, m, returnThisFQN); ok {
 					return true
 				}
@@ -236,6 +374,29 @@ func returnThisDeclares(file *scanner.File, decl uint32, name string, params []s
 		}
 	}
 	return false
+}
+
+// returnThisParamsMatch compares a supertype method's parameter types, its class's type parameters substituted, with
+// an override's. A type parameter the method declares itself shadows the class's.
+func returnThisParamsMatch(file *scanner.File, m uint32, params []string, subst map[string]string) bool {
+	own := returnThisParamTypes(file, m)
+	if len(own) != len(params) {
+		return false
+	}
+	if tps, ok := file.FlatFindChild(m, "type_parameters"); ok && len(subst) > 0 {
+		subst = maps.Clone(subst)
+		file.FlatWalkNodes(tps, "type_parameter", func(tp uint32) {
+			if id, ok := file.FlatFindChild(tp, "type_identifier"); ok {
+				delete(subst, file.FlatNodeText(id))
+			}
+		})
+	}
+	for i, typ := range own {
+		if returnThisSubstitute(typ, subst) != params[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // returnThisParamTypes returns the declared type of each parameter, whitespace removed: a Kotlin parameter's type
@@ -628,11 +789,25 @@ func ModulePluginIDs(discovery *librarymodel.CatalogDiscovery, load func([]libra
 }
 
 // appliesAndroidPlugin reports a plugin id that is com.android.<kind> or one of its sub-plugins, or a convention plugin
-// whose id ends in .<kind> or -<kind>, such as nowinandroid.android.library.
+// whose id ends in .<kind> or -<kind>, such as nowinandroid.android.library. A JVM plugin is no Android one: Gradle's
+// java-library, or a convention id with a jvm or java segment, such as nowinandroid.jvm.library.
 func appliesAndroidPlugin(ids []string, kind string) bool {
 	for _, id := range ids {
-		if id == kind || strings.HasSuffix(id, "."+kind) || strings.HasSuffix(id, "-"+kind) ||
-			strings.HasPrefix(id, "com.android."+kind+".") {
+		if strings.HasPrefix(id, "com.android."+kind+".") {
+			return true
+		}
+		if (id == kind || strings.HasSuffix(id, "."+kind) || strings.HasSuffix(id, "-"+kind)) && !jvmPluginID(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// jvmPluginID reports a plugin id with a jvm or java segment, split at dots and dashes: java-library,
+// nowinandroid.jvm.library, buildlogic.kotlin-jvm-library. com.android.* ids never reach it.
+func jvmPluginID(id string) bool {
+	for _, seg := range strings.FieldsFunc(id, func(r rune) bool { return r == '.' || r == '-' }) {
+		if seg == "jvm" || seg == "java" {
 			return true
 		}
 	}

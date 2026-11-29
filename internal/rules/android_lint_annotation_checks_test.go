@@ -69,6 +69,17 @@ func TestReadModuleIsLibrary(t *testing.T) {
 		{"catalog convention library", "plugins {\n    alias(libs.plugins.nowinandroid.android.library)\n    alias(libs.plugins.nowinandroid.android.library.compose)\n}\n", true},
 		{"catalog convention application", "plugins {\n    alias(libs.plugins.nowinandroid.android.application)\n    alias(libs.plugins.nowinandroid.android.application.compose)\n}\n", false},
 		{"id convention library", "plugins {\n    id(\"nowinandroid.android.library\")\n}\n", true},
+		// JVM libraries have no android.jar (#1982): Gradle's java-library and convention ids with a jvm or java segment.
+		{"java-library", "plugins {\n    id(\"java-library\")\n}\n", false},
+		{"groovy java-library", "apply plugin: 'java-library'\n", false},
+		{"id convention jvm library", "plugins {\n    id(\"nowinandroid.jvm.library\")\n}\n", false},
+		{"catalog convention jvm library", "plugins {\n    alias(libs.plugins.nowinandroid.jvm.library)\n}\n", false},
+		{"id convention kotlin-jvm-library", "plugins {\n    id(\"buildlogic.kotlin-jvm-library\")\n}\n", false},
+		{"id convention java library", "plugins {\n    id(\"buildlogic.java.library\")\n}\n", false},
+		// An Android library plugin still counts beside a JVM one, and the Android KMP library plugin is one.
+		{"android library beside java-library", "plugins {\n    id(\"com.android.library\")\n    id(\"java-library\")\n}\n", true},
+		{"android kmp library", "plugins {\n    id(\"com.android.kotlin.multiplatform.library\")\n}\n", true},
+		{"convention library without a jvm segment", "plugins {\n    id(\"example.library\")\n}\n", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -85,7 +96,8 @@ func TestReadModuleIsLibrary(t *testing.T) {
 				"nowinandroid-android-library = { id = \"nowinandroid.android.library\" }\n" +
 				"nowinandroid-android-library-compose = { id = \"nowinandroid.android.library.compose\" }\n" +
 				"nowinandroid-android-application = { id = \"nowinandroid.android.application\" }\n" +
-				"nowinandroid-android-application-compose = { id = \"nowinandroid.android.application.compose\" }\n"
+				"nowinandroid-android-application-compose = { id = \"nowinandroid.android.application.compose\" }\n" +
+				"nowinandroid-jvm-library = { id = \"nowinandroid.jvm.library\" }\n"
 			if err := os.WriteFile(filepath.Join(root, "gradle", "libs.versions.toml"), []byte(catalog), 0o644); err != nil {
 				t.Fatal(err)
 			}

@@ -283,3 +283,51 @@ func bundleServed(t *testing.T, report string) bool {
 	walk(tree)
 	return served
 }
+
+// A file deleted and then re-created with the same content rejoins the
+// per-file cache. With only a cross-file rule active, the runs after the
+// re-creation hit the findings bundle, which skipped the per-file save, so
+// every later run kept reporting the file as a miss (#1886, fixed by the
+// #1996 repair).
+func TestRecreatedFileRejoinsThePerFileCache(t *testing.T) {
+	root := filepath.Join(neutralTempDir(t), "proj")
+	b := "package demo\n\nfun use() = A().hidden()\n"
+	writeRepoFile(t, root, "src/main/kotlin/demo/A.kt",
+		"package demo\n\nimport androidx.annotation.VisibleForTesting\n\nclass A {\n    @VisibleForTesting\n    fun hidden() = 1\n}\n")
+	bPath := writeRepoFile(t, root, "src/main/kotlin/demo/B.kt", b)
+
+	scan := func(extra ...string) (findings, cache string) {
+		t.Helper()
+		args := append([]string{"--no-daemon", "--no-fir", "--no-type-oracle", "-f", "json", "-v",
+			"--enable-rules", "VisibleForTestingCallerInNonTest"}, extra...)
+		stdout, stderr, code := runKritInDir(t, root, append(args, ".")...)
+		if code > 1 {
+			t.Fatalf("krit %v: exit=%d stderr=%q", args, code, stderr)
+		}
+		m := cachedFilesRE.FindStringSubmatch(stderr)
+		if m == nil {
+			return stdout, "" // --no-cache prints no cache summary
+		}
+		return stdout, m[1] + "/" + m[2]
+	}
+
+	scan()
+	if err := os.Remove(bPath); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	writeRepoFile(t, root, "src/main/kotlin/demo/B.kt", b)
+	scan() // the re-created file is a miss here
+	var warm string
+	for run := 2; run <= 3; run++ {
+		findings, cache := scan()
+		if cache != "2/2" {
+			t.Fatalf("warm run %d after the re-creation: cache %s, want 2/2 (the re-created file never rejoined the cache)", run, cache)
+		}
+		warm = findings
+	}
+	fresh, _ := scan("--no-cache")
+	if got, want := findingKeys(t, warm), findingKeys(t, fresh); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("warm findings differ from --no-cache:\nwarm:  %v\nfresh: %v", got, want)
+	}
+}

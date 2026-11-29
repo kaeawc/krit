@@ -320,13 +320,45 @@ if not ran:
     sys.exit("ERROR: no Krit action executed in the krit_large exec group: %s" % large)
 if any(s[2].get("krit-e2e-large") != "1" for s in ran):
     sys.exit("ERROR: a large Krit action ran without the platform's krit_large property: %s" % ran)
-# The JDK comes from the exec group's runtime toolchain, not from an attribute
-# configured for the default exec platform (#1933).
 if any(not s[3].get("JAVA_HOME") for s in ran):
     sys.exit("ERROR: a large Krit action has no JAVA_HOME: %s" % ran)
 if not small or any("krit-e2e-large" in s[2] for s in small):
     sys.exit("ERROR: a Krit action below large_target_sources got the krit_large property: %s" % small)
 print("OK: krit_large (%d large Krit actions ran with the property, %d other without)" % (len(ran), len(small)))
+PY
+
+# krit-fir runs on the tool JDK of the exec platform that runs the action
+# (--tool_java_runtime_version), for both exec groups, never on the target
+# JDK (--java_runtime_version): resolving the runtime toolchain type from the
+# aspect would pick by the target platform and that flag (#1933). Actions
+# that run on the wrong JDK also fail --fail-on-degraded or change JAVA_HOME,
+# so this reads the JAVA_HOME of every Krit action. The two groups are not
+# compared with each other: both resolve to the same execution platform here.
+echo "== JAVA_HOME of large and small Krit actions follows --tool_java_runtime_version"
+jdk=(--java_runtime_version=remotejdk_17 --tool_java_runtime_version=remotejdk_21)
+build "${extra[@]}" "${jdk[@]}" --@krit//:large_target_sources=1 --execution_log_json_file="$work/jdk-large.json" //typed/lib > /dev/null 2>&1 ||
+  build "${extra[@]}" "${jdk[@]}" --@krit//:large_target_sources=1 //typed/lib
+build "${extra[@]}" "${jdk[@]}" --execution_log_json_file="$work/jdk-small.json" //typed/app > /dev/null 2>&1 ||
+  build "${extra[@]}" "${jdk[@]}" //typed/app
+python3 - "$work/jdk-large.json" "$work/jdk-small.json" << 'PY'
+import json, sys
+for path, group in zip(sys.argv[1:], ("krit_large", "default")):
+    text = open(path).read()
+    decoder, pos, homes = json.JSONDecoder(), 0, []
+    while pos < len(text):
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos >= len(text):
+            break
+        entry, pos = decoder.raw_decode(text, pos)
+        if entry.get("mnemonic") == "Krit":
+            env = {e.get("name"): e.get("value") for e in entry.get("environmentVariables", [])}
+            homes.append(env.get("JAVA_HOME", ""))
+    if not homes:
+        sys.exit("ERROR: no Krit action in the %s exec group: %s" % (group, path))
+    if any("remotejdk21" not in h or "remotejdk17" in h for h in homes):
+        sys.exit("ERROR: a %s Krit action did not run on the tool JDK (remotejdk_21): %s" % (group, homes))
+print("OK: Krit actions of both exec groups run on the tool JDK")
 PY
 
 # Project-scope rules: per target, krit_aspect runs only the file-scope

@@ -51,7 +51,10 @@ class C(private val m: Manager) {
 		name string
 		use  uint32
 		hide bool
-	}{{"lambda", inLambda, true}, {"loop", inLoop, true}, {"after the loop", after, false}} {
+		// typ is the binder's type: none for the untyped lambda parameter, and the element type of fakes for the
+		// untyped loop variable (#2034). Neither is the hidden local's Manager.
+		typ string
+	}{{"lambda", inLambda, true, ""}, {"loop", inLoop, true, "Fake"}, {"after the loop", after, false, ""}} {
 		init := lintInitializerOf(file, c.use, "m", true)
 		if c.hide && init != 0 {
 			t.Errorf("%s: lintInitializerOf resolved the hidden local (%q)", c.name, file.FlatNodeText(init))
@@ -59,8 +62,8 @@ class C(private val m: Manager) {
 		if !c.hide && (init == 0 || !strings.Contains(file.FlatNodeText(init), "Manager()")) {
 			t.Errorf("%s: lintInitializerOf = %q, want the local's Manager()", c.name, file.FlatNodeText(init))
 		}
-		if typ := lintDeclaredTypeText(file, c.use, "m"); c.hide && typ != "" {
-			t.Errorf("%s: lintDeclaredTypeText = %q, want none for an untyped binder", c.name, typ)
+		if typ := lintDeclaredTypeText(file, c.use, "m"); c.hide && typ != c.typ {
+			t.Errorf("%s: lintDeclaredTypeText = %q, want %q for the binder", c.name, typ, c.typ)
 		}
 	}
 	if !lintNameIsParameterAt(file, inLoop, "m") || lintNameIsParameterAt(file, after, "m") {

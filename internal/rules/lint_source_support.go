@@ -855,11 +855,18 @@ func lintLastNamedChild(file *scanner.File, n uint32) uint32 {
 
 // lintBinderDeclaredType returns the type a lambda or for loop binder declares for name, or "" when it declares none:
 // `{ m: Fake -> }`, `for (m: Fake in fakes)`, Java `(Fake m) -> ...`.
-func lintBinderDeclaredType(file *scanner.File, binder uint32, name string) string {
+//
+// A loop variable without a declared type (Kotlin `for (m in fakes)`, Java `for (var m : fakes)`) gets the element
+// type of its iterable, when lintLoopElementType can read it. With full set, types keep their type arguments.
+func lintBinderDeclaredType(file *scanner.File, binder uint32, name string, full bool) string {
+	typeText := lintTypeTextFunc(full)
 	decls := binder
 	switch file.FlatType(binder) {
 	case "enhanced_for_statement":
-		return lintChildTypeText(file, binder)
+		if typ := typeText(file, binder); typ != "var" {
+			return typ
+		}
+		return lintLoopElementType(file, binder, full)
 	case "lambda_literal":
 		decls, _ = file.FlatFindChild(binder, "lambda_parameters")
 	case "lambda_expression":
@@ -869,17 +876,20 @@ func lintBinderDeclaredType(file *scanner.File, binder uint32, name string) stri
 		switch file.FlatType(c) {
 		case "variable_declaration":
 			if lintDeclaredName(file, c) == name {
-				return lintChildTypeText(file, c)
+				if typ := typeText(file, c); typ != "" || file.FlatType(binder) != "for_statement" {
+					return typ
+				}
+				return lintLoopElementType(file, binder, full)
 			}
 		case "multi_variable_declaration":
 			for v := file.FlatFirstChild(c); v != 0; v = file.FlatNextSib(v) {
 				if file.FlatType(v) == "variable_declaration" && lintDeclaredName(file, v) == name {
-					return lintChildTypeText(file, v)
+					return typeText(file, v)
 				}
 			}
 		case "formal_parameter":
 			if id, ok := file.FlatFindChild(c, "identifier"); ok && file.FlatNodeText(id) == name {
-				return lintChildTypeText(file, c)
+				return typeText(file, c)
 			}
 		}
 	}
@@ -1166,13 +1176,22 @@ func lintIdentOnly(s string) bool {
 // lintDeclaredTypeText returns the declared (or constructor-inferred) type of the parameter, local, or field called
 // name that is visible from scope, preferring the enclosing callable's own declarations.
 func lintDeclaredTypeText(file *scanner.File, scope uint32, name string) string {
+	return lintDeclaredTypeTextWith(file, scope, name, false)
+}
+
+// lintDeclaredFullTypeText is lintDeclaredTypeText keeping the type arguments: `List<WebView>` rather than `List`.
+func lintDeclaredFullTypeText(file *scanner.File, scope uint32, name string) string {
+	return lintDeclaredTypeTextWith(file, scope, name, true)
+}
+
+func lintDeclaredTypeTextWith(file *scanner.File, scope uint32, name string, full bool) string {
 	// A lambda parameter or loop variable of that name is the declaration, its own type or none known, unless a local
 	// declared in its body before scope hides it.
 	if binder := lintNameBinderAt(file, scope, name); binder != 0 && lintBinderIsLocalScope(file, binder) {
-		if typ, ok := lintNearerLocalType(file, binder, scope, name); ok {
+		if typ, ok := lintNearerLocalType(file, binder, scope, name, full); ok {
 			return typ
 		}
-		return lintBinderDeclaredType(file, binder, name)
+		return lintBinderDeclaredType(file, binder, name, full)
 	}
 	fn, hasFn := flatEnclosingCallable(file, scope)
 	var local, outer string
@@ -1190,7 +1209,8 @@ func lintDeclaredTypeText(file *scanner.File, scope uint32, name string) string 
 			outer = typ
 		}
 	}
-	typeOf := func(node uint32) string { return lintChildTypeText(file, node) }
+	typeText := lintTypeTextFunc(full)
+	typeOf := func(node uint32) string { return typeText(file, node) }
 	initType := func(init uint32) string { return lintConstructorCallType(file, init) }
 	for _, kind := range []string{"parameter", "class_parameter"} {
 		file.FlatWalkNodes(0, kind, func(decl uint32) {
@@ -1243,7 +1263,8 @@ func lintDeclaredTypeText(file *scanner.File, scope uint32, name string) string 
 
 // lintNearerLocalType returns the type of the nearest local called name declared inside binder before scope, in a block
 // that holds scope: its declared type, or the type its initializer constructs. ok is false when there is none.
-func lintNearerLocalType(file *scanner.File, binder, scope uint32, name string) (string, bool) {
+func lintNearerLocalType(file *scanner.File, binder, scope uint32, name string, full bool) (string, bool) {
+	typeText := lintTypeTextFunc(full)
 	var best uint32
 	var typ string
 	consider := func(decl, block uint32, t string) {
@@ -1260,7 +1281,7 @@ func lintNearerLocalType(file *scanner.File, binder, scope uint32, name string) 
 		if !ok || !hasBlock || lintDeclaredName(file, vd) != name {
 			return
 		}
-		t := lintChildTypeText(file, vd)
+		t := typeText(file, vd)
 		if t == "" {
 			t = lintConstructorCallType(file, lintInitializerAfterEquals(file, decl))
 		}
@@ -1273,7 +1294,7 @@ func lintNearerLocalType(file *scanner.File, binder, scope uint32, name string) 
 		}
 		for child := file.FlatFirstChild(decl); child != 0; child = file.FlatNextSib(child) {
 			if id, ok := file.FlatFindChild(child, "identifier"); ok && file.FlatType(child) == "variable_declarator" && file.FlatNodeText(id) == name {
-				t := lintChildTypeText(file, decl)
+				t := typeText(file, decl)
 				if t == "var" {
 					t = lintConstructorCallType(file, lintInitializerAfterEquals(file, child))
 				}
@@ -1328,6 +1349,158 @@ func lintChildTypeText(file *scanner.File, node uint32) string {
 		}
 	}
 	return ""
+}
+
+// lintChildFullTypeText is lintChildTypeText keeping the type arguments (and a Java array's `[]`).
+func lintChildFullTypeText(file *scanner.File, node uint32) string {
+	for child := file.FlatFirstChild(node); child != 0; child = file.FlatNextSib(child) {
+		switch file.FlatType(child) {
+		case "user_type", "type_identifier", "scoped_type_identifier", "generic_type", "array_type":
+			return strings.Join(strings.Fields(file.FlatNodeText(child)), " ")
+		case "nullable_type":
+			return strings.Join(strings.Fields(strings.TrimSuffix(strings.TrimSpace(file.FlatNodeText(child)), "?")), " ")
+		}
+	}
+	return ""
+}
+
+// lintTypeTextFunc returns lintChildFullTypeText when full is set, else lintChildTypeText.
+func lintTypeTextFunc(full bool) func(*scanner.File, uint32) string {
+	if full {
+		return lintChildFullTypeText
+	}
+	return lintChildTypeText
+}
+
+// lintIterableTypes are the Kotlin and JDK collection types whose single type argument is the element type a for
+// loop iterates.
+var lintIterableTypes = map[string]bool{
+	"Iterable": true, "MutableIterable": true, "Collection": true, "MutableCollection": true, "List": true,
+	"MutableList": true, "ArrayList": true, "LinkedList": true, "Set": true, "MutableSet": true, "HashSet": true,
+	"LinkedHashSet": true, "SortedSet": true, "NavigableSet": true, "TreeSet": true, "Sequence": true, "Array": true,
+	"ArrayDeque": true, "Deque": true, "Queue": true, "CopyOnWriteArrayList": true,
+}
+
+// lintMapTypes are the map types whose `keys` and `values` a Kotlin for loop iterates.
+var lintMapTypes = map[string]bool{
+	"Map": true, "MutableMap": true, "HashMap": true, "LinkedHashMap": true, "SortedMap": true, "NavigableMap": true,
+	"TreeMap": true, "ConcurrentHashMap": true,
+}
+
+// lintLoopElementType returns the element type of a for loop's iterable: a local, parameter or property declared
+// as one of lintIterableTypes, an array, or a map's `keys` or `values` in Kotlin. It returns "" for anything else,
+// such as a call, or a collection type the file declares a class of the same name for. With full set, the element
+// type keeps its type arguments.
+func lintLoopElementType(file *scanner.File, loop uint32, full bool) string {
+	iter := lintLoopIterable(file, loop)
+	if iter == 0 {
+		return ""
+	}
+	var elem string
+	switch file.FlatType(iter) {
+	case "simple_identifier", "identifier":
+		elem = lintIterableElement(file, lintDeclaredFullTypeText(file, iter, file.FlatNodeText(iter)))
+	case "navigation_expression":
+		recv := file.FlatFirstChild(iter)
+		suffix := lintLastNamedChild(file, iter)
+		if file.FlatType(recv) != "simple_identifier" || file.FlatType(suffix) != "navigation_suffix" {
+			return ""
+		}
+		arg := -1
+		switch strings.TrimPrefix(strings.TrimSpace(file.FlatNodeText(suffix)), ".") {
+		case "keys":
+			arg = 0
+		case "values":
+			arg = 1
+		}
+		if arg < 0 {
+			return ""
+		}
+		name, args := lintSplitTypeArgs(lintDeclaredFullTypeText(file, iter, file.FlatNodeText(recv)))
+		if !lintMapTypes[name] || len(args) != 2 || lintSameFileClass(file, name) != 0 {
+			return ""
+		}
+		elem = lintProjectedType(args[arg])
+	}
+	if full {
+		return elem
+	}
+	return lintTrimGenerics(strings.TrimSuffix(elem, "?"))
+}
+
+// lintLoopIterable returns the expression a Kotlin `for (x in xs)` or Java `for (T x : xs)` iterates, or 0.
+func lintLoopIterable(file *scanner.File, loop uint32) uint32 {
+	sep := "in"
+	if file.FlatType(loop) == "enhanced_for_statement" {
+		sep = ":"
+	}
+	for c := file.FlatFirstChild(loop); c != 0; c = file.FlatNextSib(c) {
+		if file.FlatType(c) == sep {
+			for n := file.FlatNextSib(c); n != 0; n = file.FlatNextSib(n) {
+				if file.FlatIsNamed(n) {
+					return n
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// lintIterableElement returns the element type of a collection or array type as written, or "".
+func lintIterableElement(file *scanner.File, typ string) string {
+	typ = strings.TrimSpace(typ)
+	if elem, ok := strings.CutSuffix(typ, "[]"); ok {
+		return strings.TrimSpace(elem)
+	}
+	name, args := lintSplitTypeArgs(typ)
+	if !lintIterableTypes[name] || len(args) != 1 || lintSameFileClass(file, name) != 0 {
+		return ""
+	}
+	return lintProjectedType(args[0])
+}
+
+// lintSplitTypeArgs splits `a.b.Name<A, B<C>>` into its simple name and top-level type arguments.
+func lintSplitTypeArgs(typ string) (string, []string) {
+	open := strings.IndexByte(typ, '<')
+	if open < 0 || !strings.HasSuffix(typ, ">") {
+		return "", nil
+	}
+	name := strings.TrimSpace(typ[:open])
+	name = name[strings.LastIndexByte(name, '.')+1:]
+	var args []string
+	depth, start := 0, open+1
+	for i := open + 1; i < len(typ)-1; i++ {
+		switch typ[i] {
+		case '<':
+			depth++
+		case '>':
+			depth--
+		case ',':
+			if depth == 0 {
+				args = append(args, strings.TrimSpace(typ[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	return name, append(args, strings.TrimSpace(typ[start:len(typ)-1]))
+}
+
+// lintProjectedType strips a Kotlin variance (`out T`, `in T`) or Java wildcard bound (`? extends T`) from a type
+// argument; a star projection or an unbounded wildcard has no element type and gives "".
+func lintProjectedType(arg string) string {
+	for _, prefix := range []string{"out ", "in ", "? extends ", "? super "} {
+		if rest, ok := strings.CutPrefix(arg, prefix); ok {
+			if prefix == "in " || prefix == "? super " {
+				// A consumer projection says nothing about what iteration yields.
+				return ""
+			}
+			arg = strings.TrimSpace(rest)
+		}
+	}
+	if arg == "*" || arg == "?" {
+		return ""
+	}
+	return arg
 }
 
 // lintConstructorCallType returns the type an initializer constructs when it is a call to a capitalized name.

@@ -284,11 +284,15 @@ type AnalyzeProjectArgs struct {
 	// request without consulting any on-disk cache (incremental
 	// AnalysisCache, parse cache, findings bundle, cross-file/
 	// findings/type-index disk shards) and without persisting back
-	// to those caches. Resident WorkspaceState slots stay live —
-	// they're per-process memory keyed on input fingerprints, so a
-	// no-cache call can reuse them safely without dirtying state for
-	// subsequent calls. This flag is per-call: the next analyze-
-	// project call without NoCache resumes normal cache behavior.
+	// to those caches. It also neither reads nor writes the resident
+	// analysis state (type facts, resolver, code index, library facts,
+	// resident bundles), which an earlier request may have built from a
+	// stale tree; only the resident parsed trees stay, which
+	// NoParseCache drops (#1947). A daemon that honours that confirms it
+	// in AnalyzeProjectStats.ResidentStateBypassed; one that predates it
+	// reuses its resident state, and the CLI then falls back to an
+	// in-process scan. This flag is per-call: the next analyze-project
+	// call without NoCache resumes normal cache behavior.
 	NoCache bool `json:"no_cache,omitempty"`
 	// NoParseCache mirrors --no-parse-cache: the request parses every
 	// Kotlin and Java file it does not replay from the findings or
@@ -485,6 +489,10 @@ type AnalyzeProjectStats struct {
 	// request without its parse cache or resident parsed trees. Daemons
 	// that predate AnalyzeProjectArgs.NoParseCache leave it false.
 	ParseCacheBypassed bool `json:"parse_cache_bypassed,omitempty"`
+	// ResidentStateBypassed confirms that the daemon served a NoCache
+	// request without its resident analysis state. Daemons that predate
+	// it leave it false (#1947).
+	ResidentStateBypassed bool `json:"resident_state_bypassed,omitempty"`
 	// FindingsBundleHit is true when the whole-run findings cache
 	// served the result without redoing dispatch or cross-file work.
 	// A true value means the call replayed a prior identical-input

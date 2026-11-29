@@ -162,3 +162,44 @@ func TestRunDaemonAnalyze_ConfirmedNoParseCachePrintsVerboseOnce(t *testing.T) {
 		t.Errorf("stderr = %q", stderr)
 	}
 }
+
+// A --no-cache result the daemon does not confirm is discarded: a daemon that
+// predates resident_state_bypassed served it from resident type facts,
+// resolver and code index, so it is not the cold baseline the flag asks for,
+// and the scan runs in-process (#1947).
+func TestRunDaemonAnalyze_UnconfirmedNoCacheFallsBack(t *testing.T) {
+	client := &streamingVerboseClient{verboseDaemonClient{result: daemon.AnalyzeProjectResult{
+		Findings: []byte(`{"rules":[],"line":[]}`), VerboseOutput: "verbose: rest\n",
+	}}}
+	f := freshScanFlags(t)
+	*f.Verbose = true
+	*f.NoCache = true
+	redirectStdout(t)
+	var handled bool
+	stderr := captureStderr(t, func() { handled, _ = runDaemonAnalyze(client, f, []string{newRoot(t)}) })
+	if handled {
+		t.Fatal("an unconfirmed --no-cache result was accepted")
+	}
+	if strings.Contains(stderr, "verbose:") || strings.Contains(stderr, "using daemon") {
+		t.Errorf("the discarded daemon result's output was printed: %q", stderr)
+	}
+	if !strings.Contains(stderr, "does not support --no-cache") {
+		t.Errorf("missing fallback warning: %q", stderr)
+	}
+}
+
+// Guard: a confirmed --no-cache result is used.
+func TestRunDaemonAnalyze_ConfirmedNoCacheIsUsed(t *testing.T) {
+	client := &streamingVerboseClient{verboseDaemonClient{result: daemon.AnalyzeProjectResult{
+		Findings: []byte(`{"rules":[],"line":[]}`),
+		Stats:    daemon.AnalyzeProjectStats{ResidentStateBypassed: true},
+	}}}
+	f := freshScanFlags(t)
+	*f.NoCache = true
+	redirectStdout(t)
+	var handled bool
+	captureStderr(t, func() { handled, _ = runDaemonAnalyze(client, f, []string{newRoot(t)}) })
+	if !handled {
+		t.Fatal("a confirmed --no-cache result was rejected")
+	}
+}

@@ -180,6 +180,14 @@ func runDaemonAnalyze(client daemonProjectClient, f *scanFlags, paths []string) 
 		fmt.Fprintln(os.Stderr, "warning: krit daemon does not support --no-parse-cache; falling back to in-process. Restart it with: krit daemon restart")
 		return false, 0
 	}
+	if args.NoCache && !res.Stats.ResidentStateBypassed {
+		// A daemon that predates the confirmation served the request from
+		// resident type facts, resolver and code index an earlier request
+		// may have built from a stale tree, so its findings are not the
+		// cold baseline --no-cache asks for (#1947).
+		fmt.Fprintln(os.Stderr, "warning: krit daemon does not support --no-cache; falling back to in-process. Restart it with: krit daemon restart")
+		return false, 0
+	}
 
 	announce()
 	if *f.Verbose {
@@ -198,13 +206,13 @@ func runDaemonAnalyze(client daemonProjectClient, f *scanFlags, paths []string) 
 // analyzeViaDaemon streams verbose output to stderr when -v is set and the
 // client supports it. announce runs before the first streamed text.
 //
-// A --no-parse-cache result is kept only when the daemon confirms the bypass,
-// so its verbose output is not streamed: it arrives in the result and is
-// printed once the result is accepted. Otherwise a fallback would print -v
-// output twice, the daemon's and then the in-process scan's.
+// A --no-parse-cache or --no-cache result is kept only when the daemon
+// confirms the bypass, so its verbose output is not streamed: it arrives in
+// the result and is printed once the result is accepted. Otherwise a fallback
+// would print -v output twice, the daemon's and then the in-process scan's.
 func analyzeViaDaemon(client daemonProjectClient, f *scanFlags, args daemon.AnalyzeProjectArgs, announce func()) (daemon.AnalyzeProjectResult, error) {
 	streamer, ok := client.(streamingProjectClient)
-	if !ok || !*f.Verbose || args.NoParseCache {
+	if !ok || !*f.Verbose || args.NoParseCache || args.NoCache {
 		return client.AnalyzeProject(args)
 	}
 	return streamer.AnalyzeProjectStream(args, func(text string) {

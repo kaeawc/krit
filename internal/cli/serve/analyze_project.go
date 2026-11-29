@@ -175,6 +175,7 @@ func handleAnalyzeProject(ctx context.Context, state *daemonState, raw json.RawM
 		dryRun:          args.DryRun,
 		includeColumns:  args.IncludeColumns,
 		noParseCache:    args.NoParseCache,
+		noCache:         args.NoCache,
 		releaseLock:     state.analyzeMu.Unlock,
 	}, nil
 }
@@ -267,6 +268,7 @@ type streamingAnalyzeResponse struct {
 	dryRun          bool
 	includeColumns  bool
 	noParseCache    bool
+	noCache         bool
 	releaseLock     func()
 }
 
@@ -319,7 +321,9 @@ func (r *streamingAnalyzeResponse) WriteRawResponse(ctx context.Context, w io.Wr
 		ParseHits:          res.ParseHits,
 		ParseMisses:        res.ParseMisses,
 		ParseCacheBypassed: r.noParseCache,
-		FindingsBundleHit:  res.FindingsBundleHit,
+		// buildProjectInput detached the resident analysis state.
+		ResidentStateBypassed: r.noCache,
+		FindingsBundleHit:     res.FindingsBundleHit,
 		PhaseTimingsMs: daemon.PhaseTimingsMs{
 			Parse:     res.PhaseTimingsMs.Parse,
 			Index:     res.PhaseTimingsMs.Index,
@@ -543,11 +547,10 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 	androidCacheWriter, androidCacheDir := s.androidCacheWriterFor(repoDir)
 	// --no-cache disables every on-disk cache for this single call:
 	// parse cache, AnalysisCache, findings bundle store, cross-file/
-	// findings/type-index disk shards. Resident WorkspaceState slots
-	// stay live — they're per-process memory keyed on input
-	// fingerprints, so a no-cache call can reuse them without
-	// dirtying state for subsequent calls. The next analyze without
-	// NoCache resumes normal cache behavior.
+	// findings/type-index disk shards. It also leaves out the resident
+	// analysis state (withoutResidentAnalysisState); only the resident
+	// parsed trees stay, which --no-parse-cache drops. The next analyze
+	// without NoCache resumes normal cache behavior.
 	parseCache, residentFiles := s.requestParseCaches(args, repoDir)
 
 	// AnalysisCache is daemon-resident: lazy-loaded on first request,
@@ -700,6 +703,9 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 			PriorFileStats:               priorManifest.FileStats,
 		},
 	}
+	if args.NoCache {
+		withoutResidentAnalysisState(&in.Host)
+	}
 	applyOracleModelArgs(args, &in.Args)
 	if args.Fir {
 		// The oracle daemon and the pass compile the same module; the broker
@@ -723,6 +729,24 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 	in.Host.FirCoverage = firCoverage.Load
 	in.Host.StartFindingsPass = firStartFindingsPass(args, paths, cfg, in.Host.FIRCheckBroker, oracleDaemonMatcher(oracleDaemon), in.Host.Tracker, in.Host.Reporter, firDegraded.Store, func(c output.FirCoverage) { firCoverage.Store(&c) })
 	return in, nil
+}
+
+// withoutResidentAnalysisState detaches the daemon's resident analysis
+// state from a --no-cache request: type facts, the resolver and its
+// fingerprint, the code index and its snapshot, library facts, XML files,
+// the Java source index, Gradle findings and the resident bundles. Some of
+// it is keyed by path alone and kept fresh only by the watcher, so it can
+// come from a tree an earlier request read; a request that is the cold
+// baseline for warm runs builds all of it afresh, as an in-process
+// --no-cache scan does, and writes none of it, so later requests keep
+// theirs (#1947).
+func withoutResidentAnalysisState(host *pipeline.ProjectHostState) {
+	host.LibraryFactsCache = nil
+	host.CodeIndexCache = nil
+	host.XMLFilesLoader = nil
+	host.ResolverCache = nil
+	host.ResidentFileTypeInfo = nil
+	host.DaemonCaches = pipeline.DaemonCaches{}
 }
 
 // requestParseCaches returns the parse cache and the resident parsed trees a

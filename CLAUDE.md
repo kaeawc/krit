@@ -139,13 +139,14 @@ porting, or broadening a rule:
   (#1698, #1713, #1719, #1748, #1759, #1769).
 - **In process, `--no-cache` keeps the parse cache.** When a change touches
   parsing, the tree-sitter grammar, or tree repair, the cold baseline is
-  `--no-daemon --no-cache --no-parse-cache`. With `--no-cache` alone, the
+  `--no-cache --no-parse-cache`. With `--no-cache` alone, the
   warm run and the baseline reuse the same cached trees, so a missing
   parse-cache version bump (such as `kotlinTreeRepairRevision` in
   `internal/scanner/parse_cache.go`) goes unnoticed (#1912). A delegated scan
-  honours both flags (#1919), but the daemon keeps the type facts, resolver
-  and code index that earlier requests built in memory, possibly from stale
-  trees, hence `--no-daemon`.
+  honours both flags (#1919): under `--no-cache` the daemon builds its type
+  facts, resolver and code index afresh instead of reusing its in-memory
+  ones (#1947), and a daemon too old to confirm that runs the scan
+  in-process.
 
 Bug fixes should include the regression test that would have failed before the
 fix: lexical negatives, nested-scope negatives, local-lookalike negatives, Java

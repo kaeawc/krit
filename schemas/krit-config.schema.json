@@ -13356,6 +13356,39 @@
             }
           }
         },
+        "UnclosedTrace": {
+          "description": "Incorrect trace section usage [precision: ast-backed] [noisiness: normal]\nCaveat: The control flow graph follows Lint's non-strict builder from source: in Kotlin, every call can throw but the trace calls, isEmpty / listOf / emptyList / equals, the scope functions and same-file functions with simple bodies, as can division, `!`, unary minus, indexing, `in`, string concatenation and reads of delegated properties; in Java, only calls of same-file methods that declare `throws`. A library Java method's throws clause (Thread.sleep, Integer.parseInt) is not visible, so code that throws only through one is not reported.\nCaveat: Like Lint, the message comes from the first path its depth-first search meets, normal flow before exceptions: a missing endSection() reads as `may return early`; a Kotlin break or continue leaves the method (UAST does not resolve its target); a return through a try with only a finally block reads as `may throw`, and one through a try with catch clauses and a finally block is not followed. Suspend calls are same-file suspend functions and kotlinx.coroutines' delay, withContext and the like, in a suspend function.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable UnclosedTrace (default: true).",
+              "type": "boolean",
+              "default": true
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "UniqueConstants": {
           "description": "Overlapping enumeration constants [precision: ast-backed] [noisiness: normal]",
           "type": "object",

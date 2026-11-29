@@ -1,0 +1,16 @@
+src/main/java/com/example/J.java:9:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may return early
+src/main/java/com/example/K.kt:106:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception
+src/main/java/com/example/K.kt:125:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception
+src/main/java/com/example/K.kt:132:19: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may return early
+src/main/java/com/example/K.kt:142:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may return early
+src/main/java/com/example/K.kt:146:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may return early
+src/main/java/com/example/K.kt:14:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception
+src/main/java/com/example/K.kt:168:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may return early
+src/main/java/com/example/K.kt:176:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception
+src/main/java/com/example/K.kt:20:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception
+src/main/java/com/example/K.kt:26:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception
+src/main/java/com/example/K.kt:32:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception
+src/main/java/com/example/K.kt:38:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception
+src/main/java/com/example/K.kt:56:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception
+src/main/java/com/example/K.kt:79:19: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception
+src/main/java/com/example/K.kt:87:15: UnclosedTrace: The `beginSection()` call is not always closed with a matching `endSection()` because the code in between may throw an exception

@@ -735,6 +735,19 @@ Ports of Android Lint 32.4.1 checks with recorded Lint output under `tests/fixtu
   in the same file count too. Removal methods of project classes declared in other files (Java or Kotlin) and of
   libraries other than the SDK, such as `LiveData.removeObserver`, are not seen, so their calls are not reported.
 
+## Android Lint Trace Sections
+
+A port of an Android Lint 32.4.1 check with recorded Lint output under `tests/fixtures/android-lint/UnclosedTrace/`:
+
+- `UnclosedTrace` (warning, Kotlin and Java) reports an `android.os.Trace.beginSection()` (or `traceBegin()`, or
+  `androidx.tracing.Trace.beginSection()`) that some path leaves the method from before its matching `endSection()`,
+  with the reason Lint gives: the code in between may return early, throw an exception or suspend. krit builds the
+  method's control flow graph from source as Lint's `ControlFlowGraph` does (exception edges for calls that can throw,
+  `finally` routing, `Trace.isEnabled()` guards taking only their then branch, lambdas passed to calls run in place)
+  and runs Lint's depth-first search, normal flow first, so the first problem it meets decides the message. In Kotlin
+  every call can throw but a few known-safe ones and same-file functions with simple bodies; in Java only calls of
+  same-file methods that declare `throws`, since a library method's throws clause is not visible from source.
+
 ## AndroidX Library Lint Checks
 
 Lint loads the checks bundled in an AndroidX AAR only when that AAR is on the module's classpath. Krit's ports of

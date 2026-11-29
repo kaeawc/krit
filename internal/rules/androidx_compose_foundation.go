@@ -126,13 +126,17 @@ func (r *UseOfNonLambdaOffsetOverloadRule) check(ctx *api.Context) {
 }
 
 // axlReceiverProvenNotModifier reports whether a call receiver is a value whose same-file declaration gives it a
-// type other than androidx.compose.ui.Modifier (android.graphics.Rect.offset and the like).
+// type other than androidx.compose.ui.Modifier (android.graphics.Rect.offset and the like): a name, `this.name` or
+// `holder.name` on a same-file class.
 func axlReceiverProvenNotModifier(file *scanner.File, receiver uint32) bool {
 	receiver = acrUnwrapParens(file, receiver)
-	if receiver == 0 || file.FlatType(receiver) != "simple_identifier" {
+	if receiver == 0 {
 		return false
 	}
-	decl := acrValueDeclaration(file, receiver, file.FlatNodeText(receiver))
+	if t := file.FlatType(receiver); t != "simple_identifier" && t != "navigation_expression" {
+		return false
+	}
+	decl := acrExprDeclaration(file, receiver)
 	if decl == 0 {
 		return false
 	}
@@ -256,16 +260,27 @@ func axlUsesBoxWithConstraintsScope(file *scanner.File, lambda uint32) bool {
 		}
 		switch file.FlatType(n) {
 		case "this_expression":
+			// Lint counts any `this`, `this@Outer` included (recorded in testdata/androidx_compose_foundation/boxwc).
 			used = true
 		case "simple_identifier", "interpolated_identifier":
 			name := file.FlatNodeText(n)
-			if p, ok := file.FlatParent(n); ok && (file.FlatType(p) == "navigation_suffix" ||
-				(file.FlatType(p) == "value_argument" && file.FlatNextSib(n) != 0 && file.FlatType(file.FlatNextSib(n)) == "=")) {
-				// `x.maxWidth` reads another value's property; `minWidth = 48.dp` is an argument label.
-				return
+			if p, ok := file.FlatParent(n); ok {
+				switch file.FlatType(p) {
+				case "navigation_suffix", "variable_declaration", "parameter", "function_declaration":
+					// `x.maxWidth` reads another value's property; `val maxWidth`, `{ maxWidth -> }` and
+					// `fun maxWidth()` declare a name rather than read one.
+					return
+				case "value_argument":
+					if next := file.FlatNextSib(n); next != 0 && file.FlatType(next) == "=" {
+						return // `minWidth = 48.dp` is an argument label
+					}
+				}
 			}
 			if axlBoxWithConstraintsScopeMembers[name] {
-				used = acrValueDeclaration(file, n, name) == 0
+				if p, ok := file.FlatParent(n); ok && file.FlatType(p) == "call_expression" && file.FlatFirstChild(p) == n {
+					return // `maxHeight()` calls a function; the scope's properties are not invocable
+				}
+				used = acrValueDeclaration(file, n, name) == 0 && !axlLambdaParameterShadows(file, n, lambda, name)
 				return
 			}
 			if axlSameFileBoxScopeExtension(file, name) {
@@ -283,6 +298,18 @@ func axlUsesBoxWithConstraintsScope(file *scanner.File, lambda uint32) bool {
 		}
 	})
 	return used
+}
+
+// axlLambdaParameterShadows reports whether a lambda between ref and the content lambda declares name as a
+// parameter, so ref reads that parameter and not the scope's property.
+func axlLambdaParameterShadows(file *scanner.File, ref, content uint32, name string) bool {
+	for p, ok := file.FlatParent(ref); ok && p != content; p, ok = file.FlatParent(p) {
+		if file.FlatType(p) == "lambda_literal" && file.FlatHasChildOfType(p, "lambda_parameters") &&
+			acrLambdaDeclaresParameter(file, p, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // axlSameFileBoxScopeExtension reports whether the file declares a function or property with that name whose
@@ -366,10 +393,11 @@ func (r *TextFieldBufferInternalAppendRule) check(ctx *api.Context) {
 }
 
 // axlNonReceiverLambdaFunctions are stdlib functions whose lambda has no receiver, so the implicit receiver inside it
-// is the enclosing one.
+// is the enclosing one. A receiver-less `run { }` is one too (`x.run { }` takes x as its receiver).
 var axlNonReceiverLambdaFunctions = map[string]bool{
 	"let": true, "also": true, "takeIf": true, "takeUnless": true, "forEach": true, "forEachIndexed": true,
 	"map": true, "mapNotNull": true, "filter": true, "onEach": true, "repeat": true, "any": true, "all": true,
+	"run": true,
 }
 
 const axlTextFieldBufferMessage = "Do not use `append` on TextFieldBuffer internally as it swallows the hardware " +
@@ -397,6 +425,31 @@ func axlExprIsTextFieldBuffer(file *scanner.File, expr uint32, depth int) bool {
 	return false
 }
 
+// axlExprIsTextFieldState proves an expression is a TextFieldState: a same-file declaration typed TextFieldState,
+// or initialized by TextFieldState(...) or rememberTextFieldState(...).
+func axlExprIsTextFieldState(file *scanner.File, expr uint32, depth int) bool {
+	expr = acrUnwrapParens(file, expr)
+	if expr == 0 || depth > 4 {
+		return false
+	}
+	switch file.FlatType(expr) {
+	case "simple_identifier", "navigation_expression":
+		decl := acrExprDeclaration(file, expr)
+		if decl == 0 {
+			return false
+		}
+		if t := acrDeclaredType(file, decl); t != 0 {
+			return acrTypeIs(file, t, axlTextInputPackage, "TextFieldState")
+		}
+		return axlExprIsTextFieldState(file, acrInitializer(file, decl), depth+1)
+	case "call_expression":
+		name, _, hasReceiver := acrCallCallee(file, expr)
+		return !hasReceiver && (name == "TextFieldState" || name == "rememberTextFieldState") &&
+			acrNameResolvesTo(file, axlTextInputPackage, name) && len(acrFunctionDecls(file, name)) == 0
+	}
+	return false
+}
+
 // axlImplicitTextFieldBuffer reports whether the implicit receiver at node is a TextFieldBuffer: the subject of an
 // enclosing with(buffer) { }, or the receiver of the enclosing TextFieldBuffer extension.
 func axlImplicitTextFieldBuffer(file *scanner.File, node uint32) bool {
@@ -414,7 +467,9 @@ func axlImplicitTextFieldBuffer(file *scanner.File, node uint32) bool {
 			case (name == "apply" || name == "run") && hasReceiver:
 				return axlExprIsTextFieldBuffer(file, file.FlatFirstChild(acrCalleeExpression(file, arg.Call)), 0)
 			case name == "edit" && hasReceiver:
-				return true
+				// TextFieldState.edit { } runs its lambda on a TextFieldBuffer; another type's edit (an
+				// SharedPreferences.edit { }, say) has its own receiver.
+				return axlExprIsTextFieldState(file, file.FlatFirstChild(acrCalleeExpression(file, arg.Call)), 0)
 			case axlNonReceiverLambdaFunctions[name]:
 				// The lambda has no receiver of its own; the implicit receiver comes from further out.
 				continue

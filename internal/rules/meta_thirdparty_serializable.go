@@ -24,7 +24,11 @@ func (r *SerializableUsageRule) Meta() api.RuleDescriptor {
 			"Abstains when another supertype might be Parcelable: a library class other than a `java.`, `javax.` or " +
 				"`kotlin.` type, a typealias, or a name the source resolver cannot place.",
 			"A `Serializable` nested in a supertype of an enclosing class shadows the import, as in the compiler, when " +
-				"that supertype is in the project; a library supertype is taken to declare no nested `Serializable`.",
+				"that supertype is in the project; a library supertype, including a name no source class of the package " +
+				"or a wildcard-imported package declares, is taken to declare no nested `Serializable`.",
+			"In a project without Kotlin files there is no source index, so a Java source class cannot be told from a " +
+				"library one: the rule then reports only declarations whose other supertypes are JDK or Kotlin types, and " +
+				"abstains on nested classes inside a class with a project supertype.",
 		},
 		Options: []api.ConfigOption{
 			api.StringListOption(api.StringListOptionSpec[SerializableUsageRule]{

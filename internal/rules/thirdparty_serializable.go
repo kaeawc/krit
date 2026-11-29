@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kaeawc/krit/internal/filefacts"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/typeinfer"
@@ -26,6 +27,8 @@ import (
 
 const (
 	slackSerializableUsage = "SerializableUsage"
+
+	slotSerializableInherits = "serializableUsageInherits:"
 
 	serializableUsageMessage = "Don't use Serializable: it's brittle, relies on reflection and doesn't work well with " +
 		"Kotlin. Implement Parcelable or use a safer serialization mechanism."
@@ -74,6 +77,7 @@ func (r *SerializableUsageRule) check(ctx *api.Context) {
 	if serializableDeclarationIsExempt(file, idx) {
 		return
 	}
+	resolver := serializableIndexingResolver(ctx.Resolver, file)
 	if !serializableUsagePackageMatches(r.Packages, moshiFilePackage(file)) {
 		return
 	}
@@ -83,11 +87,11 @@ func (r *SerializableUsageRule) check(ctx *api.Context) {
 			// A supertype krit cannot name (a function type is the only one) is not a Parcelable.
 			continue
 		}
-		fqn := serializableResolveInFile(ctx.Resolver, file, idx, super)
+		fqn := serializableResolveInFile(resolver, file, idx, super)
 		switch {
 		case fqn == fqnJavaSerializable || fqn == fqnJavaExternalizable:
 			names = true
-		case !serializableProvenNotParcelable(ctx.Resolver, fqn, map[string]bool{}):
+		case !serializableProvenNotParcelable(resolver, fqn, map[string]bool{}):
 			return
 		}
 	}
@@ -101,6 +105,22 @@ func (r *SerializableUsageRule) check(ctx *api.Context) {
 			return
 		}
 	}
+}
+
+// serializableIndexingResolver returns resolver when it indexed file's sources, else nil. The pipeline builds no
+// source index for a project without Kotlin files, so there a source class is indistinguishable from a library one;
+// the rule then proves only what it can without the resolver (#2065 review).
+func serializableIndexingResolver(resolver typeinfer.TypeResolver, file *scanner.File) typeinfer.TypeResolver {
+	r := resolver
+	if c, ok := r.(interface{ Fallback() typeinfer.TypeResolver }); ok {
+		r = c.Fallback()
+	}
+	if infos, ok := r.(interface {
+		FileTypeInfoOf(path string) *typeinfer.FileTypeInfo
+	}); ok && infos.FileTypeInfoOf(file.Path) == nil {
+		return nil
+	}
+	return resolver
 }
 
 // serializableDeclarationIsExempt reports a Kotlin enum or annotation class. Java enums and annotation types have
@@ -288,6 +308,16 @@ func serializableClassLikeSupertypes(file *scanner.File, cls uint32) []string {
 // or when one is a project class and there is no resolver to look inside it. A library supertype is taken to declare
 // no such type.
 func serializableInheritsNestedType(resolver typeinfer.TypeResolver, file *scanner.File, cls uint32, name string, seen map[string]bool) (found, unknown bool) {
+	// Each enclosing class re-asks this while its nested declarations resolve their own supertypes; the answer
+	// depends only on the class and the name, so it is computed once per file.
+	memo := filefacts.NodeFact(fileFactsCache(), file, cls, slotSerializableInherits+name, func() [2]bool {
+		found, unknown := serializableInheritsNestedTypeUncached(resolver, file, cls, name, seen)
+		return [2]bool{found, unknown}
+	})
+	return memo[0], memo[1]
+}
+
+func serializableInheritsNestedTypeUncached(resolver typeinfer.TypeResolver, file *scanner.File, cls uint32, name string, seen map[string]bool) (found, unknown bool) {
 	for _, super := range serializableClassLikeSupertypes(file, cls) {
 		if super == "" {
 			continue
@@ -316,11 +346,35 @@ func serializableInheritsNestedType(resolver typeinfer.TypeResolver, file *scann
 				continue
 			}
 		}
-		if found, unknown := serializableFQNDeclaresNestedType(resolver, serializableResolveInFile(resolver, file, cls, super), name, seen); found || unknown {
+		fqn := serializableResolveInFile(resolver, file, cls, super)
+		if fqn == "" && !qualified && serializableNoSourceClassNamed(resolver, file, head) {
+			// Not declared in scope, imported, or a source class of the package or a wildcard-imported package: a
+			// library class, such as Fragment through `import androidx.fragment.app.*`, taken to declare no
+			// nested type of the name.
+			continue
+		}
+		if found, unknown := serializableFQNDeclaresNestedType(resolver, fqn, name, seen); found || unknown {
 			return found, unknown
 		}
 	}
 	return false, false
+}
+
+// serializableNoSourceClassNamed reports whether the resolver indexes no source class called name in the file's
+// package or a wildcard-imported package. Without a resolver nothing is known, so it reports false.
+func serializableNoSourceClassNamed(resolver typeinfer.TypeResolver, file *scanner.File, name string) bool {
+	if resolver == nil || name == "" || name[0] < 'A' || name[0] > 'Z' {
+		return false
+	}
+	if serializableSourceClassFQN(resolver, serializableJoin(moshiFilePackage(file), name)) != "" {
+		return false
+	}
+	for _, star := range lintImportsOf(file).stars {
+		if serializableSourceClassFQN(resolver, star+"."+name) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // serializableFQNDeclaresNestedType reports whether the type fqn, or a supertype of it, declares a nested type called
@@ -415,6 +469,14 @@ var serializableKotlinDefaults = map[string]string{
 	"Map": "kotlin.collections.Map", "Iterator": "kotlin.collections.Iterator", "Cloneable": "kotlin.Cloneable",
 	"IllegalStateException": "kotlin.IllegalStateException", "IllegalArgumentException": "kotlin.IllegalArgumentException",
 	"UnsupportedOperationException": "kotlin.UnsupportedOperationException",
+	// kotlin.collections typealiases of the java.util classes, and its abstract bases.
+	"ArrayList": "kotlin.collections.ArrayList", "HashMap": "kotlin.collections.HashMap",
+	"LinkedHashMap": "kotlin.collections.LinkedHashMap", "HashSet": "kotlin.collections.HashSet",
+	"LinkedHashSet": "kotlin.collections.LinkedHashSet", "AbstractList": "kotlin.collections.AbstractList",
+	"AbstractMutableList": "kotlin.collections.AbstractMutableList", "AbstractMap": "kotlin.collections.AbstractMap",
+	"AbstractMutableMap": "kotlin.collections.AbstractMutableMap", "AbstractSet": "kotlin.collections.AbstractSet",
+	"AbstractMutableSet": "kotlin.collections.AbstractMutableSet", "AbstractCollection": "kotlin.collections.AbstractCollection",
+	"AbstractMutableCollection": "kotlin.collections.AbstractMutableCollection",
 }
 
 // serializableDefaultImport resolves a simple name through the language's default imports (java.lang for Java;

@@ -131,3 +131,44 @@ func TestSerializableUsageWarmRunAfterInheritedNestedTypeChanges(t *testing.T) {
 	write("src/main/kotlin/p/Base.kt", "package p\n\nopen class Base\n")
 	check("nested Serializable removed again", []string{"Sub.kt:6"})
 }
+
+// A project without Kotlin files gets no source index, so a Java source class looks like a library class to the
+// resolver. The nested Serializable that Base declares must still shadow java.io's inside Sub (#2065 review); a
+// class with no other supertype is still reported.
+func TestSerializableUsageJavaOnlyProject(t *testing.T) {
+	dir := t.TempDir()
+	for rel, content := range map[string]string{
+		"src/main/java/q/Base.java": "package q;\n\npublic class Base {\n  public interface Serializable {}\n}\n",
+		"src/main/java/p/Sub.java": "package p;\n\nimport java.io.Serializable;\nimport q.Base;\n\nclass Sub extends Base {\n" +
+			"  static class Inner implements Serializable {}\n}\n",
+		"src/main/java/p/Plain.java": "package p;\n\nimport java.io.Serializable;\n\nclass Plain implements Serializable {}\n",
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stdout, stderr, code := runKrit(t, "--no-daemon", "--no-cache", "--no-type-oracle", "--enable-rules", "SerializableUsage", "-f", "json", "-q", dir)
+	if code > 1 {
+		t.Fatalf("krit exited %d: %s", code, stderr)
+	}
+	var report struct {
+		Findings []scopeFinding `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	var got []string
+	for _, f := range report.Findings {
+		if f.Rule == "SerializableUsage" {
+			got = append(got, fmt.Sprintf("%s:%d", filepath.Base(f.File), f.Line))
+		}
+	}
+	sort.Strings(got)
+	if strings.Join(got, "\n") != "Plain.java:5" {
+		t.Errorf("want only Plain.java:5, got %v", got)
+	}
+}

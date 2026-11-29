@@ -339,8 +339,25 @@ func TestSerializableUsageInheritedNestedTypes(t *testing.T) {
 		{"java superclass in another file", map[string]string{
 			"a/Base.java": "package a;\n\npublic class Base {\n  public interface Serializable {}\n}\n",
 			"a/Sub.java":  "package a;\n\nimport java.io.Serializable;\n\nclass Sub extends Base {\n  static class Inner implements Serializable {}\n}\n"}, nil},
-		{"enclosing class with an unplaceable supertype", map[string]string{
-			"a/A.kt": imp + "class Sub : Unknown() {\n  class Inner : Serializable\n}\n"}, nil},
+		{"enclosing class's supertype is a same-file typealias", map[string]string{
+			"a/A.kt": imp + "typealias Base = Any\n\nclass Sub : Base() {\n  class Inner : Serializable\n}\n"}, nil},
+		// A supertype no source class declares, in the package or a wildcard-imported one, is a library class, which
+		// is taken to declare no nested Serializable (#2065 review).
+		{"unimported supertype no source class declares", map[string]string{
+			"a/A.kt": imp + "class Sub : Unknown() {\n  class Inner : Serializable\n}\n"}, []string{"a/A.kt:6:9"}},
+		{"wildcard-imported library superclass", map[string]string{
+			"a/A.kt": imp + "import androidx.fragment.app.*\n\nclass MyFrag : Fragment() {\n  class State : Serializable\n}\n"},
+			[]string{"a/A.kt:8:9"}},
+		{"wildcard-imported source superclass with the nested type", map[string]string{
+			"b/Fragment.kt": "package b\n\nopen class Fragment {\n  interface Serializable\n}\n",
+			"a/A.kt":        imp + "import b.*\n\nclass MyFrag : Fragment() {\n  class State : Serializable\n}\n"}, nil},
+		{"kotlin.collections superclasses", map[string]string{
+			"a/A.kt": imp + "class T1 : AbstractList<Int>() {\n  override val size = 0\n  override fun get(index: Int) = 0\n  class S1 : Serializable\n}\n\n" +
+				"class T2 : HashMap<String, Int>() {\n  class S2 : Serializable\n}\n\nclass T3 : ArrayList<Int>() {\n  class S3 : Serializable\n}\n"},
+			[]string{"a/A.kt:12:9", "a/A.kt:16:9", "a/A.kt:8:9"}},
+		{"java wildcard-imported library superclass", map[string]string{
+			"a/A.java": "package a;\n\nimport android.view.*;\nimport java.io.Serializable;\n\nclass V1 extends View {\n  static class S1 implements Serializable {}\n}\n"},
+			[]string{"a/A.java:7:16"}},
 		// Neighbouring behaviour that must not change.
 		{"superclass without the nested type", map[string]string{
 			"a/Base.kt": "package a\n\nopen class Base {\n  class Other\n}\n",

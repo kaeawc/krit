@@ -4,6 +4,7 @@
 internal/hashutil/hash.go
 ---
 merge
+ignoredsrc
 gofmt
 build
 vet

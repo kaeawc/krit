@@ -3,6 +3,7 @@
 tests/parity/fir_golden_go_lines_test.go
 ---
 merge
+ignoredsrc
 gofmt
 build
 vet

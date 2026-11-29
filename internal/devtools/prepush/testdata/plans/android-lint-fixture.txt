@@ -3,4 +3,5 @@
 tests/fixtures/android-lint/RecyclerView/positive/lint-32.4.1.txt
 ---
 merge
+ignoredsrc
 test ./internal/rules krit:TestAndroidLintParityFixtures krit:TestChangelogLintParityFixtureCounts parity:TestFirGoldenGoLines

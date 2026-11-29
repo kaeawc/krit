@@ -3,6 +3,7 @@
 internal/oracle/daemon_jvm.go
 ---
 merge
+ignoredsrc
 gofmt
 build
 vet

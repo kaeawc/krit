@@ -3,5 +3,6 @@
 changelog.d/1807-changelog-fragments.md
 ---
 merge
+ignoredsrc
 changelog
 test krit:TestChangelogLintParityFixtureCounts

@@ -3,4 +3,5 @@ docs/configuration.md
 mkdocs.yml
 ---
 merge
+ignoredsrc
 docs

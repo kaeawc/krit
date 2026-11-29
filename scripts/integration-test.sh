@@ -82,15 +82,18 @@ if [ "${KRIT_INTEGRATION_SKIP_GO_TESTS:-0}" = 1 ]; then
     echo "=== Go Tests (compile only; KRIT_INTEGRATION_SKIP_GO_TESTS=1) ==="
     run_test "Compile all test packages" bash scripts/go-test.sh ./... -exec true
 else
+    # make test's timeout: cmd/krit alone takes 10-15 minutes under -p 4 on a
+    # 4-vCPU machine, past a fixed 600s (#1962).
+    go_test_timeout=$(bash scripts/go-test-timeout.sh)
     echo ""
     echo "=== Go Integration Tests ==="
-    run_test "CLI tests" go test ./cmd/krit/ -count=1 -timeout 600s
+    run_test "CLI tests" go test ./cmd/krit/ -count=1 -timeout "$go_test_timeout"
     run_test "LSP tests" go test ./cmd/krit-lsp/ -count=1 -timeout 60s
     run_test "MCP tests" go test ./cmd/krit-mcp/ -count=1 -timeout 60s
 
     echo ""
     echo "=== Unit Tests ==="
-    run_test "All packages" bash scripts/go-test.sh ./... -count=1 -timeout 600s
+    run_test "All packages" bash scripts/go-test.sh ./... -count=1 -timeout "$go_test_timeout"
 fi
 
 echo ""

@@ -57,10 +57,17 @@ func ignoredSrcRepo(t *testing.T, gitignore string, files ...string) string {
 // as if a branch changed one Java test file.
 func runIgnoredSrcOnly(t *testing.T, dir string) (string, error) {
 	t.Helper()
+	return runIgnoredSrcFor(t, dir, "plugin/src/test/java/Uses.java")
+}
+
+// runIgnoredSrcFor runs the hook with every check but ignoredsrc skipped,
+// as if a branch changed the given file.
+func runIgnoredSrcFor(t *testing.T, dir, changed string) (string, error) {
+	t.Helper()
 	cmd := exec.Command("bash", "scripts/pre-push.sh")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
-		"KRIT_PREPUSH_FILES=plugin/src/test/java/Uses.java",
+		"KRIT_PREPUSH_FILES="+changed,
 		"KRIT_PREPUSH_SKIP="+strings.Join(checksExcept(t, "ignoredsrc"), ","),
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 	)
@@ -82,6 +89,8 @@ func TestIgnoredSrcCatchesIgnoredSourceFile(t *testing.T) {
 		"coverage": {"coverage/\n", "plugin/src/main/kotlin/com/example/coverage/Report.kt"},
 		// A single ignored file, not a directory.
 		"file": {"*.gen.kt\n", "plugin/src/main/kotlin/com/example/Api.gen.kt"},
+		// A Kotlin script inside a source root.
+		"kts": {"", "plugin/src/main/kotlin/com/example/build/Config.kts"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := ignoredSrcRepo(t, tc.gitignore, tc.file)
@@ -113,5 +122,37 @@ func TestIgnoredSrcPassesNegatedOrNonSourceFiles(t *testing.T) {
 	)
 	if out, err := runIgnoredSrcOnly(t, dir); err != nil {
 		t.Fatalf("ignoredsrc failed on a tree with no ignored sources: %v\n%s", err, out)
+	}
+}
+
+// TestIgnoredSrcRunsOnGoOnlyPush: an ignored file is never in the diff, and
+// Go tests read the Kotlin and Java fixtures under tests/fixtures/ and
+// internal/rules/, so a push that changes only Go files must still run the
+// check (#2044 review).
+func TestIgnoredSrcRunsOnGoOnlyPush(t *testing.T) {
+	requireBashAndGit(t)
+	file := "tests/fixtures/positive/android/src/main/kotlin/com/x/build/Foo.kt"
+	dir := ignoredSrcRepo(t, "", file)
+	out, err := runIgnoredSrcFor(t, dir, "internal/rules/android_test.go")
+	if err == nil || !strings.Contains(out, file) {
+		t.Fatalf("a Go-only push passed with %s git-ignored (err=%v):\n%s", file, err, out)
+	}
+}
+
+// TestIgnoredSrcWithUntrackedFilesOff: status.showUntrackedFiles=no makes
+// git status default to -uno, which git refuses with --ignored=matching, so
+// the check passes -unormal itself.
+func TestIgnoredSrcWithUntrackedFilesOff(t *testing.T) {
+	requireBashAndGit(t)
+	file := "plugin/src/test/java/com/android/build/api/dsl/ApplicationExtension.java"
+	dir := ignoredSrcRepo(t, "", file)
+	cmd := exec.Command("git", "config", "status.showUntrackedFiles", "no")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git config: %v\n%s", err, out)
+	}
+	out, err := runIgnoredSrcOnly(t, dir)
+	if err == nil || !strings.Contains(out, file) {
+		t.Fatalf("ignoredsrc missed %s with status.showUntrackedFiles=no (err=%v):\n%s", file, err, out)
 	}
 }

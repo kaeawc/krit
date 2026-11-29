@@ -4,6 +4,7 @@
 internal/scanner/testpath.go
 ---
 merge
+ignoredsrc
 gofmt
 build
 vet

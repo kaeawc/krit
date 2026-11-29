@@ -13,11 +13,13 @@ build:
 # -timeout 30m: with a krit-fir jar present (make fir-jar), tests/parity
 # runs its FIR end-to-end tests and takes ~11 minutes alone on a 4-vCPU
 # machine, past go test's 10m default. CI's parity jobs use 30m too.
-# scripts/pre-push.sh reads GO_TEST_TIMEOUT from this line for its go test
-# runs, so a package that passes make test cannot time out in the hook (#1988).
+# scripts/go-test-timeout.sh reads GO_TEST_TIMEOUT from this line for the
+# pre-push hook's and make integration's go test runs, so a package that
+# passes make test cannot time out in them (#1988, #1962). KRIT_GO_TEST_TIMEOUT
+# overrides it everywhere, e.g. KRIT_GO_TEST_TIMEOUT=45m on a slow machine.
 GO_TEST_TIMEOUT := 30m
 test:
-	bash scripts/go-test.sh ./... -count=1 -timeout $(GO_TEST_TIMEOUT)
+	bash scripts/go-test.sh ./... -count=1 -timeout $(or $(KRIT_GO_TEST_TIMEOUT),$(GO_TEST_TIMEOUT))
 
 fir-jar:
 	bash scripts/build-dev-jar.sh krit-fir

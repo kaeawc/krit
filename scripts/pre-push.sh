@@ -22,11 +22,12 @@
 #   changelog changelog.d/ fragments are well-formed, and the branch adds no
 #             lines under CHANGELOG.md's ## [Unreleased] by hand
 #             (internal/devtools/changelogfrag; CI: changelog) (#1807)
-#   ignoredsrc no Kotlin or Java file under a src/<set>/{kotlin,java} root
-#             is git-ignored (the commit would leave it out, so CI fails to
-#             compile what built locally) (#1986)
+#   ignoredsrc on every push: no Kotlin (.kt, .kts) or Java file under a
+#             src/<set>/{kotlin,java} root is git-ignored (the commit would
+#             leave it out, so CI fails to compile what built locally) (#1986)
 #   test      go test on changed packages through scripts/go-test.sh, with
-#             make test's -timeout (the Makefile's GO_TEST_TIMEOUT), plus
+#             make test's -timeout (scripts/go-test-timeout.sh:
+#             $KRIT_GO_TEST_TIMEOUT, else the Makefile's GO_TEST_TIMEOUT), plus
 #             the rule fixture and FIR go-lines tests for fixture changes,
 #             and for Android Lint fixture, CHANGELOG.md or changelog.d/
 #             changes the cmd/krit Lint parity replay and CHANGELOG
@@ -104,10 +105,9 @@ plan_checks() {
 		go_changed=1
 	fi
 	GO_CHANGED=$go_changed
-	PLAN+=(merge)
-	if has_match '\.(kt|kts|java|gradle)$'; then
-		PLAN+=(ignoredsrc)
-	fi
+	# An ignored file is never in the diff, and Go tests read the Kotlin and
+	# Java fixtures under source roots, so this runs on every push.
+	PLAN+=(merge ignoredsrc)
 	if has_match '\.go$'; then
 		PLAN+=(gofmt)
 	fi
@@ -274,23 +274,25 @@ run_merge() {
 	return "$rc"
 }
 
-# ignored_jvm_sources prints the Kotlin and Java files under a
+# ignored_jvm_sources prints the Kotlin (.kt, .kts) and Java files under a
 # src/<set>/kotlin or src/<set>/java root that git ignores, one per line.
 # --ignored=matching prints each path an ignore rule matches without walking
 # into it, so big ignored trees (build/, node_modules/) stay cheap and build
 # output (outside every source root) never matches; a matched directory
 # inside a source root is searched for sources. `git ls-files -o -i
 # --directory` would collapse a new src/main/ holding only ignored files into
-# one entry above the source root and miss it.
+# one entry above the source root and miss it. -unormal is explicit because
+# status.showUntrackedFiles=no makes the default -uno, which git refuses
+# with --ignored=matching; -uall would list every untracked file for nothing.
 ignored_jvm_sources() {
 	local entry
-	git --no-optional-locks status --porcelain -z --ignored=matching --untracked-files=all |
+	git --no-optional-locks status --porcelain -z --ignored=matching --untracked-files=normal |
 		tr '\0' '\n' | sed -n 's/^!! //p' |
 		{ grep -E '(^|/)src/[A-Za-z0-9]+/(kotlin|java)/' || true; } |
 		while IFS= read -r entry; do
 			case "$entry" in
-				*/) find "$entry" -type f \( -name '*.kt' -o -name '*.java' \) ;;
-				*.kt|*.java) printf '%s\n' "$entry" ;;
+				*/) find "$entry" -type f \( -name '*.kt' -o -name '*.kts' -o -name '*.java' \) ;;
+				*.kt|*.kts|*.java) printf '%s\n' "$entry" ;;
 			esac
 		done | sort
 }
@@ -413,19 +415,17 @@ run_changelog() {
 		fail changelog "Add a changelog.d/ fragment instead; see changelog.d/README.md."
 }
 
-# go_test_timeout prints the -timeout make test passes to go test, read from
-# the Makefile's GO_TEST_TIMEOUT so the two cannot drift: a package that
-# passes make test must not hit Go's 10m default here (#1988).
+# go_test_timeout prints the -timeout make test passes to go test, so a
+# package that passes make test cannot hit Go's 10m default here (#1988).
 go_test_timeout() {
-	sed -n 's/^GO_TEST_TIMEOUT[[:space:]]*:*=[[:space:]]*\([0-9a-z.]*\)[[:space:]]*$/\1/p' Makefile | head -n 1
+	bash scripts/go-test-timeout.sh
 }
 
 run_test() {
 	step "go test (changed packages)"
 	local targets pkgs=() runs=() kruns=() cruns=() t parity_all=0 timeout
-	timeout=$(go_test_timeout)
-	if [ -z "$timeout" ]; then
-		fail test "Could not read GO_TEST_TIMEOUT from the Makefile; keep its 'GO_TEST_TIMEOUT := <duration>' line, or update go_test_timeout in scripts/pre-push.sh."
+	if ! timeout=$(go_test_timeout); then
+		fail test "No go test timeout; see the go-test-timeout message above."
 		return 0
 	fi
 	targets=$(test_targets | sort -u)

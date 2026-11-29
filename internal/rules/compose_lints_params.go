@@ -95,6 +95,13 @@ type ComposeViewModelInjectionRule struct {
 // composeLintsTypeSimpleName returns a type's simple name without type arguments or nullability: `Map` for
 // `kotlin.collections.Map<K, V>?`.
 func composeLintsTypeSimpleName(file *scanner.File, t uint32) string {
+	text := composeLintsTypeName(file, t)
+	return text[strings.LastIndex(text, ".")+1:]
+}
+
+// composeLintsTypeName returns a type's name as written, qualifier included, without type arguments or
+// nullability: `kotlin.collections.Map` for `kotlin.collections.Map<K, V>?`. It is "" for a non-user type.
+func composeLintsTypeName(file *scanner.File, t uint32) string {
 	if t == 0 {
 		return ""
 	}
@@ -107,8 +114,7 @@ func composeLintsTypeSimpleName(file *scanner.File, t uint32) string {
 	if file.FlatType(t) != "user_type" {
 		return ""
 	}
-	text := composeLintsTypeText(file, t)
-	return text[strings.LastIndex(text, ".")+1:]
+	return composeLintsTypeText(file, t)
 }
 
 func (r *ComposeMutableParametersRule) check(ctx *api.Context) {

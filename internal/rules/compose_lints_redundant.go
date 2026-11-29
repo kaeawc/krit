@@ -718,6 +718,74 @@ func (c *composeLintsUsageClassifier) projectObjectMemberUsage(file *scanner.Fil
 	return c.projectUsage(name, invoked, func(s scanner.Symbol) bool { return s.Owner == sym.FQN })
 }
 
+// receiverOwners returns the classes whose members a qualified call or read on receiver can reach: the declared class
+// of a local or parameter, and its supertypes. It is nil unless all of them are Kotlin project classes, objects or
+// interfaces, whose members krit sees (a library supertype may declare the member).
+func (c *composeLintsUsageClassifier) receiverOwners(file *scanner.File, scope composeLintsScope, receiver uint32) map[string]bool {
+	if receiver == 0 || file.FlatType(receiver) != "simple_identifier" {
+		return nil
+	}
+	decl := composeLintsLocalDecl(file, scope, receiver, file.FlatNodeText(receiver))
+	var t uint32
+	switch file.FlatType(decl) {
+	case "parameter", "class_parameter":
+		t = composeLintsDeclaredType(file, decl)
+	case "property_declaration":
+		if v, ok := file.FlatFindChild(decl, "variable_declaration"); ok {
+			t = composeLintsDeclaredType(file, v)
+		}
+	}
+	name := composeLintsTypeName(file, t)
+	if name == "" {
+		return nil
+	}
+	owners := map[string]bool{}
+	if !c.collectOwners(c.typeFQN(file, name), owners, 0) {
+		return nil
+	}
+	return owners
+}
+
+// collectOwners adds a project class FQN and its supertypes to owners; false when one is not a Kotlin project class,
+// object or interface.
+func (c *composeLintsUsageClassifier) collectOwners(fqn string, owners map[string]bool, depth int) bool {
+	if fqn == "" || depth > 8 {
+		return false
+	}
+	if owners[fqn] {
+		return true
+	}
+	sym, ok := c.index.SymbolByFQN(fqn)
+	if !ok || !composeLintsClassLike(sym.Kind) {
+		return false
+	}
+	f := c.files[sym.File]
+	if f == nil || f.Language != scanner.LangKotlin {
+		return false
+	}
+	decl := c.node(f, sym.StartByte, "class_declaration")
+	if decl == 0 {
+		decl = c.node(f, sym.StartByte, "object_declaration")
+	}
+	if decl == 0 {
+		return false
+	}
+	owners[fqn] = true
+	for spec := f.FlatFirstChild(decl); spec != 0; spec = f.FlatNextSib(spec) {
+		if f.FlatType(spec) != "delegation_specifier" {
+			continue
+		}
+		ut := f.FlatFirstChild(spec)
+		if t := f.FlatType(ut); t == "constructor_invocation" || t == "explicit_delegation" {
+			ut = f.FlatFirstChild(ut)
+		}
+		if ut == 0 || f.FlatType(ut) != "user_type" || !c.collectOwners(c.typeFQN(f, composeLintsTypeText(f, ut)), owners, depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
 // memberUsage classifies a selector name of a qualified call or read. A receiver that is an imported library class
 // or object is looked up in that class's members; otherwise krit does not know the receiver type and classifies
 // the name across the project and the libraries, abstaining when the receiver's type is one krit cannot see.
@@ -737,6 +805,13 @@ func (c *composeLintsUsageClassifier) memberUsage(file *scanner.File, scope comp
 	}
 	if u, ok := c.projectObjectMemberUsage(file, scope, receiver, name, invoked); ok {
 		return u
+	}
+	// b.content() on `b: B`: only B's own members (and its supertypes') can be called, and a member wins over any
+	// extension, so same-named members of other classes don't count.
+	if owners := c.receiverOwners(file, scope, receiver); owners != nil {
+		if u, ok := c.projectUsage(name, invoked, func(s scanner.Symbol) bool { return owners[s.Owner] }); ok {
+			return u
+		}
 	}
 	result := composeLintsUsageNone
 	if u, ok := c.projectUsage(name, invoked, nil); ok {
@@ -796,6 +871,9 @@ func (c *composeLintsUsageClassifier) callUsage(file *scanner.File, scope compos
 	callee := file.FlatFirstChild(call)
 	if file.FlatType(callee) == "call_expression" {
 		if suffix, ok := file.FlatFindChild(call, "call_suffix"); ok && file.FlatHasChildOfType(suffix, "value_arguments") {
+			if c.invokesPlainElement(file, scope, callee) {
+				return composeLintsUsageNone // cbs.first()() on a List<() -> Unit>
+			}
 			return composeLintsUsageUnknown // f()(): invoking a call result krit cannot type
 		}
 		return composeLintsUsageNone // f(x) { }: tree-sitter nests the call; the inner call is classified on its own
@@ -886,6 +964,78 @@ func (c *composeLintsUsageClassifier) invokedExpressionUsage(file *scanner.File,
 		return composeLintsUsageNone, false
 	}
 	return composeLintsUsageUnknown, true // screens[route]?.invoke(), f().invoke(): a value krit cannot type
+}
+
+// composeLintsElementContainers are the kotlin.collections types (default imports) whose element accessors return
+// an element: the last type argument (a Map's value).
+var composeLintsElementContainers = map[string]bool{"List": true, "MutableList": true, "ArrayList": true,
+	"Collection": true, "MutableCollection": true, "Iterable": true, "Set": true, "MutableSet": true, "Array": true,
+	"Sequence": true, "Map": true, "MutableMap": true}
+
+// composeLintsElementAccessors are the stdlib calls on those containers that return one element (or null).
+var composeLintsElementAccessors = map[string]bool{"first": true, "firstOrNull": true, "last": true,
+	"lastOrNull": true, "single": true, "singleOrNull": true, "get": true, "getOrNull": true, "getValue": true,
+	"elementAt": true, "elementAtOrNull": true, "random": true, "randomOrNull": true}
+
+// invokesPlainElement reports whether call is `recv.accessor(...)` returning an element that is a plain function:
+// recv a local or parameter declared as a kotlin.collections container (not shadowed by an import, a project
+// class or an unscanned star import) whose element type is a function type without @Composable, and accessor a
+// stdlib element accessor that no project declaration or scanned library member shares a name with.
+func (c *composeLintsUsageClassifier) invokesPlainElement(file *scanner.File, scope composeLintsScope, call uint32) bool {
+	nav := file.FlatFirstChild(call)
+	if file.FlatType(nav) != "navigation_expression" {
+		return false
+	}
+	suffix, ok := file.FlatFindChild(nav, "navigation_suffix")
+	if !ok {
+		return false
+	}
+	if accessor := file.FlatChildTextOrEmpty(suffix, "simple_identifier"); !composeLintsElementAccessors[accessor] || composeLintsLibraryComposableMembers[accessor] != 0 ||
+		len(c.symbolsNamed(accessor)) > 0 {
+		return false
+	}
+	recv := file.FlatFirstChild(nav)
+	if recv == 0 || file.FlatType(recv) != "simple_identifier" || c.receiverHoldsComposableLambda(file, scope, recv) {
+		return false
+	}
+	decl := composeLintsLocalDecl(file, scope, recv, file.FlatNodeText(recv))
+	var t uint32
+	switch file.FlatType(decl) {
+	case "parameter", "class_parameter":
+		t = composeLintsDeclaredType(file, decl)
+	case "property_declaration":
+		if v, ok := file.FlatFindChild(decl, "variable_declaration"); ok {
+			t = composeLintsDeclaredType(file, v)
+		}
+	}
+	if t != 0 && file.FlatType(t) == "nullable_type" {
+		t, _ = file.FlatFindChild(t, "user_type")
+	}
+	name := composeLintsTypeName(file, t)
+	if !composeLintsElementContainers[name] || c.typeFQN(file, name) != "" || c.isAliasName(name) || !c.starImportsKnown(file) {
+		return false
+	}
+	args, ok := file.FlatFindChild(t, "type_arguments")
+	if !ok {
+		return false
+	}
+	var elementType uint32 // the last type argument, past a variance modifier (`out`)
+	for p := file.FlatFirstChild(args); p != 0; p = file.FlatNextSib(p) {
+		if file.FlatType(p) != "type_projection" {
+			continue
+		}
+		elementType = 0
+		for child := file.FlatFirstChild(p); child != 0; child = file.FlatNextSib(child) {
+			switch file.FlatType(child) {
+			case "function_type", "user_type", "nullable_type", "parenthesized_type":
+				elementType = child
+			}
+		}
+	}
+	for elementType != 0 && (file.FlatType(elementType) == "nullable_type" || file.FlatType(elementType) == "parenthesized_type") {
+		elementType = file.FlatNamedChild(elementType, 0)
+	}
+	return elementType != 0 && file.FlatType(elementType) == "function_type"
 }
 
 // receiverHoldsComposableLambda reports whether a receiver chain (`tabs[i]`, `pair`, `screens.getValue(r)`) is
@@ -1232,11 +1382,12 @@ func (c *composeLintsUsageClassifier) valueReadUsage(file *scanner.File, scope c
 			}
 		}
 	}
-	name := composeLintsTypeSimpleName(file, t)
+	// The qualifier matters: `model.Result` is not kotlin.Result, whose value never reads the composition.
+	name := composeLintsTypeName(file, t)
 	switch {
 	case name == "":
 		return composeLintsUsageUnknown
-	case composeLintsStateTypes[name]:
+	case composeLintsStateTypes[name[strings.LastIndex(name, ".")+1:]]:
 		return composeLintsUsageOther
 	case composeLintsNonStateValueTypes[c.valueTypeFQN(file, name)]:
 		return composeLintsUsageNone
@@ -1249,8 +1400,9 @@ var composeLintsNonStateValueTypes = map[string]bool{"kotlin.Result": true, "kot
 	"kotlinx.coroutines.flow.StateFlow": true, "kotlinx.coroutines.flow.MutableStateFlow": true,
 	"androidx.lifecycle.LiveData": true, "androidx.lifecycle.MutableLiveData": true}
 
-// valueTypeFQN resolves a value's type name: an import, a project class, a star-imported scanned package that
-// names one of composeLintsNonStateValueTypes, or a default-imported kotlin type.
+// valueTypeFQN resolves a value's type name, simple or qualified: an import, a project class, a qualified name as
+// written, a star-imported scanned package that names one of composeLintsNonStateValueTypes, or a default-imported
+// kotlin type.
 func (c *composeLintsUsageClassifier) valueTypeFQN(file *scanner.File, name string) string {
 	if facts := fileFactsCache().Imports(file); facts != nil && facts.Aliases[name] != "" {
 		return facts.Aliases[name]

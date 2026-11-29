@@ -1,0 +1,3 @@
+src/main/java/com/example/JGuards.java:35:13: RequiresWindowSdk: Call requires window SDK extension level 6 (current is 5): `androidx.window.layout.WindowInfoTracker#getSupportedPostures`
+src/main/java/com/example/JGuards.java:38:13: RequiresWindowSdk: Call requires window SDK extension level 9 (current is 6): `androidx.window.layout.WindowInfoTracker#getCurrentWindowLayoutInfo`
+src/main/java/com/example/JGuards.java:43:9: RequiresWindowSdk: Call requires window SDK extension level 6: `androidx.window.layout.WindowInfoTracker#getSupportedPostures`

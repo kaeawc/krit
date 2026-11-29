@@ -1,0 +1,1 @@
+- src/main/java/com/example/JHalf.java:39:28: HalfFloat: Half-float type in expression widened to int # krit does not know the return type of Math.abs, a call of a library function

@@ -249,6 +249,9 @@ var javaSupportReadiness = JavaSupportMatrix{
 		"AnnotateVersionCheck":                    {Status: api.LanguageSupportSupported, Fixtures: []string{"tests/fixtures/android-lint/AnnotateVersionCheck/positive"}},
 		"WebViewApiAvailability":                  {Status: api.LanguageSupportSupported, Fixtures: []string{"tests/fixtures/android-lint/WebViewApiAvailability/positive"}},
 		"EnqueueWork":                             {Status: api.LanguageSupportSupported, Fixtures: []string{"tests/fixtures/android-lint/EnqueueWork/positive"}},
+		"RequiresFeature":                         {Status: api.LanguageSupportSupported, Fixtures: []string{"tests/fixtures/android-lint/RequiresFeature/positive"}},
+		"RequiresWindowSdk":                       {Status: api.LanguageSupportSupported, Fixtures: []string{"tests/fixtures/android-lint/RequiresWindowSdk/positive"}},
+		"HalfFloat":                               {Status: api.LanguageSupportSupported, Fixtures: []string{"tests/fixtures/android-lint/HalfFloat/positive"}},
 		"ReportShortcutUsage":                     {Status: api.LanguageSupportSupported, Fixtures: []string{"tests/fixtures/android-lint/ReportShortcutUsage/positive"}},
 	},
 }

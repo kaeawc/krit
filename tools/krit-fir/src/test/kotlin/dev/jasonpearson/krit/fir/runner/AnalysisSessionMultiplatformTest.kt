@@ -233,13 +233,12 @@ class AnalysisSessionMultiplatformTest {
         assertEquals("commonMain", MultiplatformSources.sourceSetName("/p/src/commonMain/kotlin"))
         assertEquals("main", MultiplatformSources.sourceSetName("/p/src/main/java"))
         assertNull(MultiplatformSources.sourceSetName("/p/commonMain/kotlin"))
-        assertTrue(generatedCommon("/p", "/p/build/generated/sqldelight/code/Db/commonMain"))
-        assertFalse(generatedCommon("/p", "/p/build/generated/ksp/jvm/jvmMain/kotlin"))
-        assertFalse(generatedCommon("/p", "/p/commonMain/kotlin"))
-        // The checkout's own path does not count: only what is below the project's roots.
-        assertFalse(generatedCommon("/work/commonMain/p", "/work/commonMain/p/build/generated/ksp/jvm/jvmMain/kotlin"))
-        assertFalse(generatedCommon("/generated/commonMain/p", "/generated/commonMain/p/src/other/kotlin"))
-        assertTrue(generatedCommon("/work/generated/p", "/work/generated/p/build/generated/ksp/metadata/commonMain/kotlin"))
+        assertTrue(generatedCommon("/p/build/generated/sqldelight/code/Db/commonMain"))
+        assertFalse(generatedCommon("/p/build/generated/ksp/jvm/jvmMain/kotlin"))
+        assertFalse(generatedCommon("/p/commonMain/kotlin"))
+        // The checkout's own path does not count: only what is below the root's last `generated` directory.
+        assertFalse(generatedCommon("/work/commonMain/p/build/generated/ksp/jvm/jvmMain/kotlin"))
+        assertTrue(generatedCommon("/work/generated/p/build/generated/ksp/metadata/commonMain/kotlin"))
         assertTrue(MultiplatformSources.stripCommentsAndStrings("a // expect fun b\nc").startsWith("a \nc"))
     }
 
@@ -247,24 +246,99 @@ class AnalysisSessionMultiplatformTest {
     // generated common roots; only the generator's own `generated` directory marks them.
     @Test
     fun generatedCommonRootsUnderAMovedBuildDirectoryAreCommon() {
-        assertTrue(generatedCommon("/p", "/p/out/generated/ksp/metadata/commonMain/kotlin"))
-        assertTrue(generatedCommon("/repo/shared", "/repo/build/shared/generated/sqldelight/code/Db/commonMain"))
-        assertFalse(generatedCommon("/p", "/p/out/generated/ksp/jvm/jvmMain/kotlin"))
-    }
-
-    // #1998: a root with no `generated` directory of its own is never a generated root, whatever
-    // directories the checkout sits under: the FIR check cache key ignores the checkout's location.
-    @Test
-    fun aGeneratedCommonVerdictDoesNotDependOnTheCheckoutLocation() {
-        for (checkout in listOf("/ci", "/ci/build/generated/x/commonMain", "/home/u/generated/commonMain")) {
-            assertFalse(generatedCommon("$checkout/p", "$checkout/p/custom/kotlin"), checkout)
-            assertTrue(generatedCommon("$checkout/p", "$checkout/p/build/generated/ksp/metadata/commonMain/kotlin"), checkout)
+        for (generated in listOf(null, true)) {
+            val known = { root: String -> if (generated == null) null else listOf(root) }
+            for (root in listOf("/p/out/generated/ksp/metadata/commonMain/kotlin",
+                "/repo/build/shared/generated/sqldelight/code/Db/commonMain")) {
+                assertTrue(generatedCommon(root, known(root)), "$root, generated=$generated")
+            }
+            val jvm = "/p/out/generated/ksp/jvm/jvmMain/kotlin"
+            assertFalse(generatedCommon(jvm, known(jvm)))
         }
     }
 
-    /** [root]'s verdict in a request whose other root is [project]'s commonMain. */
-    private fun generatedCommon(project: String, root: String): Boolean =
-        MultiplatformSources.generatedCommonRoots(listOf("$project/src/commonMain/kotlin", root)).contains(root)
+    // #1998 review: a root's verdict does not depend on the request's other roots. An out-of-tree root (a
+    // `--generated-srcjars` extraction, a build directory outside the project) or an empty one changed the
+    // directory the roots share, and with it the verdict, without changing the FIR check cache key.
+    @Test
+    fun aGeneratedCommonVerdictDoesNotDependOnTheOtherRoots() {
+        val generated = "/repo/shared/out/generated/ksp/metadata/commonMain/kotlin"
+        val outOfTree = "/home/u/.krit/srcjars/abc/generated/ksp/metadata/commonMain/kotlin"
+        val requests = listOf(
+            listOf("/repo/shared/src/commonMain/kotlin", generated),
+            listOf("/repo/shared/src/commonMain/kotlin", generated, outOfTree),
+            listOf("/repo/shared/src/commonMain/kotlin", generated, "/"),
+            listOf("/repo/shared/src/commonMain/kotlin", generated, ""),
+        )
+        for (dirs in requests) {
+            for (known in listOf(null, listOf(generated, outOfTree))) {
+                val roots = MultiplatformSources.generatedCommonRoots(dirs, known)
+                assertTrue(generated in roots, "$dirs, known=$known")
+                assertEquals(outOfTree in dirs, outOfTree in roots, "$dirs, known=$known")
+            }
+        }
+        // A hand-written root with no `generated` directory of its own, in a checkout under directories named
+        // `generated` and `commonMain`: an out-of-tree root shrank the shared directory to `/`, which put the
+        // checkout's directories in play and flipped its verdict.
+        val checkout = "/ci/generated/commonMain/repo"
+        val custom = "$checkout/shared/custom/kotlin"
+        val inTree = listOf("$checkout/shared/src/commonMain/kotlin", custom)
+        for (known in listOf(null, listOf(outOfTree))) {
+            val alone = custom in MultiplatformSources.generatedCommonRoots(inTree, known)
+            assertEquals(alone, custom in MultiplatformSources.generatedCommonRoots(inTree + outOfTree, known), "known=$known")
+            assertEquals(alone, custom in MultiplatformSources.generatedCommonRoots(inTree + "/", known), "known=$known")
+        }
+        assertFalse(custom in MultiplatformSources.generatedCommonRoots(inTree + outOfTree, listOf(outOfTree)))
+    }
+
+    // #1998: with the Gradle model's generated roots known, a hand-written root under a checkout directory
+    // named `generated` is never promoted, wherever the checkout is; a generated root is, wherever the checkout is.
+    @Test
+    fun aGeneratedCommonVerdictDoesNotDependOnTheCheckoutLocation() {
+        val srcjar = "/home/u/.krit/srcjars/abc/kotlin"
+        for (checkout in listOf("/ci", "/ci/build/generated/x/commonMain", "/home/u/generated/commonMain")) {
+            val custom = "$checkout/p/custom/kotlin"
+            val generated = "$checkout/p/build/generated/ksp/metadata/commonMain/kotlin"
+            // The srcjar root lies outside the checkout, so nothing the roots share hides the checkout's directories.
+            val roots = MultiplatformSources.generatedCommonRoots(
+                listOf("$checkout/p/src/commonMain/kotlin", custom, generated, srcjar), listOf(generated, srcjar))
+            assertEquals(setOf(generated), roots, checkout)
+        }
+    }
+
+    // #1998 review: a whole-repo request holds several modules' roots; each module's generated common root
+    // counts, whatever its build directory.
+    @Test
+    fun aMultiModuleRequestKeepsEachModulesGeneratedCommonRoots() {
+        val a = "/repo/a/build/generated/ksp/metadata/commonMain/kotlin"
+        val b = "/repo/b/out/generated/sqldelight/code/Db/commonMain"
+        val bJvm = "/repo/b/out/generated/ksp/jvm/jvmMain/kotlin"
+        val dirs = listOf("/repo/a/src/commonMain/kotlin", "/repo/a/src/jvmMain/kotlin", a,
+            "/repo/b/src/commonMain/kotlin", b, bJvm)
+        for (known in listOf(null, listOf(a, b, bJvm))) {
+            assertEquals(setOf(a, b), MultiplatformSources.generatedCommonRoots(dirs, known), "known=$known")
+        }
+    }
+
+    // #1998 review: end to end, a generated common root under `out/` puts its files in the common sources.
+    @Test
+    fun commonSourcesIncludeAGeneratedCommonRootUnderOut() {
+        val common = write("src/commonMain/kotlin/r/Store.kt", "package r\n\nfun stored(): Int = 1\n")
+        val generated = write("out/generated/ksp/metadata/commonMain/kotlin/r/K.kt", "package r\n")
+        val kspJvm = write("out/generated/ksp/jvm/jvmMain/kotlin/r/KJ.kt", "package r\n")
+        val jvm = write("src/jvmMain/kotlin/r/Jvm.kt", "package r\n")
+        val roots = listOf("out/generated/ksp/metadata/commonMain/kotlin", "out/generated/ksp/jvm/jvmMain/kotlin")
+            .map { tmp.resolve(it).toFile().path }
+        val dirs = listOf("src/commonMain/kotlin", "src/jvmMain/kotlin").map { tmp.resolve(it).toFile().path } + roots
+        for (known in listOf(null, roots)) {
+            assertEquals(listOf(common, generated),
+                MultiplatformSources.commonSources(dirs, listOf(common, generated, kspJvm, jvm), known), "known=$known")
+        }
+    }
+
+    /** [root]'s verdict in a request whose other root is a commonMain root, with [known] generated roots. */
+    private fun generatedCommon(root: String, known: List<String>? = null): Boolean =
+        MultiplatformSources.generatedCommonRoots(listOf("/p/src/commonMain/kotlin", root), known).contains(root)
 
     private fun session(vararg sourceSets: String) =
         AnalysisSession(sourceSets.map { tmp.resolve("src/$it/kotlin").toFile().path }, stdlibClasspath)

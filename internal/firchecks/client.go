@@ -89,8 +89,11 @@ type firDaemonRequest struct {
 	Command    string    `json:"command"`
 	Files      []fileRef `json:"files,omitempty"`
 	SourceDirs []string  `json:"sourceDirs,omitempty"`
-	Classpath  []string  `json:"classpath,omitempty"`
-	JvmTarget  string    `json:"jvmTarget,omitempty"`
+	// GeneratedSourceDirs are the source roots the Gradle model lists as
+	// generated (CompileTarget.GeneratedSourceDirs); absent when unknown.
+	GeneratedSourceDirs []string `json:"generatedSourceDirs,omitempty"`
+	Classpath           []string `json:"classpath,omitempty"`
+	JvmTarget           string   `json:"jvmTarget,omitempty"`
 	// KotlinArgs are the project's effective Kotlin compiler settings as
 	// compiler arguments (-language-version=2.0, -opt-in=x, -Xfoo). krit-fir
 	// re-filters them through its own allowlist; an empty list leaves the
@@ -704,13 +707,14 @@ func readFirDaemonLine(reader *bufio.Reader) (string, error) {
 func encodeCheckRequest(id int64, files []fileRef, sourceDirs, classpath, rules []string, ruleConfigs RuleConfigs, facts FileFacts, target CompileTarget) ([]byte, oracle.PathSpelling, error) {
 	requested, spelling := absoluteFileRefs(files)
 	req := firDaemonRequest{
-		ID:         id,
-		Command:    "check",
-		Files:      requested,
-		SourceDirs: oracle.AbsolutePaths(sourceDirs),
-		Classpath:  oracle.AbsolutePaths(classpath),
-		JvmTarget:  target.JvmTarget,
-		KotlinArgs: target.kotlinArgs(),
+		ID:                  id,
+		Command:             "check",
+		Files:               requested,
+		SourceDirs:          oracle.AbsolutePaths(sourceDirs),
+		GeneratedSourceDirs: target.generatedRoots(),
+		Classpath:           oracle.AbsolutePaths(classpath),
+		JvmTarget:           target.JvmTarget,
+		KotlinArgs:          target.kotlinArgs(),
 		// The daemon's working directory is not the caller's.
 		CompilerPluginClasspath: oracle.AbsolutePaths(target.Kotlin.Plugins.Classpath),
 		CompilerPluginOptions:   target.Kotlin.Plugins.Options,

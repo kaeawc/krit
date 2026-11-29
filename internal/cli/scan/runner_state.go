@@ -929,6 +929,7 @@ func (r *runner) productionFIRChecker() *firchecks.ProductionFirChecker {
 		checker.SourceDirs = oracle.FilterFIRSourceDirs(oracle.UnionSourceDirs(checker.SourceDirs, r.f.modelSourceDirs))
 		checker.JvmTarget = r.f.modelJvmTarget
 		checker.Kotlin = r.f.modelKotlin
+		checker.GeneratedSourceDirs = r.f.modelGeneratedSourceDirs
 		r.firChecker = checker
 	}
 	return r.firChecker

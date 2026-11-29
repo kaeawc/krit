@@ -9,6 +9,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/buildid"
 	"github.com/kaeawc/krit/internal/cache"
+	"github.com/kaeawc/krit/internal/fsutil"
 	"github.com/kaeawc/krit/internal/gradlemodel"
 	"github.com/kaeawc/krit/internal/hashutil"
 	"github.com/kaeawc/krit/internal/oracle"
@@ -134,6 +135,22 @@ func firInvocationFingerprintAt(root string, classpath []string, jarPath string,
 	// changing any source, so it must change the fingerprint.
 	if id := firstTarget(target).Kotlin.Identity(); id != "" {
 		fingerprint += "\x00kotlinSettings:" + id
+	}
+	// Appended only when known, so a project with no Gradle model keeps its
+	// fingerprint shape. Keyed under root like the other paths.
+	if roots := firstTarget(target).generatedRoots(); len(roots) > 0 {
+		keyed := make([]string, len(roots))
+		for i, r := range roots {
+			keyed[i] = r
+			if root != "" {
+				keyed[i] = fsutil.RelSlash(root, r)
+			}
+		}
+		rootsJSON, err := json.Marshal(keyed)
+		if err != nil {
+			rootsJSON = []byte(fmt.Sprintf("unencodable:%v", err))
+		}
+		fingerprint += "\x00generatedRoots:" + string(rootsJSON)
 	}
 	if len(facts.ScanPaths) > 0 {
 		// encoding/json sorts the keys. Appended only when present, so a

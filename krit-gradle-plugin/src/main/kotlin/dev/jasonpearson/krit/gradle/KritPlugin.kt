@@ -1025,11 +1025,12 @@ class KritPlugin : Plugin<Project> {
      * A library's Android resources setting. `buildFeatures.androidResources` holds it on AGP 8.x and
      * returns `androidResources { enable }` on 9.x, so one read covers both. Unset on 8.x it is null,
      * and AGP falls back to the `android.library.defaults.buildfeatures.androidresources` Gradle
-     * property, which defaults to true.
+     * property, which defaults to true and, like AGP's `OptionParsers.parseBoolean`, ignores case.
      */
     private fun libraryAndroidResources(project: Project): Boolean =
         androidDsl(project, "getBuildFeatures", "getAndroidResources") as? Boolean
-            ?: project.providers.gradleProperty(LIBRARY_ANDROID_RESOURCES_PROPERTY).orNull?.toBooleanStrictOrNull()
+            ?: project.providers.gradleProperty(LIBRARY_ANDROID_RESOURCES_PROPERTY).orNull
+                ?.lowercase(java.util.Locale.ROOT)?.toBooleanStrictOrNull()
             ?: true
 
     /**

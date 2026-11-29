@@ -1090,8 +1090,9 @@ class KritExportModelTest {
         assertEquals(emptyList<Any>(), sets.single { it["kind"] == "test" }["generatedClasspath"])
         assertEquals(1, (sets.single { it["kind"] == "androidTest" }["generatedClasspath"] as List<*>).size)
         val check = runWithFakeAndroid(root, "kritCheck", "--dry-run", "-PfakeNoResources")
+        // A library has no processDebugResources task at all (AGP 9.5.3); `generated task
+        // dependencies are opt in` pins that, and the application's (#2047).
         assertFalse(check.output.contains("RFile"), check.output)
-        assertFalse(check.output.contains(":processDebugResources SKIPPED"), check.output)
         assertTrue(check.output.contains(":processDebugAndroidTestResources SKIPPED"), check.output)
     }
 
@@ -1103,6 +1104,8 @@ class KritExportModelTest {
         val off = listOf(
             "buildFeatures" to listOf("-PfakeAgp8Dsl", "-PfakeNoResources"),
             "property" to listOf("-PfakeAgp8Dsl", "-Pandroid.library.defaults.buildfeatures.androidresources=false"),
+            // AGP's OptionParsers.parseBoolean lowercases the value first (#2047).
+            "property-uppercase" to listOf("-PfakeAgp8Dsl", "-Pandroid.library.defaults.buildfeatures.androidresources=FALSE"),
         )
         for ((name, args) in off) {
             val root = File(directory, "agp8-res-$name").also { it.mkdirs() }

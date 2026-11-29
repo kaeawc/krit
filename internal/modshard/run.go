@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -729,7 +730,7 @@ func unitKey(u Unit, jarPath string, ident *identities, check *checkContext) (st
 		add(ident.of(p))
 	}
 	add("|sources")
-	files := sourceFiles(append(append([]string{}, u.Spec.SourceRoots...), u.Spec.GeneratedSourceRoots...))
+	files := ownSources(u.Spec)
 	hashAll := func(paths []string) {
 		for _, p := range paths {
 			hash, err := oracle.ContentHash(p)
@@ -802,6 +803,24 @@ func sourceFiles(roots []string) []string {
 	}
 	sort.Strings(files)
 	return files
+}
+
+// ownSources lists the files a module compiles as its own: its exported SourceFiles (plus the files
+// of its generated roots) when it names them, as a Bazel target does for a directory it shares
+// with other targets (#1775), else every file under its roots.
+func ownSources(spec firchecks.ModuleSpec) []string {
+	if len(spec.SourceFiles) == 0 {
+		return sourceFiles(append(append([]string{}, spec.SourceRoots...), spec.GeneratedSourceRoots...))
+	}
+	files := sourceFiles(spec.GeneratedSourceRoots)
+	for _, f := range spec.SourceFiles {
+		if info, err := os.Stat(f); err == nil && !info.IsDir() &&
+			(strings.HasSuffix(f, ".kt") || strings.HasSuffix(f, ".java") || strings.HasSuffix(f, ".kts")) {
+			files = append(files, f)
+		}
+	}
+	sort.Strings(files)
+	return slices.Compact(files)
 }
 
 // mergeCached is merge, skipped when the output already holds the merge of exactly these units: the

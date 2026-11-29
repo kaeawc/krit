@@ -2,6 +2,7 @@ package firchecks
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kaeawc/krit/internal/android"
@@ -19,10 +20,13 @@ type ModuleFragment struct {
 // Platform, Kind and JVMTarget are omitted when unset so krit-fir applies its
 // defaults (jvm, main, and the session's JVM target).
 type ModuleSpec struct {
-	ID                   string           `json:"id"`
-	Platform             string           `json:"platform,omitempty"`
-	Kind                 string           `json:"kind,omitempty"`
-	SourceRoots          []string         `json:"sourceRoots"`
+	ID          string   `json:"id"`
+	Platform    string   `json:"platform,omitempty"`
+	Kind        string   `json:"kind,omitempty"`
+	SourceRoots []string `json:"sourceRoots"`
+	// SourceFiles, when set, narrows SourceRoots to these files: the module's own sources, for a
+	// directory several modules share (a Bazel package, #1775).
+	SourceFiles          []string         `json:"sourceFiles,omitempty"`
 	GeneratedSourceRoots []string         `json:"generatedSourceRoots"`
 	Classpath            []string         `json:"classpath"`
 	DependsOn            []string         `json:"dependsOn"`
@@ -114,6 +118,7 @@ func ModuleSpecsFromModel(m *gradlemodel.Model) []ModuleSpec {
 				Platform:             s.Platform,
 				Kind:                 s.Kind,
 				SourceRoots:          nonNil(s.SourceDirs),
+				SourceFiles:          slices.Clone(s.SourceFiles),
 				GeneratedSourceRoots: nonNil(s.GeneratedSourceDirs),
 				Classpath:            moduleClasspath(s),
 				DependsOn:            []string{},

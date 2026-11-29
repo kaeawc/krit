@@ -425,23 +425,28 @@ if grep -l '@@WORKSPACE@@\|@@EXECROOT@@' "${models[@]}"; then
 fi
 scan_home="$work/scan-home"
 mkdir -p "$scan_home"
-# Outside Bazel, Settings.kt is gated: :settings shares kotlin_settings/ with
-# :annotation, so no settings-group session applies its kotlinc_opts (#1775).
-# Its line-32 finding is then Go's, which fir.requireAuthoritativeRules
-# withholds by default (#1675); keep it until #1775 makes the file compile.
-scan_config="$work/export-model-krit.yml"
-cat krit.yml > "$scan_config"
-printf 'fir:\n  requireAuthoritativeRules: []\n' >> "$scan_config"
+# :settings shares kotlin_settings/ with :annotation. The model lists each
+# target's own files, so a settings-group session applies :settings's
+# kotlinc_opts to Settings.kt: it is authoritative (FIR analyzes 2 of 2 files)
+# and its line-32 finding is FIR's, with no fir.requireAuthoritativeRules
+# opt-out (#1775).
 rc=0
 scan="$(env -u KRIT_BAZEL_LOCAL_DIST HOME="$scan_home" KRIT_FIR_JAR="$DIST/krit-fir.jar" \
   KRIT_NO_JAR_DOWNLOAD=1 KRIT_NO_DAEMON_AUTOSTART=1 \
   "$DIST/krit" --no-daemon --no-cache --no-fir-daemon --fail-on-degraded -f plain --base-path . \
-  --config "$scan_config" typed/app/Consumer.kt kotlin_settings/Settings.kt 2>&1)" || rc=$?
+  typed/app/Consumer.kt kotlin_settings/Settings.kt 2>&1)" || rc=$?
 printf '%s\n' "$scan"
 if [ "$rc" != 1 ]; then
   echo "ERROR: krit exited $rc; want 1 (findings)" >&2
   exit 1
 fi
+case "$scan" in
+  *"FIR analyzed 2 of 2 files"*) ;;
+  *"FIR analyzed"*)
+    echo "ERROR: krit gated a file of the export_model scan; Settings.kt must compile with :settings's own settings (#1775)" >&2
+    exit 1
+    ;;
+esac
 for want in "typed/app/Consumer.kt:5:57:" "kotlin_settings/Settings.kt:32:"; do
   case "$scan" in
     *"$want"*UnnecessarySafeCall*) ;;

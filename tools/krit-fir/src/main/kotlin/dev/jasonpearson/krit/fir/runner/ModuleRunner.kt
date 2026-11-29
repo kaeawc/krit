@@ -32,6 +32,11 @@ data class ModuleSpec(
      * Their files are neither checked nor reported as this module's.
      */
     val contextSourceRoots: List<String> = emptyList(),
+    /**
+     * When not empty, the module's own files under [sourceRoots]: a Bazel target lists its srcs, so
+     * targets sharing a directory do not share files. Files of [generatedSourceRoots] always compile.
+     */
+    val sourceFiles: List<String> = emptyList(),
 ) {
     internal val edges get() = (dependsOn + friends).distinct()
     internal val roots get() = (sourceRoots + generatedSourceRoots + fragments.flatMap { it.sourceRoots }).distinct()
@@ -129,11 +134,15 @@ internal fun inRoots(path: String, roots: List<String>): Boolean {
     return roots.any { file.startsWith(File(it).canonicalFile.toPath()) }
 }
 
-internal fun moduleSources(spec: ModuleSpec): List<String> = spec.roots.flatMap { root ->
-    File(root).walkTopDown().onEnter { it.name !in prunedSourceDirectoryNames }
-        .filter { it.isFile && it.extension in setOf("kt", "java") }
-        .map { it.canonicalPath }.toList()
-}.distinct().sorted()
+internal fun moduleSources(spec: ModuleSpec): List<String> {
+    val own = spec.sourceFiles.map { File(it).canonicalPath }.toSet()
+    return spec.roots.flatMap { root ->
+        File(root).walkTopDown().onEnter { it.name !in prunedSourceDirectoryNames }
+            .filter { it.isFile && it.extension in setOf("kt", "java") }
+            .map { it.canonicalPath }
+            .filter { own.isEmpty() || it in own || inRoots(it, spec.generatedSourceRoots) }.toList()
+    }.distinct().sorted()
+}
 
 private fun digest(text: String): String = MessageDigest.getInstance("SHA-256")
     .digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -247,8 +256,14 @@ internal class ModuleRunner(
         for (module in modules) {
             for (root in module.roots) rootOwners.putIfAbsent(File(root).canonicalFile.toPath(), module.id)
         }
+        // A module that names its own files owns exactly those, whatever other modules' roots it shares.
+        val fileOwners = HashMap<String, String>()
+        for (module in modules) {
+            for (file in module.sourceFiles) fileOwners.putIfAbsent(File(file).canonicalPath, module.id)
+        }
         val ownerMemo = HashMap<String, String?>()
         fun owner(path: String): String? = ownerMemo.getOrPut(path) {
+            fileOwners[File(path).canonicalPath]?.let { return@getOrPut it }
             var current: java.nio.file.Path? = File(path).canonicalFile.toPath()
             var found: String? = null
             while (current != null && found == null) {
@@ -468,7 +483,7 @@ internal class ModuleRunner(
             value(listOf(module.id, module.platform, module.kind, module.sourceRoots, module.generatedSourceRoots,
                 module.classpath, module.dependsOn, module.friends, args.getValue(module.id), module.jvmTarget,
                 module.fragments.map { listOf(it.name, it.sourceRoots, it.refines) },
-                module.compilerPluginClasspath, module.compilerPluginOptions))
+                module.compilerPluginClasspath, module.compilerPluginOptions, module.sourceFiles))
             sources.getValue(module.id).forEach { content(File(it)) }
             module.classpath.forEach { content(File(it), true) }
             module.compilerPluginClasspath.forEach { content(File(it), true) }

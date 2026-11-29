@@ -36,8 +36,9 @@ func writeSymlinkedModel(t *testing.T, viaLink bool) (resolvedRoot, link, modelD
 		if err := os.WriteFile(filepath.Join(src, strings.ToUpper(name)+".kt"), []byte("package "+name+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		projects = append(projects, fmt.Sprintf(`{"path":":%s","dir":%q,"sourceSets":[{"name":"main","kind":"main","platform":"jvm","sourceDirs":[%q],"generatedSourceDirs":[%q]}]}`,
-			name, filepath.Join(spelled, name), filepath.Join(spelled, name, "src", "main", "kotlin"), filepath.Join(spelled, name, "build", "generated")))
+		projects = append(projects, fmt.Sprintf(`{"path":":%s","dir":%q,"sourceSets":[{"name":"main","kind":"main","platform":"jvm","sourceDirs":[%q],"sourceFiles":[%q],"generatedSourceDirs":[%q]}]}`,
+			name, filepath.Join(spelled, name), filepath.Join(spelled, name, "src", "main", "kotlin"),
+			filepath.Join(spelled, name, "src", "main", "kotlin", strings.ToUpper(name)+".kt"), filepath.Join(spelled, name, "build", "generated")))
 	}
 	modelDir = filepath.Join(resolvedRoot, ".krit", "gradle-model")
 	if err := os.MkdirAll(modelDir, 0o755); err != nil {
@@ -76,6 +77,10 @@ func TestPlanMatchesAScanPathThatIsASymlinkOfTheModelRoot(t *testing.T) {
 	check := &checkContext{files: map[string]bool{want: true}}
 	if got := check.requestedAmong(units[0].Sources); len(got) != 1 || got[0] != want {
 		t.Fatalf("requested files of %s = %v, want [%s]; sources %v", units[0].Spec.ID, got, want, units[0].Sources)
+	}
+	// The exported source files are respelled with the roots, or they would match no file the scan lists.
+	if got := units[0].Spec.SourceFiles; len(got) != 1 || got[0] != want || len(units[0].Sources) != 1 || units[0].Sources[0] != want {
+		t.Fatalf("source files %v, sources %v not respelled to %s", got, units[0].Sources, want)
 	}
 	if got := units[0].Spec.GeneratedSourceRoots; len(got) != 1 || got[0] != filepath.Join(link, "app", "build", "generated") {
 		t.Fatalf("generated roots %v not respelled", got)

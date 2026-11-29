@@ -114,6 +114,25 @@ class AnalysisSessionModulesTest {
         }
     }
 
+    // Two Bazel targets in one package directory compile only their own srcs, so each keeps its
+    // own settings: the guard compiles in the target with the flag and is gated in its sibling.
+    @Test fun modulesSharingADirectoryCompileOnlyTheirSourceFiles() {
+        val guard = "package g\nfun f(x: Any): Int = when (x) {\n    is String if x.isNotEmpty() -> 1\n    else -> 0\n}"
+        val a = source("pkg", "A", guard)
+        val b = source("pkg", "B", guard.replace("fun f", "fun h"))
+        val pinned = listOf("-language-version=2.1", "-api-version=2.1")
+        val flagged = module("a").copy(sourceRoots = listOf(tmp.resolve("pkg").toString()), sourceFiles = listOf(a), compilerArgs = pinned + "-Xwhen-guards")
+        val older = module("b").copy(sourceRoots = listOf(tmp.resolve("pkg").toString()), sourceFiles = listOf(b), compilerArgs = pinned)
+        assertEquals(listOf(java.io.File(a).canonicalPath), moduleSources(flagged))
+        run(listOf(flagged, older), listOf(a, b)) {
+            assertEquals(setOf(b), it.errorFiles.keys, it.toString())
+            assertEquals(1, it.succeeded, it.toString())
+            assertEquals(mapOf(a to "a"), it.decidingModules.filterKeys { f -> f == a }, it.toString())
+        }
+        // Without the file list the module owns every file under its root.
+        assertEquals(2, moduleSources(flagged.copy(sourceFiles = emptyList())).size)
+    }
+
     @Test fun moduleSettingsChangeInvalidatesOnlyThatModulesCompilation() {
         val guard = "package g\nfun f(x: Any): Int = when (x) {\n    is String if x.isNotEmpty() -> 1\n    else -> 0\n}"
         val a = source("a", "G", guard)

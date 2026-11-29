@@ -20,6 +20,7 @@ func writeRelocatedModel(t *testing.T, newRoot, oldRoot, oldHome string) string 
 			"sourceSets": []any{map[string]any{
 				"name": "main", "kind": "main",
 				"sourceDirs":          []string{oldRoot + "/app/src/main/kotlin"},
+				"sourceFiles":         []string{oldRoot + "/app/src/main/kotlin/App.kt"},
 				"generatedSourceDirs": []string{oldRoot + "/app/build/generated/ksp/main/kotlin"},
 				"classpath":           []string{jar, "/opt/sdk/platforms/android-36/android.jar"},
 				"generatedClasspath":  []string{oldRoot + "/app/build/R.jar"},
@@ -59,7 +60,7 @@ func TestLoadRelocatesModelRestoredUnderAnotherRoot(t *testing.T) {
 	project := model.Projects[0]
 	set := project.SourceSets[0]
 	got := map[string]any{
-		"dir": project.Dir, "sourceDirs": set.SourceDirs, "generatedSourceDirs": set.GeneratedSourceDirs,
+		"dir": project.Dir, "sourceDirs": set.SourceDirs, "sourceFiles": set.SourceFiles, "generatedSourceDirs": set.GeneratedSourceDirs,
 		"classpath": set.ClasspathEntries, "generatedClasspath": set.GeneratedClasspath,
 		"bootClasspath": set.BootClasspath, "compilerPluginClasspath": set.Kotlin.CompilerPluginClasspath,
 		"compilerPluginOptions": set.Kotlin.CompilerPluginOptions,
@@ -67,6 +68,7 @@ func TestLoadRelocatesModelRestoredUnderAnotherRoot(t *testing.T) {
 	want := map[string]any{
 		"dir":                     r + "/app",
 		"sourceDirs":              []string{r + "/app/src/main/kotlin"},
+		"sourceFiles":             []string{r + "/app/src/main/kotlin/App.kt"},
 		"generatedSourceDirs":     []string{r + "/app/build/generated/ksp/main/kotlin"},
 		"classpath":               []string{jar, "/opt/sdk/platforms/android-36/android.jar"},
 		"generatedClasspath":      []string{r + "/app/build/R.jar"},

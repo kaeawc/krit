@@ -179,14 +179,29 @@ public class FakeKmpPlugin implements Plugin<Project> {
             org.gradle.api.tasks.TaskProvider<FakeAndroidPlugin.FakeSourceGenerator> compile = project.getTasks().register(
                     "compileKotlinJvm", FakeAndroidPlugin.FakeSourceGenerator.class,
                     task -> task.getOutputDir().set(project.getLayout().getBuildDirectory().dir("classes/kotlin/jvm/main")));
-            project.getDependencies().add("jvmTestCompileClasspath",
-                    project.files(compile.flatMap(FakeAndroidPlugin.FakeSourceGenerator::getOutputDir)));
+            // -PfakeMixedOwnOutputs puts them in one files() call with a local jar instead (#1998).
+            if (project.hasProperty("fakeMixedOwnOutputs"))
+                project.getDependencies().add("jvmTestCompileClasspath", project.files(
+                        compile.flatMap(FakeAndroidPlugin.FakeSourceGenerator::getOutputDir), "libs/mixed.jar"));
+            else
+                project.getDependencies().add("jvmTestCompileClasspath",
+                        project.files(compile.flatMap(FakeAndroidPlugin.FakeSourceGenerator::getOutputDir)));
             project.getDependencies().add("jvmTestCompileClasspath", project.files("libs/local.jar"));
             // A jar a task writes under build/ is a real dependency, and its producer must run (#1987).
             org.gradle.api.tasks.TaskProvider<FakeJar> vendor = project.getTasks().register("vendorJar", FakeJar.class,
                     task -> task.getOutputFile().set(project.getLayout().getBuildDirectory().file("vendor/vendor.jar")));
             project.getDependencies().add("jvmTestCompileClasspath",
                     project.files(vendor.flatMap(FakeJar::getOutputFile)));
+            // The Android-KMP library's test compilations get the main compilation's outputs the
+            // same way, here built by compileAndroidMain (#1998).
+            if (androidKmpLibrary && androidKmpTests) {
+                org.gradle.api.tasks.TaskProvider<FakeAndroidPlugin.FakeSourceGenerator> androidMain = project.getTasks().register(
+                        "compileAndroidMain", FakeAndroidPlugin.FakeSourceGenerator.class,
+                        task -> task.getOutputDir().set(project.getLayout().getBuildDirectory().dir("classes/kotlin/android/main")));
+                for (String name : List.of("androidHostTestCompileClasspath", "androidDeviceTestCompileClasspath"))
+                    project.getDependencies().add(name,
+                            project.files(androidMain.flatMap(FakeAndroidPlugin.FakeSourceGenerator::getOutputDir)));
+            }
         }
         project.getGradle().projectsEvaluated(gradle -> {
             for (Target target : kotlin.getTargets())

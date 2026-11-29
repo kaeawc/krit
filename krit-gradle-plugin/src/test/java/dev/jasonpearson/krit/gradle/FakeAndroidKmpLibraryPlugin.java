@@ -42,6 +42,9 @@ public class FakeAndroidKmpLibraryPlugin implements Plugin<Project> {
             if (project.hasProperty("fakeAndroidKmpTests")) {
                 // Mirrors AGP 9.5.3's KmpVariantImpl: the device test is reachable only through
                 // getDeviceTests() (HasDeviceTests), here with a generated root like kspAndroidDeviceTest's.
+                // Measured on a real Android-KMP library with withHostTest {} and withDeviceTest {}
+                // (#1998): variant androidMain, deviceTests {AndroidTest=androidDeviceTest}, hostTests
+                // {UnitTest=androidHostTest}.
                 TaskProvider<FakeAndroidPlugin.FakeSourceGenerator> deviceKsp = project.getTasks().register(
                         "kspAndroidDeviceTest", FakeAndroidPlugin.FakeSourceGenerator.class,
                         task -> task.getOutputDir().set(project.getLayout().getBuildDirectory().dir("generated/ksp/android/androidDeviceTest/kotlin")));

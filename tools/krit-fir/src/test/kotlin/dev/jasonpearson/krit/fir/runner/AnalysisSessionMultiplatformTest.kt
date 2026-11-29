@@ -233,15 +233,38 @@ class AnalysisSessionMultiplatformTest {
         assertEquals("commonMain", MultiplatformSources.sourceSetName("/p/src/commonMain/kotlin"))
         assertEquals("main", MultiplatformSources.sourceSetName("/p/src/main/java"))
         assertNull(MultiplatformSources.sourceSetName("/p/commonMain/kotlin"))
-        assertTrue(MultiplatformSources.isGeneratedCommonRoot("/p/build/generated/sqldelight/code/Db/commonMain"))
-        assertFalse(MultiplatformSources.isGeneratedCommonRoot("/p/build/generated/ksp/jvm/jvmMain/kotlin"))
-        assertFalse(MultiplatformSources.isGeneratedCommonRoot("/p/commonMain/kotlin"))
-        // The checkout's own path does not count: only what is below the last `generated` directory.
-        assertFalse(MultiplatformSources.isGeneratedCommonRoot("/work/commonMain/p/build/generated/ksp/jvm/jvmMain/kotlin"))
-        assertFalse(MultiplatformSources.isGeneratedCommonRoot("/generated/commonMain/p/src/other/kotlin"))
-        assertTrue(MultiplatformSources.isGeneratedCommonRoot("/work/generated/p/build/generated/ksp/metadata/commonMain/kotlin"))
+        assertTrue(generatedCommon("/p", "/p/build/generated/sqldelight/code/Db/commonMain"))
+        assertFalse(generatedCommon("/p", "/p/build/generated/ksp/jvm/jvmMain/kotlin"))
+        assertFalse(generatedCommon("/p", "/p/commonMain/kotlin"))
+        // The checkout's own path does not count: only what is below the project's roots.
+        assertFalse(generatedCommon("/work/commonMain/p", "/work/commonMain/p/build/generated/ksp/jvm/jvmMain/kotlin"))
+        assertFalse(generatedCommon("/generated/commonMain/p", "/generated/commonMain/p/src/other/kotlin"))
+        assertTrue(generatedCommon("/work/generated/p", "/work/generated/p/build/generated/ksp/metadata/commonMain/kotlin"))
         assertTrue(MultiplatformSources.stripCommentsAndStrings("a // expect fun b\nc").startsWith("a \nc"))
     }
+
+    // #1998: a moved build directory (`out/`, or the root build directory's `<module>/`) holds the same
+    // generated common roots; only the generator's own `generated` directory marks them.
+    @Test
+    fun generatedCommonRootsUnderAMovedBuildDirectoryAreCommon() {
+        assertTrue(generatedCommon("/p", "/p/out/generated/ksp/metadata/commonMain/kotlin"))
+        assertTrue(generatedCommon("/repo/shared", "/repo/build/shared/generated/sqldelight/code/Db/commonMain"))
+        assertFalse(generatedCommon("/p", "/p/out/generated/ksp/jvm/jvmMain/kotlin"))
+    }
+
+    // #1998: a root with no `generated` directory of its own is never a generated root, whatever
+    // directories the checkout sits under: the FIR check cache key ignores the checkout's location.
+    @Test
+    fun aGeneratedCommonVerdictDoesNotDependOnTheCheckoutLocation() {
+        for (checkout in listOf("/ci", "/ci/build/generated/x/commonMain", "/home/u/generated/commonMain")) {
+            assertFalse(generatedCommon("$checkout/p", "$checkout/p/custom/kotlin"), checkout)
+            assertTrue(generatedCommon("$checkout/p", "$checkout/p/build/generated/ksp/metadata/commonMain/kotlin"), checkout)
+        }
+    }
+
+    /** [root]'s verdict in a request whose other root is [project]'s commonMain. */
+    private fun generatedCommon(project: String, root: String): Boolean =
+        MultiplatformSources.generatedCommonRoots(listOf("$project/src/commonMain/kotlin", root)).contains(root)
 
     private fun session(vararg sourceSets: String) =
         AnalysisSession(sourceSets.map { tmp.resolve("src/$it/kotlin").toFile().path }, stdlibClasspath)

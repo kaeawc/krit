@@ -23,7 +23,8 @@ func (r *CustomSplashScreenRule) Meta() api.RuleDescriptor {
 func (r *VectorDrawableCompatRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "VectorDrawableCompat", RuleSet: "android-lint", DefaultActive: true,
 		KnownLimitations: []string{
-			"minSdk and vectorDrawables.useSupportLibrary are read from literal assignments in the module's build script, and a module without a literal minSdk is not checked; the module path in the message comes from the nearest settings script and is `build.gradle` without one.",
+			"minSdk and vectorDrawables.useSupportLibrary are read from literal values in the module's build script (`useSupportLibrary = true`, Groovy `useSupportLibrary true` or `setUseSupportLibrary(true)`); a module without a literal minSdk, or with a useSupportLibrary value that is not a literal, is not checked. The module path in the message comes from the nearest settings script in or up to seven directories above the module, and is `build.gradle` without one.",
+			"A layout is matched only against vector drawables of its own res directory; Lint also finds them in dependency modules and sibling source sets.",
 		}}
 }
 

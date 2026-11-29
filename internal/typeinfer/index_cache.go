@@ -45,7 +45,10 @@ const (
 	// Bumped to 26 when classes in an enum's companion object joined it.
 	// Bumped to 27 when top-level FunctionDecls gained Extension, MinArgs and
 	// MaxArgs (#1940).
-	typeIndexCacheVersion = 27
+	// Bumped to 28 when Java supertype resolution changed: member types over
+	// single-type imports, java.lang names, known on-demand library classes
+	// and the default package (#1983).
+	typeIndexCacheVersion = 28
 )
 
 var (

@@ -556,8 +556,16 @@ func (r *defaultResolver) resolveJavaSupertype(ci *ClassInfo, fi *FileTypeInfo, 
 	if r.classes[name] == nil {
 		return name
 	}
-	if _, javaLang := KotlinAutoImports[name]; javaLang {
+	if javaLangTypeNames[name] {
 		return name
+	}
+	// With several on-demand imports, one that names a library class krit
+	// knows (android.widget.* for ImageView) is the one javac would use, so a
+	// source class of that simple name elsewhere does not take it over.
+	for _, pkg := range fi.JavaWildcardImports {
+		if knownLibraryClass(pkg + "." + name) {
+			return pkg + "." + name
+		}
 	}
 	switch {
 	case len(fi.JavaWildcardImports) == 1:
@@ -565,7 +573,57 @@ func (r *defaultResolver) resolveJavaSupertype(ci *ClassInfo, fi *FileTypeInfo, 
 	case fi.JavaPackage != "":
 		return fi.JavaPackage + "." + name
 	}
-	return name
+	// In the default package the name, which no default-package class
+	// declares, would still match the source class elsewhere through the
+	// simple-name lookup; `_` is a keyword since Java 9, so no class lives in
+	// that package and the qualified name matches nothing.
+	return javaUnresolvedPackage + "." + name
+}
+
+// javaUnresolvedPackage qualifies a default-package Java supertype that names
+// no class krit can see.
+const javaUnresolvedPackage = "_"
+
+// knownLibraryClass reports whether krit's framework tables know fqn as a
+// library class. They are fixed per krit build, so the resolved supertype
+// depends on no input outside the indexed sources.
+func knownLibraryClass(fqn string) bool {
+	if _, ok := KnownClassHierarchy[fqn]; ok {
+		return true
+	}
+	_, ok := KnownInterfaces[fqn]
+	return ok
+}
+
+// javaLangTypeNames are the public types of java.lang, which every Java file
+// imports on demand. A supertype written as one of them is java.lang's when
+// no enclosing or same-package class, or other on-demand import, declares it.
+var javaLangTypeNames = map[string]bool{
+	"AbstractMethodError": true, "Appendable": true, "ArithmeticException": true, "ArrayIndexOutOfBoundsException": true,
+	"ArrayStoreException": true, "AssertionError": true, "AutoCloseable": true, "Boolean": true, "BootstrapMethodError": true,
+	"Byte": true, "Character": true, "CharSequence": true, "Class": true, "ClassCastException": true,
+	"ClassCircularityError": true, "ClassFormatError": true, "ClassLoader": true, "ClassNotFoundException": true,
+	"ClassValue": true, "CloneNotSupportedException": true, "Cloneable": true, "Comparable": true, "Deprecated": true,
+	"Double": true, "Enum": true, "EnumConstantNotPresentException": true, "Error": true, "Exception": true,
+	"ExceptionInInitializerError": true, "Float": true, "FunctionalInterface": true, "IllegalAccessError": true,
+	"IllegalAccessException": true, "IllegalArgumentException": true, "IllegalCallerException": true,
+	"IllegalMonitorStateException": true, "IllegalStateException": true, "IllegalThreadStateException": true,
+	"IncompatibleClassChangeError": true, "IndexOutOfBoundsException": true, "InheritableThreadLocal": true,
+	"InstantiationError": true, "InstantiationException": true, "Integer": true, "InternalError": true,
+	"InterruptedException": true, "Iterable": true, "LayerInstantiationException": true, "LinkageError": true,
+	"Long": true, "MatchException": true, "Math": true, "Module": true, "ModuleLayer": true,
+	"NegativeArraySizeException": true, "NoClassDefFoundError": true, "NoSuchFieldError": true,
+	"NoSuchFieldException": true, "NoSuchMethodError": true, "NoSuchMethodException": true, "NullPointerException": true,
+	"Number": true, "NumberFormatException": true, "Object": true, "OutOfMemoryError": true, "Override": true,
+	"Package": true, "Process": true, "ProcessBuilder": true, "ProcessHandle": true, "Readable": true, "Record": true,
+	"ReflectiveOperationException": true, "Runnable": true, "Runtime": true, "RuntimeException": true,
+	"RuntimePermission": true, "SafeVarargs": true, "ScopedValue": true, "SecurityException": true, "SecurityManager": true,
+	"Short": true, "StackOverflowError": true, "StackTraceElement": true, "StackWalker": true, "StrictMath": true,
+	"String": true, "StringBuffer": true, "StringBuilder": true, "StringIndexOutOfBoundsException": true,
+	"SuppressWarnings": true, "System": true, "Thread": true, "ThreadDeath": true, "ThreadGroup": true,
+	"ThreadLocal": true, "Throwable": true, "TypeNotPresentException": true, "UnknownError": true,
+	"UnsatisfiedLinkError": true, "UnsupportedClassVersionError": true, "UnsupportedOperationException": true,
+	"VerifyError": true, "VirtualMachineError": true, "Void": true, "WrongThreadException": true,
 }
 
 // kotlinKeeps reports whether prev, a Kotlin class, keeps its name over ci,
@@ -584,7 +642,7 @@ func javaClassInfo(facts *javafacts.JavaFileFacts, class javafacts.JavaClassFact
 		Name:       class.Name,
 		FQN:        class.FQN,
 		Kind:       "class",
-		Supertypes: javaSupertypeNames(facts, class.Supertypes),
+		Supertypes: javaSupertypeNames(facts, class, class.Supertypes),
 		IsSealed:   class.Sealed,
 		IsAbstract: class.Abstract,
 		IsNested:   class.Nested,
@@ -614,14 +672,18 @@ func javaClassInfo(facts *javafacts.JavaFileFacts, class javafacts.JavaClassFact
 // resolveSupertypeNames from rewriting javafacts' cached slice, and the
 // qualified name puts the import into the class's cross-file facts, so
 // swapping only the import a supertype resolves through changes them.
-func javaSupertypeNames(facts *javafacts.JavaFileFacts, written []string) []string {
+//
+// A member type of an enclosing class wins over a single-type import, as in
+// javac (JLS §6.4.1): `import k.A; class Outer { static class A {} static
+// class B extends A {} }` names Outer.A, which resolveJavaSupertypes finds.
+func javaSupertypeNames(facts *javafacts.JavaFileFacts, class javafacts.JavaClassFact, written []string) []string {
 	if len(written) == 0 {
 		return nil
 	}
 	out := make([]string, len(written))
 	for i, st := range written {
 		out[i] = st
-		if strings.Contains(st, ".") {
+		if strings.Contains(st, ".") || javaEnclosingMemberType(facts, class, st) {
 			continue
 		}
 		if fqn := facts.Imports[st]; fqn != "" {
@@ -629,4 +691,28 @@ func javaSupertypeNames(facts *javafacts.JavaFileFacts, written []string) []stri
 		}
 	}
 	return out
+}
+
+// javaEnclosingMemberType reports whether a class enclosing class (in the same
+// file, as every enclosing class is) declares a member type called name.
+func javaEnclosingMemberType(facts *javafacts.JavaFileFacts, class javafacts.JavaClassFact, name string) bool {
+	if !class.Nested {
+		return false
+	}
+	for scope := class.FQN; scope != facts.Package; {
+		dot := strings.LastIndexByte(scope, '.')
+		if dot < 0 {
+			return false
+		}
+		scope = scope[:dot]
+		if scope == facts.Package {
+			return false
+		}
+		for _, decl := range facts.Declared {
+			if decl.FQN == scope+"."+name {
+				return true
+			}
+		}
+	}
+	return false
 }

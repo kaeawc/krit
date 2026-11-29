@@ -1,0 +1,2 @@
+src/com/example/WhenReview.kt:23:17: UnsafeLifecycleWhenUsage: Unsafe View access from finally/catch block inside of `Lifecycle.whenStarted` scope
+src/com/example/WhenReview.kt:45:17: UnsafeLifecycleWhenUsage: Unsafe View access from finally/catch block inside of `Lifecycle.whenStarted` scope

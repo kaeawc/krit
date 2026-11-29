@@ -1,0 +1,7 @@
+src/com/example/ImportedProofs.kt:13:22: NullSafeMutableLiveData: Expected non-nullable value
+src/com/example/Review.kt:11:22: NullSafeMutableLiveData: Expected non-nullable value
+src/com/example/Review.kt:16:22: NullSafeMutableLiveData: Expected non-nullable value
+src/com/example/Review.kt:21:22: NullSafeMutableLiveData: Expected non-nullable value
+src/com/example/Review.kt:38:26: NullSafeMutableLiveData: Expected non-nullable value
+src/com/example/Review.kt:56:63: NullSafeMutableLiveData: Expected non-nullable value
+src/com/example/Review.kt:63:22: NullSafeMutableLiveData: Expected non-nullable value

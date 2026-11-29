@@ -175,6 +175,20 @@ _TARGET_TOOLS = """\
 ) for tool in {tools}]
 """
 
+# A tool the local build lacks. The root `@krit//:krit-lsp` and `:krit-mcp`
+# aliases still need a target here, or `bazel build @krit//...` fails on a
+# dangling label. This one is incompatible with every platform: wildcard
+# builds skip it, and asking for it by name fails as incompatible.
+_MISSING_TOOL = """\
+# {tool} is not in ${local_dist} ({file}), so it is unavailable.
+filegroup(
+    name = {tool_name},
+    srcs = [],
+    target_compatible_with = ["@platforms//:incompatible"],
+    visibility = ["//visibility:public"],
+)
+"""
+
 _CONFIG_SETTING = """\
 config_setting(
     name = {name},
@@ -187,10 +201,23 @@ def _constraints(suffix):
 
 def _krit_toolchains_impl(rctx):
     toolchain_type = repr(str(Label("//toolchains:toolchain_type")))
-    tools = repr(["krit", "krit-lsp", "krit-mcp"])
+    tools = repr(_TOOLS)
     if _getenv(rctx, _LOCAL_DIST):
         # A local build runs on this machine only, so it is the one toolchain.
         host = _host_platform(rctx)
+        local = _getenv(rctx, _LOCAL_DIST)
+        ext = ".exe" if rctx.os.name.lower().startswith("windows") else ""
+        present = []
+        missing = []
+        for tool in _TOOLS:
+            path = rctx.path(local + "/" + tool + ext)
+
+            # Re-fetch when the tool appears or goes away.
+            rctx.watch(path)
+            if tool == "krit" or path.exists:
+                present.append(tool)
+            else:
+                missing.append((tool, path.basename))
         build = _TOOLCHAIN.format(
             name = repr("local"),
             constraints = _constraints(host) if host else "[]",
@@ -198,8 +225,15 @@ def _krit_toolchains_impl(rctx):
             toolchain_type = toolchain_type,
         ) + "\n" + _TARGET_TOOLS.format(
             actual = '"@%s//:" + tool' % rctx.attr.local_repo,
-            tools = tools,
+            tools = repr(present),
         )
+        for tool, file in missing:
+            build += "\n" + _MISSING_TOOL.format(
+                tool = tool,
+                local_dist = _LOCAL_DIST,
+                file = file,
+                tool_name = repr(tool),
+            )
     else:
         platforms = sorted(rctx.attr.platform_repos.items())
         build = "\n".join([

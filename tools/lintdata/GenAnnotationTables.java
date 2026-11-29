@@ -22,6 +22,7 @@ import org.w3c.dom.NodeList;
  * read, as Go source. See regen-annotation-tables.sh.
  *
  * <p>usage: GenAnnotationTables webkit-annotations.xml webkit-classes.jar window-classes.jar sdk-util-annotations.xml
+ * android.jar
  */
 public class GenAnnotationTables {
   static String q(String s) { return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""; }
@@ -68,8 +69,14 @@ public class GenAnnotationTables {
   }
 
   static List<Element> items(String xml) throws Exception {
-    NodeList nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(Paths.get(xml).toFile())
-        .getElementsByTagName("item");
+    // External annotations need no DOCTYPE; refuse one, and any external entity, so a hostile file cannot read others.
+    DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+    factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+    factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+    factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+    factory.setXIncludeAware(false);
+    factory.setExpandEntityReferences(false);
+    NodeList nodes = factory.newDocumentBuilder().parse(Paths.get(xml).toFile()).getElementsByTagName("item");
     List<Element> out = new ArrayList<>();
     for (int i = 0; i < nodes.getLength(); i++) out.add((Element) nodes.item(i));
     return out;
@@ -158,6 +165,14 @@ public class GenAnnotationTables {
     sb.append("var lintWebViewFeatureValues = map[string]string{\n");
     constants(args[1], "androidx/webkit/WebViewFeature").forEach((k, v) ->
         sb.append("\t").append(q(k)).append(": ").append(q(v)).append(",\n"));
+    sb.append("}\n\n");
+
+    // The SDK's feature names, which a @RequiresFeature checked with PackageManager#hasSystemFeature uses.
+    sb.append("// lintPackageManagerFeatures maps an android.content.pm.PackageManager FEATURE_ constant to its value.\n");
+    sb.append("var lintPackageManagerFeatures = map[string]string{\n");
+    constants(args[4], "android/content/pm/PackageManager").forEach((k, v) -> {
+      if (k.startsWith("FEATURE_")) sb.append("\t").append(q(k)).append(": ").append(q(v)).append(",\n");
+    });
     sb.append("}\n\n");
 
     // RequiresWindowSdk: androidx.window keeps @RequiresWindowSdkExtension (BINARY retention) in its class files.

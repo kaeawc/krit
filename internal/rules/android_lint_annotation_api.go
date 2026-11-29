@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kaeawc/krit/internal/filefacts"
@@ -49,6 +50,7 @@ const (
 	requiresWindowSdkFQN   = "androidx.window.RequiresWindowSdkExtension"
 	windowSdkExtensionsFQN = "androidx.window.WindowSdkExtensions"
 	webViewFeatureFQN      = "androidx.webkit.WebViewFeature"
+	packageManagerFQN      = "android.content.pm.PackageManager"
 )
 
 // annotationAPINodeTypes are the uses of a library member: calls, Kotlin property reads and callable references.
@@ -158,7 +160,8 @@ func lintAPIUseAt(file *scanner.File, idx uint32) (lintAPIUse, bool) {
 		}
 		u.Reference, u.Args = true, -1
 		u.ReceiverNode, u.ReceiverText = recv, strings.TrimSpace(file.FlatNodeText(recv))
-		u.Names = []string{name}
+		// `tracker::supportedPostures` references a Kotlin property through its getter.
+		u.Names = []string{name, "get" + strings.ToUpper(name[:1]) + name[1:]}
 		return u, true
 	}
 	return u, false
@@ -576,7 +579,7 @@ func (c featureChecker) checkCall(file *scanner.File, n uint32, and bool, lookup
 	}
 	if call.Name == c.method && and {
 		if c.class != "" && call.ReceiverNode != 0 {
-			if owner := lintResolvedClassName(file, call.ReceiverText); owner != "" && !strings.Contains(owner, c.class) {
+			if owner := c.receiverOwner(file, call); owner != "" && !strings.Contains(owner, c.class) {
 				return triFalse
 			}
 		}
@@ -584,7 +587,7 @@ func (c featureChecker) checkCall(file *scanner.File, n uint32, and bool, lookup
 			if !lintMaybeString(file, arg) {
 				continue
 			}
-			if v, ok := lintFeatureName(file, arg); ok {
+			if v, ok := lintFeatureName(file, arg, 0); ok {
 				return triOf(v == c.feature)
 			}
 			if lookup != nil {
@@ -592,7 +595,9 @@ func (c featureChecker) checkCall(file *scanner.File, n uint32, and bool, lookup
 					return triOf(v == c.feature)
 				}
 			}
-			return triFalse
+			// A parameter, field or call can hold the feature's name where krit cannot see it, so such a check counts and
+			// being unsure reports nothing. Anything else krit cannot evaluate (a reassigned var) names another feature.
+			return triOf(featureArgOpaque(file, arg, 0))
 		}
 		return triFalse
 	}
@@ -616,12 +621,28 @@ func (c featureChecker) checkCall(file *scanner.File, n uint32, and bool, lookup
 	case 1:
 		params := recyclerParams(file, fn)
 		inner := featureLookup{}
-		if v, ok := lintFeatureName(file, call.Args[0]); ok && len(params) == 1 {
+		if v, ok := lintFeatureName(file, call.Args[0], 0); ok && len(params) == 1 {
 			inner[recyclerName(file, params[0])] = v
 		}
 		return c.cond(file, expr, and, inner, depth+1)
 	}
 	return triUnknown
+}
+
+// receiverOwner returns the qualified class the check's receiver names, or the declared type of the instance it reads,
+// or "" when neither is known.
+func (c featureChecker) receiverOwner(file *scanner.File, call lintCall) string {
+	if owner := lintResolvedClassName(file, call.ReceiverText); owner != "" {
+		return owner
+	}
+	text := strings.TrimSpace(call.ReceiverText)
+	if !lintIdentOnly(text) {
+		return ""
+	}
+	if typ := lintDeclaredTypeText(file, call.Idx, text); typ != "" {
+		return lintResolvedClassName(file, typ)
+	}
+	return ""
 }
 
 // lambdaCallee follows a lambda passed to a call: into a same-file function that invokes the parameter it binds
@@ -665,7 +686,7 @@ func (c featureChecker) lambdaCallee(file *scanner.File, call, lambda uint32, de
 			lookup := featureLookup{}
 			for i, p := range params {
 				if i < len(view.Args) {
-					if v, ok := lintFeatureName(file, view.Args[i]); ok {
+					if v, ok := lintFeatureName(file, view.Args[i], 0); ok {
 						lookup[recyclerName(file, p)] = v
 					}
 				}
@@ -700,33 +721,45 @@ func lintLambdaArgumentOf(file *scanner.File, call, lambda uint32) bool {
 	return true
 }
 
-// precededByCheck ports isPrecededByFeatureCheck: an if earlier in the enclosing function whose failing feature check
-// returns at once (`if (!check) return`, or `if (check) … else return`).
+// precededByCheck ports isPrecededByFeatureCheck, narrowed to statements that run first: an `if` that is an earlier
+// statement of a block enclosing idx, whose failing feature check returns at once (`if (!check) return`, or
+// `if (check) … else return`). The walk goes out through lambdas, which run after such a return, and stops at a
+// function or class. An if inside an earlier statement's lambda or local function, whose return leaves only that
+// lambda or function, does not count; Lint counts it.
 func (c featureChecker) precededByCheck(file *scanner.File, idx uint32) bool {
-	fn, ok := flatEnclosingCallable(file, idx)
-	if !ok {
+	for child := idx; ; {
+		block, ok := file.FlatParent(child)
+		if !ok {
+			return false
+		}
+		switch file.FlatType(block) {
+		case "function_declaration", "method_declaration", "constructor_declaration", "anonymous_function", "class_body",
+			"source_file", "program":
+			return false
+		case "statements", "block":
+			for s := file.FlatFirstChild(block); s != 0 && s != child; s = file.FlatNextSib(s) {
+				if c.exitsUnlessChecked(file, s) {
+					return true
+				}
+			}
+		}
+		child = block
+	}
+}
+
+// exitsUnlessChecked reports an if statement whose branch for a failing feature check is an unconditional return.
+func (c featureChecker) exitsUnlessChecked(file *scanner.File, stmt uint32) bool {
+	if t := file.FlatType(stmt); t == "expression_statement" {
+		stmt = file.FlatNamedChild(stmt, 0)
+	}
+	switch file.FlatType(stmt) {
+	case "if_expression", "if_statement":
+	default:
 		return false
 	}
-	start := file.FlatStartByte(idx)
-	found := false
-	for _, kind := range []string{"if_expression", "if_statement"} {
-		file.FlatWalkNodes(fn, kind, func(n uint32) {
-			if found || file.FlatStartByte(n) >= start {
-				return
-			}
-			if inner, ok := flatEnclosingCallable(file, n); !ok || inner != fn {
-				return
-			}
-			cond, then, els := sdkIfParts(file, n)
-			if then != 0 && c.cond(file, cond, false, nil, 0) == triTrue && lintUnconditionalReturn(file, then) {
-				found = true
-			}
-			if els != 0 && c.cond(file, cond, true, nil, 0) == triTrue && lintUnconditionalReturn(file, els) {
-				found = true
-			}
-		})
-	}
-	return found
+	cond, then, els := sdkIfParts(file, stmt)
+	return (then != 0 && c.cond(file, cond, false, nil, 0) == triTrue && lintUnconditionalReturn(file, then)) ||
+		(els != 0 && c.cond(file, cond, true, nil, 0) == triTrue && lintUnconditionalReturn(file, els))
 }
 
 // lintUnconditionalReturn reports a branch that is a return, or a block holding only one.
@@ -764,22 +797,99 @@ func lintMaybeString(file *scanner.File, arg uint32) bool {
 	return true
 }
 
-// lintFeatureName evaluates a feature name: a string constant, or an androidx.webkit.WebViewFeature constant, whose
-// value can differ from its name.
-func lintFeatureName(file *scanner.File, arg uint32) (string, bool) {
+// featureConstantTables are the classes whose feature-name constants krit knows, by their values.
+var featureConstantTables = map[string]map[string]string{
+	webViewFeatureFQN: lintWebViewFeatureValues,
+	packageManagerFQN: lintPackageManagerFeatures,
+}
+
+// lintFeatureName evaluates a feature name: a string constant, an androidx.webkit.WebViewFeature constant (whose
+// value can differ from its name) or android.content.pm.PackageManager FEATURE_ constant written qualified or
+// imported, singly or on demand, or a local val holding one.
+func lintFeatureName(file *scanner.File, arg uint32, depth int) (string, bool) {
 	arg = trimSkipParens(file, arg)
+	if arg == 0 || depth > 3 {
+		return "", false
+	}
 	text := strings.Join(strings.Fields(file.FlatNodeText(arg)), "")
-	if i := strings.LastIndexByte(text, '.'); i > 0 && lintTypeRefMatches(file, text[:i], webViewFeatureFQN) {
-		v, ok := lintWebViewFeatureValues[text[i+1:]]
-		return v, ok
+	if i := strings.LastIndexByte(text, '.'); i > 0 {
+		for owner, values := range featureConstantTables {
+			if lintTypeRefMatches(file, text[:i], owner) {
+				v, ok := values[text[i+1:]]
+				return v, ok
+			}
+		}
 	}
 	if lintIdentOnly(text) {
-		if full, ok := lintImportsOf(file).bySimple[text]; ok && full == webViewFeatureFQN+"."+text {
-			v, ok := lintWebViewFeatureValues[text]
-			return v, ok
+		if init := lintInitializerOf(file, arg, text, false); init != 0 && init != arg {
+			return lintFeatureName(file, init, depth+1)
+		}
+		imports := lintImportsOf(file)
+		for owner, values := range featureConstantTables {
+			if full, ok := imports.bySimple[text]; ok {
+				if full == owner+"."+text {
+					v, ok := values[text]
+					return v, ok
+				}
+			} else if v, known := values[text]; known && slices.Contains(imports.stars, owner) {
+				return v, true
+			}
 		}
 	}
 	return lintEvalString(file, arg)
+}
+
+// featureArgOpaque reports a feature-name argument whose value krit cannot see from source: a call, a parameter, a
+// field or property (written bare, or qualified on a class other than WebViewFeature or PackageManager, whose
+// constants krit knows), or a local val holding one.
+func featureArgOpaque(file *scanner.File, arg uint32, depth int) bool {
+	arg = trimSkipParens(file, arg)
+	if arg == 0 || depth > 3 {
+		return false
+	}
+	switch file.FlatType(arg) {
+	case "call_expression", "method_invocation":
+		return true
+	case "navigation_expression", "field_access":
+		recv := strings.TrimSpace(file.FlatNodeText(file.FlatFirstChild(arg)))
+		return !lintTypeRefMatches(file, recv, webViewFeatureFQN) && !lintTypeRefMatches(file, recv, packageManagerFQN)
+	case "simple_identifier", "identifier":
+	default:
+		return false
+	}
+	name := file.FlatNodeText(arg)
+	fn, hasFn := flatEnclosingCallable(file, arg)
+	if binder := lintNameBinderAt(file, arg, name); binder != 0 {
+		// A function or lambda parameter, or a loop variable.
+		return true
+	}
+	if hasFn {
+		var local uint32
+		mutable := false
+		record := func(decl uint32, isVar bool) {
+			if file.FlatEndByte(decl) <= file.FlatStartByte(arg) && (local == 0 || file.FlatStartByte(decl) > file.FlatStartByte(local)) {
+				local, mutable = decl, isVar
+			}
+		}
+		file.FlatWalkNodes(fn, "property_declaration", func(decl uint32) {
+			if vd, ok := file.FlatFindChild(decl, "variable_declaration"); ok && lintDeclaredName(file, vd) == name {
+				kind, _ := file.FlatFindChild(decl, "binding_pattern_kind")
+				record(decl, strings.TrimSpace(file.FlatNodeText(kind)) == "var")
+			}
+		})
+		file.FlatWalkNodes(fn, "variable_declarator", func(decl uint32) {
+			if id, ok := file.FlatFindChild(decl, "identifier"); ok && file.FlatNodeText(id) == name {
+				if p, ok := file.FlatParent(decl); ok && file.FlatType(p) == "local_variable_declaration" {
+					record(decl, lintNameReassigned(file, fn, name))
+				}
+			}
+		})
+		if local != 0 {
+			return !mutable && featureArgOpaque(file, lintInitializerAfterEquals(file, local), depth+1)
+		}
+	}
+	// A member of the file or one declared elsewhere: a field.
+	return true
 }
 
 // lintResolvedClassName returns the qualified class a receiver text names through an import or the file's own
@@ -1090,5 +1200,17 @@ func windowIsVersionLookup(file *scanner.File, n uint32, depth int) bool {
 		return false
 	}
 	text := strings.TrimSpace(file.FlatNodeText(recv))
-	return lintIdentOnly(text) && lintTypeRefMatches(file, lintDeclaredTypeText(file, n, text), windowSdkExtensionsFQN)
+	if !lintIdentOnly(text) {
+		return false
+	}
+	if typ := lintDeclaredTypeText(file, n, text); typ != "" {
+		return lintTypeRefMatches(file, typ, windowSdkExtensionsFQN)
+	}
+	// `val ext = WindowSdkExtensions.getInstance()`, with no declared type.
+	if init := trimSkipParens(file, lintInitializerOf(file, recv, text, false)); init != 0 && init != recv {
+		if inner, ok := lintCallAt(file, init); ok && inner.Name == "getInstance" && len(inner.Args) == 0 {
+			return lintTypeRefMatches(file, inner.ReceiverText, windowSdkExtensionsFQN)
+		}
+	}
+	return false
 }

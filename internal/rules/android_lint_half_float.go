@@ -561,6 +561,10 @@ func halfWidenedType(file *scanner.File, expr uint32) (string, bool) {
 		case "short":
 		case "boolean", "byte", "void", halfClassFQN:
 			return "", false
+		case "kotlin.Unit", "java.lang.Void":
+			// Lint reports these: Kotlin UAST types a Unit call and a return as such. A value passed to a function or
+			// returned is not widened, so krit stops here as it does at Java's void (a recorded divergence).
+			return "", false
 		default:
 			return t, true
 		}

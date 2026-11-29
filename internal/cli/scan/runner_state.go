@@ -57,6 +57,7 @@ type runner struct {
 	tracker            perf.Tracker
 	cpuProfileFile     *os.File
 	trackedFiles       trackedfiles.Index
+	untracked          runUntracked
 
 	// sess owns the long-lived caches, parse caches, project model, and
 	// oracle daemon. One-shot CLI builds a fresh sess in scan.Run; the
@@ -1029,7 +1030,7 @@ func (r *runner) applyBaselinesAndDiff() (handled bool, code int) {
 }
 
 func (r *runner) applyDiffFilter(diff string) {
-	changedFiles, err := getChangedFiles(diff, r.paths)
+	changedFiles, err := getChangedFiles(diff, r.paths, r.untrackedUnderScanPaths)
 	if err != nil {
 		if *r.f.Verbose {
 			fmt.Fprintf(os.Stderr, "verbose: git diff failed: %v (showing all findings)\n", err)
@@ -1043,7 +1044,7 @@ func (r *runner) applyDiffFilter(diff string) {
 		fmt.Fprintf(os.Stderr, "verbose: --diff %s filtered %d → %d findings (file-level)\n",
 			diff, beforeCount, r.allColumns.Len())
 	}
-	changedLines, err := getChangedLineIntervals(diff, r.paths)
+	changedLines, err := getChangedLineIntervals(diff, r.paths, r.untrackedUnderScanPaths)
 	if err != nil {
 		if *r.f.Verbose {
 			fmt.Fprintf(os.Stderr, "verbose: git diff hunk parse failed: %v (using file-level filter)\n", err)
@@ -1321,9 +1322,9 @@ func (r *runner) prModeFiles() []string {
 	var err error
 	switch {
 	case *r.f.Diff != "":
-		changed, err = getChangedFiles(*r.f.Diff, r.paths)
+		changed, err = getChangedFiles(*r.f.Diff, r.paths, r.untrackedUnderScanPaths)
 	case *r.f.Delta != "":
-		changed, err = getChangedFiles(*r.f.Delta, r.paths)
+		changed, err = getChangedFiles(*r.f.Delta, r.paths, r.untrackedUnderScanPaths)
 	case *r.f.PRFiles != "":
 		changed, err = readPRFileList(*r.f.PRFiles)
 	default:

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/trackedfiles"
 )
 
 // gitRepo makes a repository at dir with files committed, and returns a git
@@ -54,11 +55,13 @@ func TestChangedFilesIncludeUntrackedFiles(t *testing.T) {
 	writeFile(t, newFile, "package a\n\nfun n() = 1\n")
 	writeFile(t, filepath.Join(repo, "app/build/generated/Gen.kt"), "package g\n")
 	writeFile(t, filepath.Join(repo, "lib/build.gradle.kts"), "// new module\n")
-	// From a subdirectory: git prints untracked names relative to it unless
-	// asked for repository-relative ones, as diff --name-only prints them.
+	// From a subdirectory: the scan path and the repository root are spelled
+	// from there, as the file walk spells them.
 	t.Chdir(filepath.Join(repo, "app"))
 
-	changed, err := getChangedFiles("HEAD", nil)
+	idx := &countingUntrackedIndex{CachedIndex: trackedfiles.NewUncachedGitIndex()}
+	r := &runner{f: freshScanFlags(t), paths: []string{repo}, trackedFiles: idx}
+	changed, err := getChangedFiles("HEAD", r.paths, r.untrackedUnderScanPaths)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,20 +71,60 @@ func TestChangedFilesIncludeUntrackedFiles(t *testing.T) {
 	if changed[filepath.Join(repo, "app/build/generated/Gen.kt")] {
 		t.Errorf("getChangedFiles lists an ignored file: %v", changed)
 	}
-	lines, err := getChangedLineIntervals("HEAD", nil)
+	lines, err := getChangedLineIntervals("HEAD", r.paths, r.untrackedUnderScanPaths)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := lines[newFile]; len(got) != 1 || got[0].start > 1 || got[0].end < 1<<20 {
 		t.Errorf("an untracked file's lines are not all changed: %v", got)
 	}
-	builds, err := changedBuildInputs("HEAD", repo)
+	builds, err := changedBuildInputs("HEAD", repo, r.untrackedInRepo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(builds, "lib/build.gradle.kts") {
 		t.Errorf("changedBuildInputs misses the untracked lib/build.gradle.kts: %q", builds)
 	}
+	if _, err := getChangedFiles("HEAD", r.paths, r.untrackedUnderScanPaths); err != nil {
+		t.Fatal(err)
+	}
+	// The run asks its index once per listing, both times for the
+	// repository root it scans, whose listing the file walk made (CachedIndex
+	// lists a root once per run): no git call of its own (#2098 review).
+	if want := []string{repo, repo}; !slices.Equal(idx.roots, want) {
+		t.Errorf("the run asked its index for untracked files under %q, want %q", idx.roots, want)
+	}
+
+	// A scan of lib/ sees lib/'s untracked files only, and a scan path naming
+	// a file sees it when it is untracked.
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{filepath.Join(repo, "lib"), []string{filepath.Join(repo, "lib/build.gradle.kts")}},
+		{newFile, []string{newFile}},
+		{filepath.Join(repo, "app/src/A.kt"), nil},
+	} {
+		scoped := &runner{paths: []string{tc.path}, trackedFiles: trackedfiles.NewUncachedGitIndex()}
+		got, err := scoped.untrackedUnderScanPaths()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("untracked files under %s = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+}
+
+// countingUntrackedIndex records the roots Untracked is asked for.
+type countingUntrackedIndex struct {
+	*trackedfiles.CachedIndex
+	roots []string
+}
+
+func (c *countingUntrackedIndex) Untracked(root string) ([]string, bool) {
+	c.roots = append(c.roots, root)
+	return c.CachedIndex.Untracked(root)
 }
 
 // The base scan gets --fail-on-degraded, and --gradle-project-outputs naming

@@ -71,14 +71,15 @@ func TestChangedFilesResolveFromASubdirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := filepath.Join(wd, "src", "main", "kotlin", "A.kt")
-	files, err := getChangedFiles("HEAD", []string{wd})
+	r := &runner{}
+	files, err := getChangedFiles("HEAD", []string{wd}, r.untrackedUnderScanPaths)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !files[want] || len(files) != 1 {
 		t.Fatalf("changed files = %v, want %s", files, want)
 	}
-	lines, err := getChangedLineIntervals("HEAD", []string{wd})
+	lines, err := getChangedLineIntervals("HEAD", []string{wd}, r.untrackedUnderScanPaths)
 	if err != nil {
 		t.Fatal(err)
 	}

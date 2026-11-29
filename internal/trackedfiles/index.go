@@ -63,6 +63,16 @@ type CachedIndex struct {
 
 	mu    sync.Mutex
 	cache map[string]cachedEntry
+	// untrackedCache memoizes untracked's listing per root, shared by Files
+	// and Untracked.
+	untrackedCache map[string][]string
+}
+
+// UntrackedIndex is an Index that also reports a root's untracked files on
+// their own.
+type UntrackedIndex interface {
+	Index
+	Untracked(root string) ([]string, bool)
 }
 
 type cachedEntry struct {
@@ -123,9 +133,41 @@ func NewUncachedGitIndex() *CachedIndex {
 // NewCachedIndex returns a memoizing index around runner.
 func NewCachedIndex(runner Runner) *CachedIndex {
 	return &CachedIndex{
-		runner: runner,
-		cache:  make(map[string]cachedEntry),
+		runner:         runner,
+		cache:          make(map[string]cachedEntry),
+		untrackedCache: make(map[string][]string),
 	}
+}
+
+// Untracked returns the files under root, relative to it, that git neither
+// tracks nor ignores. git lists them at most once per root for the index's
+// run, whether Files or Untracked asks first: --diff and --delta read the
+// listing the file walk already made (#1958). ok is false when the index
+// lists no untracked files.
+func (i *CachedIndex) Untracked(root string) ([]string, bool) {
+	if i == nil || i.untracked == nil {
+		return nil, false
+	}
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	return append([]string(nil), i.untrackedFor(root)...), true
+}
+
+// untrackedFor returns root's memoized untracked listing, listing it first
+// when no caller has.
+func (i *CachedIndex) untrackedFor(root string) []string {
+	i.mu.Lock()
+	files, ok := i.untrackedCache[root]
+	i.mu.Unlock()
+	if ok {
+		return files
+	}
+	files = i.untracked(root)
+	i.mu.Lock()
+	i.untrackedCache[root] = files
+	i.mu.Unlock()
+	return files
 }
 
 // Files returns a defensive copy of the tracked files for root.
@@ -149,7 +191,7 @@ func (i *CachedIndex) Files(root string) ([]string, bool) {
 	var untracked chan []string
 	if i.untracked != nil {
 		untracked = make(chan []string, 1)
-		go func() { untracked <- i.untracked(root) }()
+		go func() { untracked <- i.untrackedFor(root) }()
 	}
 	files, ok := i.runner.List(root)
 	files = append([]string(nil), files...)

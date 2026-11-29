@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kaeawc/krit/internal/pipeline"
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
@@ -21,7 +20,7 @@ type changedLineInterval struct {
 
 var diffHunkRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
-func getChangedLineIntervals(ref string, scanPaths []string) (map[string][]changedLineInterval, error) {
+func getChangedLineIntervals(ref string, scanPaths []string, untracked untrackedFiles) (map[string][]changedLineInterval, error) {
 	args := []string{"diff", "--unified=0", "--diff-filter=ACMR", ref, "--"}
 	args = append(args, scanPaths...)
 	cmd := exec.CommandContext(context.Background(), "git", args...)
@@ -36,14 +35,12 @@ func getChangedLineIntervals(ref string, scanPaths []string) (map[string][]chang
 	}
 	// An untracked file is new since ref (getChangedFiles): every line of it
 	// has changed.
-	untracked, err := pipeline.GitUntrackedFiles("", scanPaths)
+	newFiles, err := untracked()
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range untracked {
-		if abs := resolve(name); abs != "" {
-			result[abs] = []changedLineInterval{{start: 1, end: math.MaxInt}}
-		}
+	for _, path := range newFiles {
+		result[path] = []changedLineInterval{{start: 1, end: math.MaxInt}}
 	}
 	return result, nil
 }

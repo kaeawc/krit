@@ -68,8 +68,14 @@ public class GenAnnotationTables {
   }
 
   static List<Element> items(String xml) throws Exception {
-    NodeList nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(Paths.get(xml).toFile())
-        .getElementsByTagName("item");
+    // External annotations need no DOCTYPE; refuse one, and any external entity, so a hostile file cannot read others.
+    DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+    factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+    factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+    factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+    factory.setXIncludeAware(false);
+    factory.setExpandEntityReferences(false);
+    NodeList nodes = factory.newDocumentBuilder().parse(Paths.get(xml).toFile()).getElementsByTagName("item");
     List<Element> out = new ArrayList<>();
     for (int i = 0; i < nodes.getLength(); i++) out.add((Element) nodes.item(i));
     return out;

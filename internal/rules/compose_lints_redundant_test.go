@@ -921,27 +921,12 @@ fun RunFirst(cbs: List<() -> Unit>) {
 	}
 }
 
-// TestComposeReadOnlyComposableStarImportOrder pins that the classification of a name visible through several star
-// imports does not depend on their order: every permutation of the imports gives the same result, for both rules
-// (picking the project's plain overload would make the function redundant instead) (#1990).
-func TestComposeReadOnlyComposableStarImportOrder(t *testing.T) {
-	permutations := func(items []string) [][]string {
-		var out [][]string
-		var permute func(int)
-		permute = func(k int) {
-			if k == len(items) {
-				out = append(out, append([]string(nil), items...))
-				return
-			}
-			for i := k; i < len(items); i++ {
-				items[k], items[i] = items[i], items[k]
-				permute(k + 1)
-				items[k], items[i] = items[i], items[k]
-			}
-		}
-		permute(0)
-		return out
-	}
+// TestComposeReadOnlyComposableStarImportAbstention checks, for both rules, a name visible through several star
+// imports: an unscanned package or disagreeing project and library declarations make krit abstain (picking the
+// project's plain overload would make the function redundant instead), and a name only a scanned library declares
+// is read-only (#1990). Order independence is pinned by TestComposeLintsTopLevelUsageIgnoresStarImportOrder, which
+// permutes the classifier's sorted star-import list directly.
+func TestComposeReadOnlyComposableStarImportAbstention(t *testing.T) {
 	project := `package demo.res
 
 fun stringResource(id: Int): String = id.toString()
@@ -951,31 +936,149 @@ fun stringResource(id: Int): String = id.toString()
 		imports []string
 		want    bool
 	}{
-		// An unscanned package may declare a better overload: abstain whatever comes first.
 		{"unscanned", []string{"androidx.compose.ui.res.*", "com.squareup.picasso.*", "demo.other.*"}, false},
-		// The project's plain stringResource and the library's read-only one disagree: abstain.
 		{"disagreeing", []string{"androidx.compose.ui.res.*", "demo.res.*", "demo.other.*"}, false},
-		// Only the scanned library declares it: read-only.
 		{"scanned only", []string{"androidx.compose.ui.res.*", "demo.other.*"}, true},
 	}
 	for _, c := range cases {
-		for _, order := range permutations(c.imports) {
-			marker := ""
-			if c.want {
-				marker = " // want ComposeReadOnlyComposable"
-			}
-			var imports strings.Builder
-			for _, imp := range order {
-				imports.WriteString("import " + imp + "\n")
-			}
-			t.Run(c.name+"/"+strings.Join(order, ","), func(t *testing.T) {
-				checkComposeLintsWants(t, map[string]string{
-					"Res.kt":   project,
-					"Other.kt": "package demo.other\n\nval unrelated = 1\n",
-					"Label.kt": "package demo\n\nimport androidx.compose.runtime.Composable\n" + imports.String() +
-						"\n@Composable" + marker + "\nfun label(): String = stringResource(1)\n",
-				}, "ComposeReadOnlyComposable", "ComposeRedundantComposable")
-			})
+		marker := ""
+		if c.want {
+			marker = " // want ComposeReadOnlyComposable"
 		}
+		var imports strings.Builder
+		for _, imp := range c.imports {
+			imports.WriteString("import " + imp + "\n")
+		}
+		t.Run(c.name, func(t *testing.T) {
+			checkComposeLintsWants(t, map[string]string{
+				"Res.kt":   project,
+				"Other.kt": "package demo.other\n\nval unrelated = 1\n",
+				"Label.kt": "package demo\n\nimport androidx.compose.runtime.Composable\n" + imports.String() +
+					"\n@Composable" + marker + "\nfun label(): String = stringResource(1)\n",
+			}, "ComposeReadOnlyComposable", "ComposeRedundantComposable")
+		})
 	}
+}
+
+// TestComposeRedundantComposableTypedReceiverShadows checks that a receiver's declared type resolves through the
+// nearer declarations Kotlin sees first: a class nested in an enclosing class, a local class or a type parameter
+// named like a top-level class makes krit abstain instead of reading the top-level class's member (#2064 review).
+func TestComposeRedundantComposableTypedReceiverShadows(t *testing.T) {
+	checkComposeLintsWants(t, map[string]string{
+		"Types.kt": `package demo
+
+import androidx.compose.runtime.Composable
+
+class A(val content: @Composable () -> Unit)
+
+class B(val content: () -> Unit)
+`,
+		"Use.kt": `package demo
+
+import androidx.compose.runtime.Composable
+
+@Composable
+fun UseLocalClass() {
+    class B(val content: @Composable () -> Unit)
+    val b: B = B {}
+    b.content()
+}
+
+class Outer {
+    class B(val content: @Composable () -> Unit)
+
+    @Composable
+    fun UseNested(b: B) {
+        b.content()
+    }
+}
+
+@Composable
+fun <B : A> UseTypeParam(b: B) {
+    b.content()
+}
+
+class Generic<B : A>(val b: B) {
+    @Composable
+    fun UseClassTypeParam() {
+        b.content()
+    }
+}
+
+@Composable // want ComposeRedundantComposable
+fun UseTopLevel(b: B) {
+    b.content()
+}
+`,
+	}, "ComposeRedundantComposable")
+}
+
+// TestComposeRedundantComposableElementAccessorMembers checks that a member of an unrelated class named like an
+// element accessor does not switch off the plain-element rule, while a top-level or extension declaration does
+// (#2064 review).
+func TestComposeRedundantComposableElementAccessorMembers(t *testing.T) {
+	checkComposeLintsWants(t, map[string]string{"Box.kt": `package demo
+
+import androidx.compose.runtime.Composable
+
+class Box<T>(val item: T) {
+    fun first(): T = item
+}
+
+@Composable // want ComposeRedundantComposable
+fun PlainFirst(cbs: List<() -> Unit>) {
+    cbs.first()()
+}
+`}, "ComposeRedundantComposable")
+	checkComposeLintsWants(t, map[string]string{"Box.kt": `package demo
+
+import androidx.compose.runtime.Composable
+
+class Box<T>(val item: T) {
+    fun List<() -> Unit>.first(): @Composable () -> Unit = {}
+
+    @Composable
+    fun MemberExtensionFirst(cbs: List<() -> Unit>) {
+        cbs.first()()
+    }
+}
+`}, "ComposeRedundantComposable")
+}
+
+// TestComposeRedundantComposableStateLookalikes checks that `.value` counts as a Compose State read only for a type
+// that resolves to androidx.compose.runtime: a project class named State is classified by its own value, and a
+// State from another library abstains (#2064 review).
+func TestComposeRedundantComposableStateLookalikes(t *testing.T) {
+	checkComposeLintsWants(t, map[string]string{
+		"Fake.kt": `package fake
+
+class State<T>(val value: T)
+`,
+		"Use.kt": `package demo
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import vendor.state.MutableState
+
+@Composable // want ComposeRedundantComposable
+fun ReadQualifiedFake(s: fake.State<Int>) = s.value
+
+@Composable
+fun ReadRuntime(s: State<Int>) = s.value
+
+@Composable
+fun ReadQualifiedRuntime(s: androidx.compose.runtime.MutableState<Int>) = s.value
+
+@Composable
+fun ReadVendor(s: MutableState<Int>) = s.value
+`,
+		"Imported.kt": `package demo.imported
+
+import androidx.compose.runtime.Composable
+import fake.State
+
+@Composable // want ComposeRedundantComposable
+fun ReadImportedFake(s: State<Int>) = s.value
+`,
+	}, "ComposeRedundantComposable")
 }

@@ -736,7 +736,7 @@ func (c *composeLintsUsageClassifier) receiverOwners(file *scanner.File, scope c
 		}
 	}
 	name := composeLintsTypeName(file, t)
-	if name == "" {
+	if name == "" || composeLintsTypeNameShadowed(file, t, name) {
 		return nil
 	}
 	owners := map[string]bool{}
@@ -744,6 +744,32 @@ func (c *composeLintsUsageClassifier) receiverOwners(file *scanner.File, scope c
 		return nil
 	}
 	return owners
+}
+
+// composeLintsTypeNameShadowed reports whether a type name written at node may name something nearer than the class
+// typeFQN resolves (imports, the package, star imports): a type parameter of an enclosing function or class, or a
+// class, object or type alias declared in an enclosing block (a local class) or class body (a nested class). A
+// qualified name is judged by its first segment.
+func composeLintsTypeNameShadowed(file *scanner.File, node uint32, name string) bool {
+	name, _, _ = strings.Cut(name, ".")
+	for p, ok := file.FlatParent(node); ok; p, ok = file.FlatParent(p) {
+		switch file.FlatType(p) {
+		case "function_declaration", "class_declaration":
+			if composeLintsTypeParameters(file, p)[name] {
+				return true
+			}
+		case "statements", "class_body", "enum_class_body":
+			for child := file.FlatFirstChild(p); child != 0; child = file.FlatNextSib(child) {
+				switch file.FlatType(child) {
+				case "class_declaration", "object_declaration", "type_alias":
+					if acrDeclarationName(file, child) == name {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // collectOwners adds a project class FQN and its supertypes to owners; false when one is not a Kotlin project class,
@@ -779,7 +805,8 @@ func (c *composeLintsUsageClassifier) collectOwners(fqn string, owners map[strin
 		if t := f.FlatType(ut); t == "constructor_invocation" || t == "explicit_delegation" {
 			ut = f.FlatFirstChild(ut)
 		}
-		if ut == 0 || f.FlatType(ut) != "user_type" || !c.collectOwners(c.typeFQN(f, composeLintsTypeText(f, ut)), owners, depth+1) {
+		if ut == 0 || f.FlatType(ut) != "user_type" || composeLintsTypeNameShadowed(f, ut, composeLintsTypeText(f, ut)) ||
+			!c.collectOwners(c.typeFQN(f, composeLintsTypeText(f, ut)), owners, depth+1) {
 			return false
 		}
 	}
@@ -934,6 +961,9 @@ func (c *composeLintsUsageClassifier) readUsage(file *scanner.File, scope compos
 			}
 		}
 	case "value":
+		if c.receiverOwners(file, scope, receiver) != nil {
+			break // a project class's own value (a State lookalike, say): classified as its member below
+		}
 		return c.valueReadUsage(file, scope, receiver)
 	}
 	if root, selectors := composeLintsChain(file, nav); root != 0 && file.FlatType(root) == "simple_identifier" &&
@@ -980,7 +1010,8 @@ var composeLintsElementAccessors = map[string]bool{"first": true, "firstOrNull":
 // invokesPlainElement reports whether call is `recv.accessor(...)` returning an element that is a plain function:
 // recv a local or parameter declared as a kotlin.collections container (not shadowed by an import, a project
 // class or an unscanned star import) whose element type is a function type without @Composable, and accessor a
-// stdlib element accessor that no project declaration or scanned library member shares a name with.
+// stdlib element accessor that no top-level or extension project declaration, nor a scanned library member, shares a
+// name with.
 func (c *composeLintsUsageClassifier) invokesPlainElement(file *scanner.File, scope composeLintsScope, call uint32) bool {
 	nav := file.FlatFirstChild(call)
 	if file.FlatType(nav) != "navigation_expression" {
@@ -991,7 +1022,7 @@ func (c *composeLintsUsageClassifier) invokesPlainElement(file *scanner.File, sc
 		return false
 	}
 	if accessor := file.FlatChildTextOrEmpty(suffix, "simple_identifier"); !composeLintsElementAccessors[accessor] || composeLintsLibraryComposableMembers[accessor] != 0 ||
-		len(c.symbolsNamed(accessor)) > 0 {
+		c.extensionCandidate(accessor) {
 		return false
 	}
 	recv := file.FlatFirstChild(nav)
@@ -1012,7 +1043,8 @@ func (c *composeLintsUsageClassifier) invokesPlainElement(file *scanner.File, sc
 		t, _ = file.FlatFindChild(t, "user_type")
 	}
 	name := composeLintsTypeName(file, t)
-	if !composeLintsElementContainers[name] || c.typeFQN(file, name) != "" || c.isAliasName(name) || !c.starImportsKnown(file) {
+	if !composeLintsElementContainers[name] || c.typeFQN(file, name) != "" || c.isAliasName(name) || !c.starImportsKnown(file) ||
+		composeLintsTypeNameShadowed(file, t, name) {
 		return false
 	}
 	args, ok := file.FlatFindChild(t, "type_arguments")
@@ -1036,6 +1068,28 @@ func (c *composeLintsUsageClassifier) invokesPlainElement(file *scanner.File, sc
 		elementType = file.FlatNamedChild(elementType, 0)
 	}
 	return elementType != 0 && file.FlatType(elementType) == "function_type"
+}
+
+// extensionCandidate reports whether a project declaration named name could be what `container.name(...)` calls on a
+// kotlin.collections container: a top-level declaration, or a function with an extension receiver (a member
+// extension too). A member of an unrelated class cannot be.
+func (c *composeLintsUsageClassifier) extensionCandidate(name string) bool {
+	for _, s := range c.symbolsNamed(name) {
+		if s.Owner == "" {
+			return true
+		}
+		if s.Kind != "function" {
+			continue
+		}
+		f := c.files[s.File]
+		if f == nil {
+			return true
+		}
+		if fn := c.node(f, s.StartByte, "function_declaration"); fn == 0 || composeLintsReceiverType(f, fn) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // receiverHoldsComposableLambda reports whether a receiver chain (`tabs[i]`, `pair`, `screens.getValue(r)`) is
@@ -1388,6 +1442,9 @@ func (c *composeLintsUsageClassifier) valueReadUsage(file *scanner.File, scope c
 	case name == "":
 		return composeLintsUsageUnknown
 	case composeLintsStateTypes[name[strings.LastIndex(name, ".")+1:]]:
+		if fqn := c.typeFQN(file, name); fqn != "" && !strings.HasPrefix(fqn, "androidx.compose.runtime.") {
+			return composeLintsUsageUnknown // a State lookalike from another package
+		}
 		return composeLintsUsageOther
 	case composeLintsNonStateValueTypes[c.valueTypeFQN(file, name)]:
 		return composeLintsUsageNone

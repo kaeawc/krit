@@ -40,15 +40,24 @@ func TestGeneratedRootsReachTheRequestAndTheFingerprint(t *testing.T) {
 	if got := fingerprint(CompileTarget{JvmTarget: "17", GeneratedSourceDirs: []string{gen, gen}}); got != fingerprint(with) {
 		t.Fatal("a duplicate generated root changed the check fingerprint")
 	}
-	if FirInvocationFingerprint(nil, jar, nil, nil, FileFacts{}, without) !=
-		FirInvocationFingerprint(nil, jar, nil, nil, FileFacts{}, CompileTarget{JvmTarget: "17", GeneratedSourceDirs: []string{}}) {
-		t.Fatal("an empty generated-root list changed the fingerprint shape")
+	// #2063 review: a model that lists no generated roots promotes none, while
+	// unknown roots are judged by their paths, so the two must not share a key.
+	knownEmpty := CompileTarget{JvmTarget: "17", GeneratedSourceDirs: []string{}}
+	if fingerprint(without) == fingerprint(knownEmpty) {
+		t.Fatal("a known empty generated-root list has the unknown list's check fingerprint")
+	}
+	if FirInvocationFingerprint(nil, jar, nil, nil, FileFacts{}, without) ==
+		FirInvocationFingerprint(nil, jar, nil, nil, FileFacts{}, knownEmpty) {
+		t.Fatal("a known empty generated-root list has the unknown list's invocation fingerprint")
 	}
 	if sameCompileTarget(without, with) || !sameCompileTarget(with, CompileTarget{JvmTarget: "17", GeneratedSourceDirs: []string{gen}}) {
 		t.Fatal("sameCompileTarget ignores the generated roots")
 	}
+	if sameCompileTarget(without, knownEmpty) || !sameCompileTarget(knownEmpty, CompileTarget{JvmTarget: "17", GeneratedSourceDirs: []string{}}) {
+		t.Fatal("sameCompileTarget does not tell known-empty generated roots from unknown ones")
+	}
 
-	for name, target := range map[string]CompileTarget{"with": with, "without": without} {
+	for name, target := range map[string]CompileTarget{"with": with, "without": without, "known-empty": knownEmpty} {
 		data, _, err := encodeCheckRequest(7, []fileRef{{Path: file}}, []string{src, gen}, nil, []string{"R"}, nil, FileFacts{}, target)
 		if err != nil {
 			t.Fatal(err)
@@ -59,15 +68,15 @@ func TestGeneratedRootsReachTheRequestAndTheFingerprint(t *testing.T) {
 		if err := json.Unmarshal(data, &req); err != nil {
 			t.Fatal(err)
 		}
-		want := []string(nil)
-		if name == "with" {
-			want = []string{gen}
+		want, wire := map[string][]string{"with": {gen}, "known-empty": {}}[name], `"generatedSourceDirs":null`
+		if name == "known-empty" {
+			wire = `"generatedSourceDirs":[]`
 		}
 		if !reflect.DeepEqual(req.GeneratedSourceDirs, want) {
-			t.Errorf("%s: request generatedSourceDirs = %v, want %v", name, req.GeneratedSourceDirs, want)
+			t.Errorf("%s: request generatedSourceDirs = %#v, want %#v", name, req.GeneratedSourceDirs, want)
 		}
-		if name == "without" && strings.Contains(string(data), "generatedSourceDirs") {
-			t.Errorf("unknown generated roots must be omitted, not sent as empty: %s", data)
+		if name != "with" && !strings.Contains(string(data), wire) {
+			t.Errorf("%s: want %s in the request (unknown is null, none is []): %s", name, wire, data)
 		}
 	}
 }

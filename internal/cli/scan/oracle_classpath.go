@@ -127,6 +127,7 @@ func loadGradleCompileContextBuilt(paths []string, explicit string, disabled boo
 		return nil, nil, ""
 	}
 	seenModels := map[string]bool{}
+	loaded := false
 	if len(paths) == 0 {
 		paths = []string{"."}
 	}
@@ -147,6 +148,8 @@ func loadGradleCompileContextBuilt(paths []string, explicit string, disabled boo
 		if err != nil {
 			continue
 		}
+		// A model directory with no project file says nothing about generated roots.
+		loaded = loaded || len(model.Projects) > 0
 		roots, fallback := model.CompileSourceContextBuilt(paths, built)
 		if fallback && len(verboseOut) > 0 && verboseOut[0] != nil {
 			fmt.Fprintf(verboseOut[0], "gradle model: no source sets match scan paths; using all model source roots (%s)\n", modelDir)
@@ -161,7 +164,18 @@ func loadGradleCompileContextBuilt(paths []string, explicit string, disabled boo
 			target = maxJvmTarget(target, candidate)
 		}
 	}
-	return dedupePreservingOrder(dirs), dedupePreservingOrder(generated), target
+	return dedupePreservingOrder(dirs), knownRoots(dedupePreservingOrder(generated), loaded), target
+}
+
+// knownRoots is roots, or an empty non-nil list when they are known and there
+// are none. krit-fir tells "the model lists no generated roots" (nothing is a
+// generated common root) from "unknown" (each root is judged by its path) by
+// nil, so a known empty list must not collapse to nil (#1998).
+func knownRoots(roots []string, known bool) []string {
+	if roots == nil && known {
+		return []string{}
+	}
+	return roots
 }
 
 // loadGradleKotlinSettings resolves the effective Kotlin compiler settings
@@ -277,5 +291,5 @@ func withGeneratedSrcjars(sourceDirs, generated, jars []string, verbose bool, ou
 	if verbose {
 		fmt.Fprintf(out, "generated srcjars: %d of %d unpacked as generated source roots\n", len(dirs), len(jars))
 	}
-	return dedupePreservingOrder(append(sourceDirs, dirs...)), dedupePreservingOrder(append(generated, dirs...))
+	return dedupePreservingOrder(append(sourceDirs, dirs...)), knownRoots(dedupePreservingOrder(append(generated, dirs...)), generated != nil)
 }

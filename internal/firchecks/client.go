@@ -90,8 +90,9 @@ type firDaemonRequest struct {
 	Files      []fileRef `json:"files,omitempty"`
 	SourceDirs []string  `json:"sourceDirs,omitempty"`
 	// GeneratedSourceDirs are the source roots the Gradle model lists as
-	// generated (CompileTarget.GeneratedSourceDirs); absent when unknown.
-	GeneratedSourceDirs []string `json:"generatedSourceDirs,omitempty"`
+	// generated (CompileTarget.GeneratedSourceDirs): null when unknown, [] when
+	// the model lists none. Not omitempty, which would send [] as unknown.
+	GeneratedSourceDirs []string `json:"generatedSourceDirs"`
 	Classpath           []string `json:"classpath,omitempty"`
 	JvmTarget           string   `json:"jvmTarget,omitempty"`
 	// KotlinArgs are the project's effective Kotlin compiler settings as

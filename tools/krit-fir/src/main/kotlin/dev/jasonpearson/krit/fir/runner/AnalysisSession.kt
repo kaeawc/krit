@@ -1246,7 +1246,12 @@ class AnalysisSession(
         return sameFiles(request.sourceDirs, sourceDirs) && sameFiles(request.classpath, classpath) &&
             (request.jvmTarget.isEmpty() || request.jvmTarget == jvmTarget) &&
             (request.kotlinArgs.isEmpty() || KotlinCompilerSettings.parse(request.kotlinArgs).identity == kotlinSettings.identity) &&
-            (request.compilerPluginClasspath.isEmpty() || request.compilerPlugins().identity == compilerPlugins.identity)
+            (request.compilerPluginClasspath.isEmpty() ||
+                request.compilerPlugins().identity == compilerPlugins.identity) &&
+            // The request's generated roots (#1998) must compile the sources as this session does: a rider check
+            // compiled under another classification would be stored under its own set's fingerprint.
+            MultiplatformSources.promotedGeneratedRoots(sourceDirs, request.generatedSourceDirs) ==
+            MultiplatformSources.promotedGeneratedRoots(sourceDirs, generatedSourceDirs)
     }
 
     private fun canonicalSet(paths: List<String>): Set<String> = paths.mapTo(HashSet()) { canonicalOrSelf(File(it)) }
@@ -1320,12 +1325,15 @@ class AnalysisSession(
     /**
      * Key of the compiler facts (lookups, surfaces): the compiler and plugin builds, this session's sources (and the
      * content of the Java files under them), classpath (with file identity), JVM target, Kotlin settings and the project's compiler plugins (each jar's file
-     * identity and every option). A different key resets [incrementalState] and files a persisted bundle elsewhere.
+     * identity and every option), and the generated roots compiled as common (#1998). A different key resets
+     * [incrementalState] and files a persisted bundle elsewhere.
      */
     private fun compileKey(): String {
         val builder = FingerprintBuilder()
             .add("kotlin", KotlinCompilerVersion.VERSION)
             .add("sourceDirs", sourceDirs.map { canonicalOrSelf(File(it)) })
+            .add("generatedCommonRoots", MultiplatformSources.promotedGeneratedRoots(sourceDirs, generatedSourceDirs)
+                .map { canonicalOrSelf(File(it)) }.sorted())
             .add("jvmTarget", compilationJvmTarget)
             .add("kotlinSettings", kotlinSettings.identity)
             // The Java sources are resolution inputs of every compile, not files the state tracks: an edit to one,
@@ -1411,7 +1419,8 @@ class AnalysisSession(
 
     internal fun rebuild(
         sourceDirs: List<String>, classpath: List<String>, jvmTarget: String, kotlinArgs: List<String> = this.kotlinArgs,
-        compilerPlugins: CompilerPlugins = this.compilerPlugins, generatedSourceDirs: List<String>? = this.generatedSourceDirs,
+        compilerPlugins: CompilerPlugins = this.compilerPlugins,
+        generatedSourceDirs: List<String>? = this.generatedSourceDirs,
     ): AnalysisSession =
         AnalysisSession(
             sourceDirs, classpath, jvmTarget, kotlinArgs, incrementalRecording, incrementalSnapshot, incrementalPlanning,
@@ -1450,7 +1459,7 @@ class AnalysisSession(
         val session = AnalysisSession(
             spec.roots + spec.contextSourceRoots, spec.classpath, spec.jvmTarget, filterModuleArgs(spec.compilerArgs),
             incrementalRecording = false, incrementalSnapshot = false, incrementalPlanning = false,
-            compilerPlugins = plugins, generatedSourceDirs = spec.generatedSourceRoots.takeIf { it.isNotEmpty() },
+            compilerPlugins = plugins, generatedSourceDirs = spec.generatedSourceRoots,
         )
         // Friend paths are built jars here (not module ids): a test module sees its main module's internals.
         val friendJars = spec.friends.filter { File(it).exists() }

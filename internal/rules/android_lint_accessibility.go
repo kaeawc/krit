@@ -543,11 +543,54 @@ func lintTypeNameReaches(ctx *api.Context, name, fqn string, known map[string]st
 			full = resolved
 		}
 	}
+	if !strings.Contains(full, ".") && !lintImportsAndroidName(file, simple) {
+		// Neither language imports android.* by default, so an unqualified name the file does not import from an
+		// Android package is a class of its own package, such as a lookalike `Activity` (#1891): follow that
+		// class's hierarchy, never the known Android names.
+		return lintSamePackageClassReaches(ctx.Resolver, filePackageName(file), simple, fqn, known)
+	}
 	if full == fqn || lintHierarchyReaches(ctx.Resolver, full, fqn, known, map[string]bool{}) {
 		return true
 	}
 	_, ok := known[simple]
 	return ok && lintAndroidTypeName(full)
+}
+
+// lintSamePackageClassReaches reports whether the source class simple of package pkg ("" for the default package)
+// is fqn or reaches it through the resolver's hierarchy.
+func lintSamePackageClassReaches(resolver typeinfer.TypeResolver, pkg, simple, fqn string, known map[string]struct{}) bool {
+	if resolver == nil {
+		return false
+	}
+	if pkg != "" {
+		return lintHierarchyReaches(resolver, pkg+"."+simple, fqn, known, map[string]bool{})
+	}
+	info := resolver.ClassHierarchy(simple)
+	if info == nil || info.FQN != simple {
+		return false
+	}
+	seen := map[string]bool{simple: true}
+	for _, super := range info.Supertypes {
+		if lintHierarchyReaches(resolver, super, fqn, known, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// lintImportsAndroidName reports whether the file imports simple from an Android package, by name or through a
+// wildcard import of one.
+func lintImportsAndroidName(file *scanner.File, simple string) bool {
+	imports := lintImportsOf(file)
+	if full, ok := imports.bySimple[simple]; ok {
+		return strings.Contains(full, ".") && lintAndroidTypeName(full)
+	}
+	for _, pkg := range imports.stars {
+		if lintAndroidTypeName(pkg + "." + simple) {
+			return true
+		}
+	}
+	return false
 }
 
 // lintAndroidTypeName reports whether a type name is unqualified or lives in an Android package.

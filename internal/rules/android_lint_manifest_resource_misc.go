@@ -236,7 +236,9 @@ type moduleVectorSettings struct {
 }
 
 var (
-	vectorSupportLibraryRe  = lazyre.New(`useSupportLibrary\s*=?\s*(true|false)`)
+	// vectorSupportLibraryRe matches the setting and its value in every form a build script writes it: Kotlin and
+	// Groovy `useSupportLibrary = true`, Groovy `useSupportLibrary true` and `setUseSupportLibrary(true)`.
+	vectorSupportLibraryRe  = lazyre.New(`\b(?:set)?[Uu]seSupportLibrary\s*(?:=\s*|\(\s*|\s+)([^\s)]+)`)
 	vectorRootElementNeedle = []byte("vector")
 )
 
@@ -263,9 +265,16 @@ func readModuleVectorSettings(module string) moduleVectorSettings {
 		if info, ok := tryReadGradleInfo(module); ok {
 			s.minSdk = info.minSdk
 		}
-		// A commented-out useSupportLibrary setting does not count.
+		// A commented-out useSupportLibrary setting does not count. A value other than a literal (a property, a
+		// function call) is unknown here, so the module is skipped rather than given the wrong message.
 		if m := vectorSupportLibraryRe.FindStringSubmatch(gradleWithoutComments(string(data))); m != nil {
-			s.useSupportLib = m[1] == "true"
+			switch m[1] {
+			case "true":
+				s.useSupportLib = true
+			case "false":
+			default:
+				return moduleVectorSettings{}
+			}
 		}
 		s.buildFile = gradleModulePath(module) + "build.gradle"
 		break
@@ -286,8 +295,9 @@ func vectorLayoutNamespaces(root *android.View) map[string]string {
 	return out
 }
 
-// gradleModulePath returns the module's Gradle path with a trailing separator (":app/") when a settings script above
-// it includes it, or "" for a module krit cannot place in a build.
+// gradleModulePath returns the module's Gradle path with a trailing separator (":app/", or ":/" for the root project,
+// as Lint prints `modulePath + File.separator`) when a settings script in or above the module includes it, or "" for
+// a module krit cannot place in a build.
 func gradleModulePath(module string) string {
 	candidates := gradleSettingsCandidates(module)
 	if len(candidates) == 0 {
@@ -301,14 +311,22 @@ func gradleModulePath(module string) string {
 	if err != nil {
 		return ""
 	}
+	if rel == "." {
+		return ":" + string(filepath.Separator)
+	}
 	return ":" + strings.ReplaceAll(filepath.ToSlash(rel), "/", ":") + string(filepath.Separator)
 }
 
-// gradleSettingsCandidates returns the settings scripts gradleModulePath looks for above module, nearest first, up to
-// and including the first that exists; the list holds none that exists when there is no settings script above it.
+// gradleSettingsSearchDepth bounds the settings search to the module's directory and the seven above it.
+const gradleSettingsSearchDepth = 8
+
+// gradleSettingsCandidates returns the settings scripts gradleModulePath looks for in and above module, nearest first,
+// up to and including the first that exists; the list holds none that exists when there is no settings script within
+// gradleSettingsSearchDepth levels.
 func gradleSettingsCandidates(module string) []string {
 	var candidates []string
-	for dir := filepath.Dir(module); ; dir = filepath.Dir(dir) {
+	dir := module
+	for depth := 0; depth < gradleSettingsSearchDepth; depth++ {
 		for _, name := range []string{"settings.gradle.kts", "settings.gradle"} {
 			path := filepath.Join(dir, name)
 			candidates = append(candidates, path)
@@ -316,10 +334,13 @@ func gradleSettingsCandidates(module string) []string {
 				return candidates
 			}
 		}
-		if parent := filepath.Dir(dir); parent == dir {
-			return candidates
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
 		}
+		dir = parent
 	}
+	return candidates
 }
 
 func (r *VectorDrawableCompatRule) check(ctx *api.Context) {
@@ -337,7 +358,8 @@ func (r *VectorDrawableCompatRule) check(ctx *api.Context) {
 	if len(layouts) == 0 {
 		return
 	}
-	// The vector drawables of each res directory, keyed by resource name.
+	// The vector drawables of the res directory this index covers, keyed by resource name. Lint also takes a vector
+	// from a dependency module or a sibling source set; krit does not (see KnownLimitations).
 	vectors := map[string]bool{}
 	for _, doc := range resFolderFiles(idx, "drawable", vectorRootElementNeedle) {
 		if doc.root.Tag == "vector" || doc.root.Tag == "animated-vector" {

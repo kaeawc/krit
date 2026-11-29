@@ -95,6 +95,7 @@ func TestGradleSettingsCandidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
+		filepath.Join(module, "settings.gradle.kts"), filepath.Join(module, "settings.gradle"),
 		filepath.Join(root, "features", "settings.gradle.kts"), filepath.Join(root, "features", "settings.gradle"),
 		settings,
 	}
@@ -103,5 +104,28 @@ func TestGradleSettingsCandidates(t *testing.T) {
 	}
 	if got := gradleModulePath(module); got != ":features:lib"+string(filepath.Separator) {
 		t.Fatalf("gradleModulePath = %q", got)
+	}
+	// The root project's own settings script names it ":", which Lint prints as ":/build.gradle" (#1891). An unrelated
+	// settings script above it does not count.
+	outer := filepath.Join(t.TempDir(), "outer")
+	project := filepath.Join(outer, "proj")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(outer, "settings.gradle"), filepath.Join(project, "settings.gradle.kts")} {
+		if err := os.WriteFile(path, []byte("\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := gradleModulePath(project); got != ":"+string(filepath.Separator) {
+		t.Fatalf("gradleModulePath(root project) = %q, want %q", got, ":"+string(filepath.Separator))
+	}
+	// The search stops gradleSettingsSearchDepth levels up, as its reads do.
+	deep := filepath.Join(root, "a", "b", "c", "d", "e", "f", "g", "h")
+	if got := gradleSettingsCandidates(deep); len(got) != 2*gradleSettingsSearchDepth {
+		t.Fatalf("gradleSettingsCandidates(9 levels below settings) has %d paths, want %d", len(got), 2*gradleSettingsSearchDepth)
+	}
+	if got := gradleModulePath(deep); got != "" {
+		t.Fatalf("gradleModulePath(9 levels below settings) = %q, want none", got)
 	}
 }

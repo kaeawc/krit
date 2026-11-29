@@ -9,9 +9,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/kaeawc/krit/internal/fsutil"
 	"github.com/kaeawc/krit/internal/output"
@@ -43,6 +46,9 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 	if err != nil {
 		return nil, err
 	}
+	// Deferred first, so signals stay caught until the cleanup below is done.
+	ctx, stop := deltaInterruptContext()
+	defer stop()
 	tmp, err := os.MkdirTemp("", "krit-delta-*")
 	if err != nil {
 		return nil, err
@@ -60,12 +66,16 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 	// handed to it (scan paths, --pr-files, the forwarded model) would name
 	// another spelling of its own checkout (#2001).
 	tmp, listDir = physicalPath(tmp), physicalPath(listDir)
-	if out, err := exec.CommandContext(context.Background(), "git", "-C", repoRoot, "worktree", "add", "--detach", "--quiet", tmp, ref).CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("create base worktree: %w: %s", err, strings.TrimSpace(string(out)))
-	}
+	// Deferred before the add, which an interrupt can stop halfway.
 	defer func() {
 		_ = exec.CommandContext(context.Background(), "git", "-C", repoRoot, "worktree", "remove", "--force", tmp).Run()
 	}()
+	if out, err := exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "add", "--detach", "--quiet", tmp, ref).CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			return nil, errDeltaInterrupted
+		}
+		return nil, fmt.Errorf("create base worktree: %w: %s", err, strings.TrimSpace(string(out)))
+	}
 
 	base := baseScanInputs{}
 	model, err := forwardModelToBase(f, paths, repoRoot, tmp, listDir)
@@ -91,7 +101,8 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 		return nil, err
 	}
 	args := deltaSnapshotArgsForFlags(f, paths, repoRoot, tmp, base)
-	cmd := exec.CommandContext(context.Background(), exe, args...)
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.WaitDelay = deltaBaseWaitDelay
 	cmd.Dir = tmp
 	// The base scan's project state (module compiles, PR-mode facts) is keyed
 	// by the worktree's path, so under KRIT_STATE_DIR it would outlive the
@@ -102,6 +113,9 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 	raw, err := cmd.Output()
 	if *f.Verbose {
 		forwardBaseScanLog(os.Stderr, stderr.String())
+	}
+	if ctx.Err() != nil {
+		return nil, errDeltaInterrupted
 	}
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -123,6 +137,44 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 
 // deltaBaseExecutable is the krit the base scan runs; tests replace it.
 var deltaBaseExecutable = selfexec.Executable
+
+// deltaInterruptContext is the base scan's context. SIGINT or SIGTERM cancel
+// it, which stops the base scan and lets the defers remove the worktree and
+// temporary directories; uncaught, the signal killed the process and left the
+// worktree registered (#1958). The base scan runs only in the CLI process
+// (runDaemonDelta runs it client-side too), so no long-lived process loses its
+// own signal handling. Tests replace it.
+var deltaInterruptContext = func() (context.Context, context.CancelFunc) {
+	sigs := deltaInterruptSignals()
+	if len(sigs) == 0 {
+		// NotifyContext with no signals would catch every signal.
+		return context.WithCancel(context.Background())
+	}
+	return signal.NotifyContext(context.Background(), sigs...)
+}
+
+// deltaInterruptSignals are SIGINT and SIGTERM, less any this process was
+// started ignoring: catching one would stop ignoring it, and a --delta run in
+// the background of a script (which starts with SIGINT ignored) would then
+// stop on a Ctrl-C meant for the script. Go keeps only SIGHUP and SIGINT
+// ignored this way, so signal.Ignored cannot see an inherited SIGTERM ignore.
+func deltaInterruptSignals() []os.Signal {
+	var sigs []os.Signal
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		if !signal.Ignored(sig) {
+			sigs = append(sigs, sig)
+		}
+	}
+	return sigs
+}
+
+// errDeltaInterrupted is the base scan's error after SIGINT or SIGTERM; the
+// worktree is removed by the time the caller reports it.
+var errDeltaInterrupted = errors.New("interrupted; the base-ref worktree was removed")
+
+// deltaBaseWaitDelay bounds the wait for the base scan's output pipes once it
+// is stopped, in case a process it started still holds them.
+const deltaBaseWaitDelay = 5 * time.Second
 
 // baseScanInputs are what the base scan gets beyond the current run's flags:
 // the PR-mode file list (writePRFileList) and the --gradle-model directory
@@ -184,6 +236,20 @@ func deltaSnapshotArgsForFlags(f *scanFlags, paths []string, repoRoot, tmp strin
 	if *f.EnableRules != "" {
 		args = append(args, "--enable-rules", *f.EnableRules)
 	}
+	if f.FailOnDegraded != nil && *f.FailOnDegraded {
+		args = append(args, "--fail-on-degraded")
+	}
+	if f.GradleProjectOutputs != nil && *f.GradleProjectOutputs != "" {
+		// The Gradle plugin writes it under a build directory, so the fresh
+		// worktree has none, and the outputs it lists are this checkout's:
+		// the base compiles against them, as it does the model's outputs
+		// (forwardModelToBase), so both sides resolve the same classpath.
+		outputs := *f.GradleProjectOutputs
+		if abs, err := filepath.Abs(outputs); err == nil {
+			outputs = abs
+		}
+		args = append(args, "--gradle-project-outputs", outputs)
+	}
 	if *f.Config != "" {
 		args = append(args, "--config", mapPathToWorktree(repoRoot, tmp, *f.Config))
 	}
@@ -215,6 +281,9 @@ func gitRepoRoot() (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// mapPathToWorktree maps a path under repoRoot into the worktree tmp. Any
+// other path is returned absolute: the base scan runs in tmp, where a relative
+// one would name a file beside the worktree.
 func mapPathToWorktree(repoRoot, tmp, path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -227,7 +296,7 @@ func mapPathToWorktree(repoRoot, tmp, path string) string {
 	if err == nil && rel == "." {
 		return tmp
 	}
-	return path
+	return abs
 }
 
 func normalizeDeltaFile(file, tmp string) string {

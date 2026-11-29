@@ -1,0 +1,196 @@
+package scan
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kaeawc/krit/internal/scanner"
+)
+
+// gitRepo makes a repository at dir with files committed, and returns a git
+// runner for it.
+func gitRepo(t *testing.T, dir string, files map[string]string) func(...string) string {
+	t.Helper()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.email=k@example.com", "-c", "user.name=k"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	for name, content := range files {
+		writeFile(t, filepath.Join(dir, name), content)
+	}
+	git("init", "-q")
+	git("add", "-A")
+	git("commit", "-qm", "base")
+	return git
+}
+
+// --diff and --delta compare the working tree with REF, so a new file not yet
+// `git add`ed is a change like any other (#1958): it is in PR mode's file
+// list and the --diff filters, all its lines count as changed, and a new
+// untracked build file is a build change. Ignored files are not.
+func TestChangedFilesIncludeUntrackedFiles(t *testing.T) {
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRepo(t, repo, map[string]string{
+		".gitignore":           "app/build/\n",
+		"app/src/A.kt":         "package a\n",
+		"app/build.gradle.kts": "// app\n",
+	})
+	newFile := filepath.Join(repo, "app/src/New.kt")
+	writeFile(t, newFile, "package a\n\nfun n() = 1\n")
+	writeFile(t, filepath.Join(repo, "app/build/generated/Gen.kt"), "package g\n")
+	writeFile(t, filepath.Join(repo, "lib/build.gradle.kts"), "// new module\n")
+	// From a subdirectory: git prints untracked names relative to it unless
+	// asked for repository-relative ones, as diff --name-only prints them.
+	t.Chdir(filepath.Join(repo, "app"))
+
+	changed, err := getChangedFiles("HEAD", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed[newFile] {
+		t.Errorf("getChangedFiles misses the untracked %s: %v", newFile, changed)
+	}
+	if changed[filepath.Join(repo, "app/build/generated/Gen.kt")] {
+		t.Errorf("getChangedFiles lists an ignored file: %v", changed)
+	}
+	lines, err := getChangedLineIntervals("HEAD", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lines[newFile]; len(got) != 1 || got[0].start > 1 || got[0].end < 1<<20 {
+		t.Errorf("an untracked file's lines are not all changed: %v", got)
+	}
+	builds, err := changedBuildInputs("HEAD", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(builds, "lib/build.gradle.kts") {
+		t.Errorf("changedBuildInputs misses the untracked lib/build.gradle.kts: %q", builds)
+	}
+}
+
+// The base scan gets --fail-on-degraded, and --gradle-project-outputs naming
+// this checkout's file: it is a build output the worktree lacks, and the base
+// compiles against this checkout's outputs as with the model (#1958). Paths
+// outside the repository are passed absolute, since the base scan runs in the
+// worktree (a relative --config ../x.yml named a file beside the worktree).
+func TestDeltaBaseScanArgsForwardDegradedAndProjectOutputs(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, tmp := filepath.Join(root, "repo"), filepath.Join(root, "base")
+	outputs := filepath.Join(repo, "build/krit/project-outputs.json")
+	writeFile(t, outputs, "{}")
+	writeFile(t, filepath.Join(root, "shared/krit.yml"), "")
+	t.Chdir(repo)
+
+	f := freshScanFlags(t)
+	*f.FailOnDegraded = true
+	*f.GradleProjectOutputs = "build/krit/project-outputs.json"
+	*f.Config = "../shared/krit.yml"
+	args := deltaSnapshotArgsForFlags(f, []string{repo}, repo, tmp, baseScanInputs{})
+	if !slices.Contains(args, "--fail-on-degraded") {
+		t.Errorf("--fail-on-degraded is not passed on: %v", args)
+	}
+	for flag, want := range map[string]string{
+		"--gradle-project-outputs": outputs,
+		"--config":                 filepath.Join(root, "shared/krit.yml"),
+	} {
+		at := slices.Index(args, flag)
+		if at < 0 || at+1 >= len(args) || args[at+1] != want {
+			t.Errorf("args lack %s %s: %v", flag, want, args)
+		}
+	}
+	if args := deltaSnapshotArgsForFlags(freshScanFlags(t), nil, repo, tmp, baseScanInputs{}); slices.Contains(args, "--fail-on-degraded") || slices.Contains(args, "--gradle-project-outputs") {
+		t.Errorf("default base scan args = %v", args)
+	}
+}
+
+// An interrupted --delta removes its base worktree and temporary directories
+// (#1958): the base scan runs under a context SIGINT and SIGTERM cancel, so
+// the defers run instead of the process dying with the worktree registered.
+func TestInterruptedDeltaRemovesItsWorktree(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "repo")
+	src := filepath.Join(repo, "app/src/A.kt")
+	git := gitRepo(t, repo, map[string]string{"app/src/A.kt": "package a\n"})
+
+	started := filepath.Join(root, "started")
+	fake := filepath.Join(root, "krit")
+	// exec: the shell becomes sleep, so cancelling kills the process holding
+	// the output pipe.
+	writeFile(t, fake, "#!/bin/sh\necho \"$PWD\" > "+started+".tmp\necho \"$KRIT_STATE_DIR\" >> "+started+".tmp\nmv "+started+".tmp "+started+"\nexec sleep 60\n")
+	if err := os.Chmod(fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldExe, oldCtx := deltaBaseExecutable, deltaInterruptContext
+	t.Cleanup(func() { deltaBaseExecutable, deltaInterruptContext = oldExe, oldCtx })
+	deltaBaseExecutable = func() (string, error) { return fake, nil }
+	// Stands in for SIGINT: cancelled once the base scan is running.
+	deltaInterruptContext = func() (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			for ctx.Err() == nil {
+				if _, err := os.Stat(started); err == nil {
+					cancel()
+					return
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}()
+		return ctx, cancel
+	}
+	t.Setenv("TMPDIR", filepath.Join(root, "tmp"))
+	if err := os.MkdirAll(filepath.Join(root, "tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	r := &runner{f: freshScanFlags(t), paths: []string{repo}, files: []string{src}}
+	cols := scanner.CollectFindings(nil)
+	r.allColumns = &cols
+	begin := time.Now()
+	_, err = r.filterColumnsByDelta("HEAD")
+	if err == nil || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("an interrupted base scan returned %v, want an interrupted error", err)
+	}
+	if took := time.Since(begin); took > 30*time.Second {
+		t.Fatalf("the interrupted base scan took %v to stop", took)
+	}
+	data, err := os.ReadFile(started)
+	if err != nil {
+		t.Fatalf("the base scan never started: %v", err)
+	}
+	recorded := strings.Split(strings.TrimSpace(string(data)), "\n")
+	worktree, state := recorded[0], recorded[1]
+	if list := git("worktree", "list", "--porcelain"); strings.Contains(list, worktree) {
+		t.Errorf("the interrupted --delta left its worktree registered:\n%s", list)
+	}
+	for _, dir := range []string{worktree, state} {
+		if _, err := os.Stat(dir); err == nil {
+			t.Errorf("%s outlived the interrupted --delta", dir)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, "tmp", "krit-delta-*")); len(left) > 0 {
+		t.Errorf("temporary directories left behind: %v", left)
+	}
+}

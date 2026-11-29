@@ -3,12 +3,14 @@ package scan
 import (
 	"context"
 	"fmt"
+	"math"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/kaeawc/krit/internal/pipeline"
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
@@ -27,7 +29,23 @@ func getChangedLineIntervals(ref string, scanPaths []string) (map[string][]chang
 	if err != nil {
 		return nil, fmt.Errorf("git diff %s: %w", ref, err)
 	}
-	return parseChangedLineIntervals(string(out), gitRootResolver())
+	resolve := gitRootResolver()
+	result, err := parseChangedLineIntervals(string(out), resolve)
+	if err != nil {
+		return nil, err
+	}
+	// An untracked file is new since ref (getChangedFiles): every line of it
+	// has changed.
+	untracked, err := pipeline.GitUntrackedFiles("", scanPaths)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range untracked {
+		if abs := resolve(name); abs != "" {
+			result[abs] = []changedLineInterval{{start: 1, end: math.MaxInt}}
+		}
+	}
+	return result, nil
 }
 
 // gitRootResolver returns a function that makes a path git prints, relative

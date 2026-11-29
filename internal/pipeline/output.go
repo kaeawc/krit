@@ -214,8 +214,8 @@ func filterColumnsByParsedErrorRegions(columns *scanner.FindingColumns, kotlinFi
 // GitChangedFiles returns the set of absolute file paths that have changed
 // since the given git ref, restricted to scanPaths. The implementation
 // mirrors the cmd/krit/main.go helper of the same shape: invoke
-// `git diff --name-only --diff-filter=ACMR <ref> -- <paths...>` and
-// absolute-path the results.
+// `git diff --name-only --diff-filter=ACMR <ref> -- <paths...>`, add the
+// untracked files (GitUntrackedFiles), and absolute-path the results.
 //
 // Errors (non-git repos, unknown ref, git not on PATH) are returned to the
 // caller; Output treats any error as "no filter" and emits all findings.
@@ -227,9 +227,13 @@ func GitChangedFiles(ref string, scanPaths []string) (map[string]bool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("git diff %s: %w", ref, err)
 	}
+	untracked, err := GitUntrackedFiles("", scanPaths)
+	if err != nil {
+		return nil, err
+	}
 
 	result := make(map[string]bool)
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range append(strings.Split(strings.TrimSpace(string(out)), "\n"), untracked...) {
 		if line == "" {
 			continue
 		}
@@ -240,6 +244,30 @@ func GitChangedFiles(ref string, scanPaths []string) (map[string]bool, error) {
 		result[absPath] = true
 	}
 	return result, nil
+}
+
+// GitUntrackedFiles lists the files under scanPaths that git neither tracks
+// nor ignores, repository-relative as `git diff --name-only` prints names,
+// running git in dir ("" for the working directory). --diff and --delta
+// compare the working tree with a ref, so such a file is new since the ref
+// even before it is `git add`ed (#1958); ignored files (build outputs) are
+// not.
+func GitUntrackedFiles(dir string, scanPaths []string) ([]string, error) {
+	args := []string{"ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--"}
+	args = append(args, scanPaths...)
+	cmd := exec.CommandContext(context.Background(), "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files --others: %w", err)
+	}
+	var files []string
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name != "" {
+			files = append(files, name)
+		}
+	}
+	return files, nil
 }
 
 var _ Phase[OutputInput, OutputResult] = OutputPhase{}

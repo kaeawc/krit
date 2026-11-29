@@ -182,7 +182,10 @@ krit --delta origin/main .         # findings *newly introduced* since main
 ```
 
 The best perf knob for PR/CI runs. Both report only findings in changed
-files (`--diff` only on changed lines).
+files (`--diff` only on changed lines). Both compare the working tree with
+REF, so a changed file is one `git diff REF` lists or a new file git neither
+tracks nor ignores (not yet `git add`ed), all of whose lines count as
+changed. Ignored files, such as build outputs, never count.
 
 With `--diff`, the JVM work is scoped to the change as well (PR mode,
 #1660). With a Gradle model, the type oracle and the FIR check compile only
@@ -228,9 +231,15 @@ the base scan discovers it. So `--delta` compares source changes: a change to
 build scripts, settings or the version catalog (dependency versions, compiler
 options, plugins) reaches both sides through the same model, and the findings
 it causes are not reported as new. krit warns when such files changed, and
-when the base scan cannot get the model. The base scan gets its own state
+when the base scan cannot get the model. A model file that is not valid
+JSON is copied as it is, so both sides skip it with a warning and read the
+rest. `--gradle-project-outputs` goes to the base scan naming this
+checkout's file, so both sides resolve the same built project outputs, and
+`--fail-on-degraded` goes to it too. The base scan gets its own state
 directory, removed with the worktree, also under `KRIT_STATE_DIR`. `-v` shows
-its log, each line marked `--delta base:`.
+its log, each line marked `--delta base:`. Ctrl-C or SIGTERM during the base
+scan stops it and removes the worktree and its temporary directories before
+krit exits.
 
 `--no-pr-mode` keeps the whole-repository compile. It also takes precedence
 over `--daemon`'s resident oracle, and PR-mode scans (`--diff` and `--delta`)

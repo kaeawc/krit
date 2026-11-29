@@ -695,7 +695,9 @@ func filterGeneratedPathStrings(paths []string, generatedDirs ...string) []strin
 
 // getChangedLines runs git diff and returns a map of absolute file path → set of changed line numbers.
 // getChangedFiles returns the set of absolute file paths that have changed
-// since the given git ref. Uses git diff --name-only for robust file discovery.
+// since the given git ref. Uses git diff --name-only for robust file discovery,
+// plus the untracked files: the working tree is compared with ref, so a new
+// file not yet `git add`ed has changed too (#1958).
 func getChangedFiles(ref string, scanPaths []string) (map[string]bool, error) {
 	// Get changed files: staged + unstaged modifications since ref
 	args := []string{"diff", "--name-only", "--diff-filter=ACMR", ref, "--"}
@@ -705,10 +707,14 @@ func getChangedFiles(ref string, scanPaths []string) (map[string]bool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("git diff %s: %w", ref, err)
 	}
+	untracked, err := pipeline.GitUntrackedFiles("", scanPaths)
+	if err != nil {
+		return nil, err
+	}
 
 	result := make(map[string]bool)
 	resolve := gitRootResolver()
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range append(strings.Split(strings.TrimSpace(string(out)), "\n"), untracked...) {
 		if line == "" {
 			continue
 		}

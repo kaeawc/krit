@@ -673,6 +673,9 @@ All notable changes to Krit will be documented in this file.
   a class is reported at the declaration rather than its KDoc (#1369).
 
 ### Fixed
+- The daemon forgets a rule's `excludes` once `krit.yml` no longer sets them. After the config was deleted, the next
+  scan that re-ran rules (a new source file was enough) still applied the old globs and wrote those findings to the
+  on-disk cache, so a later `--no-daemon` warm run reported them too (#2045).
 - Findings caches are keyed on the active experiment set (`--experiment` / `--experiment-off`). A warm run under a
   new set replayed findings computed without it, so the experiment seemed to have no effect until `--no-cache` (#1972).
 - A per-file analysis cache that lost entries after the findings bundle was saved (a concurrent writer, a failed or

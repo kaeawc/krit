@@ -43,9 +43,14 @@ func ApplyConfig(cfg *config.Config) {
 		// Per-rule excludes (config-compatible file exclusion globs)
 		// apply to every rule regardless of whether the rule publishes
 		// Meta() — the exclusion map is consulted at dispatch time.
-		// Ruleset-level excludes/includes add to the rule's own.
+		// Ruleset-level excludes/includes add to the rule's own. A config
+		// that sets none drops what an earlier one set: the daemon applies
+		// each reloaded krit.yml to the same process, and a deleted file's
+		// globs stayed in force (#2045).
 		if globs := ruleFileGlobs(cfg, ruleSetName, ruleName); globs != nil {
 			SetRuleExcludes(ruleName, globs)
+		} else {
+			delete(ruleExcludes, ruleName)
 		}
 		if anns := cfg.GetStringList(ruleSetName, ruleName, "ignoreAnnotated"); len(anns) > 0 {
 			ignoreAnnotated[ruleName] = anns

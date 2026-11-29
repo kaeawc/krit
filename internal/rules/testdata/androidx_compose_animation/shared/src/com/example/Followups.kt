@@ -49,3 +49,56 @@ fun Followups(names: List<String>, visible: Boolean) {
         }
     }
 }
+
+class RuntimeKey(val K: String)
+
+fun key2(): String = "k2"
+
+// #2103 review: a val aliasing a same-file qualified constant folds as the constant does; a local `Keys`, even one
+// reassigned, shadows the object, so `Keys.K` is not that constant.
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun QualifiedAliases(names: List<String>, visible: Boolean) {
+    SharedTransitionLayout {
+        AnimatedVisibility(visible) {
+            LazyColumn {
+                items(names) { name ->
+                    val key = Keys.K
+                    val companionKey = Holder.C
+                    val suffixed = key + "x"
+                    Box(Modifier.sharedElement(rememberSharedContentState(key), this@AnimatedVisibility))
+                    Box(Modifier.sharedElement(rememberSharedContentState(companionKey), this@AnimatedVisibility))
+                    Box(Modifier.sharedElement(rememberSharedContentState(suffixed), this@AnimatedVisibility))
+                }
+                items(names) { name ->
+                    var Keys = RuntimeKey(name)
+                    Keys = RuntimeKey(name + "!")
+                    Box(Modifier.sharedElement(rememberSharedContentState(Keys.K), this@AnimatedVisibility))
+                }
+                items(names) { name ->
+                    val Holder = RuntimeKey(name)
+                    Box(Modifier.sharedElement(rememberSharedContentState(Holder.K), this@AnimatedVisibility))
+                }
+                items(names) { name ->
+                    // Lint follows one local to its initializer, not a local that initializer names.
+                    val a = TOP
+                    val b = a + "x"
+                    val c = TOP + "x"
+                    val d = a
+                    val e = key2()
+                    val q = Keys.K
+                    val f = q + "x"
+                    val g = Keys.K + "x"
+                    Box(Modifier.sharedElement(rememberSharedContentState(a), this@AnimatedVisibility))
+                    Box(Modifier.sharedElement(rememberSharedContentState(b), this@AnimatedVisibility))
+                    Box(Modifier.sharedElement(rememberSharedContentState(c), this@AnimatedVisibility))
+                    Box(Modifier.sharedElement(rememberSharedContentState(d), this@AnimatedVisibility))
+                    Box(Modifier.sharedElement(rememberSharedContentState(e), this@AnimatedVisibility))
+                    Box(Modifier.sharedElement(rememberSharedContentState(f), this@AnimatedVisibility))
+                    Box(Modifier.sharedElement(rememberSharedContentState(g), this@AnimatedVisibility))
+                    Box(Modifier.sharedElement(rememberSharedContentState(a + "y"), this@AnimatedVisibility))
+                }
+            }
+        }
+    }
+}

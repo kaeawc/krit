@@ -178,12 +178,23 @@ func axlIsConstantDepth(file *scanner.File, expr uint32, depth int) bool {
 	if expr == 0 || depth > 6 {
 		return false
 	}
+	// evaluate() follows one local variable to its initializer, but not a local that initializer names.
+	if axlChainsLocals(file, expr) {
+		return false
+	}
 	switch file.FlatType(expr) {
 	case "boolean_literal", "character_literal", "real_literal", "null":
 		return true
 	case "navigation_expression":
 		if init := axlSameFileQualifiedConst(file, expr); init != 0 {
 			return axlIsConstantDepth(file, init, depth+1)
+		}
+	case "simple_identifier":
+		// A val is folded through its initializer, which the evaluators below cannot do when it reads a same-file
+		// qualified constant (`val key = Keys.K`).
+		if init := lintInitializerOf(file, expr, file.FlatNodeText(expr), false); init != 0 && !axlFollowsVar(file, expr, 0) &&
+			axlIsConstantDepth(file, init, depth+1) {
+			return true
 		}
 	}
 	// evaluate() follows a `val` but not a `var`, even one never reassigned (which lintEvalStringStrict accepts),
@@ -221,17 +232,92 @@ func axlFollowsVar(file *scanner.File, expr uint32, depth int) bool {
 		return true
 	}
 	follows := false
-	file.FlatWalkNodes(expr, "simple_identifier", func(id uint32) {
+	axlWalkNames(file, expr, func(id uint32) {
 		if follows {
 			return
 		}
-		if p, ok := file.FlatParent(id); ok && file.FlatType(p) == "navigation_suffix" {
-			return
+		if p, ok := file.FlatParent(id); ok && file.FlatType(p) == "navigation_expression" && file.FlatFirstChild(p) == id {
+			if init := axlSameFileQualifiedConst(file, p); init != 0 {
+				follows = axlFollowsVar(file, init, depth+1) // `Keys.K`: the constant, not a variable named Keys
+				return
+			}
 		}
 		init := lintInitializerOf(file, id, file.FlatNodeText(id), false)
 		follows = init == 0 || axlFollowsVar(file, init, depth+1)
 	})
 	return follows
+}
+
+// axlWalkNames calls fn for each identifier in expr that names a value: not the selector of a navigation.
+func axlWalkNames(file *scanner.File, expr uint32, fn func(id uint32)) {
+	file.FlatWalkNodes(expr, "simple_identifier", func(id uint32) {
+		if p, ok := file.FlatParent(id); ok && file.FlatType(p) == "navigation_suffix" {
+			return
+		}
+		fn(id)
+	})
+}
+
+// axlChainsLocals reports whether expr names a local variable whose initializer names another local variable
+// (`val a = K; val b = a; key(b)`): Lint's evaluate() follows the first local to its initializer, but not the
+// second, so the key is not a constant to it.
+func axlChainsLocals(file *scanner.File, expr uint32) bool {
+	chains := false
+	axlWalkNames(file, expr, func(id uint32) {
+		if chains {
+			return
+		}
+		init := axlLocalInitializer(file, id)
+		if init == 0 {
+			return
+		}
+		axlWalkNames(file, init, func(inner uint32) {
+			if axlLocalInitializer(file, inner) != 0 {
+				chains = true
+			}
+		})
+	})
+	return chains
+}
+
+// axlLocalInitializer returns the initializer of the local variable (declared in a function or lambda body, not a
+// top-level or member property) that id names, or 0.
+func axlLocalInitializer(file *scanner.File, id uint32) uint32 {
+	init := lintInitializerOf(file, id, file.FlatNodeText(id), true)
+	if init == 0 {
+		return 0
+	}
+	decl := init
+	for decl != 0 && file.FlatType(decl) != "property_declaration" {
+		decl, _ = file.FlatParent(decl)
+	}
+	if decl == 0 {
+		return 0
+	}
+	if block := lintDeclarationBlock(file, decl); block == 0 || file.FlatType(block) == "class_body" {
+		return 0
+	}
+	return init
+}
+
+// axlNameDeclaredAt reports whether a same-file declaration named name is visible at use, whatever its initializer
+// and whether or not it is reassigned: a parameter or lambda or loop variable, a local declared earlier in an
+// enclosing block, a member of an enclosing class, or a top-level property.
+func axlNameDeclaredAt(file *scanner.File, use uint32, name string) bool {
+	if lintNameBinderAt(file, use, name) != 0 {
+		return true
+	}
+	for _, d := range lintDeclarationsNamed(file)[name] {
+		block := lintDeclarationBlock(file, d.decl)
+		switch {
+		case block == 0:
+			return true
+		case !flatNodeContains(file, block, use):
+		case file.FlatType(block) == "class_body", file.FlatStartByte(d.decl) < file.FlatStartByte(use):
+			return true
+		}
+	}
+	return false
 }
 
 // axlSameFileQualifiedConst returns the initializer of the `const val` that `Owner.NAME` names, when Owner is a
@@ -244,8 +330,8 @@ func axlSameFileQualifiedConst(file *scanner.File, nav uint32) uint32 {
 	}
 	name := file.FlatChildTextOrEmpty(suffix, "simple_identifier")
 	ownerName := file.FlatNodeText(owner)
-	if name == "" || lintNameBinderAt(file, nav, ownerName) != 0 || lintInitializerOf(file, nav, ownerName, true) != 0 {
-		return 0 // a parameter or local named like the class
+	if name == "" || axlNameDeclaredAt(file, nav, ownerName) {
+		return 0 // a parameter, local or property named like the class
 	}
 	for decl := file.FlatFirstChild(0); decl != 0; decl = file.FlatNextSib(decl) {
 		var body uint32

@@ -132,3 +132,99 @@ func parseJavaInlineForInternalTest(t *testing.T, code string) *scanner.File {
 	}
 	return file
 }
+
+// A local declared in one branch or block is not in scope in a sibling one, so lintInitializerOf resolves a use
+// there to the outer declaration: a Kotlin if/else and when, a Java if/else block and switch group (#1840 review).
+func TestLintInitializerOfIgnoresSiblingBlockLocals(t *testing.T) {
+	kt := parseInlineForInternalTest(t, `package a
+
+const val K = "top"
+
+fun f(flag: Boolean, n: Int) {
+    if (flag) {
+        val K = "branch"
+        println(K)
+    } else {
+        println(K)
+    }
+    when (n) {
+        1 -> {
+            val K = "one"
+            println(K)
+        }
+        else -> println(K)
+    }
+    println(K)
+}
+`)
+	// K's simple identifiers in order: the constant, the if-branch local, its use, the else use, the when-branch
+	// local, its use, the else-branch use, the use after both.
+	ktUses := usesOf(kt, "K")
+	if len(ktUses) != 8 {
+		t.Fatalf("Kotlin: found %d uses of K, want 8", len(ktUses))
+	}
+	for _, c := range []struct {
+		name string
+		use  uint32
+		want string
+	}{
+		{"if branch", ktUses[2], `"branch"`},
+		{"else branch", ktUses[3], `"top"`},
+		{"when branch", ktUses[5], `"one"`},
+		{"when else", ktUses[6], `"top"`},
+		{"after", ktUses[7], `"top"`},
+	} {
+		if init := lintInitializerOf(kt, c.use, "K", false); init == 0 || kt.FlatNodeText(init) != c.want {
+			t.Errorf("Kotlin %s: lintInitializerOf = %q, want %s", c.name, kt.FlatNodeText(init), c.want)
+		}
+	}
+
+	java := parseJavaInlineForInternalTest(t, `package a;
+
+class J {
+    static final String K = "top";
+
+    void f(boolean flag, int n) {
+        if (flag) {
+            String K = "block";
+            System.out.println(K);
+        } else {
+            System.out.println(K);
+        }
+        switch (n) {
+            case 1:
+                String K = "one";
+                System.out.println(K);
+                break;
+            default:
+                break;
+        }
+        System.out.println(K);
+    }
+}
+`)
+	var javaUses []uint32
+	java.FlatWalkNodes(0, "identifier", func(n uint32) {
+		if java.FlatNodeText(n) == "K" {
+			javaUses = append(javaUses, n)
+		}
+	})
+	// The field, the block local, its use, the else use, the case local, its use, the use after the switch.
+	if len(javaUses) != 7 {
+		t.Fatalf("Java: found %d uses of K, want 7", len(javaUses))
+	}
+	for _, c := range []struct {
+		name string
+		use  uint32
+		want string
+	}{
+		{"if block", javaUses[2], `"block"`},
+		{"else block", javaUses[3], `"top"`},
+		{"switch group", javaUses[5], `"one"`},
+		{"after the switch", javaUses[6], `"top"`},
+	} {
+		if init := lintInitializerOf(java, c.use, "K", false); init == 0 || java.FlatNodeText(init) != c.want {
+			t.Errorf("Java %s: lintInitializerOf = %q, want %s", c.name, java.FlatNodeText(init), c.want)
+		}
+	}
+}

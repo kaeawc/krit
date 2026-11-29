@@ -1,0 +1,8 @@
+src/main/res/layout/activity_main.xml:10:9: ViewBindingType: `tools:viewBindingType` is not applicable on `<include>` tags.
+src/main/res/layout/activity_main.xml:16:9: ViewBindingType: `tools:viewBindingType` (`String`) must refer to a class that inherits from `android.view.View`
+src/main/res/layout/activity_main.xml:22:9: ViewBindingType: `tools:viewBindingType` (`java.lang.String`) must refer to a class that inherits from `android.view.View`
+src/main/res/layout/activity_main.xml:27:9: ViewBindingType: `tools:viewBindingType` should be defined on a tag that also defines an `android:id`. Otherwise, its value won't have any effect.
+src/main/res/layout/activity_main.xml:33:9: ViewBindingType: `tools:viewBindingType` (`ImageView`) is not compatible (i.e. a match or superclass) with its tag (`TextView`).
+src/main/res/layout/activity_main.xml:40:9: ViewBindingType: `tools:viewBindingType` (`android.widget.Button`) is not compatible (i.e. a match or superclass) with its tag (`android.widget.EditText`).
+src/main/res/layout/activity_main.xml:42:5: ViewBindingType: `tools:viewBindingType` is not defined consistently, with the following types resolved across layouts: `android.widget.Button`, `android.widget.TextView`
+src/main/res/layout/data_binding.xml:9:9: ViewBindingType: `tools:viewBindingType` is not applicable in data binding layouts.

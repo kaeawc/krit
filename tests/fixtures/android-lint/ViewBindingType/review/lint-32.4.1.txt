@@ -1,0 +1,1 @@
+src/main/res/layout/same_type.xml:7:5: ViewBindingType: `tools:viewBindingType` is not defined consistently, with the following types resolved across layouts: `android.widget.TextView`

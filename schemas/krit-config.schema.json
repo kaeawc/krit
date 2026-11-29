@@ -5514,6 +5514,39 @@
             }
           }
         },
+        "ImplicitSamInstance": {
+          "description": "Implicit SAM Instances [precision: ast-backed] [noisiness: normal]\nCaveat: Removal methods are the SDK's (generated from android.jar) and those of classes declared in the same Kotlin file; the receiver's type must be visible in source. Lint also checks the removal methods of project classes declared in other files (Java or Kotlin) and of libraries other than the SDK, such as `LiveData.removeObserver`; krit does not see those, so their calls are not reported.\nCaveat: As in Lint, a lambda stored in a variable and then passed to an SDK removal method is reported only through the removal check (the implicit SAM conversion message), not as an implicit Runnable instance.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable ImplicitSamInstance (default: true).",
+              "type": "boolean",
+              "default": true
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "ImpliedQuantityResource": {
           "description": "Plural 'one' without %d placeholder [precision: project-structure-aware] [noisiness: normal] [capabilities: resources]",
           "type": "object",
@@ -15211,6 +15244,39 @@
           "properties": {
             "active": {
               "description": "Enable VectorRaster (default: true).",
+              "type": "boolean",
+              "default": true
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "ViewBindingType": {
+          "description": "`tools:viewBindingType` issues [precision: project-structure-aware] [noisiness: normal] [capabilities: resources]\nCaveat: Classes are judged through the SDK's view hierarchy (generated from api-versions.xml): an android.widget, android.view or android.webkit view, or a qualified SDK class. A library or project view, used as the type or as the tag, is not judged, so neither `must refer to a class that inherits from android.view.View` nor `is not compatible` is reported for it.\nCaveat: Variants that bind an id to two spellings of one class (`TextView` and `android.widget.TextView`) are consistent; Lint compares the written names and reports a conflict naming one type.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable ViewBindingType (default: true).",
               "type": "boolean",
               "default": true
             },

@@ -1,0 +1,6 @@
+src/main/java/com/example/UseRegistry.kt:10:28: ImplicitSamInstance: Implicit new `Listener` instance being passed to method which ends up checking instance equality; this can lead to subtle bugs
+src/main/java/com/example/UseRegistry.kt:12:33: ImplicitSamInstance: Implicit new `Listener` instance being passed to method which ends up checking instance equality; this can lead to subtle bugs
+src/main/java/com/example/UseRegistry.kt:13:33: ImplicitSamInstance: `{ tick() }` is an implicit SAM conversion, so the instance you are removing here will not match anything. To fix this, use for example `val listener = Listener { tick() }` and add and remove the `listener` val instead.
+src/main/java/com/example/UseRegistry.kt:14:33: ImplicitSamInstance: This argument is a new instance so `removeCallback` will not remove anything
+src/main/java/com/example/UseRegistry.kt:9:33: ImplicitSamInstance: Implicit new `Listener` instance being passed to method which ends up checking instance equality; this can lead to subtle bugs
+src/main/java/com/example/UseRegistry.kt:9:33: ImplicitSamInstance: `l` is an implicit SAM conversion, so the instance you are removing here will not match anything. To fix this, use for example `val listener = Listener { l() }` and add and remove the `listener` val instead.

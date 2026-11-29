@@ -735,6 +735,10 @@ All notable changes to Krit will be documented in this file.
   services and work actions whose `@Inject` constructor takes a Gradle service (`ObjectFactory`, `ExecOperations`, ...),
   that extend a Gradle type (`DefaultTask`, `WorkAction`, ...) or that declare abstract managed properties
   (`Property<T>`, `RegularFileProperty`, ...). It reported 6 of these in krit's own Gradle plugin.
+- Gradle plugin: an Android `kritCheck` (or `kritCheck<Variant>`, `kritBaseline`) whose `source` includes no androidTest
+  root no longer runs `process<Variant>AndroidTestResources` with FIR on: it never reads that R jar (#1992). The
+  plugin README now says the default `source` is `src/main/kotlin` and `src/test/kotlin`, not "all sources", and
+  which roots it leaves out.
 - Gradle plugin, Android R jars (#1993):
   - A library's unit tests with `testOptions.unitTests.isIncludeAndroidResources = true` are modeled with the R jar
     `process<Variant>UnitTestResources` writes, and the check runs that task, not the stub R task AGP then doesn't

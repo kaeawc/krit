@@ -1218,8 +1218,28 @@ class KritPlugin : Plugin<Project> {
         // and the root's kritCheckAll) runs the generators, never a compile, whether or not
         // exportGenerated is set. The list covers every exported production compilation, which
         // is what FIR compiles as context for any of these tasks' sources (#1642).
+        //
+        // FIR compiles only the source sets a check's roots select, with their dependencies, so a
+        // check that reads no androidTest root never reads the androidTest components' R jars:
+        // kritCheck's default source is src/main/kotlin + src/test/kotlin (owner decision on #1992).
+        // Their R tasks run for kritCheckAll, which reads every exported source set, and for a
+        // check whose roots overlap an androidTest root.
+        val androidTestSpecs = specs.filter { it.kind == "androidTest" }
+        val androidTestRTasks = androidRTasks(project, androidTestSpecs).toSet()
+        val androidTestRoots = androidTestSpecs.flatMap { it.dirs }.map { File(it).absoluteFile.normalize().toPath() }
+        fun generatorsReading(fir: Provider<Boolean>, roots: FileCollection) = fir.map { enabled ->
+            when {
+                !enabled -> emptyList()
+                androidTestRTasks.isEmpty() -> generators
+                roots.files.any { root ->
+                    val path = root.absoluteFile.normalize().toPath()
+                    androidTestRoots.any { it.startsWith(path) || path.startsWith(it) }
+                } -> generators
+                else -> generators.filterNot { it is String && it in androidTestRTasks }
+            }
+        }
         project.tasks.withType(KritCheckTask::class.java).configureEach {
-            dependsOn(fir.map { enabled -> if (enabled) generators else emptyList() })
+            dependsOn(generatorsReading(fir, sourceRoots))
         }
         project.tasks.withType(KritCheckAllTask::class.java).configureEach {
             dependsOn(fir.map { enabled -> if (enabled) generators else emptyList() })
@@ -1228,7 +1248,7 @@ class KritPlugin : Plugin<Project> {
         // generated roots.
         project.tasks.withType(KritBaselineTask::class.java).configureEach {
             dependsOn(extension.exportModel.map { enabled -> if (enabled) listOf(export) else emptyList<Any>() })
-            dependsOn(fir.map { enabled -> if (enabled) generators else emptyList() })
+            dependsOn(generatorsReading(fir, source))
         }
         project.tasks.named("kritCheck") {
             dependsOn(extension.exportModel.map { enabled ->

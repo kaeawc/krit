@@ -359,13 +359,14 @@ func TestUnitKeyChangesWhenAFileMovesBetweenTargets(t *testing.T) {
 		k, _ := unitKey(u, "", newIdentities(), nil)
 		return k
 	}
-	if key(a) != key(a) {
+	first := key(a)
+	if first != key(a) {
 		t.Fatal("key is not stable for unchanged files")
 	}
-	if key(a) == key(a, b) {
+	if first == key(a, b) {
 		t.Error("gaining b.kt from another target must change the key")
 	}
-	if key(a) == key(b) {
+	if first == key(b) {
 		t.Error("swapping a.kt for b.kt must change the key")
 	}
 }

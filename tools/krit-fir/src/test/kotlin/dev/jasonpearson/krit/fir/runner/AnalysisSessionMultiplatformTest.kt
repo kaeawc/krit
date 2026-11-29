@@ -1,8 +1,6 @@
 package dev.jasonpearson.krit.fir.runner
 
 import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
-import org.junit.jupiter.api.Assumptions.assumeTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -26,14 +24,7 @@ class AnalysisSessionMultiplatformTest {
     @TempDir
     lateinit var tmp: Path
 
-    private lateinit var stdlibClasspath: List<String>
-
-    @BeforeEach
-    fun resolveStdlib() {
-        val stdlib = findKotlinStdlib()
-        assumeTrue(stdlib != null, "kotlin-stdlib jar not found; set KOTLIN_STDLIB_JAR or populate the Gradle cache")
-        stdlibClasspath = listOfNotNull(stdlib)
-    }
+    private val stdlibClasspath = listOf(TestJars.kotlinStdlib)
 
     // The KMP divergence reproduction. A flat compile loses lines 30 and 31
     // (the call through `expect fun platformLabel()` is ambiguous); kotlinc's
@@ -435,21 +426,6 @@ class AnalysisSessionMultiplatformTest {
         // The session reports each walked file as its source root, as passed,
         // plus the relative path; tmp is already absolute.
         return file.path
-    }
-
-    private fun findKotlinStdlib(): String? {
-        System.getenv("KOTLIN_STDLIB_JAR")?.let { override ->
-            if (File(override).isFile) return override
-        }
-        val home = System.getProperty("user.home") ?: return null
-        val cacheRoot = File(home, ".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib")
-        if (!cacheRoot.isDirectory) return null
-        return cacheRoot.walkTopDown()
-            .filter { it.isFile && it.name.startsWith("kotlin-stdlib-") && it.name.endsWith(".jar") }
-            .filter { !it.name.contains("sources") && !it.name.contains("javadoc") }
-            .toList()
-            .maxByOrNull { it.name }
-            ?.absolutePath
     }
 
     private companion object {

@@ -1,7 +1,5 @@
 package dev.jasonpearson.krit.fir.runner
 
-import org.junit.jupiter.api.Assumptions.assumeTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -20,19 +18,7 @@ class AnalysisSessionLambdaTypesTest {
     @TempDir
     lateinit var tmp: Path
 
-    private lateinit var stdlibClasspath: List<String>
-
-    @BeforeEach
-    fun resolveStdlib() {
-        val stdlib = findKotlinStdlib()
-        assumeTrue(
-            stdlib != null,
-            "kotlin-stdlib jar not found in Gradle cache; required for suspend-conversion + " +
-                "type resolution. Set KOTLIN_STDLIB_JAR or populate the Gradle cache by running " +
-                "`./gradlew :test` at the repo root.",
-        )
-        stdlibClasspath = listOfNotNull(stdlib)
-    }
+    private val stdlibClasspath = listOf(TestJars.kotlinStdlib)
 
     @Test
     fun lambdaPassedToSuspendParamSurfacesAsSuspendInResolver() {
@@ -152,20 +138,5 @@ class AnalysisSessionLambdaTypesTest {
         val file = tmp.resolve(name).toFile()
         file.writeText(source)
         return file.absolutePath
-    }
-
-    private fun findKotlinStdlib(): String? {
-        System.getenv("KOTLIN_STDLIB_JAR")?.let { override ->
-            if (File(override).isFile) return override
-        }
-        val home = System.getProperty("user.home") ?: return null
-        val cacheRoot = File(home, ".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib")
-        if (!cacheRoot.isDirectory) return null
-        val matches = cacheRoot.walkTopDown()
-            .filter { it.isFile && it.name.startsWith("kotlin-stdlib-") && it.name.endsWith(".jar") }
-            .filter { !it.name.contains("sources") && !it.name.contains("javadoc") }
-            .toList()
-            .sortedByDescending { it.name }
-        return matches.firstOrNull()?.absolutePath
     }
 }

@@ -1,6 +1,5 @@
 package dev.jasonpearson.krit.fir.runner
 
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -21,8 +20,7 @@ class AnalysisSessionQualifiedAccessTypesTest {
 
     @Test
     fun propertyAccessSharingItsStartWithACallKeepsItsOwnType() {
-        val stdlib = findKotlinStdlib()
-        assumeTrue(stdlib != null, "kotlin-stdlib jar not found in the Gradle cache")
+        val stdlib = TestJars.kotlinStdlib
         val source = """
             package com.acme.chain
 
@@ -47,17 +45,5 @@ class AnalysisSessionQualifiedAccessTypesTest {
         assertTrue(access.nullable, "the declared type of `other` is nullable")
         // The call and the receiver keep their own facts.
         assertTrue(payload.expressions.values.any { it.startByte == start && it.endByte == end + ".toString()".length })
-    }
-
-    private fun findKotlinStdlib(): String? {
-        System.getenv("KOTLIN_STDLIB_JAR")?.let { if (File(it).isFile) return it }
-        val home = System.getProperty("user.home") ?: return null
-        val cacheRoot = File(home, ".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib")
-        if (!cacheRoot.isDirectory) return null
-        return cacheRoot.walkTopDown()
-            .filter { it.isFile && it.name.startsWith("kotlin-stdlib-") && it.name.endsWith(".jar") }
-            .filter { !it.name.contains("sources") && !it.name.contains("javadoc") }
-            .sortedByDescending { it.name }
-            .firstOrNull()?.absolutePath
     }
 }

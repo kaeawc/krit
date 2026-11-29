@@ -318,3 +318,33 @@ func TestWarmComposeParameterOrderFollowsJavaShadow(t *testing.T) {
 		runWarmCrossStepsWant(t, "ComposeParameterOrder", nil, true, files, steps, want)
 	})
 }
+
+// ComposeRedundantComposable resolves a parameter's type through the nested classifiers of the enclosing class's
+// superclass, declared in another file (#2087), so adding or dropping that nested class must change the warm
+// findings as a fresh run does.
+func TestWarmComposeRedundantComposableFollowsInheritedNestedClass(t *testing.T) {
+	const base = "src/demo/Base.kt"
+	const nested = "package demo\n\nimport androidx.compose.runtime.Composable\n\n" +
+		"open class Base {\n    class B(val content: @Composable () -> Unit)\n}\n"
+	const plain = "package demo\n\nopen class Base\n"
+	files := map[string]string{
+		"src/demo/Types.kt": "package demo\n\nclass B(val content: () -> Unit)\n",
+		"src/demo/Sub.kt": "package demo\n\nimport androidx.compose.runtime.Composable\n\n" +
+			"class Sub : Base() {\n    @Composable\n    fun InheritedNested(b: B) {\n        b.content()\n    }\n}\n",
+		base: nested,
+	}
+	steps := []warmCrossStep{
+		{"cold", "", ""},
+		{"drop nested B", base, plain},
+		{"restore nested B", base, nested},
+		{"drop nested B again", base, plain},
+	}
+	// With Base.B, b.content() may be a composable call; without it, B is the top-level class whose content is not.
+	want := []string{"", "Sub.kt:6", "", "Sub.kt:6"}
+	t.Run("default rules", func(t *testing.T) {
+		runWarmCrossStepsWant(t, "ComposeRedundantComposable", nil, false, files, steps, want)
+	})
+	t.Run("ComposeRedundantComposable only", func(t *testing.T) {
+		runWarmCrossStepsWant(t, "ComposeRedundantComposable", nil, true, files, steps, want)
+	})
+}

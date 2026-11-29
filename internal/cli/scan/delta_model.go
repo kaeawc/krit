@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kaeawc/krit/internal/gradlemodel"
 	"github.com/kaeawc/krit/internal/pipeline"
 )
 
@@ -133,8 +135,11 @@ func copyModelForWorktree(src, dest, repoRoot, tmp string) (err error) {
 			return err
 		}
 		if filepath.Ext(p) == ".json" {
-			if data, err = rewriteModelJSON(data, src, repoRoot, tmp); err != nil {
-				return fmt.Errorf("%s: %w", p, err)
+			// A file gradlemodel.Load skips as malformed is copied as it is:
+			// the base scan's Load skips it too and keeps the other files'
+			// projects, as the current scan's does (#1966).
+			if rewritten, err := rewriteModelJSON(data, src, repoRoot, tmp); err == nil {
+				data = rewritten
 			}
 		}
 		return os.WriteFile(out, data, 0o600)
@@ -150,8 +155,9 @@ var sourceModelKeys = map[string]bool{"rootDir": true, "dir": true, "sourceDirs"
 
 // rewriteModelJSON rewrites one model file read from modelDir. Its paths are
 // first rebased from the recorded rootDir onto the checkout the model belongs
-// to (as gradlemodel.Load does for <root>/.krit/gradle-model), then from
-// repoRoot into tmp. Unknown fields are kept.
+// to, where gradlemodel.Load does (gradlemodel.ModelDirRoot), then from
+// repoRoot into tmp. Unknown fields are kept. Data Load's json.Unmarshal
+// rejects, a trailing value included, is an error.
 func rewriteModelJSON(data []byte, modelDir, repoRoot, tmp string) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -159,13 +165,16 @@ func rewriteModelJSON(data []byte, modelDir, repoRoot, tmp string) ([]byte, erro
 	if err := dec.Decode(&doc); err != nil {
 		return nil, err
 	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("data after the top-level JSON value")
+	}
 	obj, ok := doc.(map[string]any)
 	if !ok {
 		return data, nil
 	}
 	recorded, _ := obj["rootDir"].(string)
 	actual := recorded
-	if root, ok := modelCheckoutRoot(modelDir); ok {
+	if root, ok := gradlemodel.ModelDirRoot(modelDir); ok {
 		actual = root
 	}
 	r := modelRewriter{
@@ -173,15 +182,6 @@ func rewriteModelJSON(data []byte, modelDir, repoRoot, tmp string) ([]byte, erro
 		repoRoot: slashPath(repoRoot), tmp: slashPath(tmp),
 	}
 	return json.MarshalIndent(r.value(doc, ""), "", "  ")
-}
-
-// modelCheckoutRoot is <root> for a model directory <root>/.krit/<name>-model.
-func modelCheckoutRoot(dir string) (string, bool) {
-	parent := filepath.Dir(dir)
-	if filepath.Base(parent) != ".krit" || !strings.HasSuffix(filepath.Base(dir), "-model") {
-		return "", false
-	}
-	return filepath.Dir(parent), true
 }
 
 type modelRewriter struct{ recorded, actual, repoRoot, tmp string }

@@ -46,7 +46,7 @@ func modelRelocations(dir, rootDir, gradleUserHome string) []relocation {
 	var out []relocation
 	root := relocation{}
 	if rootDir != "" {
-		if actual, ok := modelDirRoot(dir); ok && !samePath(rootDir, actual) {
+		if actual, ok := ModelDirRoot(dir); ok && !samePath(rootDir, actual) {
 			root = relocation{from: slashClean(rootDir), to: slashClean(actual)}
 			out = append(out, root)
 		}
@@ -62,8 +62,11 @@ func modelRelocations(dir, rootDir, gradleUserHome string) []relocation {
 	return out
 }
 
-// modelDirRoot returns <root> for a model directory <root>/.krit/gradle-model.
-func modelDirRoot(dir string) (string, bool) {
+// ModelDirRoot returns <root> for a model directory <root>/.krit/gradle-model:
+// the checkout Load rebases the model's recorded rootDir onto. Any other
+// directory, .krit/bazel-model included, is read as written. --delta's copy of
+// the model for its base worktree uses it, so both sides rebase alike.
+func ModelDirRoot(dir string) (string, bool) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", false

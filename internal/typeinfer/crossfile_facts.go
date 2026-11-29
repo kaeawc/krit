@@ -2,6 +2,7 @@ package typeinfer
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -200,10 +201,11 @@ func (f crossFileFrags) addFunctions(info *FileTypeInfo) {
 	for key, decls := range info.FunctionDecls {
 		for _, d := range decls {
 			if !d.FileLocal {
-				// Whether it is top-level decides what it shadows (HasTopLevelFunction).
+				// Whether it is top-level, an extension, and the arguments it takes decide what it shadows
+				// (HasTopLevelFunctionTaking).
 				kind := "decl"
 				if d.TopLevel {
-					kind = "topdecl"
+					kind = fmt.Sprintf("topdecl:%t:%d:%d", d.Extension, d.MinArgs, d.MaxArgs)
 				}
 				f.add(key, kind, d.Type)
 			}

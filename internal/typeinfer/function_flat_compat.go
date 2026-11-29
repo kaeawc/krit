@@ -21,6 +21,14 @@ type FunctionDecl struct {
 	// ScopeStart and ScopeEnd bound the byte range of the file that can call a
 	// FileLocal declaration; ScopeEnd is 0 when the whole file can.
 	ScopeStart, ScopeEnd uint32
+	// Extension marks a function declared with a receiver type
+	// (`fun String.f()`), which an unqualified call reaches only through an
+	// implicit receiver. Recorded for top-level functions.
+	Extension bool
+	// MinArgs and MaxArgs bound how many arguments a call can pass a
+	// top-level function: its parameters without a default value, and all
+	// of them (-1 with a vararg). A trailing lambda counts as one.
+	MinArgs, MaxArgs int
 	// Params is recorded only for top-level functions with at least one
 	// annotated parameter, the only case ParamAnnotationIndex consumers
 	// need; nil otherwise, so indexing does not resolve every parameter
@@ -106,14 +114,38 @@ func (r *defaultResolver) HasFunction(fqn string) bool {
 }
 
 // HasTopLevelFunction implements TopLevelFunctionIndex. A private top-level
-// function is visible only in its own file, so it doesn't count (#1940).
+// function is visible only in its own file, so it doesn't count (#1940), and
+// neither does an extension, which a call without a receiver cannot reach.
 func (r *defaultResolver) HasTopLevelFunction(fqn string) bool {
+	return r.HasTopLevelFunctionTaking(fqn, -1)
+}
+
+// HasTopLevelFunctionTaking implements TopLevelFunctionIndex: like
+// HasTopLevelFunction, but only a function that can take nargs arguments
+// counts. A negative nargs matches any arity.
+func (r *defaultResolver) HasTopLevelFunctionTaking(fqn string, nargs int) bool {
 	for _, d := range r.functionDecls[fqn] {
-		if d.TopLevel && !d.FileLocal {
+		if d.TopLevel && !d.FileLocal && !d.Extension && d.Accepts(nargs) {
 			return true
 		}
 	}
 	return false
+}
+
+// HasTopLevelExtension implements TopLevelFunctionIndex.
+func (r *defaultResolver) HasTopLevelExtension(fqn string) bool {
+	for _, d := range r.functionDecls[fqn] {
+		if d.TopLevel && !d.FileLocal && d.Extension {
+			return true
+		}
+	}
+	return false
+}
+
+// Accepts reports whether a call with nargs arguments can match the
+// declaration's parameter count; a negative nargs always can.
+func (d FunctionDecl) Accepts(nargs int) bool {
+	return nargs < 0 || (nargs >= d.MinArgs && (d.MaxArgs < 0 || nargs <= d.MaxArgs))
 }
 
 // indexFunctionFlat keeps declaration indexing on the flat path while the
@@ -139,6 +171,8 @@ func (r *defaultResolver) indexFunctionFlat(funcIdx uint32, file *scanner.File, 
 	decl.FileLocal, decl.ScopeStart, decl.ScopeEnd = flatDeclarationVisibility(file, funcIdx)
 	if parent, ok := file.FlatParent(funcIdx); ok && file.FlatType(parent) == "source_file" {
 		decl.TopLevel = true
+		decl.Extension = receiverType != "" && foundDot
+		decl.MinArgs, decl.MaxArgs = flatFunctionArity(file, funcIdx)
 		if flatFunctionHasAnnotatedParam(file, funcIdx) {
 			decl.Params = r.extractFunctionParamsFlat(funcIdx, file, it)
 		}

@@ -943,6 +943,32 @@ func flatParameterNameAndType(file *scanner.File, parameterIdx uint32) (name str
 // is followed by `=` (its default-value expression) before the next
 // parameter delimiter. Tree-sitter Kotlin emits the `=` as a sibling of
 // the parameter node, not a child.
+// flatFunctionArity returns how many arguments a call can pass the function:
+// at least its parameters without a default value or vararg, and at most all
+// of them, or -1 with a vararg.
+func flatFunctionArity(file *scanner.File, funcIdx uint32) (minArgs, maxArgs int) {
+	params := flatFindNamedChildOfType(file, funcIdx, "function_value_parameters")
+	if params == 0 {
+		return 0, 0
+	}
+	for child := file.FlatFirstChild(params); child != 0; child = file.FlatNextSib(child) {
+		if file.FlatType(child) != "parameter" {
+			continue
+		}
+		if _, vararg := flatParameterModifiers(file, child); vararg {
+			maxArgs = -1
+			continue
+		}
+		if maxArgs >= 0 {
+			maxArgs++
+		}
+		if !flatParameterHasDefault(file, child) {
+			minArgs++
+		}
+	}
+	return minArgs, maxArgs
+}
+
 func flatParameterHasDefault(file *scanner.File, parameterIdx uint32) bool {
 	for next := file.FlatNextSib(parameterIdx); next != 0; next = file.FlatNextSib(next) {
 		t := file.FlatType(next)

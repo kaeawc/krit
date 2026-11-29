@@ -227,7 +227,8 @@ declaration could shadow them:
 dispatcher, `runCatching`, the `LinkedList`, `Stack` and `Vector` constructors, and every method, constructor and
 static field of `java.util.Date`, `java.util.Calendar` and `java.text.DateFormat`/`SimpleDateFormat`, including
 static field imports and Kotlin property access and writes (`date.time`, `cal.timeInMillis = t`, and
-`timeInMillis = t` inside `cal.apply { }`). An instance call
+`timeInMillis = t` or a plain `timeInMillis` read inside `cal.apply { }`). A listed top-level function called through
+an import alias (`import kotlin.runCatching as rc`) counts too. An instance call
 needs the receiver's type: from the source resolver, a declared type, a constructor or static factory (including
 RxJava 3's and subjects' and relays' `create*`), a property of a class declared in the same file, or the implicit
 receiver of `apply`/`run`/`with` or an enclosing View subclass. A class of the file's own package wins over an
@@ -237,9 +238,20 @@ indexes Java source classes (#1885). As in Lint 0.11.1, the list's
 `ResourcesCompat.getDrawable`, `ViewPager2.setId` and `runBlocking` entries never match. Differences from Lint:
 
 - a top-level `runCatching` of the file's package (in any file, unless it is `private` to another file) shadows
-  kotlin's, as the Kotlin compiler resolves it; Lint still reports it. As in Kotlin, a member of an implicit receiver
-  (a View subclass's `this`, `cal.apply { }`) wins over a top-level function of the file or its package, and a local
-  declaration wins over both;
+  kotlin's, as the Kotlin compiler resolves it; Lint still reports it in some setups. Only a function the call can
+  reach counts: an extension does not shadow a call without a receiver, and neither does a function that cannot
+  take the call's arguments (`runCatching(a: Int, b: Int)` for `runCatching { 1 }`). A package extension of the
+  name does shadow kotlin's `T.runCatching` for a call with a receiver.
+
+  As in Kotlin, an unqualified call or property access resolves to a local declaration first, then to a member of
+  the implicit receivers, innermost first: the receiver a scope-function lambda binds (`cal.apply { }`, `run`,
+  `with`), an extension function's receiver, and `this` of the enclosing class, then of each class an `inner` class
+  is nested in. Only then does it resolve to a top-level function of the file or its package. A lambda that binds no
+  receiver (`xs.forEach { }`) is passed over. An enclosing class's member ranks below a closer receiver, and a
+  source receiver that lacks the member is passed over. krit stops at a receiver it cannot type or see into (a
+  library class other than the listed ones), so it never reaches an outer receiver's member through one. Not
+  modelled: companion-object receivers, object literals' supertypes, and receivers bound by other functions with
+  receiver lambdas (builders such as `buildString { }`);
 - the detector also reports layout XML tags named after a listed constructor's class (`<java.util.LinkedList>`,
   which no real layout contains); krit does not check layouts.
 

@@ -43,7 +43,9 @@ const (
 	// Bumped to 25 when classes declared in companion objects and enum bodies
 	// joined the index (#1944).
 	// Bumped to 26 when classes in an enum's companion object joined it.
-	typeIndexCacheVersion = 26
+	// Bumped to 27 when top-level FunctionDecls gained Extension, MinArgs and
+	// MaxArgs (#1940).
+	typeIndexCacheVersion = 27
 )
 
 var (

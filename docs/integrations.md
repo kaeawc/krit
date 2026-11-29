@@ -29,8 +29,9 @@ bazel run @krit//:krit -- --base-path "$PWD" "$PWD"
 `krit_aspect` and `krit_project_report` resolve the krit toolchain
 (`@krit//toolchains:toolchain_type`) for the platform that runs each
 action, so with remote execution they run the binary built for the remote
-workers. Bazel downloads only the archives of the platforms it picks. The archive is verified against the release's
-`checksums.txt`. To pin the checksums
+workers. Builds and `cquery` download only the archives of the platforms Bazel picks. `bazel query 'deps(@krit//:krit)'`
+does not resolve `select()`, so it fetches all five release archives once; they are small and cached. The archive is
+verified against the release's `checksums.txt`. To pin the checksums
 yourself, or to run a different release than the module's version:
 
 ```starlark

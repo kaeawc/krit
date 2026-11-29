@@ -1,6 +1,8 @@
 package rules
 
 import (
+	"reflect"
+
 	"github.com/kaeawc/krit/internal/config"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
@@ -39,6 +41,7 @@ func ApplyConfig(cfg *config.Config) {
 	for _, r := range api.Registry {
 		ruleName := r.ID
 		ruleSetName := r.Category
+		resetRuleState(r)
 
 		// Per-rule excludes (config-compatible file exclusion globs)
 		// apply to every rule regardless of whether the rule publishes
@@ -87,6 +90,40 @@ func ApplyConfig(cfg *config.Config) {
 		}
 	}
 	scanner.SetRuleIgnoreAnnotated(ignoreAnnotated)
+}
+
+// ruleInitialState holds each registered rule struct as it was before any
+// config was applied to it, keyed by the rule's Implementation pointer.
+var ruleInitialState = map[any]reflect.Value{}
+
+// resetRuleState puts a rule struct back to the state it had before the
+// first ApplyConfig, so applying a config gives what a fresh process gets.
+// Option closures run only for keys the config has, and some rules derive
+// state from config once (a sync.Once, a cached compiled list): without the
+// reset, a long-lived daemon kept a deleted krit.yml's values for every
+// option default-krit.yml does not list (#2055). The first call for a rule
+// records its state instead. Callers serialise ApplyConfig with rule
+// execution, so no rule's locks are held while its struct is restored.
+func resetRuleState(r *api.Rule) {
+	impl := r.Implementation
+	if impl == nil {
+		return
+	}
+	if _, ok := impl.(*customPatternRule); ok {
+		// Rebuilt from the config on every apply.
+		return
+	}
+	v := reflect.ValueOf(impl)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return
+	}
+	if initial, ok := ruleInitialState[impl]; ok {
+		v.Elem().Set(initial)
+		return
+	}
+	initial := reflect.New(v.Elem().Type()).Elem()
+	initial.Set(v.Elem())
+	ruleInitialState[impl] = initial
 }
 
 // androidLintTurnsOff reports whether the project turned the Android Lint

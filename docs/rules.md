@@ -698,6 +698,7 @@ which `tools/lintdata/regen-annotation-tables.sh` regenerates from androidx.webk
   and leaves out Kotlin local declarations, assignments, branches, lambdas and calls of other library functions,
   which Lint reports through UAST types. It also stops at a Kotlin `Unit` call or `return`, which Lint reads as
   widened to `kotlin.Unit` / `java.lang.Void`, though the value passed or returned is still a half float.
+
 ## Android Lint View Binding and SAM Checks
 
 Ports of Android Lint 32.4.1 checks with recorded Lint output under `tests/fixtures/android-lint/<RuleID>/`:

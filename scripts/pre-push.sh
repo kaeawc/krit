@@ -22,7 +22,11 @@
 #   changelog changelog.d/ fragments are well-formed, and the branch adds no
 #             lines under CHANGELOG.md's ## [Unreleased] by hand
 #             (internal/devtools/changelogfrag; CI: changelog) (#1807)
-#   test      go test on changed packages through scripts/go-test.sh, plus
+#   ignoredsrc no Kotlin or Java file under a src/<set>/{kotlin,java} root
+#             is git-ignored (the commit would leave it out, so CI fails to
+#             compile what built locally) (#1986)
+#   test      go test on changed packages through scripts/go-test.sh, with
+#             make test's -timeout (the Makefile's GO_TEST_TIMEOUT), plus
 #             the rule fixture and FIR go-lines tests for fixture changes,
 #             and for Android Lint fixture, CHANGELOG.md or changelog.d/
 #             changes the cmd/krit Lint parity replay and CHANGELOG
@@ -101,6 +105,9 @@ plan_checks() {
 	fi
 	GO_CHANGED=$go_changed
 	PLAN+=(merge)
+	if has_match '\.(kt|kts|java|gradle)$'; then
+		PLAN+=(ignoredsrc)
+	fi
 	if has_match '\.go$'; then
 		PLAN+=(gofmt)
 	fi
@@ -267,6 +274,36 @@ run_merge() {
 	return "$rc"
 }
 
+# ignored_jvm_sources prints the Kotlin and Java files under a
+# src/<set>/kotlin or src/<set>/java root that git ignores, one per line.
+# --ignored=matching prints each path an ignore rule matches without walking
+# into it, so big ignored trees (build/, node_modules/) stay cheap and build
+# output (outside every source root) never matches; a matched directory
+# inside a source root is searched for sources. `git ls-files -o -i
+# --directory` would collapse a new src/main/ holding only ignored files into
+# one entry above the source root and miss it.
+ignored_jvm_sources() {
+	local entry
+	git --no-optional-locks status --porcelain -z --ignored=matching --untracked-files=all |
+		tr '\0' '\n' | sed -n 's/^!! //p' |
+		{ grep -E '(^|/)src/[A-Za-z0-9]+/(kotlin|java)/' || true; } |
+		while IFS= read -r entry; do
+			case "$entry" in
+				*/) find "$entry" -type f \( -name '*.kt' -o -name '*.java' \) ;;
+				*.kt|*.java) printf '%s\n' "$entry" ;;
+			esac
+		done | sort
+}
+
+run_ignoredsrc() {
+	step "git-ignored Kotlin/Java sources"
+	local files
+	files=$(ignored_jvm_sources)
+	[ -n "$files" ] || return 0
+	printf '%s\n' "$files"
+	fail ignoredsrc "These sources are git-ignored, so the commit leaves them out and CI cannot compile what built here. See the matching rule with: git check-ignore -v <file>. Then re-include the directory with a .gitignore negation (e.g. !krit-gradle-plugin/src/test/java/com/android/build/; a file inside an excluded directory can't be re-included on its own), or rename the package."
+}
+
 run_gofmt() {
 	step gofmt
 	local files bad
@@ -376,9 +413,21 @@ run_changelog() {
 		fail changelog "Add a changelog.d/ fragment instead; see changelog.d/README.md."
 }
 
+# go_test_timeout prints the -timeout make test passes to go test, read from
+# the Makefile's GO_TEST_TIMEOUT so the two cannot drift: a package that
+# passes make test must not hit Go's 10m default here (#1988).
+go_test_timeout() {
+	sed -n 's/^GO_TEST_TIMEOUT[[:space:]]*:*=[[:space:]]*\([0-9a-z.]*\)[[:space:]]*$/\1/p' Makefile | head -n 1
+}
+
 run_test() {
 	step "go test (changed packages)"
-	local targets pkgs=() runs=() kruns=() cruns=() t parity_all=0
+	local targets pkgs=() runs=() kruns=() cruns=() t parity_all=0 timeout
+	timeout=$(go_test_timeout)
+	if [ -z "$timeout" ]; then
+		fail test "Could not read GO_TEST_TIMEOUT from the Makefile; keep its 'GO_TEST_TIMEOUT := <duration>' line, or update go_test_timeout in scripts/pre-push.sh."
+		return 0
+	fi
 	targets=$(test_targets | sort -u)
 	while IFS= read -r t; do
 		[ -n "$t" ] || continue
@@ -391,25 +440,25 @@ run_test() {
 		esac
 	done <<<"$targets"
 	if [ "${#pkgs[@]}" -gt 0 ]; then
-		bash scripts/go-test.sh "${pkgs[@]}" || fail test "Fix the failing tests above."
+		bash scripts/go-test.sh "${pkgs[@]}" -timeout "$timeout" || fail test "Fix the failing tests above."
 	fi
 	# A changed cmd/krit package already ran in full above.
 	if [ "${#kruns[@]}" -gt 0 ] && ! printf '%s\n' "${pkgs[@]+"${pkgs[@]}"}" | grep -qx './cmd/krit'; then
 		local IFS='|'
-		bash scripts/go-test.sh ./cmd/krit -run "^(${kruns[*]})\$" -count=1 ||
+		bash scripts/go-test.sh ./cmd/krit -run "^(${kruns[*]})\$" -count=1 -timeout "$timeout" ||
 			fail test "cmd/krit (${kruns[*]}) failed; a CHANGELOG count must equal the recorded cases of the rules the entry names."
 	fi
 	# A changed internal/cache package already ran in full above.
 	if [ "${#cruns[@]}" -gt 0 ] && ! printf '%s\n' "${pkgs[@]+"${pkgs[@]}"}" | grep -qx './internal/cache'; then
 		local IFS='|'
-		bash scripts/go-test.sh ./internal/cache -run "^(${cruns[*]})\$" -count=1 ||
+		bash scripts/go-test.sh ./internal/cache -run "^(${cruns[*]})\$" -count=1 -timeout "$timeout" ||
 			fail test "internal/cache (${cruns[*]}) failed; a rule's path heuristic must read projectPath(ctx, file.Path), and every folder it tests needs a rulePathMarkers entry."
 	fi
 	if [ "$parity_all" = 1 ]; then
-		bash scripts/go-test.sh ./tests/parity -count=1 -timeout 30m || fail test "tests/parity failed."
+		bash scripts/go-test.sh ./tests/parity -count=1 -timeout "$timeout" || fail test "tests/parity failed."
 	elif [ "${#runs[@]}" -gt 0 ]; then
 		local IFS='|'
-		bash scripts/go-test.sh ./tests/parity -run "^(${runs[*]})\$" -count=1 -timeout 30m ||
+		bash scripts/go-test.sh ./tests/parity -run "^(${runs[*]})\$" -count=1 -timeout "$timeout" ||
 			fail test "tests/parity (${runs[*]}) failed; for TestFirGoldenGoLines, if the Go rule change is intended, regenerate with KRIT_UPDATE_GO_LINES=1."
 	fi
 }
@@ -519,7 +568,7 @@ main() {
 		case "$1" in
 			--base) base=$2; shift 2 ;;
 			--dry-run) dry_run=1; shift ;;
-			-h|--help) sed -n '2,45p' "$0"; return 0 ;;
+			-h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d'; return 0 ;;
 			*) echo "unknown argument: $1" >&2; return 2 ;;
 		esac
 	done

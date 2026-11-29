@@ -736,7 +736,7 @@ func (c *composeLintsUsageClassifier) receiverOwners(file *scanner.File, scope c
 		}
 	}
 	name := composeLintsTypeName(file, t)
-	if name == "" || composeLintsTypeNameShadowed(file, t, name) {
+	if name == "" || c.typeNameShadowed(file, t, name) {
 		return nil
 	}
 	owners := map[string]bool{}
@@ -746,11 +746,17 @@ func (c *composeLintsUsageClassifier) receiverOwners(file *scanner.File, scope c
 	return owners
 }
 
-// composeLintsTypeNameShadowed reports whether a type name written at node may name something nearer than the class
-// typeFQN resolves (imports, the package, star imports): a type parameter of an enclosing function or class, or a
-// class, object or type alias declared in an enclosing block (a local class) or class body (a nested class). A
-// qualified name is judged by its first segment.
-func composeLintsTypeNameShadowed(file *scanner.File, node uint32, name string) bool {
+// typeNameShadowed reports whether a type name written at node may name something nearer than the class typeFQN
+// resolves (imports, the package, star imports): a type parameter of an enclosing function or class, or a class,
+// object or type alias declared in an enclosing block (a local class) or class body (a nested class). Inside a class
+// body Kotlin also resolves, before imports, a classifier nested in the class's companion object or in a class of its
+// superclass chain, but not one nested in an interface or in a superclass's companion; a superclass krit cannot
+// place may declare one, so it counts too (#2087). A qualified name is judged by its first segment.
+func (c *composeLintsUsageClassifier) typeNameShadowed(file *scanner.File, node uint32, name string) bool {
+	return c.typeNameShadowedDepth(file, node, name, 0)
+}
+
+func (c *composeLintsUsageClassifier) typeNameShadowedDepth(file *scanner.File, node uint32, name string, depth int) bool {
 	name, _, _ = strings.Cut(name, ".")
 	for p, ok := file.FlatParent(node); ok; p, ok = file.FlatParent(p) {
 		switch file.FlatType(p) {
@@ -758,18 +764,116 @@ func composeLintsTypeNameShadowed(file *scanner.File, node uint32, name string) 
 			if composeLintsTypeParameters(file, p)[name] {
 				return true
 			}
-		case "statements", "class_body", "enum_class_body":
-			for child := file.FlatFirstChild(p); child != 0; child = file.FlatNextSib(child) {
-				switch file.FlatType(child) {
-				case "class_declaration", "object_declaration", "type_alias":
-					if acrDeclarationName(file, child) == name {
-						return true
-					}
-				}
+		case "statements":
+			if composeLintsDeclaresClassifier(file, p, name) {
+				return true
+			}
+		case "class_body", "enum_class_body":
+			if composeLintsDeclaresClassifier(file, p, name) {
+				return true
+			}
+			owner, _ := file.FlatParent(p)
+			if composeLintsCompanionDeclares(file, owner, name) || c.superclassDeclaresOrUnknown(file, owner, name, depth) {
+				return true
 			}
 		}
 	}
 	return false
+}
+
+// composeLintsDeclaresClassifier reports whether a block or class body directly declares a class, object or type
+// alias named name.
+func composeLintsDeclaresClassifier(file *scanner.File, body uint32, name string) bool {
+	for child := file.FlatFirstChild(body); child != 0; child = file.FlatNextSib(child) {
+		switch file.FlatType(child) {
+		case "class_declaration", "object_declaration", "type_alias":
+			if acrDeclarationName(file, child) == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// composeLintsCompanionDeclares reports whether the companion object of a class declares a classifier named name.
+func composeLintsCompanionDeclares(file *scanner.File, decl uint32, name string) bool {
+	body, ok := file.FlatFindChild(decl, "class_body")
+	if !ok {
+		return false
+	}
+	for child := file.FlatFirstChild(body); child != 0; child = file.FlatNextSib(child) {
+		if file.FlatType(child) != "companion_object" {
+			continue
+		}
+		if companionBody, ok := file.FlatFindChild(child, "class_body"); ok && composeLintsDeclaresClassifier(file, companionBody, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// superclassDeclaresOrUnknown reports whether a class or object's superclass, or one of its own superclasses,
+// declares a classifier named name in its body, or whether krit cannot place a supertype that may be the
+// superclass: one with constructor arguments, or a parenless one when the class has secondary constructors. Other
+// parenless supertypes krit cannot place are taken as interfaces, whose nested classes are not inherited.
+func (c *composeLintsUsageClassifier) superclassDeclaresOrUnknown(file *scanner.File, decl uint32, name string, depth int) bool {
+	if depth > 8 {
+		return true
+	}
+	secondary := false
+	if body, ok := file.FlatFindChild(decl, "class_body"); ok {
+		secondary = file.FlatHasChildOfType(body, "secondary_constructor")
+	}
+	for spec := file.FlatFirstChild(decl); spec != 0; spec = file.FlatNextSib(spec) {
+		if file.FlatType(spec) != "delegation_specifier" {
+			continue
+		}
+		ut := file.FlatFirstChild(spec)
+		invoked := file.FlatType(ut) == "constructor_invocation"
+		if invoked {
+			ut = file.FlatFirstChild(ut)
+		}
+		if ut == 0 || file.FlatType(ut) != "user_type" {
+			continue // `Iface by delegate` delegates an interface
+		}
+		superDecl, f, placed := c.projectClassDecl(file, ut, depth)
+		if superDecl == 0 {
+			if !placed && (invoked || secondary) {
+				return true
+			}
+			continue
+		}
+		if body, ok := f.FlatFindChild(superDecl, "class_body"); ok && composeLintsDeclaresClassifier(f, body, name) {
+			return true
+		}
+		if c.superclassDeclaresOrUnknown(f, superDecl, name, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
+// projectClassDecl returns the declaration of the Kotlin project class a supertype names, and its file. placed
+// reports whether krit knows what the supertype is: a Kotlin project interface is placed with no declaration (it
+// cannot be the superclass); a library, Java or shadowed name is not.
+func (c *composeLintsUsageClassifier) projectClassDecl(file *scanner.File, ut uint32, depth int) (decl uint32, f *scanner.File, placed bool) {
+	superName := composeLintsTypeText(file, ut)
+	if c.typeNameShadowedDepth(file, ut, superName, depth+1) {
+		return 0, nil, false
+	}
+	sym, ok := c.index.SymbolByFQN(c.typeFQN(file, superName))
+	if !ok {
+		return 0, nil, false
+	}
+	f = c.files[sym.File]
+	if f == nil || f.Language != scanner.LangKotlin {
+		return 0, nil, false
+	}
+	if sym.Kind != "class" {
+		return 0, nil, sym.Kind == "interface"
+	}
+	decl = c.node(f, sym.StartByte, "class_declaration")
+	return decl, f, decl != 0
 }
 
 // collectOwners adds a project class FQN and its supertypes to owners; false when one is not a Kotlin project class,
@@ -805,7 +909,7 @@ func (c *composeLintsUsageClassifier) collectOwners(fqn string, owners map[strin
 		if t := f.FlatType(ut); t == "constructor_invocation" || t == "explicit_delegation" {
 			ut = f.FlatFirstChild(ut)
 		}
-		if ut == 0 || f.FlatType(ut) != "user_type" || composeLintsTypeNameShadowed(f, ut, composeLintsTypeText(f, ut)) ||
+		if ut == 0 || f.FlatType(ut) != "user_type" || c.typeNameShadowed(f, ut, composeLintsTypeText(f, ut)) ||
 			!c.collectOwners(c.typeFQN(f, composeLintsTypeText(f, ut)), owners, depth+1) {
 			return false
 		}
@@ -1044,7 +1148,7 @@ func (c *composeLintsUsageClassifier) invokesPlainElement(file *scanner.File, sc
 	}
 	name := composeLintsTypeName(file, t)
 	if !composeLintsElementContainers[name] || c.typeFQN(file, name) != "" || c.isAliasName(name) || !c.starImportsKnown(file) ||
-		composeLintsTypeNameShadowed(file, t, name) {
+		c.typeNameShadowed(file, t, name) {
 		return false
 	}
 	args, ok := file.FlatFindChild(t, "type_arguments")
@@ -1071,21 +1175,27 @@ func (c *composeLintsUsageClassifier) invokesPlainElement(file *scanner.File, sc
 }
 
 // extensionCandidate reports whether a project declaration named name could be what `container.name(...)` calls on a
-// kotlin.collections container: a top-level declaration, or a function with an extension receiver (a member
-// extension too). A member of an unrelated class cannot be.
+// kotlin.collections container: a top-level declaration, or a function or property with an extension receiver (a
+// member extension too, which wins inside its class). A member of an unrelated class cannot be.
 func (c *composeLintsUsageClassifier) extensionCandidate(name string) bool {
 	for _, s := range c.symbolsNamed(name) {
 		if s.Owner == "" {
 			return true
 		}
-		if s.Kind != "function" {
+		kind := ""
+		switch s.Kind {
+		case "function":
+			kind = "function_declaration"
+		case "property":
+			kind = "property_declaration"
+		default:
 			continue
 		}
 		f := c.files[s.File]
 		if f == nil {
 			return true
 		}
-		if fn := c.node(f, s.StartByte, "function_declaration"); fn == 0 || composeLintsReceiverType(f, fn) != 0 {
+		if decl := c.node(f, s.StartByte, kind); decl == 0 || composeLintsReceiverType(f, decl) != 0 {
 			return true
 		}
 	}

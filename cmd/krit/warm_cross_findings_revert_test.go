@@ -268,3 +268,25 @@ func TestWarmCrossFindingsFollowAliasedRoomInsertEdits(t *testing.T) {
 		{"conflict strategy added back", dao, replaces},
 	})
 }
+
+// ComposeParameterOrder reads same-package Java classes that shadow a default-imported functional type (#1821), so a
+// Java-only edit that adds or drops the shadow must change its warm findings as a fresh run does.
+func TestWarmComposeParameterOrderFollowsJavaShadow(t *testing.T) {
+	const shadow = "package demo.shadow;\n\npublic class Function0<T> {}\n"
+	const unrelated = "package demo.shadow;\n\npublic class Unrelated {}\n"
+	files := map[string]string{
+		"src/demo/shadow/Shadow.kt": "package demo.shadow\n\nimport androidx.compose.runtime.Composable\n" +
+			"import androidx.compose.ui.Modifier\n\n@Composable\n" +
+			"fun ShadowedLast(text: String, modifier: Modifier = Modifier, block: Function0<Unit>) {\n" +
+			"    println(text + modifier + block)\n}\n",
+		"src/demo/shadow/Function0.java": shadow,
+	}
+	steps := []warmCrossStep{
+		{"cold", "", ""},
+		{"drop Java shadow", "src/demo/shadow/Function0.java", unrelated},
+		{"restore Java shadow", "src/demo/shadow/Function0.java", shadow},
+		{"drop Java shadow again", "src/demo/shadow/Function0.java", unrelated},
+	}
+	t.Run("default rules", func(t *testing.T) { runWarmCrossSteps(t, "ComposeParameterOrder", false, files, steps) })
+	t.Run("ComposeParameterOrder only", func(t *testing.T) { runWarmCrossSteps(t, "ComposeParameterOrder", true, files, steps) })
+}

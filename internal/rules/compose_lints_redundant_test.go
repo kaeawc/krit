@@ -11,8 +11,8 @@ import (
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
-// checkComposeLintsWants runs each rule over the sources (file name to Kotlin source) and requires its findings to
-// sit exactly on the lines marked `// want <RuleID>`.
+// checkComposeLintsWants runs each rule over the sources (file name to Kotlin source, or Java for a .java name) and
+// requires its findings to sit exactly on the lines marked `// want <RuleID>`.
 func checkComposeLintsWants(t *testing.T, sources map[string]string, ruleIDs ...string) {
 	t.Helper()
 	names := make([]string, 0, len(sources))
@@ -22,7 +22,11 @@ func checkComposeLintsWants(t *testing.T, sources map[string]string, ruleIDs ...
 	sort.Strings(names)
 	files := make([]*scanner.File, 0, len(names))
 	for _, name := range names {
-		files = append(files, parseInlineWithName(t, name, sources[name]))
+		if strings.HasSuffix(name, ".java") {
+			files = append(files, parseJavaSource(t, name, sources[name]))
+		} else {
+			files = append(files, parseInlineWithName(t, name, sources[name]))
+		}
 	}
 	for _, id := range ruleIDs {
 		var want []string

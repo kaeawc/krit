@@ -237,8 +237,9 @@ type moduleVectorSettings struct {
 
 var (
 	// vectorSupportLibraryRe matches the setting and its value in every form a build script writes it: Kotlin and
-	// Groovy `useSupportLibrary = true`, Groovy `useSupportLibrary true` and `setUseSupportLibrary(true)`.
-	vectorSupportLibraryRe  = lazyre.New(`\b(?:set)?[Uu]seSupportLibrary\s*(?:=\s*|\(\s*|\s+)([^\s)]+)`)
+	// Groovy `useSupportLibrary = true`, Groovy `useSupportLibrary true` and `setUseSupportLibrary(true)`. The value
+	// ends at whitespace, `)`, `}`, `;` or `,`, so `{ useSupportLibrary = true}` and `= true;` read true.
+	vectorSupportLibraryRe  = lazyre.New(`\b(?:set)?[Uu]seSupportLibrary\s*(?:=\s*|\(\s*|\s+)([^\s)};,]+)`)
 	vectorRootElementNeedle = []byte("vector")
 )
 

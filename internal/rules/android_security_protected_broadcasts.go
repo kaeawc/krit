@@ -1,9 +1,10 @@
 package rules
 
 import (
-	"regexp"
+	"sort"
 	"strings"
 
+	"github.com/kaeawc/krit/internal/filefacts"
 	"github.com/kaeawc/krit/internal/lazyre"
 	"github.com/kaeawc/krit/internal/scanner"
 )
@@ -69,12 +70,60 @@ func broadcastFilterActions(file *scanner.File, call uint32, filterArg string) [
 	if !ok {
 		return nil
 	}
-	text := file.FlatNodeText(scope)
-	decl := regexp.MustCompile(`\b` + regexp.QuoteMeta(filterArg) + `\b\s*(?::\s*IntentFilter\s*)?=\s*(?:new\s+)?IntentFilter\(`).FindStringIndex(text)
-	if decl == nil {
+	return broadcastScopeFilters(file, scope).actions(filterArg)
+}
+
+// broadcastScopeSummary is a callable's text read once for broadcastFilterActions (#1835): where each name is first
+// declared as an IntentFilter, and every addAction argument with its offset. A function with thousands of
+// registrations no longer runs a regular expression over its text for each one.
+type broadcastScopeSummary struct {
+	text       string
+	declAt     map[string]int
+	addActions []string
+	addAt      []int
+}
+
+// broadcastFilterDecl matches `name = IntentFilter(`, `name: IntentFilter = IntentFilter(` and Java's
+// `name = new IntentFilter(`.
+var broadcastFilterDecl = lazyre.New(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::\s*IntentFilter\s*)?=\s*(?:new\s+)?IntentFilter\(`)
+
+func broadcastScopeFilters(file *scanner.File, scope uint32) *broadcastScopeSummary {
+	return filefacts.NodeFact(fileFactsCache(), file, scope, slotBroadcastScopeFilters, func() *broadcastScopeSummary {
+		text := file.FlatNodeText(scope)
+		sum := &broadcastScopeSummary{text: text, declAt: map[string]int{}}
+		for _, m := range broadcastFilterDecl.Re().FindAllStringSubmatchIndex(text, -1) {
+			if name := text[m[2]:m[3]]; name != "" {
+				if _, seen := sum.declAt[name]; !seen {
+					sum.declAt[name] = m[2]
+				}
+			}
+		}
+		for _, m := range intentFilterAddAction.Re().FindAllStringSubmatchIndex(text, -1) {
+			sum.addActions = append(sum.addActions, strings.TrimSpace(text[m[2]:m[3]]))
+			sum.addAt = append(sum.addAt, m[0])
+		}
+		return sum
+	})
+}
+
+const slotBroadcastScopeFilters = "broadcastScopeFilters"
+
+// actions is collectFilterActions of the scope's text from name's first IntentFilter declaration on: the constructor
+// action and every addAction after it, or nil when the scope does not declare name as one.
+func (s *broadcastScopeSummary) actions(name string) []string {
+	at, ok := s.declAt[name]
+	if !ok {
 		return nil
 	}
-	return collectFilterActions(text[decl[0]:])
+	var actions []string
+	rest := s.text[at:]
+	if i := strings.Index(rest, "IntentFilter("); i >= 0 {
+		if m := intentFilterCtorArg.FindStringSubmatch(rest[i:]); m != nil && !strings.HasPrefix(rest[i:], "IntentFilter()") {
+			actions = append(actions, strings.TrimSpace(m[1]))
+		}
+	}
+	first := sort.SearchInts(s.addAt, at)
+	return append(actions, s.addActions[first:]...)
 }
 
 // collectFilterActions gathers the constructor action and every addAction argument in text. Extra

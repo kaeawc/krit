@@ -10288,7 +10288,7 @@
           }
         },
         "RepeatOnLifecycleWrongUsage": {
-          "description": "Detects repeatOnLifecycle reached from onStart or onResume of a Fragment or Activity instead of onCreate/onViewCreated. [precision: ast-backed] [noisiness: normal]\nCaveat: Calls are followed into functions declared in the same file; Lint also follows them into other files.\nCaveat: The Fragment or Activity ancestry is proven from the file alone (a supertype imported from androidx, or a same-file base class); a base class declared in another file is not followed until the per-file cache tracks cross-file inputs (#1778).",
+          "description": "Detects repeatOnLifecycle reached from onStart or onResume of a Fragment or Activity instead of onCreate/onViewCreated. [precision: ast-backed] [noisiness: normal]\nCaveat: Calls are followed into functions declared in the same file; Lint also follows them into other files.\nCaveat: The Fragment or Activity ancestry is followed through same-file classes and the classes the type resolver indexes; a base class that passes through a library class krit does not know is not followed.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -13720,7 +13720,7 @@
           }
         },
         "UnsafeIntentLaunch": {
-          "description": "Launched Unsafe Intent [precision: project-structure-aware] [noisiness: normal] [capabilities: concurrent, manifest, parsed-files]",
+          "description": "Launched Unsafe Intent [precision: project-structure-aware] [noisiness: normal] [capabilities: concurrent, manifest, parsed-files]\nCaveat: A receiver registered at runtime is protected by a filter only when krit sees every action of it: an inline filter, a local whose uses before the registration are readable addAction calls, or a private read-only property or field whose every use in its class is (#1835). Other property, field and passed-in filters are taken as unprotected.\nCaveat: An action constant declared in another file (`Actions.OFF = Intent.ACTION_SCREEN_OFF`) is not evaluated, so its filter is not known to be protected, while Lint evaluates it and stays silent; addAction calls after the registration (a later loop iteration) are not read.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -21870,7 +21870,7 @@
           }
         },
         "ViewModelConstructorInComposable": {
-          "description": "Detects ViewModels constructed directly in composition instead of through viewModel(). [precision: ast-backed] [noisiness: normal]\nCaveat: The constructed class must be declared in the same file and extend androidx.lifecycle.ViewModel through same-file classes and imports; a ViewModel declared in another file is not checked until the per-file cache tracks cross-file inputs (#1778).\nCaveat: A lambda counts as composition only when the file proves its parameter is @Composable: a same-file declaration, a @Composable-annotated or -typed variable, or a known Compose content API (Column, Box, Scaffold, CompositionLocalProvider, lazy item content, ...).\nCaveat: Receivers must be proven by a same-file declaration or initializer; values typed only by inference across files are not checked.",
+          "description": "Detects ViewModels constructed directly in composition instead of through viewModel(). [precision: ast-backed] [noisiness: normal]\nCaveat: ViewModel ancestry is followed through same-file classes and the classes the type resolver indexes; a class whose chain passes through a library class krit does not know is not reported.\nCaveat: A lambda counts as composition only when the file proves its parameter is @Composable: a same-file declaration, a @Composable-annotated or -typed variable, or a known Compose content API (Column, Box, Scaffold, CompositionLocalProvider, lazy item content, ...).\nCaveat: Receivers must be proven by a same-file declaration or initializer; values typed only by inference across files are not checked.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

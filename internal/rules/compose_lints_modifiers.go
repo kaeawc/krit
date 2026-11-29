@@ -450,7 +450,8 @@ func composeLintsDefaultFunctionalFQN(name string) string {
 }
 
 // composeLintsTypeAliases indexes, by FQN, the project's top-level type aliases and the top-level classes that
-// would shadow a default-imported functional type (a project `Function0` or `Comparator`, Kotlin or Java).
+// would shadow a default-imported functional type (a project `Function0` or `Comparator`, Kotlin or Java) or the
+// default-imported java.lang.FunctionalInterface.
 type composeLintsTypeAliases map[string]composeLintsAnnotationClass
 
 func newComposeLintsTypeAliases(files []*scanner.File) composeLintsTypeAliases {
@@ -470,7 +471,7 @@ func newComposeLintsTypeAliases(files []*scanner.File) composeLintsTypeAliases {
 			for child := file.FlatFirstChild(0); child != 0; child = file.FlatNextSib(child) {
 				switch file.FlatType(child) {
 				case "class_declaration", "interface_declaration", "enum_declaration", "record_declaration", "annotation_type_declaration":
-					if name := file.FlatChildTextOrEmpty(child, "identifier"); composeLintsDefaultFunctionalFQN(name) != "" {
+					if name := file.FlatChildTextOrEmpty(child, "identifier"); composeLintsShadowName(name) {
 						out[composeLintsJoin(pkg, name)] = composeLintsAnnotationClass{file: file, decl: child}
 					}
 				}
@@ -490,7 +491,7 @@ func newComposeLintsTypeAliases(files []*scanner.File) composeLintsTypeAliases {
 			case "type_alias":
 				out[composeLintsJoin(pkg, acrDeclarationName(file, child))] = composeLintsAnnotationClass{file: file, decl: child}
 			case "class_declaration", "object_declaration":
-				if name := acrDeclarationName(file, child); composeLintsDefaultFunctionalFQN(name) != "" {
+				if name := acrDeclarationName(file, child); composeLintsShadowName(name) {
 					out[composeLintsJoin(pkg, name)] = composeLintsAnnotationClass{file: file, decl: child}
 				}
 			}
@@ -498,6 +499,14 @@ func newComposeLintsTypeAliases(files []*scanner.File) composeLintsTypeAliases {
 	}
 	return out
 }
+
+// composeLintsShadowName reports a class name the type-alias index keeps: one that shadows a default-imported
+// functional type, or FunctionalInterface, which shadows java.lang's annotation.
+func composeLintsShadowName(name string) bool {
+	return name == composeLintsFunctionalInterface || composeLintsDefaultFunctionalFQN(name) != ""
+}
+
+const composeLintsFunctionalInterface = "FunctionalInterface"
 
 // isFunctionType mirrors Lint's hasTrailingFunction for a parameter type node: a function type (possibly
 // nullable or parenthesized), a type alias of one, or a Java functional interface.
@@ -521,7 +530,7 @@ func (a composeLintsTypeAliases) isFunctionType(file *scanner.File, t uint32, de
 			if alias.file.FlatType(alias.decl) != "type_alias" {
 				// A project class shadowing a default-imported functional type is a function type only when it
 				// is annotated @FunctionalInterface, as Lint's isFunctionalInterface checks.
-				return composeLintsAnnotatedFunctionalInterface(alias.file, alias.decl)
+				return a.annotatedFunctionalInterface(alias.file, alias.decl)
 			}
 			file, t, depth = alias.file, composeLintsTypeAliasTarget(alias.file, alias.decl), depth+1
 		default:
@@ -531,11 +540,12 @@ func (a composeLintsTypeAliases) isFunctionType(file *scanner.File, t uint32, de
 	return false
 }
 
-// composeLintsAnnotatedFunctionalInterface reports whether a Java or Kotlin class declaration carries
+// annotatedFunctionalInterface reports whether a Java or Kotlin class declaration carries
 // java.lang.FunctionalInterface. Java and Kotlin/JVM both import java.lang by default, so the simple name counts
-// unless an import or a class in the same file gives it to another type.
-func composeLintsAnnotatedFunctionalInterface(file *scanner.File, decl uint32) bool {
-	const fqn, simple = "java.lang.FunctionalInterface", "FunctionalInterface"
+// unless an import, a class in the same file, or a project FunctionalInterface in the file's package or a
+// star-imported one gives it to another type (#2097).
+func (a composeLintsTypeAliases) annotatedFunctionalInterface(file *scanner.File, decl uint32) bool {
+	const fqn, simple = "java.lang.FunctionalInterface", composeLintsFunctionalInterface
 	mods, ok := file.FlatFindChild(decl, "modifiers")
 	if !ok || !bytes.Contains(file.Content, []byte(simple)) {
 		return false
@@ -554,8 +564,19 @@ func composeLintsAnnotatedFunctionalInterface(file *scanner.File, decl uint32) b
 			return true
 		}
 		if text == simple {
-			imported, ok := lintImportsOf(file).bySimple[simple]
-			return (!ok || imported == fqn) && lintSameFileClass(file, simple) == 0
+			imports := lintImportsOf(file)
+			if imported, ok := imports.bySimple[simple]; ok {
+				return imported == fqn
+			}
+			if lintSameFileClass(file, simple) != 0 || a[composeLintsJoin(filePackageName(file), simple)].file != nil {
+				return false
+			}
+			for _, pkg := range imports.stars {
+				if a[pkg+"."+simple].file != nil {
+					return false
+				}
+			}
+			return true
 		}
 	}
 	return false

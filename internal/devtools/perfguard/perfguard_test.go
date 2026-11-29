@@ -283,10 +283,10 @@ func TestGenerateIsDeterministicAndShaped(t *testing.T) {
 	if ha != hb {
 		t.Fatal("generate is not deterministic")
 	}
-	// settings, root build, catalog, app (build, manifest, activity, strings,
-	// layout) + per module: build, manifest, bases, strings, files, a layout
-	// per 4 files.
-	if want := 3 + 5 + 3*(4+4+1); na != want {
+	// settings, root build, catalog, app (build, manifest, activity,
+	// registrations, strings, layout) + per module: build, manifest, bases,
+	// strings, files, a layout per 4 files.
+	if want := 3 + 6 + 3*(4+4+1); na != want {
 		t.Errorf("generated %d files, want %d", na, want)
 	}
 	manifest, err := os.ReadFile(filepath.Join(a, "feature1", "src", "main", "AndroidManifest.xml"))
@@ -306,6 +306,13 @@ func TestGenerateIsDeterministicAndShaped(t *testing.T) {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("generated source lacks %q", want)
 		}
+	}
+	regs, err := os.ReadFile(filepath.Join(a, "app", "src", "main", "kotlin", "com", "example", "app", "Registrations.kt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Count(string(regs), "registerReceiver("), 3*registrationsPerModule; got != want {
+		t.Errorf("Registrations.kt holds %d registrations, want %d (registrationsPerModule per module)", got, want)
 	}
 	if err := generate(t.TempDir(), genSpec{}); err == nil {
 		t.Error("an empty spec must be rejected")

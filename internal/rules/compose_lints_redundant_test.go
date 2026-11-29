@@ -1047,6 +1047,155 @@ class Box<T>(val item: T) {
     }
 }
 `}, "ComposeRedundantComposable")
+	// A member extension property of function type wins over kotlin.collections.first inside its class too (#2087).
+	checkComposeLintsWants(t, map[string]string{"Box.kt": `package demo
+
+import androidx.compose.runtime.Composable
+
+class Box<T>(val item: T) {
+    val List<() -> Unit>.first: () -> @Composable () -> Unit get() = { {} }
+
+    @Composable
+    fun MemberExtensionPropertyFirst(cbs: List<() -> Unit>) {
+        cbs.first()()
+    }
+}
+`}, "ComposeRedundantComposable")
+	// A plain member property of an unrelated class does not.
+	checkComposeLintsWants(t, map[string]string{"Box.kt": `package demo
+
+import androidx.compose.runtime.Composable
+
+class Box<T>(val item: T) {
+    val first: () -> @Composable () -> Unit = { {} }
+}
+
+@Composable // want ComposeRedundantComposable
+fun PlainFirstProperty(cbs: List<() -> Unit>) {
+    cbs.first()()
+}
+`}, "ComposeRedundantComposable")
+}
+
+// TestComposeRedundantComposableInheritedShadows checks the classifiers Kotlin resolves a simple type name to inside
+// a class body before the top-level class (confirmed with kotlinc 2.2.20): one nested in a superclass, transitively,
+// or in the class's own companion, seen from nested, inner and companion scopes too. Classes nested in an interface
+// or in a superclass's companion are not inherited, so those uses keep the top-level class. A superclass krit cannot
+// place, and a parenless library supertype of a class with secondary constructors, make krit abstain (#2087).
+func TestComposeRedundantComposableInheritedShadows(t *testing.T) {
+	checkComposeLintsWants(t, map[string]string{
+		"Types.kt": `package demo
+
+import androidx.compose.runtime.Composable
+
+class B(val content: () -> Unit)
+
+open class Base { class B(val content: @Composable () -> Unit) }
+
+open class Mid : Base()
+
+interface Iface { class B(val content: @Composable () -> Unit) }
+
+open class BaseWithCompanion {
+    companion object { class B(val content: @Composable () -> Unit) }
+}
+`,
+		"Use.kt": `package demo
+
+import androidx.compose.runtime.Composable
+import com.example.lib.LibraryBase
+
+class Sub : Base() {
+    @Composable
+    fun InheritedNested(b: B) {
+        b.content()
+    }
+
+    class Nested {
+        @Composable
+        fun FromNested(b: B) {
+            b.content()
+        }
+    }
+
+    companion object {
+        @Composable
+        fun FromCompanion(b: B) {
+            b.content()
+        }
+    }
+}
+
+class Leaf : Mid() {
+    @Composable
+    fun Transitive(b: B) {
+        b.content()
+    }
+}
+
+class Secondary : Base {
+    constructor() : super()
+
+    @Composable
+    fun ParenlessSuperclass(b: B) {
+        b.content()
+    }
+}
+
+class WithCompanion {
+    companion object { class B(val content: @Composable () -> Unit) }
+
+    @Composable
+    fun CompanionNested(b: B) {
+        b.content()
+    }
+}
+
+class LibrarySub : LibraryBase() {
+    @Composable
+    fun UnplacedSuperclass(b: B) {
+        b.content()
+    }
+}
+
+class LibrarySecondary : LibraryBase {
+    constructor() : super()
+
+    @Composable
+    fun UnplacedParenlessSupertype(b: B) {
+        b.content()
+    }
+}
+
+class Impl : Iface {
+    @Composable // want ComposeRedundantComposable
+    fun ViaInterface(b: B) {
+        b.content()
+    }
+}
+
+class LibraryImpl : Runnable {
+    override fun run() {}
+
+    @Composable // want ComposeRedundantComposable
+    fun ViaLibraryInterface(b: B) {
+        b.content()
+    }
+}
+
+class SubOfCompanion : BaseWithCompanion() {
+    @Composable // want ComposeRedundantComposable
+    fun SuperclassCompanionNested(b: B) {
+        b.content()
+    }
+}
+
+@Composable // want ComposeRedundantComposable
+fun TopLevel(b: B) {
+    b.content()
+}
+`,
+	}, "ComposeRedundantComposable")
 }
 
 // TestComposeRedundantComposableStateLookalikes checks that `.value` counts as a Compose State read only for a type

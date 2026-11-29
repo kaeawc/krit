@@ -286,12 +286,17 @@ func TestWarmCrossFindingsFollowAliasedRoomInsertEdits(t *testing.T) {
 
 // ComposeParameterOrder reads same-package Java classes that shadow a default-imported functional type (#1821), and
 // whether they are annotated @FunctionalInterface, so a Java-only edit that adds or drops the shadow or its
-// annotation must change its warm findings as a fresh run does.
+// annotation must change its warm findings as a fresh run does; so must adding or dropping, in another file, a
+// same-package FunctionalInterface that the bare annotation then names instead of java.lang's (#2097).
 func TestWarmComposeParameterOrderFollowsJavaShadow(t *testing.T) {
 	const shadow = "package demo.shadow;\n\npublic class Function0<T> {}\n"
 	const functional = "package demo.shadow;\n\n@FunctionalInterface\npublic interface Function0<T> {\n    T invoke();\n}\n"
 	const unrelated = "package demo.shadow;\n\npublic class Unrelated {}\n"
+	const annotation = "src/demo/shadow/Annotations.kt"
+	const noAnnotation = "package demo.shadow\n"
+	const ownAnnotation = "package demo.shadow\n\nannotation class FunctionalInterface\n"
 	files := map[string]string{
+		annotation: noAnnotation,
 		"src/demo/shadow/Shadow.kt": "package demo.shadow\n\nimport androidx.compose.runtime.Composable\n" +
 			"import androidx.compose.ui.Modifier\n\n@Composable\n" +
 			"fun ShadowedLast(text: String, modifier: Modifier = Modifier, block: Function0<Unit>) {\n" +
@@ -306,15 +311,49 @@ func TestWarmComposeParameterOrderFollowsJavaShadow(t *testing.T) {
 		{"restore Java shadow", "src/demo/shadow/Function0.java", shadow},
 		{"annotate Java shadow", "src/demo/shadow/Function0.java", functional},
 		{"unannotate Java shadow", "src/demo/shadow/Function0.java", shadow},
+		{"annotate Java shadow again", "src/demo/shadow/Function0.java", functional},
+		{"add same-package FunctionalInterface", annotation, ownAnnotation},
+		{"drop same-package FunctionalInterface", annotation, noAnnotation},
 	}
 	// With a plain shadow, Function0<Unit> is a plain class, so the trailing
 	// parameter is out of order; without the shadow, or with a
-	// @FunctionalInterface one, it is a trailing function.
-	want := []string{"Shadow.kt:7", "", "Shadow.kt:7", "", "Shadow.kt:7", "", "Shadow.kt:7"}
+	// @FunctionalInterface one, it is a trailing function, unless that annotation
+	// is the package's own.
+	want := []string{"Shadow.kt:7", "", "Shadow.kt:7", "", "Shadow.kt:7", "", "Shadow.kt:7", "", "Shadow.kt:7", ""}
 	t.Run("default rules", func(t *testing.T) {
 		runWarmCrossStepsWant(t, "ComposeParameterOrder", nil, false, files, steps, want)
 	})
 	t.Run("ComposeParameterOrder only", func(t *testing.T) {
 		runWarmCrossStepsWant(t, "ComposeParameterOrder", nil, true, files, steps, want)
+	})
+}
+
+// ComposeRedundantComposable resolves a parameter's type through the nested classifiers of the enclosing class's
+// superclass, declared in another file (#2087), so adding or dropping that nested class must change the warm
+// findings as a fresh run does.
+func TestWarmComposeRedundantComposableFollowsInheritedNestedClass(t *testing.T) {
+	const base = "src/demo/Base.kt"
+	const nested = "package demo\n\nimport androidx.compose.runtime.Composable\n\n" +
+		"open class Base {\n    class B(val content: @Composable () -> Unit)\n}\n"
+	const plain = "package demo\n\nopen class Base\n"
+	files := map[string]string{
+		"src/demo/Types.kt": "package demo\n\nclass B(val content: () -> Unit)\n",
+		"src/demo/Sub.kt": "package demo\n\nimport androidx.compose.runtime.Composable\n\n" +
+			"class Sub : Base() {\n    @Composable\n    fun InheritedNested(b: B) {\n        b.content()\n    }\n}\n",
+		base: nested,
+	}
+	steps := []warmCrossStep{
+		{"cold", "", ""},
+		{"drop nested B", base, plain},
+		{"restore nested B", base, nested},
+		{"drop nested B again", base, plain},
+	}
+	// With Base.B, b.content() may be a composable call; without it, B is the top-level class whose content is not.
+	want := []string{"", "Sub.kt:6", "", "Sub.kt:6"}
+	t.Run("default rules", func(t *testing.T) {
+		runWarmCrossStepsWant(t, "ComposeRedundantComposable", nil, false, files, steps, want)
+	})
+	t.Run("ComposeRedundantComposable only", func(t *testing.T) {
+		runWarmCrossStepsWant(t, "ComposeRedundantComposable", nil, true, files, steps, want)
 	})
 }

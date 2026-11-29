@@ -330,6 +330,48 @@ are not checked, matching Lint. Differences from Lint:
   module-dependent suffix;
 - the resource half of the detector (XML attribute names) is not ported.
 
+`SerializableUsage` keeps slack-lints' Lint ID but is a generalization of `SerializableDetector`, not a port with
+parity. The detector stops walking supertypes at the first class whose name does not contain `slack`, so outside
+Slack's own packages it reports nothing. krit reports any Kotlin or Java class, interface, object, companion object
+or record, in main or test sources, that names `java.io.Serializable` or `java.io.Externalizable` as a supertype
+without also being an `android.os.Parcelable`. `@SuppressLint("SerializableUsage")` and `tools:ignore` for the ID
+apply. A `lint.xml` entry does not turn it off while it is experimental: `--experimental`, `experimental: true` and
+`active: true` all take precedence. Java serialization is fragile and a long-standing source of security holes, and Effective Java (3rd ed.)
+Item 85 is titled "Prefer alternatives to Java serialization". On Android, a class passed through a `Bundle` or
+`Intent` should implement `Parcelable`, usually through `@Parcelize`
+([Parcelables and Bundles](https://developer.android.com/guide/components/activities/parcelables-and-bundles),
+[Parcelable implementation generator](https://developer.android.com/kotlin/parcelize)). Android's
+[unsafe deserialization](https://developer.android.com/privacy-and-security/risks/unsafe-deserialization) guidance
+explains the attack surface `Serializable` adds. The rule is experimental and off by default. Its `packages` option
+limits it to package prefixes, matched against each file's package declaration (`com.example` matches
+`com.example.feature`, not `com.examples`; blank entries are ignored, and a list of only blank entries checks every
+package):
+
+```yaml
+slack-lint:
+  SerializableUsage:
+    active: true
+    packages: [com.example.app]
+```
+
+The rule reports only what the source proves:
+
+- the supertype must resolve to java.io's interface, through an explicit import or alias, its full name, or a
+  `java.io.*` import that no class of the file's package shadows. A `Serializable` declared where the supertype list
+  can see it (in the file, an enclosing class or an enclosing block) or in the same package, kotlinx.serialization's
+  `@Serializable` annotation, and a typealias do not count;
+- every other supertype must be shown not to be Parcelable: a `java.`, `javax.` or `kotlin.` type, or a source class
+  whose own supertypes all are. A library supertype, which might be Parcelable, makes the rule abstain;
+- only the declaration that names the interface is reported, at its name (an unnamed companion object at its
+  `companion` keyword). A subclass or implementation that is Serializable through a project supertype is not (Lint
+  reports those inside `slack` packages), and neither are enums, annotation classes, anonymous objects and classes,
+  or exceptions that are Serializable only through `Throwable`.
+
+The differences from Lint are recorded in `internal/rules/testdata/slack_lint/serializable/divergences.txt`, against
+what Lint reported on the same sources. `SerialVersionUIDInSerializableClass` reads the same Kotlin supertype list,
+so a Kotlin class or object this rule reports for naming `Serializable` is one that rule checks for a
+`serialVersionUID`.
+
 `Deprecation` also answers to slack-lints' `DeprecatedCall` ID, so `@SuppressLint("DeprecatedCall")` and `lint.xml`
 entries for it apply. `DeprecatedCall` reports calls to deprecated methods and constructors; `Deprecation` covers
 those and deprecated property and type references too, and uses the compiler's verdict when the type oracle runs.

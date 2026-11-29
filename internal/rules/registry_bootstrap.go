@@ -156,6 +156,7 @@ func init() {
 	registerThirdPartyKotlinCheckRules()
 	registerThirdPartyRxRules()
 	registerThirdPartyInclusiveRules()
+	registerThirdPartySerializableRules()
 	registerThirdPartyDaggerCrossFileRules()
 
 	applySecurityTaxonomy()

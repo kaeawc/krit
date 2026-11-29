@@ -297,7 +297,7 @@ internal fun runOneShot(
     val keepIncremental = incremental && (checkRequest == null || checkRequest.incrementalDir != null)
     val session = AnalysisSession(
         sources, classpath, jvmTarget, kotlinArgs, incrementalRecording = keepIncremental, incrementalPlanning = keepIncremental,
-        compilerPlugins = compilerPlugins,
+        compilerPlugins = compilerPlugins, generatedSourceDirs = checkRequest?.generatedSourceDirs,
     ).also { it.snapshotRootOverride = snapshotRoot }
     (session.kotlinSettingsWarnings + session.compilerPluginWarnings).forEach { System.err.println(it) }
     val files = if (filesListPath.isNullOrBlank()) {
@@ -469,11 +469,15 @@ internal inline fun withActiveSession(
     session: AnalysisSession,
     body: (AnalysisSession) -> String,
 ): RequestResult {
-    if (!sessionNeedsRebuild(request, session)) return RequestResult.Response(body(session))
+    if (!sessionNeedsRebuild(request, session)) {
+        if (session.generatedSourceDirs == null) request.generatedSourceDirs?.let { session.generatedSourceDirs = it }
+        return RequestResult.Response(body(session))
+    }
     val rebuilt = session.rebuild(
         request.sourceDirs, request.classpath, request.jvmTarget.ifEmpty { session.jvmTarget },
         request.kotlinArgs.ifEmpty { session.kotlinArgs },
         request.compilerPlugins().takeUnless { it.isEmpty } ?: session.compilerPlugins,
+        request.generatedSourceDirs ?: session.generatedSourceDirs,
     )
     val response = try {
         body(rebuilt)
@@ -518,6 +522,7 @@ fun handleRequestLine(trimmed: String, session: AnalysisSession, startTime: Long
                     request.sourceDirs, request.classpath, request.jvmTarget.ifEmpty { session.jvmTarget },
                     request.kotlinArgs.ifEmpty { session.kotlinArgs },
                     request.compilerPlugins().takeUnless { it.isEmpty } ?: session.compilerPlugins,
+                    request.generatedSourceDirs ?: session.generatedSourceDirs,
                 )
                 session.dispose()
                 val elapsed = System.currentTimeMillis() - start
@@ -604,7 +609,12 @@ internal fun sessionNeedsRebuild(request: CheckRequest, session: AnalysisSession
     // Compiler plugins follow the same rule: absent keeps the session's, a different set rebuilds it.
     val compilerPluginsMismatch = request.compilerPluginClasspath.isNotEmpty() &&
         request.compilerPlugins().identity != session.compilerPlugins.identity
-    return sourceDirsMismatch || classpathMismatch || jvmTargetMismatch || kotlinSettingsMismatch || compilerPluginsMismatch
+    // A session that has no generated roots yet (started from CLI flags) takes the request's without a rebuild
+    // (withActiveSession); one that has them rebuilds when they differ (#1998).
+    val generatedMismatch = request.generatedSourceDirs != null && session.generatedSourceDirs != null &&
+        request.generatedSourceDirs.sorted() != session.generatedSourceDirs!!.sorted()
+    return sourceDirsMismatch || classpathMismatch || jvmTargetMismatch || kotlinSettingsMismatch ||
+        compilerPluginsMismatch || generatedMismatch
 }
 
 // ── Request model ─────────────────────────────────────────────────────────────
@@ -614,6 +624,9 @@ data class CheckRequest(
     val command: String,
     val files: List<FileRef> = emptyList(),
     val sourceDirs: List<String> = emptyList(),
+    // The roots the Gradle model lists as generated (MultiplatformSources.generatedCommonRoots); null when the
+    // request does not say.
+    val generatedSourceDirs: List<String>? = null,
     val classpath: List<String> = emptyList(),
     val jvmTarget: String = "",
     // The project's Kotlin compiler settings as compiler arguments
@@ -775,6 +788,7 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
         ?: extractString(json, "method")
         ?: throw IllegalArgumentException("Missing 'command' / 'method' field")
     val sourceDirs = extractStringArray(json, "sourceDirs") ?: emptyList()
+    val generatedSourceDirs = extractStringArray(json, "generatedSourceDirs")
     val classpath = extractStringArray(json, "classpath") ?: emptyList()
     val jvmTarget = extractString(json, "jvmTarget").orEmpty()
     val kotlinArgs = extractStringArray(json, "kotlinArgs") ?: emptyList()
@@ -789,7 +803,8 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
     val files = extractFileRefs(json)
     val payloads = if (command == "analyzeFile") ProjectPayloads.parse(json) else ProjectPayloads.EMPTY
     return CheckRequest(
-        id = id, command = command, files = files, sourceDirs = sourceDirs, classpath = classpath,
+        id = id, command = command, files = files, sourceDirs = sourceDirs, generatedSourceDirs = generatedSourceDirs,
+        classpath = classpath,
         jvmTarget = jvmTarget, kotlinArgs = kotlinArgs, compilerPluginClasspath = compilerPluginClasspath,
         compilerPluginOptions = compilerPluginOptions, rules = rules, ruleConfigs = ruleConfigs, testFiles = testFiles,
         scanPaths = scanPaths, sdkLevels = sdkLevels, pluginJars = pluginJars, path = path, source = source,

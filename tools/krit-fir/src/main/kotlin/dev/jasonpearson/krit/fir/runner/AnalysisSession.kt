@@ -163,7 +163,15 @@ class AnalysisSession(
      * module compilation takes its module's own, see [ModuleCompilation]). Empty keeps today's behavior.
      */
     val compilerPlugins: CompilerPlugins = CompilerPlugins.EMPTY,
+    generatedSourceDirs: List<String>? = null,
 ) {
+
+    /**
+     * The roots the Gradle model lists as generated ([MultiplatformSources.generatedCommonRoots]); null when
+     * unknown. A daemon session started from CLI flags takes the first request's (see `withActiveSession`).
+     */
+    @Volatile var generatedSourceDirs: List<String>? = generatedSourceDirs
+        internal set
 
     /** True when [check] goes through the planner. */
     internal val plannerEnabled: Boolean get() = incrementalPlanning && incrementalRecording && incrementalSnapshot
@@ -1285,7 +1293,7 @@ class AnalysisSession(
     ): K2JVMCompilerArguments = K2JVMCompilerArguments().apply {
         freeArgs = sources
         if (module == null) {
-            MultiplatformSources.configure(this, sourceDirs, freeArgs)
+            MultiplatformSources.configure(this, sourceDirs, freeArgs, generatedSourceDirs)
             // One root per file, not per directory: K2 indexes a single-file root by its package header, so a class
             // whose directory does not match its package still resolves. A module compilation has its .java files
             // among its sources already (ModuleRunner).
@@ -1403,11 +1411,11 @@ class AnalysisSession(
 
     internal fun rebuild(
         sourceDirs: List<String>, classpath: List<String>, jvmTarget: String, kotlinArgs: List<String> = this.kotlinArgs,
-        compilerPlugins: CompilerPlugins = this.compilerPlugins,
+        compilerPlugins: CompilerPlugins = this.compilerPlugins, generatedSourceDirs: List<String>? = this.generatedSourceDirs,
     ): AnalysisSession =
         AnalysisSession(
             sourceDirs, classpath, jvmTarget, kotlinArgs, incrementalRecording, incrementalSnapshot, incrementalPlanning,
-            compilerPlugins,
+            compilerPlugins, generatedSourceDirs,
         ).also {
             it.tieredRulePolicy = tieredRulePolicy
             it.plannerLimits = plannerLimits
@@ -1442,7 +1450,7 @@ class AnalysisSession(
         val session = AnalysisSession(
             spec.roots + spec.contextSourceRoots, spec.classpath, spec.jvmTarget, filterModuleArgs(spec.compilerArgs),
             incrementalRecording = false, incrementalSnapshot = false, incrementalPlanning = false,
-            compilerPlugins = plugins,
+            compilerPlugins = plugins, generatedSourceDirs = spec.generatedSourceRoots.takeIf { it.isNotEmpty() },
         )
         // Friend paths are built jars here (not module ids): a test module sees its main module's internals.
         val friendJars = spec.friends.filter { File(it).exists() }

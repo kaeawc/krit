@@ -416,7 +416,7 @@ func kotlinSettingsAttrs(s gradlemodel.KotlinSettings) map[string]string {
 // compileTarget is the JVM target and Kotlin settings every krit-fir compile
 // in this run must agree on.
 func (in IndexInput) compileTarget() firchecks.CompileTarget {
-	return firchecks.CompileTarget{JvmTarget: in.OracleJvmTarget, Kotlin: in.OracleKotlin}
+	return firchecks.CompileTarget{JvmTarget: in.OracleJvmTarget, Kotlin: in.OracleKotlin, GeneratedSourceDirs: in.GeneratedSourceDirs}
 }
 
 func (in IndexInput) logf(format string, args ...any) {

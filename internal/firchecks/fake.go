@@ -96,11 +96,14 @@ type ProductionFirChecker struct {
 	// leaves the embedded compiler's defaults in force.
 	Kotlin     gradlemodel.KotlinSettings
 	SourceDirs []string
-	Classpath  []string
-	RepoDir    string
-	NoCache    bool
-	UseDaemon  bool
-	Verbose    bool
+	// GeneratedSourceDirs are the Gradle model's generated source roots
+	// (CompileTarget.GeneratedSourceDirs).
+	GeneratedSourceDirs []string
+	Classpath           []string
+	RepoDir             string
+	NoCache             bool
+	UseDaemon           bool
+	Verbose             bool
 	// Prefetch, when set, may hold the check response the oracle's krit-fir
 	// compilation already produced for this request (#739).
 	Prefetch *Prefetch
@@ -147,7 +150,7 @@ func (p *ProductionFirChecker) Check(files []string, sourceDirs, classpath, rule
 
 // CompileTarget is the checker's JVM target and Kotlin settings as one value.
 func (p *ProductionFirChecker) CompileTarget() CompileTarget {
-	target := CompileTarget{JvmTarget: p.JvmTarget, Kotlin: p.Kotlin}
+	target := CompileTarget{JvmTarget: p.JvmTarget, Kotlin: p.Kotlin, GeneratedSourceDirs: p.GeneratedSourceDirs}
 	if !p.NoCache {
 		// An empty RepoDir makes IncrementalDir empty, so no persistence path is sent.
 		target.IncrementalDir = IncrementalDir(p.RepoDir)

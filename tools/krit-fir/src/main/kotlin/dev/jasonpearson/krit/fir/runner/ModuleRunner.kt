@@ -66,7 +66,7 @@ internal data class ModuleCompilation(
         // Module IDs can contain ':' and other filesystem-unsafe characters.
         args.moduleName = "krit_" + digest(spec.id)
         if (legacy || spec.fragments.isEmpty()) {
-            MultiplatformSources.configure(args, spec.roots, sources)
+            MultiplatformSources.configure(args, spec.roots, sources, spec.generatedSourceRoots.takeIf { it.isNotEmpty() })
         } else {
             // Verified against kotlin-compiler 2.3.21 CommonCompilerArguments annotations.
             // Use one mapping per FILE (not a directory); spelling must match freeArgs.

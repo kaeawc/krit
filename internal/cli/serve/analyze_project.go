@@ -780,6 +780,7 @@ func firStartFindingsPass(args daemon.AnalyzeProjectArgs, paths []string, cfg *c
 		checker.SourceDirs = oracle.FilterFIRSourceDirs(oracle.UnionSourceDirs(checker.SourceDirs, args.OracleSourceDirs))
 		checker.JvmTarget = args.OracleJvmTarget
 		checker.Kotlin = args.OracleKotlin
+		checker.GeneratedSourceDirs = args.OracleGeneratedSourceDirs
 		projectRoot, _ := projectroot.FindMarked(paths)
 		opts := firchecks.PassOptions{
 			Enabled:             true,

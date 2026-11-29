@@ -189,6 +189,26 @@ class AnalysisSessionKotlinSettingsTest {
         session.dispose()
     }
 
+    // #1998: a session started without the Gradle model's generated roots (CLI flags) takes a request's without
+    // a rebuild; one that has them rebuilds only when a request names different ones.
+    @Test fun generatedRootsAreAdoptedOnceAndRebuildOnlyWhenTheyChange() {
+        val fresh = AnalysisSession(listOf("/src", "/gen"), listOf("/cp.jar"))
+        val request = parseRequest("""{"id":1,"command":"check","files":[],"generatedSourceDirs":["/gen"]}""")
+        assertEquals(listOf("/gen"), request.generatedSourceDirs)
+        assertEquals(null, parseRequest("""{"id":1,"command":"check","files":[]}""").generatedSourceDirs)
+        try {
+            assertFalse(sessionNeedsRebuild(request, fresh))
+            val result = dev.jasonpearson.krit.fir.withActiveSession(request, fresh) { "{}" }
+            assertTrue(result is dev.jasonpearson.krit.fir.RequestResult.Response, result.toString())
+            assertEquals(listOf("/gen"), fresh.generatedSourceDirs)
+            fun needs(args: String) = sessionNeedsRebuild(parseRequest("""{"id":1,"command":"check","files":[]$args}"""), fresh)
+            assertFalse(needs(""), "none named: keep the session's")
+            assertFalse(needs(""","generatedSourceDirs":["/gen"]"""))
+            assertTrue(needs(""","generatedSourceDirs":["/src"]"""))
+            assertTrue(needs(""","generatedSourceDirs":[]"""))
+        } finally { fresh.dispose() }
+    }
+
     @Test fun warningsAreAppendedToTheResponse() {
         val session = AnalysisSession(emptyList(), emptyList(), "", listOf("-Werror", "-language-version=1.9"))
         try {

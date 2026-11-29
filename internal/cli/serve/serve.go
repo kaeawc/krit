@@ -26,6 +26,7 @@ import (
 	"github.com/kaeawc/krit/internal/cli/clishared"
 	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/daemon"
+	"github.com/kaeawc/krit/internal/fsutil"
 	"github.com/kaeawc/krit/internal/gradlemodel"
 	"github.com/kaeawc/krit/internal/module"
 	"github.com/kaeawc/krit/internal/oracle"
@@ -1157,7 +1158,7 @@ var sourceRootSkippedDirs = map[string]bool{".git": true, ".gradle": true, ".kri
 
 func countKotlinUnder(dir string, skipped map[string]bool) int {
 	total := 0
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	_ = fsutil.WalkDirFollowingRoot(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil //nolint:nilerr // skip-and-continue: an unreadable entry is not counted
 		}

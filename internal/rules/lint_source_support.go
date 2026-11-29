@@ -1267,54 +1267,86 @@ func lintDeclaredTypeTextWith(file *scanner.File, scope uint32, name string, ful
 	typeText := lintTypeTextFunc(full)
 	typeOf := func(node uint32) string { return typeText(file, node) }
 	initType := func(init uint32) string { return lintConstructorCallType(file, init) }
+	// The declarations of name come from a per-file index, in the order the kinds were once walked, so each lookup
+	// reads only them rather than walking the file once per kind (#1835).
+	byName := lintTypedDeclarations(file)
 	for _, kind := range []string{"parameter", "class_parameter"} {
-		file.FlatWalkNodes(0, kind, func(decl uint32) {
-			if lintDeclaredName(file, decl) == name {
-				record(decl, typeOf(decl))
-			}
-		})
+		for _, d := range byName[kind][name] {
+			record(d.decl, typeOf(d.decl))
+		}
 	}
-	file.FlatWalkNodes(0, "property_declaration", func(decl uint32) {
-		vd, ok := file.FlatFindChild(decl, "variable_declaration")
-		if !ok || lintDeclaredName(file, vd) != name {
-			return
-		}
-		typ := typeOf(vd)
+	for _, d := range byName["property_declaration"][name] {
+		typ := typeOf(d.named)
 		if typ == "" {
-			typ = initType(lintInitializerAfterEquals(file, decl))
+			typ = initType(lintInitializerAfterEquals(file, d.decl))
 		}
-		record(decl, typ)
-	})
+		record(d.decl, typ)
+	}
 	for _, kind := range []string{"formal_parameter", "enhanced_for_statement", "resource"} {
-		file.FlatWalkNodes(0, kind, func(decl uint32) {
-			if id, ok := file.FlatFindChild(decl, "identifier"); ok && file.FlatNodeText(id) == name {
-				record(decl, typeOf(decl))
-			}
-		})
+		for _, d := range byName[kind][name] {
+			record(d.decl, typeOf(d.decl))
+		}
 	}
 	for _, kind := range []string{"field_declaration", "local_variable_declaration"} {
-		file.FlatWalkNodes(0, kind, func(decl uint32) {
-			for child := file.FlatFirstChild(decl); child != 0; child = file.FlatNextSib(child) {
-				if file.FlatType(child) != "variable_declarator" {
-					continue
-				}
-				id, ok := file.FlatFindChild(child, "identifier")
-				if !ok || file.FlatNodeText(id) != name {
-					continue
-				}
-				typ := typeOf(decl)
-				if typ == "var" {
-					typ = initType(lintInitializerAfterEquals(file, child))
-				}
-				record(decl, typ)
+		for _, d := range byName[kind][name] {
+			typ := typeOf(d.decl)
+			if typ == "var" {
+				typ = initType(lintInitializerAfterEquals(file, d.named))
 			}
-		})
+			record(d.decl, typ)
+		}
 	}
 	if local != "" {
 		return local
 	}
 	return outer
 }
+
+// lintNamedDecl is a declaration lintDeclaredTypeTextWith reads: decl, and the node that carries the name (a
+// property's variable_declaration, a Java variable_declarator), or decl itself.
+type lintNamedDecl struct {
+	decl, named uint32
+}
+
+// lintTypedDeclarations indexes the file's parameters, properties, Java parameters, loop variables, resources,
+// fields and locals by node kind and declared name, each list in source order, once per file.
+func lintTypedDeclarations(file *scanner.File) map[string]map[string][]lintNamedDecl {
+	return filefacts.FileFact(fileFactsCache(), file, slotLintTypedDeclarations, func() map[string]map[string][]lintNamedDecl {
+		out := map[string]map[string][]lintNamedDecl{}
+		add := func(kind, name string, d lintNamedDecl) {
+			if out[kind] == nil {
+				out[kind] = map[string][]lintNamedDecl{}
+			}
+			out[kind][name] = append(out[kind][name], d)
+		}
+		file.FlatWalkAllNodes(0, func(n uint32) {
+			switch kind := file.FlatType(n); kind {
+			case "parameter", "class_parameter":
+				add(kind, lintDeclaredName(file, n), lintNamedDecl{decl: n, named: n})
+			case "property_declaration":
+				if vd, ok := file.FlatFindChild(n, "variable_declaration"); ok {
+					add(kind, lintDeclaredName(file, vd), lintNamedDecl{decl: n, named: vd})
+				}
+			case "formal_parameter", "enhanced_for_statement", "resource":
+				if id, ok := file.FlatFindChild(n, "identifier"); ok {
+					add(kind, file.FlatNodeText(id), lintNamedDecl{decl: n, named: n})
+				}
+			case "field_declaration", "local_variable_declaration":
+				for child := file.FlatFirstChild(n); child != 0; child = file.FlatNextSib(child) {
+					if file.FlatType(child) != "variable_declarator" {
+						continue
+					}
+					if id, ok := file.FlatFindChild(child, "identifier"); ok {
+						add(kind, file.FlatNodeText(id), lintNamedDecl{decl: n, named: child})
+					}
+				}
+			}
+		})
+		return out
+	})
+}
+
+const slotLintTypedDeclarations = "lintTypedDeclarations"
 
 // lintNearerLocalType returns the type of the nearest local called name declared inside binder before scope, in a block
 // that holds scope: its declared type, or the type its initializer constructs. ok is false when there is none.

@@ -3,6 +3,7 @@ package rules
 import (
 	"strings"
 
+	"github.com/kaeawc/krit/internal/filefacts"
 	"github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
 )
@@ -153,16 +154,40 @@ func lintEnclosingClassIsContext(file *scanner.File, idx uint32, depth int) bool
 func receiverFilterActions(file *scanner.File, filter, call uint32) (protected bool, unprotected []string, inspected, unevaluated bool) {
 	construction, blockScope, name := uint32(0), uint32(0), ""
 	var callable, local uint32
-	switch file.FlatType(filter) {
-	case "simple_identifier", "identifier":
-		name = file.FlatNodeText(filter)
+	var memberActions []uint32
+	memberComplete := false
+	kind := file.FlatType(filter)
+	if member, ok := receiverThisMemberName(file, filter); ok {
+		// `this.filter` names a property or field, never a local.
+		kind, name = "this", member
+	}
+	switch kind {
+	case "simple_identifier", "identifier", "this":
 		var init uint32
-		callable, local, init = receiverFilterVariable(file, call, name)
+		if kind == "this" {
+			callable, init = receiverFilterCallable(file, call), lintVariableInitializer(file, call, name)
+		} else {
+			name = file.FlatNodeText(filter)
+			callable, local, init = receiverFilterVariable(file, call, name)
+		}
 		if init == 0 {
 			return false, nil, false, false
 		}
-		// A property or field may get actions from any member, and a registration outside a callable has no body to read.
-		unevaluated = local == 0
+		// A property or field may get actions from any member, and a registration outside a callable has no body to
+		// read, unless it is a private read-only member whose every use in its class krit sees (#1835).
+		if local == 0 {
+			var memberInit uint32
+			var handedOff bool
+			memberInit, memberActions, memberComplete, handedOff = receiverPrivateFilterUses(file, call, name)
+			if handedOff {
+				// Lint cannot inspect a private member filter that is handed elsewhere.
+				return false, nil, false, false
+			}
+			if memberComplete {
+				init = memberInit
+			}
+		}
+		unevaluated = local == 0 && !memberComplete
 		construction, blockScope = unwrapFilterConstruction(file, init)
 	default:
 		construction, blockScope = unwrapFilterConstruction(file, filter)
@@ -194,7 +219,10 @@ func receiverFilterActions(file *scanner.File, filter, call uint32) (protected b
 			}
 		})
 	}
-	if callable != 0 && receiverFilterVariableUses(file, callable, local, call, name, add) {
+	for _, arg := range memberActions {
+		add(arg)
+	}
+	if callable != 0 && !memberComplete && receiverFilterVariableUses(file, callable, local, call, name, add) {
 		unevaluated = true
 	}
 	protected = true
@@ -230,31 +258,244 @@ func receiverFilterVariableUses(file *scanner.File, callable, local, call uint32
 	if local != 0 {
 		start = file.FlatEndByte(local)
 	}
+	ix := receiverFilterCallableIndex(file, callable)
+	// The calls on name (and, for a property or field, on this.name) and the identifiers spelled name, merged in
+	// source order; a call comes before the receiver identifier it starts with, as in a walk of the tree.
+	calls := ix.addActions[name]
+	if local == 0 {
+		calls = mergeFilterAddActions(calls, ix.addActions["this."+name])
+	}
+	var ids []uint32
+	if local != 0 {
+		ids = ix.ids[name]
+	}
 	var receiverEnd uint32
-	file.FlatWalkAllNodes(callable, func(n uint32) {
-		pos := file.FlatStartByte(n)
-		if pos >= stop || file.FlatEndByte(n) <= start {
-			return
-		}
-		if c, ok := lintCallAt(file, n); ok && c.Name == "addAction" && len(c.Args) > 0 && c.ReceiverNode != 0 {
-			receiver := strings.TrimSpace(c.ReceiverText)
-			if local == 0 {
-				receiver = strings.TrimPrefix(receiver, "this.")
+	ci, ii := 0, 0
+	for ci < len(calls) || ii < len(ids) {
+		if ci < len(calls) && (ii == len(ids) || calls[ci].pos <= file.FlatStartByte(ids[ii])) {
+			c := calls[ci]
+			ci++
+			if c.pos >= stop || c.end <= start {
+				continue
 			}
-			if receiver == name {
-				add(c.Args[0])
-				receiverEnd = file.FlatEndByte(c.ReceiverNode)
-				return
-			}
+			add(c.arg)
+			receiverEnd = c.receiverEnd
+			continue
 		}
-		if local == 0 || otherUse || pos < start || pos < receiverEnd || file.FlatNodeText(n) != name {
-			return
+		id := ids[ii]
+		ii++
+		pos := file.FlatStartByte(id)
+		if otherUse || pos >= stop || pos < start || pos < receiverEnd {
+			continue
 		}
-		if t := file.FlatType(n); (t == "simple_identifier" || t == "identifier") && receiverFilterOtherUse(file, n) {
+		if receiverFilterOtherUse(file, id) {
 			otherUse = true
 		}
-	})
+	}
 	return otherUse
+}
+
+// filterAddAction is an `x.addAction(arg)` call of a callable: its offsets, its first argument and where its
+// receiver ends.
+type filterAddAction struct {
+	pos, end, receiverEnd, arg uint32
+}
+
+// filterCallableIndex is what the filter walks read of one callable, gathered once (#1835): the addAction calls by
+// receiver text, the identifiers by spelling, and the local declarations by name, each in source order.
+type filterCallableIndex struct {
+	addActions map[string][]filterAddAction
+	ids        map[string][]uint32
+	locals     map[string][]uint32
+}
+
+func receiverFilterCallableIndex(file *scanner.File, callable uint32) *filterCallableIndex {
+	return filefacts.NodeFact(fileFactsCache(), file, callable, slotReceiverFilterCallable, func() *filterCallableIndex {
+		ix := &filterCallableIndex{addActions: map[string][]filterAddAction{}, ids: map[string][]uint32{}, locals: map[string][]uint32{}}
+		file.FlatWalkAllNodes(callable, func(n uint32) {
+			switch file.FlatType(n) {
+			case "simple_identifier", "identifier":
+				text := file.FlatNodeText(n)
+				ix.ids[text] = append(ix.ids[text], n)
+				return
+			case "property_declaration":
+				if vd, ok := file.FlatFindChild(n, "variable_declaration"); ok {
+					name := lintDeclaredName(file, vd)
+					ix.locals[name] = append(ix.locals[name], n)
+				}
+			case "variable_declarator":
+				if id, ok := file.FlatFindChild(n, "identifier"); ok {
+					name := file.FlatNodeText(id)
+					ix.locals[name] = append(ix.locals[name], n)
+				}
+			}
+			if c, ok := lintCallAt(file, n); ok && c.Name == "addAction" && len(c.Args) > 0 && c.ReceiverNode != 0 {
+				receiver := strings.TrimSpace(c.ReceiverText)
+				ix.addActions[receiver] = append(ix.addActions[receiver], filterAddAction{pos: file.FlatStartByte(n),
+					end: file.FlatEndByte(n), receiverEnd: file.FlatEndByte(c.ReceiverNode), arg: c.Args[0]})
+			}
+		})
+		return ix
+	})
+}
+
+const slotReceiverFilterCallable = "receiverFilterCallable"
+
+// mergeFilterAddActions merges two source-ordered lists of addAction calls.
+func mergeFilterAddActions(a, b []filterAddAction) []filterAddAction {
+	if len(b) == 0 {
+		return a
+	}
+	out := make([]filterAddAction, 0, len(a)+len(b))
+	for len(a) > 0 && len(b) > 0 {
+		if a[0].pos <= b[0].pos {
+			out, a = append(out, a[0]), a[1:]
+		} else {
+			out, b = append(out, b[0]), b[1:]
+		}
+	}
+	return append(append(out, a...), b...)
+}
+
+// receiverThisMemberName returns name for a `this.name` expression (Kotlin or Java).
+func receiverThisMemberName(file *scanner.File, expr uint32) (string, bool) {
+	switch file.FlatType(expr) {
+	case "navigation_expression", "field_access":
+	default:
+		return "", false
+	}
+	text := strings.Join(strings.Fields(file.FlatNodeText(expr)), "")
+	name, ok := strings.CutPrefix(text, "this.")
+	return name, ok && lintIdentOnly(name)
+}
+
+// receiverPrivateFilterUses reads a filter registered at call that is held in a private Kotlin `val` or Java
+// `private final` field of a class enclosing the call: it returns the member's initializer, the action argument of
+// every addAction on it (as name or this.name) anywhere in that class, and whether every other use is one that adds
+// no action: its declaration, a registerReceiver argument, or an IntentFilter member that adds none. A member that is
+// not private and read-only gives complete false; one with a use that hands the filter elsewhere gives handedOff,
+// for which Lint 32.4.1 reports a filter that cannot be inspected. Lint sees a complete one's actions and stays
+// silent when all are protected (recorded in UnsafeIntentLaunch/property_filter).
+func receiverPrivateFilterUses(file *scanner.File, call uint32, name string) (init uint32, actions []uint32, complete, handedOff bool) {
+	decl, body, init := receiverPrivateMember(file, call, name)
+	if decl == 0 {
+		return 0, nil, false, false
+	}
+	ix := receiverFilterCallableIndex(file, body)
+	calls := mergeFilterAddActions(ix.addActions[name], ix.addActions["this."+name])
+	for _, c := range calls {
+		actions = append(actions, c.arg)
+	}
+	for _, id := range ix.ids[name] {
+		if flatNodeContains(file, decl, id) && !flatNodeContains(file, init, id) {
+			continue // the declaration's own name
+		}
+		use := id
+		if p, ok := file.FlatParent(id); ok {
+			switch file.FlatType(p) {
+			case "navigation_suffix":
+				// `this.name`; another object's member of that name is not this filter.
+				expr, ok := file.FlatParent(p)
+				if !ok || strings.TrimSpace(file.FlatNodeText(file.FlatFirstChild(expr))) != "this" {
+					continue
+				}
+				use = expr
+			case "field_access":
+				if file.FlatFirstChild(p) != id {
+					if strings.TrimSpace(file.FlatNodeText(file.FlatFirstChild(p))) != "this" {
+						continue
+					}
+					use = p
+				}
+			}
+		}
+		if receiverFilterIsAddActionReceiver(file, calls, use) || receiverFilterIsRegistrationArgument(file, use) {
+			continue
+		}
+		if use != id || receiverFilterOtherUse(file, id) {
+			return 0, nil, false, true
+		}
+	}
+	return init, actions, true, false
+}
+
+// receiverPrivateMember finds the member called name of the classes enclosing call, innermost first, and returns it
+// with its class body and initializer when it is a private Kotlin `val` or a Java `private final` field with an
+// initializer; 0 when the nearest member of that name is not, or there is none.
+func receiverPrivateMember(file *scanner.File, call uint32, name string) (decl, body, init uint32) {
+	for b, ok := file.FlatParent(call); ok; b, ok = file.FlatParent(b) {
+		if file.FlatType(b) != "class_body" {
+			continue
+		}
+		for m := file.FlatFirstChild(b); m != 0; m = file.FlatNextSib(m) {
+			switch file.FlatType(m) {
+			case "property_declaration":
+				vd, ok := file.FlatFindChild(m, "variable_declaration")
+				if !ok || lintDeclaredName(file, vd) != name {
+					continue
+				}
+				kind, _ := file.FlatFindChild(m, "binding_pattern_kind")
+				init := lintInitializerAfterEquals(file, m)
+				if !file.FlatHasModifier(m, "private") || strings.TrimSpace(file.FlatNodeText(kind)) != "val" || init == 0 {
+					return 0, 0, 0
+				}
+				return m, b, init
+			case "field_declaration":
+				for d := file.FlatFirstChild(m); d != 0; d = file.FlatNextSib(d) {
+					if file.FlatType(d) != "variable_declarator" {
+						continue
+					}
+					if id, ok := file.FlatFindChild(d, "identifier"); !ok || file.FlatNodeText(id) != name {
+						continue
+					}
+					init := lintInitializerAfterEquals(file, d)
+					if !file.FlatHasModifier(m, "private") || !file.FlatHasModifier(m, "final") || init == 0 {
+						return 0, 0, 0
+					}
+					return d, b, init
+				}
+			}
+		}
+	}
+	return 0, 0, 0
+}
+
+// receiverFilterIsAddActionReceiver reports whether use is the receiver of one of the addAction calls.
+func receiverFilterIsAddActionReceiver(file *scanner.File, calls []filterAddAction, use uint32) bool {
+	start, end := file.FlatStartByte(use), file.FlatEndByte(use)
+	for _, c := range calls {
+		if c.pos == start && c.receiverEnd == end {
+			return true
+		}
+	}
+	return false
+}
+
+// receiverFilterIsRegistrationArgument reports whether use is an argument of a registerReceiver call.
+func receiverFilterIsRegistrationArgument(file *scanner.File, use uint32) bool {
+	p, ok := file.FlatParent(use)
+	if !ok {
+		return false
+	}
+	switch file.FlatType(p) {
+	case "value_argument":
+		if p, ok = file.FlatParent(p); !ok || file.FlatType(p) != "value_arguments" {
+			return false
+		}
+		if p, ok = file.FlatParent(p); !ok || file.FlatType(p) != "call_suffix" {
+			return false
+		}
+		p, ok = file.FlatParent(p)
+	case "argument_list":
+		p, ok = file.FlatParent(p)
+	default:
+		return false
+	}
+	if !ok {
+		return false
+	}
+	call, ok := lintCallAt(file, p)
+	return ok && call.Name == "registerReceiver"
 }
 
 // receiverFilterCallable is the function, constructor, initializer block or accessor whose body runs the
@@ -283,33 +524,32 @@ func receiverFilterCallable(file *scanner.File, idx uint32) uint32 {
 // declaration; init is 0 when it has no initializer or is a var that is reassigned.
 func receiverFilterLocal(file *scanner.File, callable, call uint32, name string) (decl, init uint32, found bool) {
 	stop := file.FlatStartByte(call)
-	// A Kotlin local's scope is its statements container; a Java local's is the block around its declaration.
+	// A Kotlin local's scope is its statements container; a Java local's is the block around its declaration, and
+	// for one declared in a switch case group the whole switch block, which later groups fall through into (#1835).
 	encloses := func(n uint32) bool {
 		scope, ok := file.FlatParent(n)
 		if ok && file.FlatType(scope) == "local_variable_declaration" {
 			scope, ok = file.FlatParent(scope)
 		}
+		if ok && file.FlatType(scope) == "switch_block_statement_group" {
+			scope, ok = file.FlatParent(scope)
+		}
 		return ok && file.FlatStartByte(scope) <= stop && file.FlatEndByte(scope) >= file.FlatEndByte(call)
 	}
-	file.FlatWalkAllNodes(callable, func(n uint32) {
+	for _, n := range receiverFilterCallableIndex(file, callable).locals[name] {
 		if file.FlatStartByte(n) >= stop {
-			return
+			break
 		}
-		switch file.FlatType(n) {
-		case "property_declaration":
-			if vd, ok := file.FlatFindChild(n, "variable_declaration"); ok && lintDeclaredName(file, vd) == name && encloses(n) {
-				kind, _ := file.FlatFindChild(n, "binding_pattern_kind")
-				decl, init, found = n, lintInitializerAfterEquals(file, n), true
-				if strings.TrimSpace(file.FlatNodeText(kind)) == "var" {
-					init = 0
-				}
-			}
-		case "variable_declarator":
-			if id, ok := file.FlatFindChild(n, "identifier"); ok && file.FlatNodeText(id) == name && encloses(n) {
-				decl, init, found = n, lintInitializerAfterEquals(file, n), true
+		if !encloses(n) {
+			continue
+		}
+		decl, init, found = n, lintInitializerAfterEquals(file, n), true
+		if file.FlatType(n) == "property_declaration" {
+			if kind, _ := file.FlatFindChild(n, "binding_pattern_kind"); strings.TrimSpace(file.FlatNodeText(kind)) == "var" {
+				init = 0
 			}
 		}
-	})
+	}
 	if found && init != 0 && lintNameReassigned(file, callable, name) {
 		init = 0
 	}

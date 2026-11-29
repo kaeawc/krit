@@ -28,7 +28,8 @@ func checkComposeLintsFileWants(t *testing.T, name, src, ruleID string) {
 }
 
 // TestComposeModifierComposedReceiverShapes checks receivers krit can prove are a Modifier through `!!` and
-// parentheses, and lambda, anonymous-function and for-loop bindings, which shadow outer declarations (#1821).
+// parentheses, and lambda, anonymous-function, for-loop, catch and when-subject bindings, which shadow outer
+// declarations (#1821).
 func TestComposeModifierComposedReceiverShapes(t *testing.T) {
 	checkComposeLintsFileWants(t, "Composed.kt", `package demo
 
@@ -73,12 +74,32 @@ fun shadowedByLoop(m: Modifier, others: List<Other>) {
 
 fun shadowedByDestructuring(m: Modifier, pairs: List<Pair<Other, Int>>) = pairs.map { (m, _) -> m.composed { } }
 
+fun Throwable.composed(block: () -> Unit) = block()
+
 fun shadowedInCatch(m: Modifier) {
     try {
         println()
     } catch (m: Exception) {
-        println(m)
+        m.composed { }
     }
+}
+
+fun shadowedByWhenSubject(m: Modifier, other: Other) = when (val m = other) {
+    else -> m.composed { }
+}
+
+fun typedWhenSubject(x: Any) = when (val m: Modifier = x as Modifier) {
+    else -> m.composed { this } // want ComposeModifierComposed
+}
+
+fun whenSubjectInitializer(m: Modifier) = when (val m = m.composed { this }) { // want ComposeModifierComposed
+    else -> m
+}
+
+fun emptyParameterList(it: Modifier) = run { -> it.composed { this } } // want ComposeModifierComposed
+
+fun loopIterable(m: Modifier) {
+    for (m in listOf(m.composed { this })) println(m) // want ComposeModifierComposed
 }
 
 class Holder(val m: Modifier) {
@@ -135,6 +156,32 @@ fun OtherPackageShadowLast(text: String, modifier: Modifier = Modifier, block: F
 @Composable
 fun DefaultFunctionLast(text: String, modifier: Modifier = Modifier, block: Function0<Unit>) {
     println(text + modifier + block)
+}
+`,
+		// A shadow annotated java.lang.FunctionalInterface is still a function type to Lint; one annotated with a
+		// project FunctionalInterface is not.
+		"FiFunction0.java":   "package demo.fi;\n\n@FunctionalInterface\npublic interface Function0<R> {\n    R invoke();\n}\n",
+		"FiRunnable.java":    "package demo.fi;\n\nimport demo.ann.FunctionalInterface;\n\n@FunctionalInterface\npublic interface Runnable {\n    void run();\n}\n",
+		"FiFunction2.kt":     "package demo.fi\n\n@java.lang.FunctionalInterface\ninterface Function2<A, R> {\n    fun invoke(a: A): R\n}\n",
+		"AnnFunctional.java": "package demo.ann;\n\npublic @interface FunctionalInterface {}\n",
+		"Functional.kt": `package demo.fi
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+
+@Composable
+fun FunctionalShadowLast(text: String, modifier: Modifier = Modifier, block: Function0<Unit>) {
+    println(text + modifier + block)
+}
+
+@Composable
+fun KotlinFunctionalShadowLast(text: String, modifier: Modifier = Modifier, block: Function2<String, Unit>) {
+    println(text + modifier + block)
+}
+
+@Composable
+fun OtherAnnotationShadowLast(text: String, modifier: Modifier = Modifier, task: Runnable) { // want ComposeParameterOrder
+    println(text + modifier + task)
 }
 `,
 	}, "ComposeParameterOrder")

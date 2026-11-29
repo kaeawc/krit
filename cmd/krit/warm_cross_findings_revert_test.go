@@ -90,6 +90,18 @@ func runWarmCrossSteps(t *testing.T, rule string, only bool, files map[string]st
 // only rule's findings are compared.
 func runWarmCrossStepsWith(t *testing.T, rule string, also []string, only bool, files map[string]string, steps []warmCrossStep) {
 	t.Helper()
+	runWarmCrossStepsWant(t, rule, also, only, files, steps, nil)
+}
+
+// runWarmCrossStepsWant is runWarmCrossStepsWith that also checks the fresh
+// findings after step i are want[i] ("File.kt:line" keys, space-separated), so
+// the test fails when the rule ignores the edited input altogether, not only
+// when the cache does. A nil want skips that check.
+func runWarmCrossStepsWant(t *testing.T, rule string, also []string, only bool, files map[string]string, steps []warmCrossStep, want []string) {
+	t.Helper()
+	if want != nil && len(want) != len(steps) {
+		t.Fatalf("want has %d entries for %d steps", len(want), len(steps))
+	}
 	dir := t.TempDir()
 	write := func(name, content string) {
 		t.Helper()
@@ -130,13 +142,16 @@ func runWarmCrossStepsWith(t *testing.T, rule string, also []string, only bool, 
 	for name, content := range files {
 		write(name, content)
 	}
-	for _, s := range steps {
+	for i, s := range steps {
 		if s.file != "" {
 			write(s.file, s.content)
 		}
 		warm := scan()
 		warmAgain := scan()
 		fresh := scan("--no-cache", "--no-cross-file-cache")
+		if want != nil && fresh != want[i] {
+			t.Fatalf("%s: fresh %s findings [%s], want [%s]", s.name, rule, fresh, want[i])
+		}
 		if warm != fresh || warmAgain != fresh {
 			t.Fatalf("%s: warm %s findings [%s], second warm [%s], fresh [%s]", s.name, rule, warm, warmAgain, fresh)
 		}
@@ -269,10 +284,12 @@ func TestWarmCrossFindingsFollowAliasedRoomInsertEdits(t *testing.T) {
 	})
 }
 
-// ComposeParameterOrder reads same-package Java classes that shadow a default-imported functional type (#1821), so a
-// Java-only edit that adds or drops the shadow must change its warm findings as a fresh run does.
+// ComposeParameterOrder reads same-package Java classes that shadow a default-imported functional type (#1821), and
+// whether they are annotated @FunctionalInterface, so a Java-only edit that adds or drops the shadow or its
+// annotation must change its warm findings as a fresh run does.
 func TestWarmComposeParameterOrderFollowsJavaShadow(t *testing.T) {
 	const shadow = "package demo.shadow;\n\npublic class Function0<T> {}\n"
+	const functional = "package demo.shadow;\n\n@FunctionalInterface\npublic interface Function0<T> {\n    T invoke();\n}\n"
 	const unrelated = "package demo.shadow;\n\npublic class Unrelated {}\n"
 	files := map[string]string{
 		"src/demo/shadow/Shadow.kt": "package demo.shadow\n\nimport androidx.compose.runtime.Composable\n" +
@@ -286,7 +303,18 @@ func TestWarmComposeParameterOrderFollowsJavaShadow(t *testing.T) {
 		{"drop Java shadow", "src/demo/shadow/Function0.java", unrelated},
 		{"restore Java shadow", "src/demo/shadow/Function0.java", shadow},
 		{"drop Java shadow again", "src/demo/shadow/Function0.java", unrelated},
+		{"restore Java shadow", "src/demo/shadow/Function0.java", shadow},
+		{"annotate Java shadow", "src/demo/shadow/Function0.java", functional},
+		{"unannotate Java shadow", "src/demo/shadow/Function0.java", shadow},
 	}
-	t.Run("default rules", func(t *testing.T) { runWarmCrossSteps(t, "ComposeParameterOrder", false, files, steps) })
-	t.Run("ComposeParameterOrder only", func(t *testing.T) { runWarmCrossSteps(t, "ComposeParameterOrder", true, files, steps) })
+	// With a plain shadow, Function0<Unit> is a plain class, so the trailing
+	// parameter is out of order; without the shadow, or with a
+	// @FunctionalInterface one, it is a trailing function.
+	want := []string{"Shadow.kt:7", "", "Shadow.kt:7", "", "Shadow.kt:7", "", "Shadow.kt:7"}
+	t.Run("default rules", func(t *testing.T) {
+		runWarmCrossStepsWant(t, "ComposeParameterOrder", nil, false, files, steps, want)
+	})
+	t.Run("ComposeParameterOrder only", func(t *testing.T) {
+		runWarmCrossStepsWant(t, "ComposeParameterOrder", nil, true, files, steps, want)
+	})
 }

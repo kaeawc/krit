@@ -519,11 +519,43 @@ func (a composeLintsTypeAliases) isFunctionType(file *scanner.File, t uint32, de
 				return composeLintsIsFunctionalFQN(fqn)
 			}
 			if alias.file.FlatType(alias.decl) != "type_alias" {
-				return false // a project class, possibly shadowing a default-imported functional type
+				// A project class shadowing a default-imported functional type is a function type only when it
+				// is annotated @FunctionalInterface, as Lint's isFunctionalInterface checks.
+				return composeLintsAnnotatedFunctionalInterface(alias.file, alias.decl)
 			}
 			file, t, depth = alias.file, composeLintsTypeAliasTarget(alias.file, alias.decl), depth+1
 		default:
 			return false
+		}
+	}
+	return false
+}
+
+// composeLintsAnnotatedFunctionalInterface reports whether a Java or Kotlin class declaration carries
+// java.lang.FunctionalInterface. Java and Kotlin/JVM both import java.lang by default, so the simple name counts
+// unless an import or a class in the same file gives it to another type.
+func composeLintsAnnotatedFunctionalInterface(file *scanner.File, decl uint32) bool {
+	const fqn, simple = "java.lang.FunctionalInterface", "FunctionalInterface"
+	mods, ok := file.FlatFindChild(decl, "modifiers")
+	if !ok || !bytes.Contains(file.Content, []byte(simple)) {
+		return false
+	}
+	for m := file.FlatFirstChild(mods); m != 0; m = file.FlatNextSib(m) {
+		switch file.FlatType(m) {
+		case "annotation", "marker_annotation":
+		default:
+			continue
+		}
+		text := strings.TrimPrefix(strings.TrimSpace(file.FlatNodeText(m)), "@")
+		if i := strings.IndexByte(text, '('); i >= 0 {
+			text = strings.TrimSpace(text[:i])
+		}
+		if text == fqn {
+			return true
+		}
+		if text == simple {
+			imported, ok := lintImportsOf(file).bySimple[simple]
+			return (!ok || imported == fqn) && lintSameFileClass(file, simple) == 0
 		}
 	}
 	return false

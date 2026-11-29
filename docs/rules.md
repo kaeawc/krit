@@ -622,7 +622,12 @@ Ports of Android Lint 32.4.1 checks with recorded Lint output under `tests/fixtu
 - `RemoteViewLayout` (error, Kotlin and Java) reports `RemoteViews(pkg, R.layout.x)` when any configuration of the
   layout contains views RemoteViews cannot inflate (CheckBox, Switch, RadioButton and RadioGroup are allowed from
   API 31, by the folder's `-vNN` qualifier or the minSdk). The calling module's own layout overrides a library's of
-  the same name; another module's layout is read only when the calling module has none.
+  the same name; another module's layout is read only when the calling module has none, and, as with Lint's
+  `LOCAL_DEPENDENCIES` scope, only from a module it depends on through local, non-test project dependencies,
+  transitively. Modules and their edges come from the Gradle settings and build scripts, so a caller in a custom
+  source directory belongs to the module whose directory holds it. Without a Gradle module graph, the module is
+  guessed from the `src/<set>/` path and every other module's layout counts. Resource directories other than
+  `src/main/res` are not indexed, so layouts in custom `res.srcDirs` are not read.
 - `DefaultUncaughtExceptionDelegation` (warning, Kotlin and Java) reports `Thread.setDefaultUncaughtExceptionHandler`
   in a module (the directory of the nearest build script) that never calls `getDefaultUncaughtExceptionHandler`.
 - `WrongGradleMethod` (error, Groovy and Kotlin DSL) reports a `dependencies` block inside a build type or product

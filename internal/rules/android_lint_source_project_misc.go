@@ -660,16 +660,18 @@ func (r *RemoteViewLayoutRule) check(ctx *api.Context) {
 		minSdk = facts
 	}
 	// The calling module's own layout overrides a library's of the same name, so a layout from another module is
-	// read only when the calling module has none.
-	caller := remoteViewModuleDir(projectPath(ctx, file.Path))
+	// read only when the calling module has none. With a module graph, as with Lint's LOCAL_DEPENDENCIES scope, that
+	// module must be one the caller depends on (recorded with Lint 32.4.1 in TestRemoteViewLayoutModuleScope).
+	inModule, inScope := remoteViewLayoutScope(ctx, file.Path)
 	var own, other []*android.Layout
 	for _, layout := range ctx.ResourceIndex.AllLayouts() {
 		if strings.TrimSuffix(filepath.Base(layout.FilePath), ".xml") != layoutName {
 			continue
 		}
-		if caller != "" && remoteViewModuleDir(projectPath(ctx, layout.FilePath)) == caller {
+		switch {
+		case inModule(layout.FilePath):
 			own = append(own, layout)
-		} else {
+		case inScope(layout.FilePath):
 			other = append(other, layout)
 		}
 	}
@@ -701,6 +703,30 @@ func (r *RemoteViewLayoutRule) check(ctx *api.Context) {
 	sort.Strings(sorted)
 	ctx.Emit(lintFindingAtNode(ctx, ctx.Idx, "", fmt.Sprintf("`@layout/%s` includes views not allowed in a `RemoteView`: %s",
 		layoutName, strings.Join(sorted, ", "))))
+}
+
+// ResourceModuleRuleIDs lists the rules that read api.Context.ResourceModulesFor. The pipeline builds the module
+// graph, and keys their cached findings on it, only when one of them is active.
+func ResourceModuleRuleIDs() []string { return []string{"RemoteViewLayout"} }
+
+// remoteViewLayoutScope returns whether a layout belongs to the module of the calling file, and whether a layout of
+// another module is one the caller's resources include. With the module graph that is a module the caller depends
+// on; without one, or for a file no module contains, the module is guessed from the path and every other module's
+// layout counts.
+func remoteViewLayoutScope(ctx *api.Context, callerPath string) (inModule, inScope func(string) bool) {
+	if ctx.ResourceModulesFor != nil {
+		if caller, deps, ok := ctx.ResourceModulesFor(callerPath); ok && caller != "" {
+			moduleOf := func(path string) string {
+				mod, _, _ := ctx.ResourceModulesFor(path)
+				return mod
+			}
+			return func(path string) bool { return moduleOf(path) == caller },
+				func(path string) bool { return deps[moduleOf(path)] }
+		}
+	}
+	caller := remoteViewModuleDir(projectPath(ctx, callerPath))
+	return func(path string) bool { return caller != "" && remoteViewModuleDir(projectPath(ctx, path)) == caller },
+		func(string) bool { return true }
 }
 
 // remoteViewModuleDir returns the module directory of a project-relative source or resource path, the directory

@@ -3,6 +3,7 @@
 internal/no-such-package/gone.go
 ---
 merge
+ignoredsrc
 gofmt
 build
 vet

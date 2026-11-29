@@ -5,6 +5,7 @@
 internal/firchecks/verdict.go
 ---
 merge
+ignoredsrc
 gofmt
 build
 vet

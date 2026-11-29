@@ -2,4 +2,5 @@
 .github/workflows/ci.yml
 ---
 merge
+ignoredsrc
 actions

@@ -5,6 +5,7 @@ internal/rules/accessibility.go
 internal/rules/accessibility_test.go
 ---
 merge
+ignoredsrc
 gofmt
 build
 vet

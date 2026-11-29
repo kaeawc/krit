@@ -21,14 +21,16 @@ func lastTimeout(line string) string {
 	return m[len(m)-1][1]
 }
 
-// makeTestTimeout returns the -timeout that `make test` passes to go test.
-func makeTestTimeout(t *testing.T, root string) string {
+// makeTestTimeout returns the -timeout that `make test` passes to go test,
+// with env added to the environment.
+func makeTestTimeout(t *testing.T, root string, env ...string) string {
 	t.Helper()
 	if _, err := exec.LookPath("make"); err != nil {
 		t.Skip("make not on PATH")
 	}
 	cmd := exec.Command("make", "-s", "-n", "test")
 	cmd.Dir = root
+	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("make -n test: %v\n%s", err, out)
@@ -48,44 +50,99 @@ func makeTestTimeout(t *testing.T, root string) string {
 func TestHookGoTestTimeoutMatchesMakeTest(t *testing.T) {
 	requireBashAndGit(t)
 	root := repoRoot(t)
-	want := makeTestTimeout(t, root)
-	for name, files := range map[string][]string{
-		// Changed packages, cmd/krit's Lint replay filter, internal/cache's
-		// rule-source gates and the parity -run filter.
-		"filtered": {
-			"internal/oracle/daemon_jvm.go",
-			"internal/rules/accessibility.go",
-			"tests/fixtures/android-lint/example.txt",
-		},
-		// A tests/parity change with no Test functions runs it in full.
-		"parity-all": {"tests/parity/deleted_test.go"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			cmd := exec.Command("bash", "scripts/pre-push.sh")
-			cmd.Dir = root
-			cmd.Env = append(os.Environ(),
-				"KRIT_PREPUSH_FILES="+strings.Join(files, "\n"),
-				"KRIT_PREPUSH_SKIP="+strings.Join(checksExcept(t, "test"), ","),
-				"KRIT_GO_TEST_DRY_RUN=1",
-			)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("pre-push.sh: %v\n%s", err, out)
-			}
-			var calls int
-			for _, line := range strings.Split(string(out), "\n") {
-				if !strings.Contains(line, "go test -p ") {
-					continue
+	for _, override := range []string{"", "45m"} {
+		var env []string
+		if override != "" {
+			// KRIT_GO_TEST_TIMEOUT beats the Makefile's value in both, so
+			// a slow machine can raise it for one run (#2044 review).
+			env = []string{"KRIT_GO_TEST_TIMEOUT=" + override}
+		} else {
+			env = []string{"KRIT_GO_TEST_TIMEOUT="}
+		}
+		want := makeTestTimeout(t, root, env...)
+		if override != "" && want != override {
+			t.Fatalf("make test ignores KRIT_GO_TEST_TIMEOUT=%s: passes -timeout %s", override, want)
+		}
+		for name, files := range map[string][]string{
+			// Changed packages, cmd/krit's Lint replay filter, internal/cache's
+			// rule-source gates and the parity -run filter.
+			"filtered": {
+				"internal/oracle/daemon_jvm.go",
+				"internal/rules/accessibility.go",
+				"tests/fixtures/android-lint/example.txt",
+			},
+			// A tests/parity change with no Test functions runs it in full.
+			"parity-all": {"tests/parity/deleted_test.go"},
+		} {
+			t.Run(name+"/override="+override, func(t *testing.T) {
+				cmd := exec.Command("bash", "scripts/pre-push.sh")
+				cmd.Dir = root
+				cmd.Env = append(append(os.Environ(), env...),
+					"KRIT_PREPUSH_FILES="+strings.Join(files, "\n"),
+					"KRIT_PREPUSH_SKIP="+strings.Join(checksExcept(t, "test"), ","),
+					"KRIT_GO_TEST_DRY_RUN=1",
+				)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("pre-push.sh: %v\n%s", err, out)
 				}
-				calls++
-				if got := lastTimeout(line); got != want {
-					t.Errorf("hook runs go test with -timeout %q, make test with %q:\n%s", got, want, line)
+				var calls int
+				for _, line := range strings.Split(string(out), "\n") {
+					if !strings.Contains(line, "go test -p ") {
+						continue
+					}
+					calls++
+					if got := lastTimeout(line); got != want {
+						t.Errorf("hook runs go test with -timeout %q, make test with %q:\n%s", got, want, line)
+					}
 				}
-			}
-			if wantCalls := map[string]int{"filtered": 4, "parity-all": 1}[name]; calls != wantCalls {
-				t.Errorf("got %d go test calls, want %d:\n%s", calls, wantCalls, out)
-			}
-		})
+				if wantCalls := map[string]int{"filtered": 4, "parity-all": 1}[name]; calls != wantCalls {
+					t.Errorf("got %d go test calls, want %d:\n%s", calls, wantCalls, out)
+				}
+			})
+		}
+	}
+}
+
+// TestGoTestTimeoutRejectsABadOverride: a typo in KRIT_GO_TEST_TIMEOUT
+// fails loudly instead of running go test with Go's default.
+func TestGoTestTimeoutRejectsABadOverride(t *testing.T) {
+	requireBashAndGit(t)
+	root := repoRoot(t)
+	for value, ok := range map[string]bool{"45m": true, "1h30m": true, "900s": true, "30": false, "fast": false} {
+		cmd := exec.Command("bash", "scripts/go-test-timeout.sh")
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "KRIT_GO_TEST_TIMEOUT="+value)
+		out, err := cmd.CombinedOutput()
+		if ok && (err != nil || strings.TrimSpace(string(out)) != value) {
+			t.Errorf("KRIT_GO_TEST_TIMEOUT=%s: got %q, err=%v", value, out, err)
+		}
+		if !ok && (err == nil || !strings.Contains(string(out), "KRIT_GO_TEST_TIMEOUT")) {
+			t.Errorf("KRIT_GO_TEST_TIMEOUT=%s: want a failure naming the variable, got %q, err=%v", value, out, err)
+		}
+	}
+}
+
+// TestIntegrationGoTestsUseMakeTestTimeout: make integration's cmd/krit and
+// all-packages stages ran under a hard-coded 600s while make test passed
+// cmd/krit in 882s (#1962), so they read the same timeout as make test.
+func TestIntegrationGoTestsUseMakeTestTimeout(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "integration-test.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checked int
+	for _, line := range strings.Split(string(script), "\n") {
+		if !strings.Contains(line, "go test ./cmd/krit/ ") && !strings.Contains(line, "scripts/go-test.sh ./... -count=1") {
+			continue
+		}
+		checked++
+		if !strings.Contains(line, `-timeout "$go_test_timeout"`) {
+			t.Errorf("integration-test.sh stage does not use make test's timeout (-timeout \"$go_test_timeout\"):\n%s", strings.TrimSpace(line))
+		}
+	}
+	if checked != 2 {
+		t.Fatalf("found %d cmd/krit / all-packages stages in integration-test.sh, want 2; update this test", checked)
 	}
 }
 

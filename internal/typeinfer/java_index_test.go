@@ -225,12 +225,40 @@ func TestIndexFilesParallel_JavaSupertypeLookupOrder(t *testing.T) {
 		{"nor without an on-demand import", map[string]string{
 			"j/sub/B.java": "package j.sub;\n\npublic class B extends A {}\n", "j/A.kt": "package j\n\nopen class A\n",
 		}, "j.sub.B", "j.sub.A"},
-		{"a java.lang name stays as written", map[string]string{
+		{"a java.lang name is java.lang's", map[string]string{
 			"j/B.java": "package j;\n\npublic class B extends Thread {}\n", "k/Thread.kt": "package k\n\nopen class Thread\n",
-		}, "j.B", "Thread"},
+		}, "j.B", "java.lang.Thread"},
 		{"a single-type import wins", map[string]string{
 			"j/B.java": "package j;\n\nimport k.A;\n\npublic class B extends A {}\n", "j/A.java": "package j;\n\npublic class A {}\n", "k/A.kt": kotlinA,
 		}, "j.B", "k.A"},
+		// #1983.
+		{"in the default package, a name another package's source class has matches nothing", map[string]string{
+			"B.java": "public class B extends A {}\n", "k/A.kt": kotlinA,
+		}, "B", "_.A"},
+		{"in the default package, its own class is it", map[string]string{
+			"B.java": "public class B extends A {}\n", "A.java": "public class A {}\n", "k/A.kt": kotlinA,
+		}, "B", "A"},
+		{"in the default package, a name no source class has stays as written", map[string]string{
+			"B.java": "public class B extends ImageView {}\n", "k/A.kt": kotlinA,
+		}, "B", "ImageView"},
+		{"a member type of an enclosing class wins over a single-type import", map[string]string{
+			"j/Outer.java": "package j;\n\nimport k.A;\n\npublic class Outer {\n  static class A {}\n  static class B extends A {}\n}\n", "k/A.kt": kotlinA,
+		}, "j.Outer.B", "j.Outer.A"},
+		{"a top-level class still takes the single-type import over another class's member type", map[string]string{
+			"j/Outer.java": "package j;\n\nimport k.A;\n\npublic class Outer {\n  static class A {}\n}\n\nclass C extends A {}\n", "k/A.kt": kotlinA,
+		}, "j.C", "k.A"},
+		{"a java.lang name another package's source class has is java.lang's", map[string]string{
+			"j/B.java": "package j;\n\nimport android.widget.*;\n\npublic class B implements Runnable {}\n", "k/Runnable.kt": "package k\n\ninterface Runnable\n",
+		}, "j.B", "java.lang.Runnable"},
+		{"a java.lang name Kotlin auto-imports is java.lang's too", map[string]string{
+			"j/B.java": "package j;\n\npublic class B extends Exception {}\n", "k/Exception.kt": "package k\n\nopen class Exception\n",
+		}, "j.B", "java.lang.Exception"},
+		{"a same-package class still wins over java.lang", map[string]string{
+			"j/B.java": "package j;\n\npublic class B implements Runnable {}\n", "j/Runnable.java": "package j;\n\npublic interface Runnable {}\n",
+		}, "j.B", "j.Runnable"},
+		{"with several on-demand imports, the one naming a known library class", map[string]string{
+			"j/B.java": "package j;\n\nimport java.util.*;\nimport android.widget.*;\n\npublic class B extends ImageView {}\n", "k/ImageView.kt": "package k\n\nopen class ImageView\n",
+		}, "j.B", "android.widget.ImageView"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := javaResolverOf(t, tc.sources)

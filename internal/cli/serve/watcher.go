@@ -13,6 +13,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/diag"
+	"github.com/kaeawc/krit/internal/fsutil"
 	"github.com/kaeawc/krit/internal/pipeline"
 )
 
@@ -275,9 +276,8 @@ func (fw *fileWatcher) createdDirectory(path string) bool {
 		fw.touchExistingSources(path)
 		return true
 	}
-	// Source collection and Android detection walk with filepath.WalkDir,
-	// which does not follow a symlinked directory, so neither does the
-	// watcher. Walking one reported the link again, without end when it
+	// Source collection and Android detection do not follow a symlinked
+	// directory below the scan root, so neither does the watcher. Walking one reported the link again, without end when it
 	// points at an ancestor (#1911). A symlink to a file is collected, so
 	// it is handled as one.
 	if info.Mode()&os.ModeSymlink != 0 {
@@ -531,7 +531,7 @@ func (fw *fileWatcher) invalidateKotlinNow(path string) {
 // sources, and the manifests, resources and build scripts that shape the
 // detected Android project.
 func (fw *fileWatcher) touchExistingSources(dir string) {
-	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+	_ = fsutil.WalkDirFollowingRoot(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			fw.warn("walk %s: %v\n", path, err)
 			return nil
@@ -711,8 +711,13 @@ func (fw *fileWatcher) addRecursive(dir string) error {
 // addRecursiveSkip is addRecursive with a hook to skip the root Add —
 // startFileWatcher adds the root synchronously and only the async
 // descendant walk should skip re-adding it.
+//
+// Only the daemon's root is ever a symlink here (a symlinked directory that
+// appears later is not walked, #1911); a root reached through one is walked
+// with its paths spelled through the link, as source collection spells
+// them (#1939).
 func (fw *fileWatcher) addRecursiveSkip(dir string, skipRoot bool) error {
-	return filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+	return fsutil.WalkDirFollowingRoot(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			// Skip unreadable entries — the daemon shouldn't crash
 			// because one subtree has bad permissions. Log so the
@@ -720,7 +725,7 @@ func (fw *fileWatcher) addRecursiveSkip(dir string, skipRoot bool) error {
 			fw.warn("walk %s: %v\n", path, err)
 			return nil
 		}
-		if !info.IsDir() {
+		if !d.IsDir() {
 			return nil
 		}
 		base := filepath.Base(path)

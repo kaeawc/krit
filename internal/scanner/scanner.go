@@ -22,6 +22,7 @@ import (
 	"github.com/smacker/go-tree-sitter/kotlin"
 
 	"github.com/kaeawc/krit/internal/fileignore"
+	"github.com/kaeawc/krit/internal/fsutil"
 )
 
 // GetKotlinParser returns a fresh Kotlin parser. Callers must call
@@ -375,7 +376,7 @@ func collectKotlinJavaFromGit(ctx context.Context, dir string, excludes []string
 }
 
 func collectKotlinJavaByWalk(dir string, excludes []string, matcher *fileignore.Matcher, seenKt, seenJv map[string]bool, kotlin, java *[]string) error {
-	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, werr error) error {
+	return fsutil.WalkDirFollowingRoot(dir, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return nil //nolint:nilerr // Walk callback skip-and-continue: per-entry error means skip this entry
 		}
@@ -550,7 +551,7 @@ func collectSourceFiles(paths []string, excludes []string, isSourceFile func(str
 			}
 			continue
 		}
-		err = filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
+		err = fsutil.WalkDirFollowingRoot(p, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil //nolint:nilerr // Walk callback skip-and-continue: per-entry error means skip this entry
 			}

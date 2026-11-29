@@ -58,7 +58,7 @@ var forwardedScanFlags = []scanFlagRoute{
 	{name: "create-baseline", value: "baseline.xml", why: "create_baseline; the CLI writes the file from the daemon's baseline IDs"},
 	{name: "absolute-paths", why: "absolute_paths"},
 	{name: "base-path", value: "src", why: "base_path, absolute"},
-	{name: "no-cache", why: "no_cache"},
+	{name: "no-cache", why: "no_cache, confirmed by resident_state_bypassed"},
 	{name: "no-parse-cache", why: "no_parse_cache, confirmed by parse_cache_bypassed"},
 	{name: "list-rules", why: "list-rules meta verb"},
 	{name: "no-type-inference", why: "no_type_oracle: in-process, the flag turns the type oracle off and source inference still runs"},

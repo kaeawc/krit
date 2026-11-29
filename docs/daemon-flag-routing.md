@@ -60,7 +60,7 @@ in-process) and a row here.
 | `--detekt-config`, `--no-detekt-config` | in-process | the request carries no detekt options |
 | `--enable-editorconfig` | in-process | rewrites the config; the daemon keeps one resident config |
 | `--experiment`, `--experiment-off` | in-process | process-wide experiment set, and no findings cache is keyed on it |
-| `--no-cache` | forwarded | `no_cache` |
+| `--no-cache` | forwarded | `no_cache`, confirmed by `resident_state_bypassed` |
 | `--no-parse-cache` | forwarded | `no_parse_cache`, confirmed by `parse_cache_bypassed` |
 | `--no-cross-file-cache` | in-process | the daemon also keeps a code index in memory; with `--no-cache` the scan is delegated |
 | `--parse-cache-cap-mb` | in-process | the daemon's parse cache is resident and keeps its default cap |
@@ -516,8 +516,18 @@ keeps its caches in its own state directory and memory: `--no-cross-file-cache`
 on its own (the daemon also keeps a code index in memory; with `--no-cache`,
 which implies it, the scan is delegated), `--cache-dir` and `--store-dir` (the
 daemon does not use the caches they point at) and `--parse-cache-cap-mb` (the
-daemon's parse cache is resident with the default cap). Forwarding them is
-#1947. `--no-resource-cache` has nothing to skip in the daemon, which keeps no
+daemon's parse cache is resident with the default cap).
+
+A `--no-cache` scan is delegated, and the daemon serves it without the
+resident analysis state it keeps in memory: type facts, the resolver and its
+fingerprint, the code index, library facts, XML files, the Java source index,
+Gradle findings and the resident bundles. It builds them afresh, as an
+in-process `--no-cache` scan does, and stores none of them, so later requests
+keep theirs. Its resident parsed trees stay, as in-process `--no-cache` keeps
+the parse cache; `--no-parse-cache` drops them. The daemon confirms this in
+`stats.resident_state_bypassed`; a daemon that predates it reuses its resident
+state, so the CLI discards that result and runs in-process, and a `-v` scan
+prints the daemon's verbose output only once the result is accepted (#1947). `--no-resource-cache` has nothing to skip in the daemon, which keeps no
 on-disk resource index cache.
 
 `--clear-cache` and `--clear-matrix-cache` are served by a running daemon's

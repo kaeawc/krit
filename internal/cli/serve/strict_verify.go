@@ -104,7 +104,9 @@ func (r *strictVerifyAnalyzeResponse) WriteRawResponse(ctx context.Context, w io
 		ParseHits:          res.ParseHits,
 		ParseMisses:        res.ParseMisses,
 		ParseCacheBypassed: r.args.NoParseCache,
-		FindingsBundleHit:  res.FindingsBundleHit,
+		// buildProjectInput detached the resident analysis state.
+		ResidentStateBypassed: r.args.NoCache,
+		FindingsBundleHit:     res.FindingsBundleHit,
 		PhaseTimingsMs: daemon.PhaseTimingsMs{
 			Parse:     res.PhaseTimingsMs.Parse,
 			Index:     res.PhaseTimingsMs.Index,

@@ -21,21 +21,41 @@ func lastTimeout(line string) string {
 	return m[len(m)-1][1]
 }
 
-// makeTestTimeout returns the -timeout that `make test` passes to go test,
-// with env added to the environment.
-func makeTestTimeout(t *testing.T, root string, env ...string) string {
+// dryRunMakeTest runs `make test` with scripts/go-test.sh in dry-run mode,
+// so the recipe's shell runs (its timeout validation included) but go test
+// is only printed, and env added to the environment.
+func dryRunMakeTest(t *testing.T, root string, env ...string) ([]byte, error) {
+	t.Helper()
+	return dryRunMake(t, root, nil, env...)
+}
+
+// dryRunMake is dryRunMakeTest with extra make arguments, such as variable
+// assignments.
+func dryRunMake(t *testing.T, root string, args []string, env ...string) ([]byte, error) {
 	t.Helper()
 	if _, err := exec.LookPath("make"); err != nil {
 		t.Skip("make not on PATH")
 	}
-	cmd := exec.Command("make", "-s", "-n", "test")
+	cmd := exec.Command("make", append([]string{"-s", "test"}, args...)...)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), env...)
-	out, err := cmd.Output()
+	cmd.Env = append(append(os.Environ(), env...), "KRIT_GO_TEST_DRY_RUN=1")
+	return cmd.CombinedOutput()
+}
+
+// makeTestTimeout returns the -timeout that `make test` passes to go test,
+// with env added to the environment.
+func makeTestTimeout(t *testing.T, root string, env ...string) string {
+	t.Helper()
+	out, err := dryRunMakeTest(t, root, env...)
 	if err != nil {
-		t.Fatalf("make -n test: %v\n%s", err, out)
+		t.Fatalf("make test (dry run): %v\n%s", err, out)
 	}
-	got := lastTimeout(string(out))
+	var got string
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, "go test -p ") {
+			got = lastTimeout(line)
+		}
+	}
 	if got == "" {
 		t.Fatalf("make test passes no -timeout:\n%s", out)
 	}
@@ -104,12 +124,21 @@ func TestHookGoTestTimeoutMatchesMakeTest(t *testing.T) {
 	}
 }
 
+// badTimeouts are KRIT_GO_TEST_TIMEOUT values go test must never get: a
+// typo would fall back to Go's 10m default, and 0 or a negative duration
+// disables the timeout altogether (#1988's failure class).
+var badTimeouts = []string{"30", "fast", "0", "-5m", "0s"}
+
 // TestGoTestTimeoutRejectsABadOverride: a typo in KRIT_GO_TEST_TIMEOUT
 // fails loudly instead of running go test with Go's default.
 func TestGoTestTimeoutRejectsABadOverride(t *testing.T) {
 	requireBashAndGit(t)
 	root := repoRoot(t)
-	for value, ok := range map[string]bool{"45m": true, "1h30m": true, "900s": true, "30": false, "fast": false} {
+	cases := map[string]bool{"45m": true, "1h30m": true, "900s": true}
+	for _, value := range badTimeouts {
+		cases[value] = false
+	}
+	for value, ok := range cases {
 		cmd := exec.Command("bash", "scripts/go-test-timeout.sh")
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "KRIT_GO_TEST_TIMEOUT="+value)
@@ -120,6 +149,37 @@ func TestGoTestTimeoutRejectsABadOverride(t *testing.T) {
 		if !ok && (err == nil || !strings.Contains(string(out), "KRIT_GO_TEST_TIMEOUT")) {
 			t.Errorf("KRIT_GO_TEST_TIMEOUT=%s: want a failure naming the variable, got %q, err=%v", value, out, err)
 		}
+	}
+}
+
+// TestMakeTestRejectsABadOverride: make test validates KRIT_GO_TEST_TIMEOUT
+// through scripts/go-test-timeout.sh like the hook and make integration, so
+// KRIT_GO_TEST_TIMEOUT=0 cannot run the whole suite without a timeout
+// (#2081 review).
+func TestMakeTestRejectsABadOverride(t *testing.T) {
+	requireBashAndGit(t)
+	root := repoRoot(t)
+	for _, value := range badTimeouts {
+		out, err := dryRunMakeTest(t, root, "KRIT_GO_TEST_TIMEOUT="+value)
+		if err == nil || strings.Contains(string(out), "go test -p ") || !strings.Contains(string(out), "KRIT_GO_TEST_TIMEOUT") {
+			t.Errorf("make test with KRIT_GO_TEST_TIMEOUT=%s: want a failure naming the variable before go test, got err=%v:\n%s", value, err, out)
+		}
+	}
+}
+
+// TestMakeTestValidatesAGoTestTimeoutArgument: `make test
+// GO_TEST_TIMEOUT=45m` still raises the timeout for one run, and goes
+// through the same validation as KRIT_GO_TEST_TIMEOUT.
+func TestMakeTestValidatesAGoTestTimeoutArgument(t *testing.T) {
+	requireBashAndGit(t)
+	root := repoRoot(t)
+	out, err := dryRunMake(t, root, []string{"GO_TEST_TIMEOUT=45m"}, "KRIT_GO_TEST_TIMEOUT=")
+	if err != nil || !strings.Contains(string(out), "-count=1 -timeout 45m") {
+		t.Errorf("make test GO_TEST_TIMEOUT=45m: want go test -timeout 45m, got err=%v:\n%s", err, out)
+	}
+	out, err = dryRunMake(t, root, []string{"GO_TEST_TIMEOUT=0"}, "KRIT_GO_TEST_TIMEOUT=")
+	if err == nil || strings.Contains(string(out), "go test -p ") {
+		t.Errorf("make test GO_TEST_TIMEOUT=0: want a failure before go test, got err=%v:\n%s", err, out)
 	}
 }
 

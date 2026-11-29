@@ -290,8 +290,14 @@ tasks.test {
     )
     // Sessions that snapshot a module write under krit's cache dir: keep tests out of the user's.
     systemProperty("krit.fir.cache.dir", layout.buildDirectory.dir("test-krit-cache").get().asFile.absolutePath)
-    inputs.files(testCompilerPlugin, testCompilerPluginRuntime, testComposePlugin).withPropertyName("testCompilerPlugins")
-    inputs.files(testAnalysisKotlinStdlib, testAnalysisKotlinTest, testAnalysisJunit4).withPropertyName("testAnalysisJars")
+    // Fingerprint the jars by content, not by their paths under GRADLE_USER_HOME,
+    // so a cached test result is reused from another home or machine.
+    inputs.files(testCompilerPlugin, testCompilerPluginRuntime, testComposePlugin)
+        .withPropertyName("testCompilerPlugins")
+        .withNormalizer(ClasspathNormalizer::class)
+    inputs.files(testAnalysisKotlinStdlib, testAnalysisKotlinTest, testAnalysisJunit4)
+        .withPropertyName("testAnalysisJars")
+        .withNormalizer(ClasspathNormalizer::class)
     val pluginJars = files(testCompilerPlugin)
     val pluginRuntime = files(testCompilerPluginRuntime)
     val composeJar = files(testComposePlugin)

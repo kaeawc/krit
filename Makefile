@@ -16,10 +16,13 @@ build:
 # scripts/go-test-timeout.sh reads GO_TEST_TIMEOUT from this line for the
 # pre-push hook's and make integration's go test runs, so a package that
 # passes make test cannot time out in them (#1988, #1962). KRIT_GO_TEST_TIMEOUT
-# overrides it everywhere, e.g. KRIT_GO_TEST_TIMEOUT=45m on a slow machine.
+# overrides it everywhere, e.g. KRIT_GO_TEST_TIMEOUT=45m on a slow machine;
+# make test validates its value (including `make test GO_TEST_TIMEOUT=45m`)
+# with the same script, which rejects a typo, 0 or a negative value instead
+# of running go test without a timeout.
 GO_TEST_TIMEOUT := 30m
 test:
-	bash scripts/go-test.sh ./... -count=1 -timeout $(or $(KRIT_GO_TEST_TIMEOUT),$(GO_TEST_TIMEOUT))
+	timeout=$$(KRIT_GO_TEST_TIMEOUT='$(or $(KRIT_GO_TEST_TIMEOUT),$(GO_TEST_TIMEOUT))' bash scripts/go-test-timeout.sh) && bash scripts/go-test.sh ./... -count=1 -timeout "$$timeout"
 
 fir-jar:
 	bash scripts/build-dev-jar.sh krit-fir

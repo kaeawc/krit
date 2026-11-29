@@ -33,8 +33,10 @@ func ParseKotlinFlat(ctx context.Context, parser *sitter.Parser, content []byte)
 	defer tree.Close()
 	ft := normalizeExplicitBackingFields(flattenTree(tree.RootNode()), content)
 	var bodySemis []uint32
+	var repairs bodyRepairCounts
+	defer repairs.flush(ctx)
 	if ft.Flags[0]&flatNodeFlagError != 0 {
-		ft, src, bodySemis = closeSameLineBodies(ctx, parser, ft, src, content)
+		ft, src, bodySemis = closeSameLineBodies(ctx, parser, ft, src, content, &repairs)
 	}
 	if chains := findMisparsedAnnotationChains(ft, src); len(chains) > 0 {
 		var spans [][2]uint32
@@ -50,7 +52,7 @@ func ParseKotlinFlat(ctx context.Context, parser *sitter.Parser, content []byte)
 			if ft2.Flags[0]&flatNodeFlagError != 0 {
 				// `@A class H { object O { val x = 1 } }` reaches the grammar
 				// bug only once its annotation is blanked.
-				ft2, _, semis2 = closeSameLineBodies(ctx, parser, ft2, blanked, content)
+				ft2, _, semis2 = closeSameLineBodies(ctx, parser, ft2, blanked, content, &repairs)
 			}
 			if grafted := graftAnnotatedDeclarations(ctx, parser, src, ft, ft2, chains); grafted != ft {
 				ft = grafted

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kaeawc/krit/internal/perf"
 	"github.com/kaeawc/krit/internal/projectroot"
 	"github.com/kaeawc/krit/internal/rules"
 	api "github.com/kaeawc/krit/internal/rules/api"
@@ -73,12 +74,14 @@ func (p ParsePhase) Run(ctx context.Context, in ParseInput) (ParseResult, error)
 		residentHits int
 	)
 	parseStart := time.Now()
+	var repairs scanner.BodyRepairStats
 	_ = in.trackSerial("parse", func() error {
-		kotlinFiles, parseErrs, residentHits = scanWithResident(ctx, kotlinPaths, workers, in.ParseCache, in.ResidentFiles, scanner.ScanFilesCached)
+		kotlinFiles, parseErrs, residentHits = scanWithResident(scanner.WithBodyRepairStats(ctx, &repairs), kotlinPaths, workers, in.ParseCache, in.ResidentFiles, scanner.ScanFilesCached)
 		return nil
 	})
 	in.logf("verbose: Parsed %d files in %v (%d errors, %d workers, %d resident hits)\n",
 		len(kotlinFiles), time.Since(parseStart).Round(time.Millisecond), len(parseErrs), workers, residentHits)
+	addBodyRepairPerfEntry(in.Tracker, &repairs)
 
 	// Filter generated Kotlin files unless explicitly requested. Generated
 	// dirs contain codegen output that dwarfs hand-written sources and
@@ -349,3 +352,20 @@ func scanWithResident(
 
 // Compile-time check: ParsePhase satisfies Phase[ParseInput, ParseResult].
 var _ Phase[ParseInput, ParseResult] = ParsePhase{}
+
+// addBodyRepairPerfEntry reports the Kotlin same-line-body repair rounds this
+// parse ran (#1916): the files that entered one, the re-parses, and how many
+// were kept or discarded. Files from the parse cache or resident set were not
+// parsed, so they add nothing; a run where no file needed the repair adds no
+// entry.
+func addBodyRepairPerfEntry(tracker perf.Tracker, stats *scanner.BodyRepairStats) {
+	if stats.Files.Load() == 0 {
+		return
+	}
+	perf.AddEntryDetails(tracker, "kotlinBodyRepair", 0, map[string]int64{
+		"files":     stats.Files.Load(),
+		"rounds":    stats.Rounds.Load(),
+		"kept":      stats.Kept.Load(),
+		"discarded": stats.Discarded.Load(),
+	}, nil)
+}

@@ -331,7 +331,7 @@ class KritPlugin : Plugin<Project> {
         project.tasks.register("kritCheck", KritCheckTask::class.java) {
             setSource(advanced.source)
             sourceRoots.from(advanced.source)
-            description = "Run krit analysis on all Kotlin sources"
+            description = "Run krit analysis on the configured Kotlin sources (advanced.source)"
         }
 
         registerModelExport(project, extension)
@@ -830,6 +830,10 @@ class KritPlugin : Plugin<Project> {
         file.toPath().toAbsolutePath().normalize().startsWith(ownBuild) &&
             file.extension.lowercase() !in setOf("jar", "aar", "zip")
 
+    /** [file]'s canonical path (symlinks resolved, as Go's EvalSymlinks), or its normalized absolute path. */
+    private fun canonicalPath(file: File): java.nio.file.Path =
+        runCatching { file.canonicalFile.toPath() }.getOrElse { file.absoluteFile.normalize().toPath() }
+
     private fun reflect(value: Any, method: String): Any =
         value.javaClass.getMethod(method).invoke(value)
             ?: throw ReflectiveOperationException("$method returned null")
@@ -1222,27 +1226,33 @@ class KritPlugin : Plugin<Project> {
         // exportGenerated is set. The list covers every exported production compilation, which
         // is what FIR compiles as context for any of these tasks' sources (#1642).
         //
-        // FIR compiles only the source sets a check's roots select, with their dependencies, so a
-        // check that reads no androidTest root never reads the androidTest components' R jars:
-        // kritCheck's default source is src/main/kotlin + src/test/kotlin (owner decision on #1992).
-        // Their R tasks run for kritCheckAll, which reads every exported source set, and for a
-        // check whose roots overlap an androidTest root.
+        // A check's scan compiles the exported source sets its paths overlap, with their dependencies,
+        // or the whole model when they overlap none (gradlemodel.CompileContext). So a check whose
+        // scanned paths overlap an exported root and no androidTest one never reads the androidTest
+        // components' R jars, and their R tasks are left out: kritCheck's default source is
+        // src/main/kotlin + src/test/kotlin (owner decision on #1992). The roots are the ones the
+        // model exports, declared and late (AGP's Variant API, KGP), compared canonically as Go
+        // resolves symlinks; when they cannot be read yet, nothing is left out.
         val androidTestSpecs = specs.filter { it.kind == "androidTest" }
         val androidTestRTasks = androidRTasks(project, androidTestSpecs).toSet()
-        val androidTestRoots = androidTestSpecs.flatMap { it.dirs }.map { File(it).absoluteFile.normalize().toPath() }
-        fun generatorsReading(fir: Provider<Boolean>, roots: FileCollection) = fir.map { enabled ->
-            when {
-                !enabled -> emptyList()
-                androidTestRTasks.isEmpty() -> generators
-                roots.files.any { root ->
-                    val path = root.absoluteFile.normalize().toPath()
-                    androidTestRoots.any { it.startsWith(path) || path.startsWith(it) }
-                } -> generators
-                else -> generators.filterNot { it is String && it in androidTestRTasks }
-            }
+        fun exportedRoots(of: List<ModelSpec>): List<java.nio.file.Path>? = runCatching {
+            of.flatMap { spec -> spec.dirs + (lateDirs(spec, variantSources)?.orNull ?: emptyList()) }
+                .map { canonicalPath(File(it)) }.distinct()
+        }.getOrNull()
+        fun generatorsReading(fir: Provider<Boolean>, vararg scanned: FileCollection) = fir.map { enabled ->
+            if (!enabled) return@map emptyList()
+            if (androidTestRTasks.isEmpty()) return@map generators
+            val androidTest = exportedRoots(androidTestSpecs) ?: return@map generators
+            val all = exportedRoots(specs) ?: return@map generators
+            val paths = scanned.flatMap { it.files }.map(::canonicalPath)
+            fun overlaps(path: java.nio.file.Path, roots: List<java.nio.file.Path>) =
+                roots.any { it.startsWith(path) || path.startsWith(it) }
+            val readsNoAndroidTest = paths.none { overlaps(it, androidTest) } && paths.any { overlaps(it, all) }
+            if (readsNoAndroidTest) generators.filterNot { it is String && it in androidTestRTasks } else generators
         }
+        // A task's own setSource(...) counts as well as its sourceRoots: the scan reads the files.
         project.tasks.withType(KritCheckTask::class.java).configureEach {
-            dependsOn(generatorsReading(fir, sourceRoots))
+            dependsOn(generatorsReading(fir, sourceRoots, source))
         }
         project.tasks.withType(KritCheckAllTask::class.java).configureEach {
             dependsOn(fir.map { enabled -> if (enabled) generators else emptyList() })

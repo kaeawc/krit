@@ -1112,9 +1112,33 @@ class KritExportModelTest {
         listOf(unitTestR, androidTestR).forEach { assertFalse(export.output.contains("$it SKIPPED"), export.output) }
 
         val plugins = build.readText()
-        build.writeText(plugins + "krit { advanced { source.from(\"src/androidTest/kotlin\") } }\n")
-        val reading = runWithFakeAndroid(root, "kritCheck", "--dry-run")
-        listOf(unitTestR, androidTestR).forEach { assertTrue(reading.output.contains("$it SKIPPED"), "$it\n${reading.output}") }
+        File(root, "src/androidTest/kotlin/AT.kt").also { it.parentFile.mkdirs() }.writeText("class AT\n")
+        java.nio.file.Files.createSymbolicLink(File(root, "linked").toPath(), File(root, "src/androidTest").toPath())
+        File(root, "elsewhere/kotlin/E.kt").also { it.parentFile.mkdirs() }.writeText("class E\n")
+        // A source reaching an androidTest root, set on the extension (the root itself, or a parent
+        // directory) or on the task, runs that component's R task, for kritCheck and kritBaseline (#2053 review).
+        for ((name, script) in listOf(
+            "advanced.source" to "krit { advanced { source.from(\"src/androidTest/kotlin\") } }\n",
+            "parent directory" to "krit { advanced { source.setFrom(\"src\") } }\n",
+            "task setSource" to "tasks.named<dev.jasonpearson.krit.gradle.KritCheckTask>(\"kritCheck\") { setSource(fileTree(\"src/androidTest/kotlin\")) }\n",
+            // Go resolves symlinks before matching the scan's paths to the exported roots.
+            "symlinked root" to "krit { advanced { source.setFrom(\"linked/kotlin\") } }\n",
+            // A scan matching no exported source set compiles the whole model, androidTest included.
+            "no exported set" to "krit { advanced { source.setFrom(\"elsewhere/kotlin\") } }\n",
+        )) {
+            build.writeText(plugins + script)
+            val reading = runWithFakeAndroid(root, "kritCheck", "--dry-run")
+            assertTrue(reading.output.contains("$androidTestR SKIPPED"), "$name\n${reading.output}")
+            if (name == "advanced.source") {
+                val baselineReading = runWithFakeAndroid(root, "kritBaseline", "--dry-run")
+                assertTrue(baselineReading.output.contains("$androidTestR SKIPPED"), "$name\n${baselineReading.output}")
+            }
+        }
+
+        // kritCheckAll reads every exported source set, androidTest included.
+        build.writeText(plugins.replace("id(\"dev.jasonpearson.krit\")", "id(\"dev.jasonpearson.krit.aggregate\")"))
+        val all = runWithFakeAndroid(root, "kritCheckAll", "--dry-run")
+        assertTrue(all.output.contains("$androidTestR SKIPPED"), all.output)
 
         build.writeText(plugins + "krit { exportTests = false }\n")
         val mainOnly = runWithFakeAndroid(root, "kritCheck", "--dry-run")

@@ -46,9 +46,10 @@ interface KritAdvanced {
     val allRules: Property<Boolean>
 
     /**
-     * Source directories scanned by the aggregate `kritCheck` task. Auto-derived
-     * from the Kotlin JVM / Android source sets; only override for non-standard
-     * layouts. Default: `src/main/kotlin`, `src/test/kotlin`.
+     * Source directories scanned by `kritCheck`, `kritFormat` and `kritBaseline`. Default:
+     * `src/main/kotlin`, `src/test/kotlin`; in a Kotlin Multiplatform project, the `kotlin` roots of
+     * every Kotlin source set. Other roots (an Android module's `src/main/java` or `src/androidTest`,
+     * variant roots) are read only when added here.
      */
     val source: ConfigurableFileCollection
 

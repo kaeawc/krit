@@ -130,9 +130,9 @@ When the Kotlin JVM plugin or Android Gradle Plugin is applied, krit automatical
 
 On Android, the default `kritCheck` does not read `src/main/java` (where Android Studio's templates
 put Kotlin), `src/androidTest`, or variant and flavor roots such as `src/debug`. Add the roots you
-want to `source` (`source.from("src/main/java")`), run the per-variant tasks, or run the root
-project's `kritCheckAll`, which reads every exported source set. With FIR on, a check runs the R
-task of an androidTest component only when its `source` includes one of that component's roots.
+want to `source` (`source.from("src/main/java")`), or run the root project's `kritCheckAll`, which
+reads every exported source set. With FIR on, a check leaves out the androidTest components' R
+tasks only when its scanned paths overlap an exported source set and no androidTest root.
 
 ## Tasks
 
@@ -230,7 +230,10 @@ the compiles of upstream projects. Test source sets' generated roots are
 recorded but not produced, because their KSP/kapt runs against the compiled production
 classes. Their R jars are produced, though: with test source sets exported (`exportTests`,
 on by default), the check tasks also run `generate<Variant>UnitTestStubRFile` and
-`process<Variant>AndroidTestResources`, which write R classes and compile nothing.
+`process<Variant>AndroidTestResources`, which write R classes and compile nothing. A check whose
+scanned paths overlap an exported source set and no androidTest root (the default `kritCheck`)
+never reads an androidTest R jar, so it leaves out `process<Variant>AndroidTestResources`;
+`kritCheckAll` always runs it.
 Generated Android resources need no wiring of their own: AGP's R-class tasks
 already depend on every `variant.sources.res` producer. Set `exportGenerated = true` to
 run the same generators for `kritExportModel` on its own, so generated sources and

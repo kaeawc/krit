@@ -74,16 +74,17 @@ func alignModelPaths(model *gradlemodel.Model, scanPaths []string) {
 		p.Dir = respellPath(p.Dir, respelled)
 		for j := range p.SourceSets {
 			s := &p.SourceSets[j]
-			for k := range s.SourceDirs {
-				s.SourceDirs[k] = respellPath(s.SourceDirs[k], respelled)
-			}
-			for k := range s.SourceFiles {
-				s.SourceFiles[k] = respellPath(s.SourceFiles[k], respelled)
-			}
-			for k := range s.GeneratedSourceDirs {
-				s.GeneratedSourceDirs[k] = respellPath(s.GeneratedSourceDirs[k], respelled)
-			}
+			respellAll(s.SourceDirs, respelled)
+			respellAll(s.SourceFiles, respelled)
+			respellAll(s.GeneratedSourceDirs, respelled)
 		}
+	}
+}
+
+// respellAll respells each path in place.
+func respellAll(paths []string, respelled map[string]string) {
+	for i := range paths {
+		paths[i] = respellPath(paths[i], respelled)
 	}
 }
 

@@ -120,6 +120,7 @@ type Dispatcher struct {
 	typeResolver      typeinfer.TypeResolver
 	libraryFacts      *librarymodel.Facts
 	rtlMainsFor       func(path string) ([]api.RtlMainProject, bool)
+	resourceModules   func(path string) (string, map[string]bool, bool)
 	describedViews    map[string]bool
 	resourceCodeRefs  *api.ResourceCodeRefs
 	javaSemanticFacts *javafacts.Facts
@@ -330,6 +331,15 @@ func (d *Dispatcher) SetRtlMainsResolver(fn func(path string) ([]api.RtlMainProj
 		return
 	}
 	d.rtlMainsFor = fn
+}
+
+// SetResourceModulesResolver records how to find the module that owns a file
+// and the modules its resources come from (see api.Context.ResourceModulesFor).
+func (d *Dispatcher) SetResourceModulesResolver(fn func(path string) (string, map[string]bool, bool)) {
+	if d == nil {
+		return
+	}
+	d.resourceModules = fn
 }
 
 // SetJavaSemanticFacts wires optional javac-backed semantic facts into
@@ -1209,7 +1219,7 @@ func (d *Dispatcher) RunResourceSource(file *scanner.File, idx *android.Resource
 					}
 					t := time.Now()
 					runWithRuleProfileLabel(r.ID, "resource-source", func() {
-						safeCheckV2ResourceNodeColumnar(r, flatIdx, &flatNode, file, idx, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts)
+						safeCheckV2ResourceNodeColumnar(r, flatIdx, &flatNode, file, idx, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules)
 					})
 					stats.recordRule(r.ID, "resource-source", time.Since(t).Nanoseconds())
 				}
@@ -1276,7 +1286,7 @@ func (d *Dispatcher) runProjectRule(r *api.Rule, file *scanner.File, populate fu
 	}()
 	collector := scanner.NewFindingCollector(0)
 	javaFileFacts, javaSourceIndex := javaContextFactsForFile(file)
-	ctx := &api.Context{File: file, Rule: r, DefaultConfidence: api.ConfidenceMedium, Collector: collector, LibraryFacts: d.libraryFacts, JavaFacts: javaFileFacts, JavaSourceIndex: javaSourceIndex, JavaSemanticFacts: d.javaSemanticFacts, Facts: d.fileFacts, RtlMainsFor: d.rtlMainsFor, DescribedViewNames: d.describedViews, ResourceCodeRefs: d.resourceCodeRefs}
+	ctx := &api.Context{File: file, Rule: r, DefaultConfidence: api.ConfidenceMedium, Collector: collector, LibraryFacts: d.libraryFacts, JavaFacts: javaFileFacts, JavaSourceIndex: javaSourceIndex, JavaSemanticFacts: d.javaSemanticFacts, Facts: d.fileFacts, RtlMainsFor: d.rtlMainsFor, ResourceModulesFor: d.resourceModules, DescribedViewNames: d.describedViews, ResourceCodeRefs: d.resourceCodeRefs}
 	if r.Needs.Has(api.NeedsResolver) || r.OptionalResolver {
 		if resolver, ok := d.resolveForRule(r); ok {
 			ctx.Resolver = resolver
@@ -1289,7 +1299,7 @@ func (d *Dispatcher) runProjectRule(r *api.Rule, file *scanner.File, populate fu
 	return *collector.Columns(), true
 }
 
-func safeCheckV2ResourceNodeColumnar(r *api.Rule, idx uint32, node *scanner.FlatNode, file *scanner.File, resourceIndex *android.ResourceIndex, collector *scanner.FindingCollector, stats *RunStats, typeResolver typeinfer.TypeResolver, libraryFacts *librarymodel.Facts, javaFileFacts *javafacts.JavaFileFacts, javaSourceIndex *javafacts.SourceIndex, javaSemanticFacts *javafacts.Facts, fileFacts *filefacts.Cache) {
+func safeCheckV2ResourceNodeColumnar(r *api.Rule, idx uint32, node *scanner.FlatNode, file *scanner.File, resourceIndex *android.ResourceIndex, collector *scanner.FindingCollector, stats *RunStats, typeResolver typeinfer.TypeResolver, libraryFacts *librarymodel.Facts, javaFileFacts *javafacts.JavaFileFacts, javaSourceIndex *javafacts.SourceIndex, javaSemanticFacts *javafacts.Facts, fileFacts *filefacts.Cache, resourceModules func(string) (string, map[string]bool, bool)) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			line := 0
@@ -1307,18 +1317,19 @@ func safeCheckV2ResourceNodeColumnar(r *api.Rule, idx uint32, node *scanner.Flat
 		}
 	}()
 	ctx := &api.Context{
-		File:              file,
-		Node:              node,
-		Idx:               idx,
-		Rule:              r,
-		DefaultConfidence: api.ConfidenceVeryHigh,
-		ResourceIndex:     resourceIndex,
-		Collector:         collector,
-		LibraryFacts:      libraryFacts,
-		JavaFacts:         javaFileFacts,
-		JavaSourceIndex:   javaSourceIndex,
-		JavaSemanticFacts: javaSemanticFacts,
-		Facts:             fileFacts,
+		File:               file,
+		Node:               node,
+		Idx:                idx,
+		Rule:               r,
+		DefaultConfidence:  api.ConfidenceVeryHigh,
+		ResourceIndex:      resourceIndex,
+		Collector:          collector,
+		LibraryFacts:       libraryFacts,
+		JavaFacts:          javaFileFacts,
+		JavaSourceIndex:    javaSourceIndex,
+		JavaSemanticFacts:  javaSemanticFacts,
+		Facts:              fileFacts,
+		ResourceModulesFor: resourceModules,
 	}
 	if r.Needs.Has(api.NeedsResolver) || r.OptionalResolver {
 		ctx.Resolver = typeResolver

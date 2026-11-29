@@ -33,6 +33,9 @@ import (
 
 // AndroidInput is the entry value for the Android phase.
 type AndroidInput struct {
+	// moduleGraphs shares the module graph Run builds between withRtlMains
+	// and withResourceModules.
+	moduleGraphs *moduleGraphMemo
 	// Project is the detected Android project (manifest paths, res dirs,
 	// gradle paths). When nil or empty, Run returns an empty result
 	// without doing any work.
@@ -1518,7 +1521,7 @@ func (in AndroidInput) withRtlMains() AndroidInput {
 	if !gated || in.Project == nil {
 		return in
 	}
-	resolve, fingerprint := projectRtlMains(in.Project.ManifestPaths, in.Project.GradlePaths)
+	resolve, fingerprint := in.moduleGraphs.projectRtlMains(in.Project.ManifestPaths, in.Project.GradlePaths)
 	in.Dispatcher.SetRtlMainsResolver(resolve)
 	if in.RuleHash != "" {
 		in.RuleHash += "|rtl=" + fingerprint
@@ -1648,6 +1651,11 @@ func rtlDependencyConfig(config string) bool {
 // say (no app manifest was scanned). Without a Gradle graph a module's own app counts, and a module that is not
 // an app is judged by every app in the scan. The fingerprint changes with everything the answers depend on.
 func projectRtlMains(manifestPaths, gradlePaths []string) (func(string) ([]api.RtlMainProject, bool), string) {
+	return (*moduleGraphMemo)(nil).projectRtlMains(manifestPaths, gradlePaths)
+}
+
+// projectRtlMains is projectRtlMains reading the module graph through the memo.
+func (m *moduleGraphMemo) projectRtlMains(manifestPaths, gradlePaths []string) (func(string) ([]api.RtlMainProject, bool), string) {
 	apps := rtlApps(manifestPaths)
 	if len(apps) == 0 {
 		return func(string) ([]api.RtlMainProject, bool) { return nil, false }, "none"
@@ -1674,11 +1682,10 @@ func projectRtlMains(manifestPaths, gradlePaths []string) (func(string) ([]api.R
 	if root == "" {
 		return fallback, finishRtlFingerprint(lines)
 	}
-	graph := rtlModuleGraph(root, gradlePaths)
+	graph := m.parsedModuleGraph(root, gradlePaths)
 	if len(graph.Modules) == 0 {
 		return fallback, finishRtlFingerprint(lines)
 	}
-	_ = module.ParseAllDependencies(graph)
 
 	mains := rtlMainsByModule(graph, apps)
 	names := make([]string, 0, len(graph.Modules))
@@ -1860,7 +1867,9 @@ func (p AndroidPhase) Run(ctx context.Context, in AndroidInput) (AndroidResult, 
 	}
 
 	in = in.withSDKLevels()
+	in.moduleGraphs = &moduleGraphMemo{}
 	in = in.withRtlMains()
+	in = in.withResourceModules()
 	in = in.withDescribedViewNames()
 	in = in.withResourceCodeRefs()
 	in = in.withResourceRuleSources()

@@ -1132,6 +1132,14 @@ type Context struct {
 	// modern app. A nil func means the same.
 	RtlMainsFor func(path string) ([]RtlMainProject, bool)
 
+	// ResourceModulesFor, when set, names the Gradle module that owns path
+	// and the modules it depends on transitively through local, non-test
+	// project dependencies: the resources Lint reads with its
+	// LOCAL_DEPENDENCIES scope. module is "" when no module contains path,
+	// and ok is false when the project has no module graph. A nil func means
+	// the same as ok false.
+	ResourceModulesFor func(path string) (module string, deps map[string]bool, ok bool)
+
 	// DescribedViewNames holds the camel-cased binding names of views that
 	// Kotlin or Java source gives a content description at runtime. Nil
 	// when no source was scanned.

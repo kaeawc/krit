@@ -707,7 +707,8 @@ Ports of Android Lint 32.4.1 checks with recorded Lint output under `tests/fixtu
   without an `android:id`, one naming a view the tag does not extend (`ImageView` on a `<TextView>`), and an id whose
   binding types differ across the variants of a layout (`layout/`, `layout-land/`, ...), the tag counting where the
   attribute is missing. Classes are resolved as Lint resolves layout tags, through the SDK's view hierarchy
-  (`lintViewSuperclass`, generated from `api-versions.xml`); a library or project view is not judged.
+  (`lintViewSuperclass`, generated from `api-versions.xml`); a library or project view is not judged, and two
+  spellings of one class (`TextView`, `android.widget.TextView`) are no conflict, though Lint reports one.
 - `ImplicitSamInstance` (warning, Kotlin) reports a lambda, or a variable holding one, passed for the functional
   interface parameter of a removal method (`handler.removeCallbacks(r)`, `removeOnGlobalLayoutListener { }`), whose
   SAM conversion makes a new instance that matches nothing; a new instance such as `Listener { }` passed as a

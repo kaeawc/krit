@@ -34,19 +34,26 @@ public class GenSamTables {
 
   static final Map<String, Cls> classes = new HashMap<>();
 
-  /** The abstract methods an interface has, its superinterfaces' included, as name+descriptor. */
+  /**
+   * The abstract methods an interface has, its superinterfaces' included, as name+descriptor. A method the interface
+   * itself declares with a body (a default) overrides an inherited abstract one.
+   */
   static Set<String> abstractMethods(String name, Set<String> seen) {
     Set<String> out = new HashSet<>();
     Cls c = classes.get(name);
     if (c == null || !seen.add(name)) return out;
+    if (c.interfaces != null) for (String i : c.interfaces) out.addAll(abstractMethods(i, seen));
     for (Method m : c.methods) {
-      boolean isAbstract = (m.access & Opcodes.ACC_ABSTRACT) != 0 && (m.access & Opcodes.ACC_STATIC) == 0;
+      if ((m.access & Opcodes.ACC_STATIC) != 0) continue;
       // equals, hashCode and toString redeclared from Object do not count.
       boolean objectMethod = (m.name.equals("equals") && m.desc.equals("(Ljava/lang/Object;)Z"))
           || (m.name.equals("hashCode") && m.desc.equals("()I")) || (m.name.equals("toString") && m.desc.equals("()Ljava/lang/String;"));
-      if (isAbstract && !objectMethod) out.add(m.name + m.desc);
+      if ((m.access & Opcodes.ACC_ABSTRACT) == 0) {
+        out.remove(m.name + m.desc);
+      } else if (!objectMethod) {
+        out.add(m.name + m.desc);
+      }
     }
-    if (c.interfaces != null) for (String i : c.interfaces) out.addAll(abstractMethods(i, seen));
     return out;
   }
 

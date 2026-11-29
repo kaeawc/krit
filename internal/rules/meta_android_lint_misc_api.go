@@ -6,6 +6,7 @@ func (r *ViewBindingTypeRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ViewBindingType", RuleSet: "android-lint", DefaultActive: true,
 		KnownLimitations: []string{
 			"Classes are judged through the SDK's view hierarchy (generated from api-versions.xml): an android.widget, android.view or android.webkit view, or a qualified SDK class. A library or project view, used as the type or as the tag, is not judged, so neither `must refer to a class that inherits from android.view.View` nor `is not compatible` is reported for it.",
+			"Variants that bind an id to two spellings of one class (`TextView` and `android.widget.TextView`) are consistent; Lint compares the written names and reports a conflict naming one type.",
 		}}
 }
 

@@ -28,7 +28,7 @@ func TestSamTables(t *testing.T) {
 	}
 	found := false
 	for _, e := range lintSamRemovals["removeCallbacks"] {
-		found = found || (e.Class == "android.os.Handler" && e.Params == 1 && e.Sam == "java.lang.Runnable")
+		found = found || (e.Class == "android.os.Handler" && e.Params == 1 && e.Param == 0 && e.Sam == "java.lang.Runnable")
 	}
 	if !found {
 		t.Error("Handler.removeCallbacks(Runnable) is missing from lintSamRemovals")

@@ -13,5 +13,7 @@ cp="$("$here/lint-classpath.sh")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 javac -cp "$cp" -d "$work" "$here/GenSamTables.java"
-java -cp "$work:$cp" GenSamTables "$jar" > "$repo/internal/rules/lint_sam_tables_gen.go"
-gofmt -w "$repo/internal/rules/lint_sam_tables_gen.go"
+# Write and format a scratch copy first, so a failing run leaves the checked-in table alone.
+java -cp "$work:$cp" GenSamTables "$jar" > "$work/lint_sam_tables_gen.go"
+gofmt -w "$work/lint_sam_tables_gen.go"
+mv "$work/lint_sam_tables_gen.go" "$repo/internal/rules/lint_sam_tables_gen.go"

@@ -294,6 +294,11 @@ func (v *viewBindingVariants) inconsistency(doc *resXMLDoc, id android.XMLAttrib
 		}
 		resolved[b] = true
 	}
+	// `TextView` and `android.widget.TextView` are one type; Lint compares the written names and reports a
+	// "conflict" naming one type (a recorded divergence).
+	if len(resolved) < 2 {
+		return ""
+	}
 	views := make([]string, 0, len(resolved))
 	for b := range resolved {
 		views = append(views, "`"+b+"`")

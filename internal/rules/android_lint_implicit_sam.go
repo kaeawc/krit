@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 
@@ -39,6 +40,7 @@ type samTarget struct {
 	class   string // declaring class, qualified for an SDK method
 	sdk     bool
 	samArgs map[int]string // parameter index → qualified (SDK) or simple (same-file) interface name
+	params  []string       // the parameter names of a same-file method, for named arguments
 }
 
 func (r *ImplicitSamInstanceRule) check(ctx *api.Context) {
@@ -72,7 +74,7 @@ func (r *ImplicitSamInstanceRule) checkRemoval(ctx *api.Context) {
 		if file.FlatType(arg) == "callable_reference" {
 			continue
 		}
-		sam, isSam := target.samArgs[i]
+		sam, isSam := target.samArgs[samArgParam(call, len(args), i, target)]
 		if !isSam {
 			continue
 		}
@@ -86,6 +88,25 @@ func (r *ImplicitSamInstanceRule) checkRemoval(ctx *api.Context) {
 			return
 		}
 	}
+}
+
+// samArgParam returns the parameter the argument at position i binds: a named argument's, a trailing lambda's (the
+// last), otherwise the next positional one; -1 when unknown. SDK methods are Java, which Kotlin cannot call with named
+// arguments.
+func samArgParam(call lintCall, argc, i int, target samTarget) int {
+	if i >= len(call.Args) {
+		return argc - 1
+	}
+	if label := call.Labels[i]; label != "" {
+		return slices.Index(target.params, label)
+	}
+	pos := 0
+	for j := 0; j < i; j++ {
+		if call.Labels[j] == "" {
+			pos++
+		}
+	}
+	return pos
 }
 
 // checkReference ports the callable-reference path of checkLambda: `::f` passed for the Runnable of a Handler, View,
@@ -210,6 +231,14 @@ var samReceiverGetters = map[string]string{"viewTreeObserver": "android.view.Vie
 func samReceiverClass(ctx *api.Context, call lintCall) string {
 	file := ctx.File
 	if call.ReceiverNode == 0 {
+		// An unqualified call in a class extending an SDK view or Handler runs on that instance.
+		if cls := recyclerEnclosingClass(file, call.Idx); cls != 0 && file.FlatType(cls) == "class_declaration" {
+			for _, ref := range lintDirectSupertypeRefs(file, cls) {
+				if super := samQualifiedType(file, ref.name); viewClassExtendsView(super) || super == "android.os.Handler" {
+					return super
+				}
+			}
+		}
 		return ""
 	}
 	recv := trimSkipParens(file, call.ReceiverNode)
@@ -247,6 +276,10 @@ func samQualifiedType(file *scanner.File, text string) string {
 	if strings.Contains(text, ".") {
 		return text
 	}
+	// Kotlin imports java.lang by default, unless a class of the file takes the name.
+	if lintSamInterfaces["java.lang."+text] != "" && lintSameFileClass(file, text) == 0 {
+		return "java.lang." + text
+	}
 	return ""
 }
 
@@ -254,11 +287,16 @@ func samQualifiedType(file *scanner.File, text string) string {
 // the class, the method takes a `fun interface` of the file (or an SDK interface) and, as Lint's isInstanceRemoval,
 // its name ends with Listener or the class declares the paired add method.
 func samSameFileTarget(file *scanner.File, call lintCall, argc int) (samTarget, bool) {
-	clsName := lintReceiverTypeText(file, call)
-	if call.ReceiverNode == 0 || clsName == "" {
-		return samTarget{}, false
+	var cls uint32
+	clsName := ""
+	if call.ReceiverNode == 0 {
+		// An unqualified call inside the class that declares the method.
+		if c := recyclerEnclosingClass(file, call.Idx); c != 0 && file.FlatType(c) == "class_declaration" {
+			cls, clsName = c, file.FlatNodeText(lintClassNameNode(file, c))
+		}
+	} else if clsName = lintReceiverTypeText(file, call); clsName != "" {
+		cls = lintSameFileClass(file, clsName)
 	}
-	cls := lintSameFileClass(file, clsName)
 	if cls == 0 {
 		return samTarget{}, false
 	}
@@ -268,7 +306,7 @@ func samSameFileTarget(file *scanner.File, call lintCall, argc int) (samTarget, 
 	}
 	paired := samPairedName(call.Name)
 	hasPaired := false
-	var fn uint32
+	var candidates []uint32
 	for m := file.FlatFirstChild(body); m != 0; m = file.FlatNextSib(m) {
 		if file.FlatType(m) != "function_declaration" {
 			continue
@@ -277,14 +315,16 @@ func samSameFileTarget(file *scanner.File, call lintCall, argc int) (samTarget, 
 		case name == paired:
 			hasPaired = true
 		case name == call.Name && len(recyclerParams(file, m)) == argc:
-			fn = m
+			candidates = append(candidates, m)
 		}
 	}
-	if fn == 0 || (!strings.HasSuffix(call.Name, "Listener") && !hasPaired) {
+	// Overloads of the same arity need the argument types to pick one, which krit does not resolve.
+	if len(candidates) != 1 || (!strings.HasSuffix(call.Name, "Listener") && !hasPaired) {
 		return samTarget{}, false
 	}
 	t := samTarget{class: clsName, samArgs: map[int]string{}}
-	for i, p := range recyclerParams(file, fn) {
+	for i, p := range recyclerParams(file, candidates[0]) {
+		t.params = append(t.params, recyclerName(file, p))
 		typ := lintChildTypeText(file, p)
 		switch {
 		case samSameFileFunInterface(file, typ):
@@ -388,43 +428,44 @@ func samIsFunctionTyped(file *scanner.File, arg uint32) bool {
 	return false
 }
 
-// samDeclarationOf returns the parameter or property declaration a name reads: the nearest local declared before use
-// in the enclosing function, a parameter of it, or a property of an enclosing class or the file. A lambda parameter or
-// loop variable of that name has no known declaration.
+// samDeclarationOf returns the parameter or property declaration a name reads: of those visible at use (a local
+// declared before it), the one in the nearest enclosing scope. A lambda parameter or loop variable of that name has no
+// known declaration.
 func samDeclarationOf(file *scanner.File, use uint32, name string) uint32 {
 	fn, hasFn := flatEnclosingCallable(file, use)
 	if binder := lintNameBinderAt(file, use, name); binder != 0 && (!hasFn || binder != fn) {
 		return 0
 	}
-	if hasFn {
-		var local uint32
-		file.FlatWalkNodes(fn, "property_declaration", func(decl uint32) {
-			if vd, ok := file.FlatFindChild(decl, "variable_declaration"); ok && lintDeclaredName(file, vd) == name &&
-				file.FlatEndByte(decl) <= file.FlatStartByte(use) {
-				local = decl
-			}
-		})
-		if local != 0 {
-			return local
+	var best, bestScope uint32
+	consider := func(decl, scope uint32, local bool) {
+		if scope == 0 || !lintDeclVisibleAt(file, decl, use) ||
+			file.FlatStartByte(use) < file.FlatStartByte(scope) || file.FlatEndByte(use) > file.FlatEndByte(scope) ||
+			(local && file.FlatEndByte(decl) > file.FlatStartByte(use)) {
+			return
 		}
+		// The innermost scope wins; within one scope, the latest declaration before use.
+		if best == 0 || file.FlatStartByte(scope) > file.FlatStartByte(bestScope) ||
+			(scope == bestScope && file.FlatStartByte(decl) > file.FlatStartByte(best)) {
+			best, bestScope = decl, scope
+		}
+	}
+	if hasFn {
 		for _, p := range recyclerParams(file, fn) {
 			if recyclerName(file, p) == name {
-				return p
+				consider(p, fn, false)
 			}
 		}
 	}
-	var found uint32
 	file.FlatWalkNodes(0, "property_declaration", func(decl uint32) {
 		vd, ok := file.FlatFindChild(decl, "variable_declaration")
 		if !ok || lintDeclaredName(file, vd) != name {
 			return
 		}
-		if scope, ok := file.FlatParent(decl); ok && (file.FlatType(scope) == "class_body" || file.FlatType(scope) == "source_file") &&
-			file.FlatStartByte(use) >= file.FlatStartByte(scope) && file.FlatEndByte(use) <= file.FlatEndByte(scope) {
-			found = decl
-		}
+		scope, _ := file.FlatParent(decl)
+		local := file.FlatType(scope) != "class_body" && file.FlatType(scope) != "source_file"
+		consider(decl, scope, local)
 	})
-	return found
+	return best
 }
 
 // samIsNewInstance reports an argument that creates a functional-interface instance of the parameter's type:

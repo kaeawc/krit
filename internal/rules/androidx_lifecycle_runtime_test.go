@@ -76,3 +76,32 @@ class Model {
 		}
 	}
 }
+
+// A backtick-escaped reference names the same declaration as a bare one (#2114 review): `x` in the loop body is the
+// nullable loop variable, so the assignment is reported, and a bare x is too.
+func TestNullSafeMutableLiveDataBacktickNames(t *testing.T) {
+	src := `package test
+
+import androidx.lifecycle.MutableLiveData
+
+class Model {
+    val live = MutableLiveData<String>()
+
+    fun escaped(xs: List<String?>) {
+        for (` + "`x`" + `: String? in xs) live.value = ` + "`x`" + `
+    }
+
+    fun bare(xs: List<String?>) {
+        for (x: String? in xs) live.value = x
+    }
+}
+`
+	got := runAxlRule(t, "NullSafeMutableLiveData", "Model.kt", src, librarymodel.ProjectProfile{})
+	var lines []int
+	for _, f := range got {
+		lines = append(lines, f.Line)
+	}
+	if len(lines) != 2 || lines[0] != 9 || lines[1] != 13 {
+		t.Fatalf("want findings on lines [9 13], got %v", lines)
+	}
+}

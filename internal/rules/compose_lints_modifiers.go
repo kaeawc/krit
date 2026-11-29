@@ -450,18 +450,37 @@ func composeLintsDefaultFunctionalFQN(name string) string {
 }
 
 // composeLintsTypeAliases indexes, by FQN, the project's top-level type aliases and the top-level classes that
-// would shadow a default-imported functional type (a project `Function0` or `Comparator`).
+// would shadow a default-imported functional type (a project `Function0` or `Comparator`, Kotlin or Java).
 type composeLintsTypeAliases map[string]composeLintsAnnotationClass
 
 func newComposeLintsTypeAliases(files []*scanner.File) composeLintsTypeAliases {
 	out := composeLintsTypeAliases{}
 	for _, file := range files {
-		if file == nil || file.FlatTree == nil || file.Language != scanner.LangKotlin {
+		if file == nil || file.FlatTree == nil {
+			continue
+		}
+		shadows := bytes.Contains(file.Content, []byte("Function")) || bytes.Contains(file.Content, []byte("Comparator")) ||
+			bytes.Contains(file.Content, []byte("Runnable"))
+		if file.Language == scanner.LangJava {
+			// A same-package Java class shadows a default-imported functional type for Kotlin files too.
+			if !shadows {
+				continue
+			}
+			pkg := filePackageName(file)
+			for child := file.FlatFirstChild(0); child != 0; child = file.FlatNextSib(child) {
+				switch file.FlatType(child) {
+				case "class_declaration", "interface_declaration", "enum_declaration", "record_declaration", "annotation_type_declaration":
+					if name := file.FlatChildTextOrEmpty(child, "identifier"); composeLintsDefaultFunctionalFQN(name) != "" {
+						out[composeLintsJoin(pkg, name)] = composeLintsAnnotationClass{file: file, decl: child}
+					}
+				}
+			}
+			continue
+		}
+		if file.Language != scanner.LangKotlin {
 			continue
 		}
 		aliases := bytes.Contains(file.Content, []byte("typealias"))
-		shadows := bytes.Contains(file.Content, []byte("Function")) || bytes.Contains(file.Content, []byte("Comparator")) ||
-			bytes.Contains(file.Content, []byte("Runnable"))
 		if !aliases && !shadows {
 			continue
 		}

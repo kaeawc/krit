@@ -15,10 +15,11 @@ import (
 
 // TestComposeLintsParity checks the compose-lint-checks (slackhq/compose-lints) ports against the real detectors.
 //
-// Each directory under testdata/compose_lints holds Kotlin inputs, checks.txt (the issue IDs) and lint-1.6.1.txt: the
-// findings the Lint CLI reported for those IDs on the same inputs, with com.slack.lint.compose:compose-lint-checks
-// 1.6.1 on the rule path and the Compose, kotlin-stdlib, kotlinx-coroutines and android.jar classes on the
-// classpath, one `path:line:column: ID: message` line per finding (message whitespace collapsed to one space).
+// Each directory under testdata/compose_lints holds Kotlin inputs (and Java ones they may reference), checks.txt (the
+// issue IDs) and lint-1.6.1.txt: the findings the Lint CLI reported for those IDs on the same inputs, with
+// com.slack.lint.compose:compose-lint-checks 1.6.1 on the rule path and the Compose, kotlin-stdlib,
+// kotlinx-coroutines and android.jar classes on the classpath, one `path:line:column: ID: message` line per finding
+// (message whitespace collapsed to one space).
 // lint.xml, when present, holds the Lint options the CLI ran with, and krit-options.txt the same options for krit
 // (`RuleID.option = a, b`). known-false-negatives.txt lists Lint findings krit deliberately does not report (a
 // lint-1.6.1.txt line, then ` # reason`); krit must report exactly the remaining findings and nothing else.
@@ -89,15 +90,26 @@ func TestComposeLintsParity(t *testing.T) {
 }
 
 // runComposeLintsChecks runs the checks over a case's Kotlin files like runParityChecks, giving cross-file rules
-// all of the case's files at once.
+// all of the case's files at once, its Java files included (a same-package Java class can shadow a Kotlin name).
 func runComposeLintsChecks(t *testing.T, dir string, checks []string) []string {
 	t.Helper()
-	var files []*scanner.File
+	var files, kotlin []*scanner.File
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(path) != ".kt" {
+		if err != nil || d.IsDir() {
 			return err
 		}
-		file, err := scanner.ParseFile(context.Background(), path)
+		var file *scanner.File
+		switch filepath.Ext(path) {
+		case ".kt":
+			file, err = scanner.ParseFile(context.Background(), path)
+			if err == nil {
+				kotlin = append(kotlin, file)
+			}
+		case ".java":
+			file, err = scanner.ParseJavaFile(context.Background(), path)
+		default:
+			return nil
+		}
 		if err == nil {
 			files = append(files, file)
 		}
@@ -121,7 +133,7 @@ func runComposeLintsChecks(t *testing.T, dir string, checks []string) []string {
 		if rule.Needs.Has(api.NeedsCrossFile) {
 			findings = runCrossFileRuleOnFiles(rule, files...)
 		} else {
-			for _, file := range files {
+			for _, file := range kotlin {
 				findings = append(findings, runRuleByNameOnFile(t, check, file)...)
 			}
 		}

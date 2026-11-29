@@ -337,13 +337,21 @@ func (r *ComposeModifierComposedRule) check(ctx *api.Context) {
 
 // composeLintsIsModifierExpression reports whether an expression is provably a Modifier: `Modifier`, `this` in a
 // Modifier extension, a parameter or property declared as Modifier, or a call chain rooted in one of those or in
-// a call on a Modifier extension's implicit receiver.
+// a call on a Modifier extension's implicit receiver. `x!!` and `(x)` are x.
 func composeLintsIsModifierExpression(file *scanner.File, expr uint32) bool {
 	root, _ := composeLintsChain(file, expr)
 	if root == 0 {
 		return false
 	}
 	switch file.FlatType(root) {
+	case "postfix_expression":
+		if operand := composeLintsNotNullOperand(file, root); operand != 0 {
+			return composeLintsIsModifierExpression(file, operand)
+		}
+	case "parenthesized_expression":
+		if inner := composeLintsUnwrapParens(file, root); inner != 0 {
+			return composeLintsIsModifierExpression(file, inner)
+		}
 	case "this_expression":
 		return composeLintsInModifierExtension(file, root)
 	case "simple_identifier":
@@ -359,6 +367,20 @@ func composeLintsIsModifierExpression(file *scanner.File, expr uint32) bool {
 		return composeLintsNameDeclaredAsModifier(file, root, name)
 	}
 	return false
+}
+
+// composeLintsNotNullOperand returns x for a postfix_expression `x!!`, or 0 for another postfix operator (`x++`).
+func composeLintsNotNullOperand(file *scanner.File, postfix uint32) uint32 {
+	operand := file.FlatFirstChild(postfix)
+	if operand == 0 {
+		return 0
+	}
+	for op := file.FlatNextSib(operand); op != 0; op = file.FlatNextSib(op) {
+		if strings.TrimSpace(file.FlatNodeText(op)) == "!!" {
+			return operand
+		}
+	}
+	return 0
 }
 
 // composeLintsInModifierExtension reports whether node is inside a function or property whose extension receiver
@@ -439,13 +461,34 @@ func composeLintsNameDeclaredAsModifier(file *scanner.File, node uint32, name st
 					return t != 0 && composeLintsTypeIsModifier(file, t)
 				}
 			}
-		case "function_declaration":
+		case "function_declaration", "anonymous_function":
 			params, _ := file.FlatFindChild(p, "function_value_parameters")
 			for param := file.FlatFirstChild(params); params != 0 && param != 0; param = file.FlatNextSib(param) {
 				if file.FlatType(param) == "parameter" && file.FlatChildTextOrEmpty(param, "simple_identifier") == name {
 					t := composeLintsDeclaredType(file, param)
 					return t != 0 && composeLintsTypeIsModifier(file, t)
 				}
+			}
+		case "lambda_literal":
+			// A lambda parameter shadows outer declarations: `{ m: Modifier -> }` is one, `{ m: Other -> }` or an
+			// untyped `{ m -> }` is not provably one. Without declared parameters, `it` may be the lambda's own.
+			params, ok := file.FlatFindChild(p, "lambda_parameters")
+			if !ok {
+				if name == "it" {
+					return false
+				}
+				continue
+			}
+			if declared, isModifier := composeLintsBindingIsModifier(file, params, name); declared {
+				return isModifier
+			}
+		case "for_statement":
+			if declared, isModifier := composeLintsBindingIsModifier(file, p, name); declared {
+				return isModifier
+			}
+		case "catch_block":
+			if file.FlatChildTextOrEmpty(p, "simple_identifier") == name {
+				return false // a Throwable
 			}
 		case "class_body":
 			return composeLintsClassMemberIsModifier(file, p, name)
@@ -454,6 +497,34 @@ func composeLintsNameDeclaredAsModifier(file *scanner.File, node uint32, name st
 		}
 	}
 	return false
+}
+
+// composeLintsBindingIsModifier looks for name among the variables a lambda's parameters or a for loop bind (direct
+// variable_declaration children, or the entries of a destructuring multi_variable_declaration): declared reports
+// whether one binds it, isModifier whether its declared type is Modifier.
+func composeLintsBindingIsModifier(file *scanner.File, owner uint32, name string) (declared, isModifier bool) {
+	for child := file.FlatFirstChild(owner); child != 0; child = file.FlatNextSib(child) {
+		vars := []uint32{child}
+		switch file.FlatType(child) {
+		case "variable_declaration":
+		case "multi_variable_declaration":
+			vars = vars[:0]
+			for v := file.FlatFirstChild(child); v != 0; v = file.FlatNextSib(v) {
+				if file.FlatType(v) == "variable_declaration" {
+					vars = append(vars, v)
+				}
+			}
+		default:
+			continue
+		}
+		for _, v := range vars {
+			if strings.Trim(file.FlatChildTextOrEmpty(v, "simple_identifier"), "`") == name {
+				t := composeLintsDeclaredType(file, v)
+				return true, t != 0 && composeLintsTypeIsModifier(file, t)
+			}
+		}
+	}
+	return false, false
 }
 
 // composeLintsClassMemberIsModifier reports whether the class owning body declares a property or a primary

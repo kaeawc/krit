@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/kaeawc/krit/internal/module"
 	"github.com/kaeawc/krit/internal/rules"
@@ -54,8 +55,14 @@ func (m *moduleGraphMemo) projectResourceModules(gradlePaths []string) (func(str
 	if len(graph.Modules) == 0 {
 		return none, "none"
 	}
-	deps := resourceModuleDeps(graph)
+	return resourceModulesResolver(root, graph)
+}
 
+// resourceModulesResolver answers projectResourceModules for a parsed module graph rooted at root. The fingerprint
+// lists each module's direct filtered edges, which decide what it reaches, so it costs O(edges); a module's closure
+// is computed on its first lookup and kept, since the dispatcher asks from several workers about few modules.
+func resourceModulesResolver(root string, graph *module.Graph) (func(string) (string, map[string]bool, bool), string) {
+	edges := resourceModuleEdges(graph)
 	names := make([]string, 0, len(graph.Modules))
 	for name := range graph.Modules {
 		names = append(names, name)
@@ -67,41 +74,65 @@ func (m *moduleGraphMemo) projectResourceModules(gradlePaths []string) (func(str
 		if err != nil {
 			rel = graph.Modules[name].Dir
 		}
-		reached := make([]string, 0, len(deps[name]))
-		for dep := range deps[name] {
-			reached = append(reached, dep)
+		lines = append(lines, name+"|"+filepath.ToSlash(rel)+"|"+strings.Join(edges[name], ","))
+	}
+	var mu sync.Mutex
+	closures := map[string]map[string]bool{}
+	reached := func(mod string) map[string]bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if deps, ok := closures[mod]; ok {
+			return deps
 		}
-		sort.Strings(reached)
-		lines = append(lines, name+"|"+filepath.ToSlash(rel)+"|"+strings.Join(reached, ","))
+		deps := resourceModuleClosure(edges, mod)
+		closures[mod] = deps
+		return deps
 	}
 	resolve := func(path string) (string, map[string]bool, bool) {
 		mod := graph.FileToModule(path)
-		return mod, deps[mod], true
+		if mod == "" {
+			return "", nil, true
+		}
+		return mod, reached(mod), true
 	}
 	return resolve, finishRtlFingerprint(lines)
 }
 
-// resourceModuleDeps returns, per module, the modules it reaches through local dependencies that put their
-// resources into its own, transitively, itself excluded.
-func resourceModuleDeps(graph *module.Graph) map[string]map[string]bool {
-	out := make(map[string]map[string]bool, len(graph.Modules))
-	for start := range graph.Modules {
+// resourceModuleEdges returns, per module, its direct dependencies on modules of the graph that put their resources
+// into its own (not test, kapt, ksp, annotation processors or lint checks), sorted and without repeats.
+func resourceModuleEdges(graph *module.Graph) map[string][]string {
+	out := make(map[string][]string, len(graph.Modules))
+	for name, m := range graph.Modules {
 		seen := map[string]bool{}
-		queue := []string{start}
-		for len(queue) > 0 {
-			cur := queue[0]
-			queue = queue[1:]
-			for _, dep := range graph.Modules[cur].Dependencies {
-				if _, ok := graph.Modules[dep.ModulePath]; ok && dep.ModulePath != start && !seen[dep.ModulePath] &&
-					!dep.Test && rtlDependencyConfig(dep.Configuration) {
-					seen[dep.ModulePath] = true
-					queue = append(queue, dep.ModulePath)
-				}
+		var deps []string
+		for _, dep := range m.Dependencies {
+			if _, ok := graph.Modules[dep.ModulePath]; ok && dep.ModulePath != name && !seen[dep.ModulePath] &&
+				!dep.Test && rtlDependencyConfig(dep.Configuration) {
+				seen[dep.ModulePath] = true
+				deps = append(deps, dep.ModulePath)
 			}
 		}
-		out[start] = seen
+		sort.Strings(deps)
+		out[name] = deps
 	}
 	return out
+}
+
+// resourceModuleClosure returns the modules start reaches through edges, transitively, itself excluded.
+func resourceModuleClosure(edges map[string][]string, start string) map[string]bool {
+	seen := map[string]bool{}
+	queue := []string{start}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, dep := range edges[cur] {
+			if dep != start && !seen[dep] {
+				seen[dep] = true
+				queue = append(queue, dep)
+			}
+		}
+	}
+	return seen
 }
 
 // moduleGraphMemo holds the module graph of one Android phase run, so the resolvers that need it build and parse it

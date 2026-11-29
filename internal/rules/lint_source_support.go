@@ -345,7 +345,11 @@ func lintImportsOf(file *scanner.File) *lintImports {
 	})
 }
 
-const slotLintImports = "lintImports"
+const (
+	slotLintImports      = "lintImports"
+	slotLintDeclarations = "lintDeclarations"
+	slotLintReassigned   = "lintReassigned"
+)
 
 // lintImportHeaderEnd returns the offset of the start of the line holding the file's first top-level declaration,
 // or the file's length. Imports cannot follow a declaration, so scanning only the header is faster on large files
@@ -720,6 +724,10 @@ func lintInitializerOf(file *scanner.File, scope uint32, name string, allowMutab
 			if hidesLocals && (file.FlatStartByte(decl) < file.FlatStartByte(binder) || file.FlatEndByte(decl) > file.FlatEndByte(binder)) {
 				return
 			}
+			// A local declared in a sibling block (another lambda, branch or loop body) is not in scope here (#1840).
+			if block := lintDeclarationBlock(file, decl); block != 0 && !flatNodeContains(file, block, scope) {
+				return
+			}
 			if file.FlatStartByte(decl) < file.FlatStartByte(scope) {
 				shadowed = true
 				if !mutable && init != 0 {
@@ -738,24 +746,9 @@ func lintInitializerOf(file *scanner.File, scope uint32, name string, allowMutab
 			member = init
 		}
 	}
-	file.FlatWalkNodes(0, "property_declaration", func(decl uint32) {
-		vd, ok := file.FlatFindChild(decl, "variable_declaration")
-		if !ok || lintDeclaredName(file, vd) != name {
-			return
-		}
-		kind, _ := file.FlatFindChild(decl, "binding_pattern_kind")
-		mutable := strings.TrimSpace(file.FlatNodeText(kind)) == "var"
-		consider(decl, lintInitializerAfterEquals(file, decl), mutable)
-	})
-	file.FlatWalkNodes(0, "variable_declarator", func(decl uint32) {
-		id, ok := file.FlatFindChild(decl, "identifier")
-		if !ok || file.FlatNodeText(id) != name {
-			return
-		}
-		parent, _ := file.FlatParent(decl)
-		mutable := file.FlatType(parent) == "field_declaration" && !file.FlatHasModifier(parent, "final")
-		consider(decl, lintInitializerAfterEquals(file, decl), mutable)
-	})
+	for _, d := range lintDeclarationsNamed(file)[name] {
+		consider(d.decl, d.init, d.mutable)
+	}
 	switch {
 	case local != 0:
 		if lintNameReassigned(file, localRoot, name) {
@@ -769,6 +762,55 @@ func lintInitializerOf(file *scanner.File, scope uint32, name string, allowMutab
 		return member
 	}
 	return 0
+}
+
+// lintDeclarationBlock returns the block a local declaration is scoped to: the nearest enclosing statements, block,
+// lambda, function body or class body, or 0.
+func lintDeclarationBlock(file *scanner.File, decl uint32) uint32 {
+	for p, ok := file.FlatParent(decl); ok; p, ok = file.FlatParent(p) {
+		switch file.FlatType(p) {
+		case "statements", "block", "lambda_literal", "lambda_expression", "function_body", "class_body",
+			"control_structure_body", "constructor_body", "switch_block_statement_group":
+			return p
+		}
+	}
+	return 0
+}
+
+// lintDeclaration is a Kotlin property or Java variable declarator with its initializer, if any.
+type lintDeclaration struct {
+	decl, init uint32
+	mutable    bool
+}
+
+// lintDeclarationsNamed indexes a file's Kotlin property declarations and Java variable declarators by name, once per
+// file, in the order lintInitializerOf considers them: properties, then declarators, each in source order. Walking
+// the file for each name made rules that resolve every identifier quadratic (#1840).
+func lintDeclarationsNamed(file *scanner.File) map[string][]lintDeclaration {
+	return filefacts.FileFact(fileFactsCache(), file, slotLintDeclarations, func() map[string][]lintDeclaration {
+		out := map[string][]lintDeclaration{}
+		file.FlatWalkNodes(0, "property_declaration", func(decl uint32) {
+			vd, ok := file.FlatFindChild(decl, "variable_declaration")
+			if !ok {
+				return
+			}
+			kind, _ := file.FlatFindChild(decl, "binding_pattern_kind")
+			name := lintDeclaredName(file, vd)
+			out[name] = append(out[name], lintDeclaration{decl: decl, init: lintInitializerAfterEquals(file, decl),
+				mutable: strings.TrimSpace(file.FlatNodeText(kind)) == "var"})
+		})
+		file.FlatWalkNodes(0, "variable_declarator", func(decl uint32) {
+			id, ok := file.FlatFindChild(decl, "identifier")
+			if !ok {
+				return
+			}
+			parent, _ := file.FlatParent(decl)
+			name := file.FlatNodeText(id)
+			out[name] = append(out[name], lintDeclaration{decl: decl, init: lintInitializerAfterEquals(file, decl),
+				mutable: file.FlatType(parent) == "field_declaration" && !file.FlatHasModifier(parent, "final")})
+		})
+		return out
+	})
 }
 
 // lintNameIsParameterAt reports whether name is a parameter of a function, constructor or lambda enclosing idx, or
@@ -954,28 +996,41 @@ func lintInitializerAfterEquals(file *scanner.File, decl uint32) uint32 {
 
 // lintNameReassigned reports whether name is the target of an assignment or increment under root (the whole file when 0).
 func lintNameReassigned(file *scanner.File, root uint32, name string) bool {
-	found := false
-	check := func(idx uint32) {
-		if found {
-			return
-		}
-		first := file.FlatNamedChild(idx, 0)
-		if first != 0 && strings.TrimSpace(file.FlatNodeText(first)) == name {
-			found = true
+	for _, n := range lintReassignments(file)[name] {
+		if root == 0 || n == root || flatNodeContains(file, root, n) {
+			return true
 		}
 	}
-	for _, kind := range []string{"assignment", "assignment_expression", "update_expression"} {
-		file.FlatWalkNodes(root, kind, check)
-	}
-	for _, kind := range []string{"postfix_expression", "prefix_expression"} {
-		file.FlatWalkNodes(root, kind, func(idx uint32) {
-			text := strings.TrimSpace(file.FlatNodeText(idx))
-			if text == name+"++" || text == name+"--" || text == "++"+name || text == "--"+name {
-				found = true
-			}
-		})
-	}
-	return found
+	return false
+}
+
+// lintReassignments indexes, once per file, the assignments, Java update expressions and `++`/`--` of each name: the
+// assigned target's text, or the operand of an increment or decrement.
+func lintReassignments(file *scanner.File) map[string][]uint32 {
+	return filefacts.FileFact(fileFactsCache(), file, slotLintReassigned, func() map[string][]uint32 {
+		out := map[string][]uint32{}
+		for _, kind := range []string{"assignment", "assignment_expression", "update_expression"} {
+			file.FlatWalkNodes(0, kind, func(idx uint32) {
+				if first := file.FlatNamedChild(idx, 0); first != 0 {
+					name := strings.TrimSpace(file.FlatNodeText(first))
+					out[name] = append(out[name], idx)
+				}
+			})
+		}
+		for _, kind := range []string{"postfix_expression", "prefix_expression"} {
+			file.FlatWalkNodes(0, kind, func(idx uint32) {
+				text := strings.TrimSpace(file.FlatNodeText(idx))
+				for _, op := range []string{"++", "--"} {
+					if name, ok := strings.CutSuffix(text, op); ok {
+						out[name] = append(out[name], idx)
+					} else if name, ok := strings.CutPrefix(text, op); ok {
+						out[name] = append(out[name], idx)
+					}
+				}
+			})
+		}
+		return out
+	})
 }
 
 // lintTargetSdk returns the project's target SDK, or 0 when Gradle metadata is unavailable.

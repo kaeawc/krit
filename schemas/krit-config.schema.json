@@ -18466,7 +18466,7 @@
       "additionalProperties": false,
       "properties": {
         "ArcAnimationSpecTypeIssue": {
-          "description": "Detects ArcAnimationSpec used for values other than the 2D offsets it is designed for. [precision: ast-backed] [noisiness: normal]\nCaveat: As in Lint, only an explicit type argument is checked; `ArcAnimationSpec()` with an inferred type is not.",
+          "description": "Detects ArcAnimationSpec used for values other than the 2D offsets it is designed for. [precision: ast-backed] [noisiness: normal]\nCaveat: As in Lint, only an explicit type argument is checked; `ArcAnimationSpec()` with an inferred type is not.\nCaveat: A type argument that is a type alias declared in another file (`typealias Pos = Offset`) is not resolved, so it is reported where Lint, which sees the aliased type, is not.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -20088,7 +20088,7 @@
           }
         },
         "ConstantContentStateKeyInItemsCall": {
-          "description": "Detects shared elements in LazyList items keyed by a constant rememberSharedContentState key, so all items share one key. [precision: ast-backed] [noisiness: normal]\nCaveat: The key must fold to a constant from literals, + concatenation and same-file constants.\nCaveat: The call between sharedElement/sharedBounds and items must be a same-file @Composable function or an upper-case function imported from androidx.compose.",
+          "description": "Detects shared elements in LazyList items keyed by a constant rememberSharedContentState key, so all items share one key. [precision: ast-backed] [noisiness: normal]\nCaveat: The key must fold to a constant from literals, + concatenation and same-file constants: unqualified ones, and `Object.CONST` or `Class.CONST` of a same-file object or companion. Constants declared in other files are not folded, so a key built from one is not reported.\nCaveat: The call between sharedElement/sharedBounds and items must be a same-file @Composable function or an upper-case function imported from androidx.compose.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

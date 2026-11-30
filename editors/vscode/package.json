@@ -44,10 +44,10 @@
     "package": "npm run compile && npm run bundle && vsce package"
   },
   "dependencies": {
-    "vscode-languageclient": "^11.0.0"
+    "vscode-languageclient": "^11.0.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/vscode": "^1.146.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",

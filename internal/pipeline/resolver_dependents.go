@@ -77,6 +77,108 @@ func invalidateResolverDependents(ir *IndexResult) int {
 	return n
 }
 
+// priorBundleManifestLoader returns a loader for the manifest the findings
+// bundle replay paths compare this run with, or nil when the run has no bundle.
+func priorBundleManifestLoader(args ProjectArgs, host ProjectHostState) func() (scanner.FindingsBundleManifest, bool) {
+	if host.FindingsBundleStore == nil || host.FindingsBundleCacheRoot == "" {
+		return nil
+	}
+	key := scanner.FindingsBundleManifestKey(host.FindingsBundleCacheRoot, args.Paths)
+	if key == "" {
+		return nil
+	}
+	return func() (scanner.FindingsBundleManifest, bool) { return loadBundleManifest(host, key) }
+}
+
+// invalidateBundleResolverDependents records on ir.ResolverInvalidated every
+// file that resolves through a declaration changed since the findings bundle
+// was saved, so the delta and affected-set replays re-run it instead of
+// merging the bundle's row for it. It returns how many it recorded.
+//
+// invalidateResolverDependents seeds from what the per-file cache says changed,
+// and the cache is shared by runs that do not share the bundle: a daemon and a
+// CLI run (separate binaries, so separate cache keys) or two spellings of one
+// scan root (separate manifests). Whichever wrote the cache last refreshed the
+// edited file's entry and its dependents', and left the header another run
+// cannot use. The next run then sees every file as a miss, or the edited file
+// as a hit, finds nothing to seed from the entries, and merges its bundle's
+// older rows for the dependents (#1971). The manifest records the declarations
+// the bundle's findings were computed against, so it can say what changed
+// whoever refreshed the cache.
+func invalidateBundleResolverDependents(ir *IndexResult, loadPrior func() (scanner.FindingsBundleManifest, bool)) int {
+	infos := resolverFileInfos(ir.Resolver)
+	if loadPrior == nil || infos == nil || !rulesReadResolver(ir.ActiveRules) {
+		return 0
+	}
+	prior, ok := loadPrior()
+	if !ok || len(prior.DeclHashes) == 0 {
+		return 0 // no record of what the bundle's findings resolved against
+	}
+	seeds, changed := map[string]bool{}, map[string]bool{}
+	byAbs := map[string]string{}
+	for _, files := range [][]*scanner.File{ir.KotlinFiles, ir.JavaFiles} {
+		for _, f := range files {
+			if f == nil {
+				continue
+			}
+			byAbs[absOrSelf(f.Path)] = f.Path
+			if currentDeclHash(ir, infos, f.Path) == prior.DeclHashes[f.Path] {
+				continue
+			}
+			changed[f.Path] = true
+			for name := range declFactsFor(infos, f.Path).Names {
+				seeds[name] = true
+			}
+		}
+	}
+	if len(seeds) == 0 {
+		return 0
+	}
+	n := 0
+	for ref := range resolverReferrers(ir, seeds) {
+		path, ok := byAbs[absOrSelf(ref)]
+		// A changed file is re-analyzed by the replay anyway.
+		if !ok || changed[path] {
+			continue
+		}
+		if ir.ResolverInvalidated == nil {
+			ir.ResolverInvalidated = map[string]bool{}
+		}
+		ir.ResolverInvalidated[path] = true
+		n++
+	}
+	return n
+}
+
+// currentDeclHash returns the hash of path's contribution to cross-file
+// resolution in this run: the entry of a per-file cache hit, which the cache
+// check proved current, else what the resolver indexed.
+func currentDeclHash(ir *IndexResult, infos fileTypeInfoProvider, path string) string {
+	if ir.Cache != nil && ir.CacheResult != nil && isCachedPath(ir.CacheResult, path) {
+		if decls, _ := ir.Cache.PriorDecls(path); decls.Hash != "" {
+			return decls.Hash
+		}
+	}
+	return declFactsFor(infos, path).Hash
+}
+
+// manifestDeclHashes returns the declaration hash of each tracked file as this
+// run's findings for the files that resolve through it were computed against
+// it, for scanner.FindingsBundleManifest.DeclHashes.
+func manifestDeclHashes(ir *IndexResult, tracked map[string]string) map[string]string {
+	infos := resolverFileInfos(ir.Resolver)
+	if infos == nil || !rulesReadResolver(ir.ActiveRules) {
+		return nil
+	}
+	out := make(map[string]string, len(tracked))
+	for path := range tracked {
+		if h := currentDeclHash(ir, infos, path); h != "" {
+			out[path] = h
+		}
+	}
+	return out
+}
+
 // changedDeclarationNames returns the lookup names whose declarations changed
 // since the cache was written (in re-analyzed, new and deleted files), and
 // the set of parsed paths, spelled as parsed and absolute.
@@ -127,12 +229,24 @@ type referenceIndex interface {
 }
 
 // resolverDependents returns the cached files a change to the seed names can
-// reach. Every file that references a seed is reached, cached or not; its
+// reach: resolverReferrers, narrowed to the files the per-file cache hit.
+func resolverDependents(ir *IndexResult, res *cache.Result, seeds map[string]bool) map[string]bool {
+	affected := map[string]bool{}
+	for ref := range resolverReferrers(ir, seeds) {
+		if path, ok := cachedPathFor(res, ref); ok {
+			affected[path] = true
+		}
+	}
+	return affected
+}
+
+// resolverReferrers returns the files a change to the seed names can reach.
+// Every file that references a seed is reached, cached or not; its
 // declarations whose types mention a seed (a subclass, an alias, a function
 // returning it) resolve differently now, so their names join the seeds and
 // whatever names them is reached in turn. Names a file merely declares
 // (members such as "load" are referenced almost everywhere) are not followed.
-func resolverDependents(ir *IndexResult, res *cache.Result, seeds map[string]bool) map[string]bool {
+func resolverReferrers(ir *IndexResult, seeds map[string]bool) map[string]bool {
 	var refs referenceIndex
 	if ir.CodeIndex != nil {
 		refs = ir.CodeIndex
@@ -140,15 +254,13 @@ func resolverDependents(ir *IndexResult, res *cache.Result, seeds map[string]boo
 		refs = newTokenReferenceIndex(ir.KotlinFiles, ir.JavaFiles)
 	}
 	infos := resolverFileInfos(ir.Resolver)
-	affected := map[string]bool{}
+	reached := map[string]bool{}
 	frontier := declNameKeys(seeds)
 	for len(frontier) > 0 {
 		name := frontier[len(frontier)-1]
 		frontier = frontier[:len(frontier)-1]
 		for ref := range refs.ReferenceFiles(name) {
-			if path, ok := cachedPathFor(res, ref); ok {
-				affected[path] = true
-			}
+			reached[ref] = true
 			var info *typeinfer.FileTypeInfo
 			if infos != nil {
 				info = infos.FileTypeInfoOf(ref)
@@ -161,7 +273,7 @@ func resolverDependents(ir *IndexResult, res *cache.Result, seeds map[string]boo
 			}
 		}
 	}
-	return affected
+	return reached
 }
 
 // tokenReferenceIndex maps every identifier-shaped token of the parsed files

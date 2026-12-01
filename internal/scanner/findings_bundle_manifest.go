@@ -73,6 +73,15 @@ type FindingsBundleManifest struct {
 	// the edited file itself via stat comparison). Kotlin files only;
 	// Java entries are absent.
 	AbiHashes map[string]string `json:"abiHashes,omitempty"`
+	// DeclHashes is each file's contribution to cross-file resolution
+	// (cache.DeclFacts.Hash) as the run that wrote the manifest analyzed it:
+	// what the findings the bundle holds for the other files were computed
+	// against. A run that finds a file's declarations different from these
+	// cannot replay the bundle's rows for the files that resolve through it,
+	// whatever the per-file analysis cache says: another run may have
+	// refreshed that cache since (#1971). Empty when no active rule read the
+	// resolver, or in a manifest written before the field existed.
+	DeclHashes map[string]string `json:"declHashes,omitempty"`
 }
 
 type FileStat struct {

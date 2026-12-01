@@ -969,7 +969,9 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 	if bundleEnabled {
 		bundleSaveStart := time.Now()
 		bundleKey := scanner.FindingsBundleKey(runFP)
-		manifestData.declHashes = manifestDeclHashes(&indexResult, manifestData.contentHashes)
+		manifestData.declHashes = bundleManifestDeclHashes(&indexResult, manifestData, bundleHit, func(key string) (scanner.FindingsBundleManifest, bool) {
+			return loadBundleManifest(host, key)
+		})
 		manifest := buildDeltaManifest(manifestData, runFP)
 		findingsCacheable := len(crossFileResult.Stats.Errors) == 0
 		// Update the in-memory mirrors synchronously so the next analyze

@@ -76,6 +76,10 @@ type resolverHarness struct {
 	version string
 	// lastPath is the dispatch path the last run took.
 	lastPath string
+	// priorFromManifest hands the run the prior manifest's hashes the way a
+	// daemon does, which lets the early bundle preview prove a hit and skip
+	// building the base resolver (a CLI run never has them).
+	priorFromManifest bool
 }
 
 func newResolverHarness(t *testing.T, withCrossFileRule bool, files map[string]string) *resolverHarness {
@@ -125,6 +129,12 @@ func (h *resolverHarness) run(useCache bool) (findings []string, reanalyzed int)
 	scanPath := h.scanPath
 	if scanPath == "" {
 		scanPath = h.dir
+	}
+	if useCache && h.bundle && h.priorFromManifest {
+		if m, ok := scanner.LoadFindingsBundleManifest(host.FindingsBundleCacheRoot, scanner.FindingsBundleManifestKey(host.FindingsBundleCacheRoot, []string{scanPath})); ok {
+			host.PriorContentHashes, host.PriorStructuralFPs, host.PriorOracleBlobHashes = m.ContentHashes, m.StructuralFPs, m.OracleBlobHashes
+			host.PriorAbiHashes, host.PriorFileStats = m.AbiHashes, m.FileStats
+		}
 	}
 	host.Tracker = perf.New(true)
 	version := h.version

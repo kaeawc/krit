@@ -81,6 +81,16 @@ func TestBundleDeltaFollowsDeclarationsAnotherRunRefreshed(t *testing.T) {
 					{"alias to a plain class", aliasPlain, "Use.kt: KV is Plain", false},
 					{"alias back to KView", alias, "Use.kt: KV is KView", true},
 				} {
+					// A daemon run with no edits replays the stored bundle
+					// without building the resolver; it must not erase the
+					// declarations the manifest records.
+					useFirst()
+					h.priorFromManifest = true
+					h.run(true)
+					h.priorFromManifest = false
+					if !strings.Contains(h.lastPath, "cacheHit") {
+						t.Fatalf("%s: no-edit run took %q, want a bundle hit", edit.name, h.lastPath)
+					}
 					h.write("Alias.kt", edit.alias)
 					useOther()
 					if got, _ := h.run(true); strings.Join(got, "|") != edit.want {
@@ -116,5 +126,30 @@ func TestBundleDeltaStillServesBodyEditsWithResolverRules(t *testing.T) {
 	}
 	if h.lastPath != "cacheHitDeltaBundle dispatchDeltaPath:hit" {
 		t.Errorf("dispatch path = %q, want the delta path", h.lastPath)
+	}
+}
+
+// A bundle hit skips the resolver, so the declarations it saves are the prior
+// manifest's, for the files still in the scan with the content the prior run
+// hashed. A run that did not replay a bundle has no such claim.
+func TestBundleManifestDeclHashesCarryOverOnHit(t *testing.T) {
+	prior := scanner.FindingsBundleManifest{
+		ContentHashes: map[string]string{"A.kt": "a1", "B.kt": "b1", "Gone.kt": "g1"},
+		DeclHashes:    map[string]string{"A.kt": "da", "B.kt": "db", "Gone.kt": "dg"},
+	}
+	load := func(string) (scanner.FindingsBundleManifest, bool) { return prior, true }
+	m := deltaManifestData{contentHashes: map[string]string{"A.kt": "a1", "B.kt": "b2"}}
+	ir := &IndexResult{ActiveRules: []*api.Rule{aliasUseRule()}}
+
+	got := bundleManifestDeclHashes(ir, m, true, load)
+	if len(got) != 1 || got["A.kt"] != "da" {
+		t.Errorf("hit: declHashes = %v, want only the unchanged A.kt", got)
+	}
+	if got := bundleManifestDeclHashes(ir, m, false, load); got != nil {
+		t.Errorf("no hit: declHashes = %v, want none", got)
+	}
+	noResolver := &IndexResult{}
+	if got := bundleManifestDeclHashes(noResolver, m, true, load); got != nil {
+		t.Errorf("no resolver rule: declHashes = %v, want none", got)
 	}
 }

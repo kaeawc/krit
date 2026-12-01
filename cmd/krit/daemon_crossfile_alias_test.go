@@ -55,11 +55,19 @@ func noDuplicateFindings(t *testing.T, label, findings string) {
 // twice either.
 func TestDaemonAdoptingCLICachesFollowsAliasEdit(t *testing.T) {
 	for _, root := range []string{"absolute", "dot"} {
-		t.Run(root, func(t *testing.T) { checkDaemonAdoptingCLICachesFollowsAliasEdit(t, root == "dot") })
+		// restart: the daemon is stopped across the edit, a CLI scan refreshes
+		// the caches, and a new daemon adopts them.
+		for _, restart := range []bool{false, true} {
+			name := root + "/live-daemon"
+			if restart {
+				name = root + "/restarted-daemon"
+			}
+			t.Run(name, func(t *testing.T) { checkDaemonAdoptingCLICachesFollowsAliasEdit(t, root == "dot", restart) })
+		}
 	}
 }
 
-func checkDaemonAdoptingCLICachesFollowsAliasEdit(t *testing.T, dot bool) {
+func checkDaemonAdoptingCLICachesFollowsAliasEdit(t *testing.T, dot, restart bool) {
 	const (
 		viewClass = "package p\n\nimport android.content.Context\nimport android.view.View\n\nclass KView(c: Context) : View(c) {\n  override fun toString(): String = \"k\"\n}\n\nclass Plain\n"
 		alias     = "package p\n\ntypealias KV = KView\n"
@@ -93,6 +101,35 @@ func checkDaemonAdoptingCLICachesFollowsAliasEdit(t *testing.T, dot bool) {
 		{"non-View alias", "package p\n\ntypealias KV = Plain\n"},
 		{"View alias again", alias},
 	} {
+		// Scans with no edits replay the stored bundle without rebuilding the
+		// resolver; they must keep the declarations the manifest records, or
+		// the edit below is replayed stale.
+		quiet := parityFindings(t, repo, false, args...)
+		if got := cliFindings(t, repo, args...); got != quiet {
+			t.Fatalf("%s: CLI warm run before the edit differs from cold:\nwarm: %s\ncold: %s", edit.name, got, quiet)
+		}
+		if got := parityFindings(t, repo, true, args...); got != quiet {
+			t.Fatalf("%s: daemon scan before the edit differs from cold:\ndaemon: %s\ncold:   %s", edit.name, got, quiet)
+		}
+		if restart {
+			if _, _, code := runKrit(t, "daemon", "stop", "--repo", repo); code != 0 {
+				t.Fatalf("%s: daemon stop: exit=%d", edit.name, code)
+			}
+			writeRepoFile(t, repo, "Alias.kt", edit.alias)
+			want := parityFindings(t, repo, false, args...)
+			cliGot := cliFindings(t, repo, args...)
+			noDuplicateFindings(t, edit.name+": CLI warm run", cliGot)
+			if cliGot != want {
+				t.Fatalf("%s: CLI warm run differs from cold:\nwarm: %s\ncold: %s", edit.name, cliGot, want)
+			}
+			startParityDaemon(t, repo)
+			daemonGot := parityFindings(t, repo, true, args...)
+			noDuplicateFindings(t, edit.name+": restarted daemon scan", daemonGot)
+			if daemonGot != want {
+				t.Fatalf("%s: restarted daemon scan differs from cold:\ndaemon: %s\ncold:   %s", edit.name, daemonGot, want)
+			}
+			continue
+		}
 		writeRepoFile(t, repo, "Alias.kt", edit.alias)
 		waitDaemonSawEdit(t, repo)
 		want := parityFindings(t, repo, false, args...)

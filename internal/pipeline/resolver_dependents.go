@@ -179,6 +179,32 @@ func manifestDeclHashes(ir *IndexResult, tracked map[string]string) map[string]s
 	return out
 }
 
+// bundleManifestDeclHashes returns the DeclHashes to save with this run's
+// manifest. A run that replays a stored bundle skips the base resolver, so
+// nothing is indexed to hash; the replayed findings are the prior ones, still
+// computed against the prior run's declarations, so the hashes carry over for
+// each file whose content is unchanged. Writing none would erase them and
+// the next run's check would have nothing to compare with (#1971).
+func bundleManifestDeclHashes(ir *IndexResult, m deltaManifestData, bundleHit bool, loadPrior func(string) (scanner.FindingsBundleManifest, bool)) map[string]string {
+	if resolverFileInfos(ir.Resolver) != nil {
+		return manifestDeclHashes(ir, m.contentHashes)
+	}
+	if !bundleHit || !rulesReadResolver(ir.ActiveRules) || loadPrior == nil {
+		return nil
+	}
+	prior, ok := loadPrior(m.manifestKey)
+	if !ok || len(prior.DeclHashes) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(prior.DeclHashes))
+	for path, h := range prior.DeclHashes {
+		if cur, ok := m.contentHashes[path]; ok && cur == prior.ContentHashes[path] {
+			out[path] = h
+		}
+	}
+	return out
+}
+
 // changedDeclarationNames returns the lookup names whose declarations changed
 // since the cache was written (in re-analyzed, new and deleted files), and
 // the set of parsed paths, spelled as parsed and absolute.

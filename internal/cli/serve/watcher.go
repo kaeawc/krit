@@ -461,6 +461,14 @@ func (fw *fileWatcher) handle(ev backendEvent) {
 		if isKotlinPath(ev.Path) {
 			fw.kotlinChanged(ev.Path, relevant)
 		}
+	case isGradlePropertiesPath(ev.Path):
+		// gradle.properties holds no source, but the Gradle rules read it
+		// (ObsoleteKotlinVersionFlags reports its keys). Reporting the edit
+		// stops the stats-clean memo vouching for the bundle that holds the
+		// old findings, and lists the file as changed since the last analyze
+		// (#1975). The scan's gradle-file fingerprint then sees the content.
+		fw.state.Touch(ev.Path)
+		fw.state.BumpSourceMTimeVersion()
 	case isKotlinPath(ev.Path):
 		// Editors emit Write+Write+Chmod on a single logical save.
 		// Create, Remove and Rename change the file SET, not just a file's
@@ -800,6 +808,12 @@ func isLibraryConfigPath(p string) bool {
 		return true
 	}
 	return strings.HasSuffix(base, ".versions.toml")
+}
+
+// isGradlePropertiesPath reports whether the path is a gradle.properties file,
+// at the project root or in any module.
+func isGradlePropertiesPath(p string) bool {
+	return filepath.Base(p) == "gradle.properties"
 }
 
 // isPrunedDir is a superset of fileignore.DefaultPrunedDir plus

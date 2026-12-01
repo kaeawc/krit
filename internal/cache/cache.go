@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -715,14 +716,14 @@ func (c *Cache) CheckFilesWithOracle(filePaths []string, ruleHash string, blobHa
 		if entry.GitBlob != "" && git.blobs[abs] == entry.GitBlob {
 			result.CachedPaths[path] = true
 			result.CachedHashes[path] = entry.Hash
-			collector.AppendColumns(&entry.Columns)
+			appendSpelled(collector, &entry.Columns, abs, path)
 			result.TotalCached++
 			continue
 		}
 		if !NeedsReanalysis(path, entry) {
 			result.CachedPaths[path] = true
 			result.CachedHashes[path] = entry.Hash
-			collector.AppendColumns(&entry.Columns)
+			appendSpelled(collector, &entry.Columns, abs, path)
 			result.TotalCached++
 		}
 	}
@@ -796,14 +797,14 @@ func (c *Cache) CheckFilesIncrementalWithOracle(
 		if _, isDirty := dirtySet[abs]; !isDirty {
 			result.CachedPaths[path] = true
 			result.CachedHashes[path] = entry.Hash
-			collector.AppendColumns(&entry.Columns)
+			appendSpelled(collector, &entry.Columns, abs, path)
 			result.TotalCached++
 			continue
 		}
 		if !NeedsReanalysis(path, entry) {
 			result.CachedPaths[path] = true
 			result.CachedHashes[path] = entry.Hash
-			collector.AppendColumns(&entry.Columns)
+			appendSpelled(collector, &entry.Columns, abs, path)
 			result.TotalCached++
 		}
 	}
@@ -841,6 +842,38 @@ func absPath(path string) string {
 		return path
 	}
 	return abs
+}
+
+// absoluteColumnFiles returns columns with every relative file name made
+// absolute against the working directory. An entry stores the findings of
+// one scan, and a relative name is meaningful only from the directory that
+// scan ran in: the daemon serves callers from any directory, so a later scan
+// of the same file from another one would read "app/A.kt" as a different
+// path (#1975). The file table is copied, so columns is not modified.
+func absoluteColumnFiles(columns scanner.FindingColumns) scanner.FindingColumns {
+	return mapColumnFiles(columns, func(f string) string {
+		if f == "" {
+			return f
+		}
+		return absPath(f)
+	})
+}
+
+// appendSpelled adds an entry's columns to collector with the file at abs
+// named as the request spelled it (path), so a hit carries the same file names
+// a fresh analysis of this request would, whichever spelling or directory the
+// run that wrote the entry used. Names of other files stay as stored.
+func appendSpelled(collector *scanner.FindingCollector, columns *scanner.FindingColumns, abs, path string) {
+	if path != abs && slices.Contains(columns.Files, abs) {
+		spelled := mapColumnFiles(*columns, func(f string) string {
+			if f == abs {
+				return path
+			}
+			return f
+		})
+		columns = &spelled
+	}
+	collector.AppendColumns(columns)
 }
 
 func normalizeAbsPath(path string) string {
@@ -1033,6 +1066,7 @@ func (c *Cache) updateEntry(path string, content []byte, columns scanner.Finding
 	if err != nil {
 		return
 	}
+	columns = absoluteColumnFiles(columns)
 	oracleBlobHash := ""
 	if len(blobHash) > 0 {
 		oracleBlobHash = blobHash[0]

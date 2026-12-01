@@ -190,6 +190,56 @@ func readThroughMemo(memo *hashutil.Memo, path string) ([]byte, error) {
 	return content, err
 }
 
+// gradleFilesMemo shares gradleFilesFingerprint between the keys of one run.
+var gradleFilesMemo runScoped[string]
+
+// gradleFilesFingerprint hashes the Gradle inputs a rule reads from beside the build scripts the scan holds
+// (#1975): each script's gradle.properties files (rules.GradlePropertiesFilesFor, which ObsoleteKotlinVersionFlags
+// and the other property rules read) and every version catalog source librarymodel's discovery finds for it,
+// each with its kind and accessor name. A project-scope rule such as VersionCatalogDuplicateVersion reads the
+// catalog of the module graph's root and reports on it, which no source hash covers. Discovery runs again every
+// run, so a created or deleted file, and a settings edit that changes which catalogs are imported, move the key,
+// and the content of every file found is keyed. The fingerprint is computed once per run for every key that folds
+// it in.
+func gradleFilesFingerprint(project *android.Project) string {
+	if project == nil || len(project.GradlePaths) == 0 {
+		return ""
+	}
+	return gradleFilesMemo.get(strings.Join(project.GradlePaths, "\x00"), func() string {
+		memo := hashutil.Default()
+		discovery := librarymodel.NewCatalogDiscovery()
+		propertySet, catalogSet := map[string]bool{}, map[string]bool{}
+		var sources []string
+		for _, script := range project.GradlePaths {
+			for _, props := range rules.GradlePropertiesFilesFor(script) {
+				propertySet[props] = true
+			}
+			found, _ := discovery.FindVersionCatalogSourcesForGradlePath(script)
+			for _, source := range found {
+				catalogSet[source.Path] = true
+				entry := string(source.Kind) + "\x00" + source.Path + "\x00" + source.Accessor
+				if source.Shadowed {
+					entry += "\x00shadowed"
+				}
+				sources = append(sources, entry)
+			}
+		}
+		sort.Strings(sources)
+		h := hashutil.Hasher().New()
+		_, _ = h.Write([]byte("gradle-properties\x00"))
+		writeUnscannedFileHashes(h, memo, sortedKeys(propertySet), nil)
+		_, _ = h.Write([]byte("catalog-sources\x00"))
+		for i, entry := range sources {
+			if i == 0 || entry != sources[i-1] {
+				_, _ = h.Write([]byte(entry + "\x01"))
+			}
+		}
+		_, _ = h.Write([]byte("catalogs\x00"))
+		writeUnscannedFileHashes(h, memo, sortedKeys(catalogSet), nil)
+		return hex.EncodeToString(h.Sum(nil))
+	})
+}
+
 // manifestGradleInfoMemo shares manifestGradleInfoFingerprint between the keys of one run.
 var manifestGradleInfoMemo runScoped[string]
 

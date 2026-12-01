@@ -395,6 +395,35 @@ func TestFileWatcher_InvalidatesLibraryFactsOnVersionsTomlChange(t *testing.T) {
 	}
 }
 
+// A gradle.properties edit is reported as a changed path and moves the source
+// version that vouches for the findings bundle, so the next analyze checks the
+// bundle against the file's content instead of replaying it (#1975).
+func TestFileWatcher_ReportsGradlePropertiesEdit(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "gradle.properties")
+	if err := os.WriteFile(path, []byte("kotlin.experimental.tryK2=true\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	ws := pipeline.NewWorkspaceState(root)
+	before := ws.SourceMTimeVersion()
+
+	w, err := startFileWatcher(context.Background(), root, ws, nil)
+	if err != nil {
+		t.Fatalf("startFileWatcher: %v", err)
+	}
+	defer w.Stop()
+
+	if err := os.WriteFile(path, []byte(""), 0o644); err != nil {
+		t.Fatalf("rewrite: %v", err)
+	}
+	if !waitForCondition(func() bool { return ws.SourceMTimeVersion() != before }) {
+		t.Fatal("a gradle.properties edit did not move the source version")
+	}
+	if dirty := ws.DrainDirty(); len(dirty) != 1 || dirty[0] != path {
+		t.Errorf("dirty = %v, want [%s]", dirty, path)
+	}
+}
+
 // TestFileWatcher_TouchPropagatesOnKotlinWrite asserts the watcher
 // pushes the changed path into WorkspaceState's dirty-set, so daemon
 // verbs that call DrainDirty later see the file. Mirrors the

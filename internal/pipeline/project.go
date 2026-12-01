@@ -3363,6 +3363,9 @@ func xmlInputsFingerprint(host ProjectHostState, project *android.Project, kotli
 		} else {
 			_, _ = h.Write([]byte("err"))
 		}
+		// gradle.properties files and version catalogs next to the scripts the scan holds (#1975).
+		_, _ = h.Write([]byte{6})
+		_, _ = h.Write([]byte(gradleFilesFingerprint(project)))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

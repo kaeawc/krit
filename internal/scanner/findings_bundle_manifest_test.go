@@ -63,3 +63,30 @@ func TestFindingsBundleManifestKey_SeparatesSameSpellingInDifferentDirs(t *testi
 		t.Errorf("same spelling from different directories shares key %s", fromA)
 	}
 }
+
+// DeclHashes survive a save and load, and a manifest written before the field
+// existed loads without them (#1971).
+func TestFindingsBundleManifest_DeclHashesRoundTrip(t *testing.T) {
+	repo := t.TempDir()
+	m := FindingsBundleManifest{
+		Version:       findingsBundleManifestVersion,
+		Key:           "k1",
+		ContentHashes: map[string]string{"A.kt": "h"},
+		DeclHashes:    map[string]string{"A.kt": "decl"},
+	}
+	if err := SaveFindingsBundleManifest(repo, "k1", m); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := LoadFindingsBundleManifest(repo, "k1")
+	if !ok || got.DeclHashes["A.kt"] != "decl" {
+		t.Fatalf("loaded DeclHashes = %v (ok=%v), want A.kt=decl", got.DeclHashes, ok)
+	}
+
+	m.Key, m.DeclHashes = "k2", nil
+	if err := SaveFindingsBundleManifest(repo, "k2", m); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := LoadFindingsBundleManifest(repo, "k2"); !ok || len(got.DeclHashes) != 0 {
+		t.Fatalf("manifest without DeclHashes loaded as %v (ok=%v)", got.DeclHashes, ok)
+	}
+}

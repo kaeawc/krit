@@ -969,6 +969,9 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 	if bundleEnabled {
 		bundleSaveStart := time.Now()
 		bundleKey := scanner.FindingsBundleKey(runFP)
+		manifestData.declHashes = bundleManifestDeclHashes(&indexResult, manifestData, bundleHit, func(key string) (scanner.FindingsBundleManifest, bool) {
+			return loadBundleManifest(host, key)
+		})
 		manifest := buildDeltaManifest(manifestData, runFP)
 		findingsCacheable := len(crossFileResult.Stats.Errors) == 0
 		// Update the in-memory mirrors synchronously so the next analyze
@@ -1201,6 +1204,9 @@ func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHos
 	completeRunProjectIndexResult(args, host, warm, &indexResult)
 	if n := invalidateResolverDependents(&indexResult); n > 0 && host.Reporter != nil {
 		host.Reporter.Verbosef("verbose: analysis cache: re-analyzing %d cached files whose resolver facts changed\n", n)
+	}
+	if n := invalidateBundleResolverDependents(&indexResult, priorBundleManifestLoader(args, host)); n > 0 && host.Reporter != nil {
+		host.Reporter.Verbosef("verbose: findings bundle: %d files resolve through declarations changed since the bundle was saved\n", n)
 	}
 	return indexResult, nil
 }
@@ -1806,6 +1812,10 @@ type deltaManifestData struct {
 	// uses (eventually) this map to distinguish body-only edits from
 	// public-API edits; v1 only records the data.
 	abiHashes map[string]string
+	// declHashes is per-file resolver-visible declaration hash (see
+	// scanner.FindingsBundleManifest.DeclHashes). Unlike the other maps it is
+	// filled when the manifest is saved.
+	declHashes map[string]string
 }
 
 // buildManifestData prepares per-file content + structural fingerprints
@@ -1979,6 +1989,7 @@ func buildDeltaManifest(m deltaManifestData, runFP scanner.RunFingerprint) scann
 		OracleBlobHashes: m.oracleBlobHashes,
 		FileStats:        m.fileStats,
 		AbiHashes:        m.abiHashes,
+		DeclHashes:       m.declHashes,
 	}
 }
 

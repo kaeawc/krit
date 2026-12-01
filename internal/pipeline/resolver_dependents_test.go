@@ -14,6 +14,7 @@ import (
 	"github.com/kaeawc/krit/internal/cache"
 	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/diag"
+	"github.com/kaeawc/krit/internal/perf"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
 )
@@ -63,6 +64,22 @@ type resolverHarness struct {
 	t     *testing.T
 	dir   string
 	rules []*api.Rule
+	// bundle wires the findings-bundle store, so a warm run can replay or
+	// delta-merge the prior run's findings the way a CLI or daemon run does.
+	bundle bool
+	// scanPath is the spelling of the scan root; empty scans dir. Two
+	// spellings of one root key two bundle manifests over one shared
+	// analysis cache.
+	scanPath string
+	// version is the krit version the run reports; it is part of the bundle
+	// fingerprint, so two versions never share a bundle. Empty is "test".
+	version string
+	// lastPath is the dispatch path the last run took.
+	lastPath string
+	// priorFromManifest hands the run the prior manifest's hashes the way a
+	// daemon does, which lets the early bundle preview prove a hit and skip
+	// building the base resolver (a CLI run never has them).
+	priorFromManifest bool
 }
 
 func newResolverHarness(t *testing.T, withCrossFileRule bool, files map[string]string) *resolverHarness {
@@ -105,17 +122,42 @@ func (h *resolverHarness) run(useCache bool) (findings []string, reanalyzed int)
 		host.AnalysisCacheFilePath = cachePath
 		host.AnalysisCacheLookup = true
 	}
+	if useCache && h.bundle {
+		host.FindingsBundleStore = scanner.DiskFindingsBundleStore{}
+		host.FindingsBundleCacheRoot = filepath.Join(h.dir, ".krit-test")
+	}
+	scanPath := h.scanPath
+	if scanPath == "" {
+		scanPath = h.dir
+	}
+	if useCache && h.bundle && h.priorFromManifest {
+		if m, ok := scanner.LoadFindingsBundleManifest(host.FindingsBundleCacheRoot, scanner.FindingsBundleManifestKey(host.FindingsBundleCacheRoot, []string{scanPath})); ok {
+			host.PriorContentHashes, host.PriorStructuralFPs, host.PriorOracleBlobHashes = m.ContentHashes, m.StructuralFPs, m.OracleBlobHashes
+			host.PriorAbiHashes, host.PriorFileStats = m.AbiHashes, m.FileStats
+		}
+	}
+	host.Tracker = perf.New(true)
+	version := h.version
+	if version == "" {
+		version = "test"
+	}
 	res, err := RunProject(context.Background(), ProjectInput{
-		Args: ProjectArgs{Config: config.NewConfig(), Paths: []string{h.dir}, ActiveRules: h.rules, Format: "json", Version: "test"},
+		Args: ProjectArgs{Config: config.NewConfig(), Paths: []string{scanPath}, ActiveRules: h.rules, Format: "json", Version: version},
 		Host: host,
 	})
 	if err != nil {
 		h.t.Fatalf("RunProject: %v", err)
 	}
-	for _, f := range res.FinalFindings.Findings() {
-		if f.Rule == "ExtendsView" {
-			findings = append(findings, filepath.Base(f.File)+": "+f.Message)
+	if useCache {
+		h.lastPath = dispatchPathOf(host.Tracker)
+		for _, e := range host.Tracker.GetTimings() {
+			if e.Name == "dispatchDeltaPath" || e.Name == "dispatchAffectedSetPath" {
+				h.lastPath += " " + e.Name + ":" + e.Attributes["reason"]
+			}
 		}
+	}
+	for _, f := range res.FinalFindings.Findings() {
+		findings = append(findings, filepath.Base(f.File)+": "+f.Message)
 	}
 	sort.Strings(findings)
 	if m := reanalyzedRE.FindStringSubmatch(verbose.String()); m != nil {

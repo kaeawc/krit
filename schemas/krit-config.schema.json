@@ -2960,6 +2960,11 @@
                 "type": "string"
               }
             },
+            "includeIdReplacesRoot": {
+              "description": "Treat an \u003cinclude\u003e that sets its own android:id as replacing the included layout's root id, as the inflater does, so two included layouts that share a root id do not collide. Lint ignores the include's id and reports them.",
+              "type": "boolean",
+              "default": false
+            },
             "includes": {
               "description": "Glob patterns the rule is limited to; files matching none are skipped.",
               "type": "array",

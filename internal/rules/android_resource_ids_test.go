@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/kaeawc/krit/internal/android"
+	"github.com/kaeawc/krit/internal/rules"
 )
 
 func idView(typ, id string, children ...*android.View) *android.View {
@@ -80,6 +81,46 @@ func TestDuplicateIncludedIdsResource_ReportsAtTheLaterInclude(t *testing.T) {
 		// Lint 32.4.1 ignores the include's own android:id, so the duplicate is still reported.
 		if got := runResourceRule(r, layoutsIndex(a, b)); len(got) != 1 {
 			t.Fatalf("expected 1 finding, got %+v", got)
+		}
+	})
+
+	t.Run("includeIdReplacesRoot lets an id on the include replace the included root id", func(t *testing.T) {
+		build := func(includeID string) *android.ResourceIndex {
+			attrs := func() map[string]string {
+				if includeID == "" {
+					return nil
+				}
+				return map[string]string{"android:id": includeID}
+			}
+			a := layout("a", idView("LinearLayout", "", include("b", 4, attrs()), include("c", 5, attrs())))
+			a.RootView.Children[0].ID = includeID
+			a.RootView.Children[1].ID = includeID
+			b := layout("b", idView("FrameLayout", "@+id/root", idView("TextView", "@+id/label_b")))
+			c := layout("c", idView("FrameLayout", "@+id/root", idView("TextView", "@+id/label_c")))
+			return layoutsIndex(a, b, c)
+		}
+		impl := r.Implementation.(*rules.DuplicateIncludedIDsResourceRule)
+		t.Cleanup(func() { impl.IncludeIDReplacesRoot = false })
+
+		// Default: Lint's behavior, the include's id does not hide the root's.
+		if got := runResourceRule(r, build("@+id/header")); len(got) != 1 {
+			t.Fatalf("default: expected 1 finding, got %+v", got)
+		}
+		impl.IncludeIDReplacesRoot = true
+		if got := runResourceRule(r, build("@+id/header")); len(got) != 0 {
+			t.Fatalf("option on, includes with ids: expected 0 findings, got %+v", got)
+		}
+		// Without an id on the includes the roots still collide.
+		if got := runResourceRule(r, build("")); len(got) != 1 {
+			t.Fatalf("option on, includes without ids: expected 1 finding, got %+v", got)
+		}
+		// A duplicate among the children is still reported.
+		a := layout("a", idView("LinearLayout", "", include("b", 4, map[string]string{"android:id": "@+id/h1"}), include("c", 5, map[string]string{"android:id": "@+id/h2"})))
+		a.RootView.Children[0].ID, a.RootView.Children[1].ID = "@+id/h1", "@+id/h2"
+		b := layout("b", idView("FrameLayout", "@+id/root", idView("TextView", "@+id/label")))
+		c := layout("c", idView("FrameLayout", "@+id/root", idView("TextView", "@+id/label")))
+		if got := runResourceRule(r, layoutsIndex(a, b, c)); len(got) != 1 {
+			t.Fatalf("option on, duplicate child id: expected 1 finding, got %+v", got)
 		}
 	})
 

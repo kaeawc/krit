@@ -314,6 +314,9 @@ func (r *IDTypePrefixMismatchResourceRule) check(ctx *api.Context) {
 type DuplicateIncludedIDsResourceRule struct {
 	LayoutResourceBase
 	AndroidRule
+	// IncludeIDReplacesRoot makes an <include> that sets its own android:id hide the included root's id, as the
+	// inflater does. Lint does not, so the default keeps Lint's findings.
+	IncludeIDReplacesRoot bool
 }
 
 // Confidence reports a tier-2 (medium) base confidence. Android resource-id rule. Detection flags R.id/R.layout usage patterns
@@ -325,11 +328,15 @@ func layoutDisplayPath(l *android.Layout) string {
 	return layoutResourceDir(l.FilePath) + "/" + filepath.Base(l.FilePath)
 }
 
-// definedNewIDs lists the distinct @+id/ definitions of a layout in document order.
-func definedNewIDs(l *android.Layout) []string {
+// definedNewIDs lists the distinct @+id/ definitions of a layout in document order. With skipRoot the root view's
+// id is left out: an <include> that sets its own android:id replaces the included root's id when inflated.
+func definedNewIDs(l *android.Layout, skipRoot bool) []string {
 	var ids []string
 	seen := map[string]bool{}
 	walkViews(l.RootView, func(v *android.View) {
+		if skipRoot && v == l.RootView {
+			return
+		}
 		if v.ID == "" || v.Type == "include" || !strings.HasPrefix(v.ID, "@+id/") || seen[v.ID] {
 			return
 		}
@@ -366,11 +373,14 @@ func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
 		return variants[name]["layout"]
 	}
 
-	// Lint ignores an <include>'s own android:id here, so it never hides the included root's id.
+	// Lint ignores an <include>'s own android:id here, so it never hides the included root's id. The inflater does
+	// replace it, so includeIdReplacesRoot (off by default, #2139) skips the root's id for such an include.
 	type includeEdge struct {
 		view   *android.View
 		target *android.Layout
 	}
+	// replacesRoot reports whether the include replaces the included layout's root id.
+	replacesRoot := func(e includeEdge) bool { return r.IncludeIDReplacesRoot && e.view.ID != "" }
 
 	for _, top := range idx.AllLayouts() {
 		dir := layoutResourceDir(top.FilePath)
@@ -388,10 +398,10 @@ func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
 
 		// Like Lint, each layout is walked once per top layout, so a layout included several times counts once.
 		visited := map[*android.Layout]bool{top: true}
-		var subtreeIDs func(l *android.Layout) []string
-		subtreeIDs = func(l *android.Layout) []string {
+		var subtreeIDs func(l *android.Layout, skipRoot bool) []string
+		subtreeIDs = func(l *android.Layout, skipRoot bool) []string {
 			visited[l] = true
-			ids := definedNewIDs(l)
+			ids := definedNewIDs(l, skipRoot)
 			seen := map[string]bool{}
 			for _, id := range ids {
 				seen[id] = true
@@ -400,7 +410,7 @@ func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
 				if visited[e.target] {
 					continue
 				}
-				for _, id := range subtreeIDs(e.target) {
+				for _, id := range subtreeIDs(e.target, replacesRoot(e)) {
 					if !seen[id] {
 						seen[id] = true
 						ids = append(ids, id)
@@ -413,11 +423,11 @@ func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
 		definitions := func(id string) []string {
 			var found []string
 			seen := map[*android.Layout]bool{}
-			var walk func(l *android.Layout, stack []string)
-			walk = func(l *android.Layout, stack []string) {
+			var walk func(l *android.Layout, stack []string, skipRoot bool)
+			walk = func(l *android.Layout, stack []string, skipRoot bool) {
 				seen[l] = true
 				stack = append(append([]string(nil), stack...), layoutDisplayPath(l))
-				for _, d := range definedNewIDs(l) {
+				for _, d := range definedNewIDs(l, skipRoot) {
 					if d == id {
 						found = append(found, strings.Join(stack, " => ")+" defines "+id)
 						break
@@ -425,11 +435,11 @@ func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
 				}
 				for _, e := range includesOf(l) {
 					if !seen[e.target] {
-						walk(e.target, stack)
+						walk(e.target, stack, replacesRoot(e))
 					}
 				}
 			}
-			walk(top, nil)
+			walk(top, nil, false)
 			// Lint orders these by length, then alphabetically.
 			sort.SliceStable(found, func(i, j int) bool {
 				if len(found[i]) != len(found[j]) {
@@ -451,14 +461,14 @@ func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
 		}
 
 		ids := map[string]bool{}
-		for _, id := range definedNewIDs(top) {
+		for _, id := range definedNewIDs(top, false) {
 			ids[id] = true
 		}
 		for _, e := range includesOf(top) {
 			if visited[e.target] {
 				continue
 			}
-			for _, id := range subtreeIDs(e.target) {
+			for _, id := range subtreeIDs(e.target, replacesRoot(e)) {
 				if !ids[id] {
 					ids[id] = true
 					continue

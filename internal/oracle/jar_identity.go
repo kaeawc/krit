@@ -5,14 +5,21 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/kaeawc/krit/internal/buildid"
 	"github.com/kaeawc/krit/internal/hashutil"
 )
 
-// JarIdentity cheaply identifies the jar artifact currently at jarPath.
+// JarIdentity identifies the jar artifact currently at jarPath by its content, so a rebuild to the same bytes
+// (a fresh mtime) keeps the daemon registry keys, and with them the running oracle and FIR daemon JVMs (#1773).
+// buildid.JarToken memoizes the content hash across processes, so a call costs a stat once the jar was hashed. A
+// jar that cannot be read is identified by its size and mtime, as before.
 func JarIdentity(jarPath string) string {
 	info, err := os.Stat(jarPath)
 	if err != nil {
 		return "missing"
+	}
+	if token := buildid.JarToken(jarPath); len(token) >= 8 && token != "missing" && token != "unknown" {
+		return token[:8]
 	}
 	return hashutil.HashHex([]byte(fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())))[:8]
 }

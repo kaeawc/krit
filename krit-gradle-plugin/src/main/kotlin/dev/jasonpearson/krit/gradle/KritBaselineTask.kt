@@ -132,7 +132,7 @@ abstract class KritBaselineTask @Inject constructor(
             if (allRules.get()) add("--all-rules")
             if (config.isPresent) { add("--config"); add(config.get().asFile.absolutePath) }
             if (noCache.get()) add("--no-cache")
-            if (!typeInference.get()) add("--no-type-inference")
+            if (!typeInference.get()) add("--no-type-oracle")
             if (!fir.getOrElse(true)) add("--no-fir")
             appendCustomRuleJarArgs(customRuleJars.files.map { it.absolutePath })
             add("-q")

@@ -154,7 +154,7 @@ func TestBasicAnalysis_JSON(t *testing.T) {
 	// UnusedVariable is active by default and easy to trigger.
 	dir := writeTempKt(t, "Test.kt", "package test\n\nfun example() {\n    val x = 1\n}\n")
 
-	stdout, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", dir)
+	stdout, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", dir)
 	if code != 1 {
 		t.Fatalf("expected exit 1 (findings), got %d", code)
 	}
@@ -196,7 +196,7 @@ func TestExitCode_Clean(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, stderr, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--config", configPath, dir)
+	_, stderr, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--config", configPath, dir)
 	if code != 0 {
 		t.Fatalf("expected exit 0 for clean file, got %d\nstderr: %s", code, stderr)
 	}
@@ -206,7 +206,7 @@ func TestExitCode_Error(t *testing.T) {
 	// An invalid format should produce exit 2.
 	dir := writeTempKt(t, "Any.kt", "package any\n")
 
-	_, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-f", "badformat", dir)
+	_, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-f", "badformat", dir)
 	if code != 2 {
 		t.Fatalf("expected exit 2 for unknown format, got %d", code)
 	}
@@ -215,7 +215,7 @@ func TestExitCode_Error(t *testing.T) {
 func TestFormatPlain(t *testing.T) {
 	dir := writeTempKt(t, "Test.kt", "package test\n\nfun example() {\n    val x = 1\n}\n")
 
-	stdout, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "plain", dir)
+	stdout, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "plain", dir)
 	if code != 1 {
 		t.Fatalf("expected exit 1, got %d", code)
 	}
@@ -231,7 +231,7 @@ func TestFormatPlain(t *testing.T) {
 func TestFormatSARIF(t *testing.T) {
 	dir := writeTempKt(t, "Test.kt", "package test\n\nfun example() {\n    val x = 1\n}\n")
 
-	stdout, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "sarif", dir)
+	stdout, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "sarif", dir)
 	if code != 1 {
 		t.Fatalf("expected exit 1, got %d", code)
 	}
@@ -254,7 +254,7 @@ func TestFormatSARIF(t *testing.T) {
 func TestFormatCheckstyle(t *testing.T) {
 	dir := writeTempKt(t, "Test.kt", "package test\n\nfun example() {\n    val x = 1\n}\n")
 
-	stdout, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "checkstyle", dir)
+	stdout, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "checkstyle", dir)
 	if code != 1 {
 		t.Fatalf("expected exit 1, got %d", code)
 	}
@@ -293,7 +293,7 @@ func TestConfigDisablesRule(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--config", configPath, dir)
+	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--config", configPath, dir)
 
 	// Parse findings and ensure UnusedVariable is not present
 	var result map[string]interface{}
@@ -325,7 +325,7 @@ func TestConfigAutoDetectFromAnalyzedRoot(t *testing.T) {
 	// Run from a CWD that does not contain a krit.yml so the buggy
 	// CWD-relative autoDetect would silently fall back to defaults.
 	foreignCwd := t.TempDir()
-	cmd := exec.Command(binPath, "--no-fir", "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", analyzed)
+	cmd := exec.Command(binPath, "--no-fir", "--no-cache", "--no-type-oracle", "-q", "-f", "json", analyzed)
 	cmd.Dir = foreignCwd
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
@@ -368,7 +368,7 @@ func TestConfigExplicitOverridesAnalyzedRoot(t *testing.T) {
 	}
 
 	foreignCwd := t.TempDir()
-	cmd := exec.Command(binPath, "--no-fir", "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--config", explicitCfg, analyzed)
+	cmd := exec.Command(binPath, "--no-fir", "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--config", explicitCfg, analyzed)
 	cmd.Dir = foreignCwd
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
@@ -408,7 +408,7 @@ func TestConfigAutoDetectFromCwdNoArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(binPath, "--no-fir", "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", ".")
+	cmd := exec.Command(binPath, "--no-fir", "--no-cache", "--no-type-oracle", "-q", "-f", "json", ".")
 	cmd.Dir = dir
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
@@ -461,7 +461,7 @@ func TestFixApplied(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "--fix", "--fix-level", "cosmetic", "--config", configPath, dir)
+	_, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "--fix", "--fix-level", "cosmetic", "--config", configPath, dir)
 	// --fix should exit 0 when all findings are fixable, or 1 if unfixable remain
 	if code == 2 {
 		t.Fatalf("unexpected error exit code 2")
@@ -497,7 +497,7 @@ func TestJavaCosmeticFixesApplied(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "--fix", "--fix-level", "cosmetic", "--config", configPath, dir)
+	_, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "--fix", "--fix-level", "cosmetic", "--config", configPath, dir)
 	if code == 2 {
 		t.Fatalf("unexpected error exit code 2")
 	}
@@ -522,7 +522,7 @@ func TestDryRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "--dry-run", "--fix-level", "cosmetic", dir)
+	stdout, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "--dry-run", "--fix-level", "cosmetic", dir)
 	// dry-run lists files and then exits; may be 0 or 1 depending on unfixable findings
 	if code == 2 {
 		t.Fatalf("unexpected error exit code 2")
@@ -563,7 +563,7 @@ func TestFixBinaryDryRun(t *testing.T) {
 	// --fix-binary with --dry-run should not crash even on a dir with no binary files.
 	dir := writeTempKt(t, "NoBinary.kt", "package test\n\nfun main() {\n    println(\"hi\")\n}\n")
 
-	_, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "--fix", "--fix-binary", "--dry-run", dir)
+	_, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "--fix", "--fix-binary", "--dry-run", dir)
 	// Should not crash; exit 0 is expected for clean + no binary fixes needed.
 	if code == 2 {
 		t.Fatalf("--fix-binary --dry-run should not produce error exit code 2")
@@ -576,7 +576,7 @@ func TestRemoveDeadCodeDryRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, stderr, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "--report", "json", "--remove-dead-code", "--dry-run", dir)
+	stdout, stderr, code := runKrit(t, "--no-cache", "--no-type-oracle", "--report", "json", "--remove-dead-code", "--dry-run", dir)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d\nstderr: %s", code, stderr)
 	}
@@ -620,7 +620,7 @@ func TestRemoveDeadCodeApplyNoop(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, stderr, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "--report", "json", "--remove-dead-code", dir)
+	stdout, stderr, code := runKrit(t, "--no-cache", "--no-type-oracle", "--report", "json", "--remove-dead-code", dir)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d\nstderr: %s\nstdout: %s", code, stderr, stdout)
 	}
@@ -655,7 +655,7 @@ func TestNoFilesFound(t *testing.T) {
 	// An empty directory with no .kt files should exit 0.
 	dir := t.TempDir()
 
-	_, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", dir)
+	_, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", dir)
 	if code != 0 {
 		t.Fatalf("expected exit 0 for no files, got %d", code)
 	}
@@ -678,7 +678,7 @@ func TestOutputToFile(t *testing.T) {
 	dir := writeTempKt(t, "Out.kt", "package test\n\nfun example() {\n    val x = 1   \n}\n")
 	outFile := filepath.Join(t.TempDir(), "results.json")
 
-	_, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "-o", outFile, dir)
+	_, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "-o", outFile, dir)
 	if code != 1 {
 		t.Fatalf("expected exit 1, got %d", code)
 	}
@@ -697,7 +697,7 @@ func TestReportFlagAlias(t *testing.T) {
 	// --report should work as alias for -f
 	dir := writeTempKt(t, "Report.kt", "package test\n\nfun example() {\n    val x = 1\n}\n")
 
-	stdout, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "--report", "plain", dir)
+	stdout, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "--report", "plain", dir)
 	if code != 1 {
 		t.Fatalf("expected exit 1, got %d", code)
 	}
@@ -716,7 +716,7 @@ func keysOf(m map[string]interface{}) []string {
 }
 
 func TestPlaygroundWebService(t *testing.T) {
-	out, err := exec.Command(binPath, "--no-fir", "--no-daemon", "-f", "json", "-no-type-inference", "-no-type-oracle", "-q", "../../playground/kotlin-webservice/").CombinedOutput()
+	out, err := exec.Command(binPath, "--no-fir", "--no-daemon", "-f", "json", "--no-type-oracle", "-q", "../../playground/kotlin-webservice/").CombinedOutput()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
@@ -739,7 +739,7 @@ func TestPlaygroundWebService(t *testing.T) {
 }
 
 func TestPlaygroundAndroidApp(t *testing.T) {
-	out, err := exec.Command(binPath, "--no-fir", "--no-daemon", "-f", "json", "-no-type-inference", "-no-type-oracle", "-q", "../../playground/android-app/").CombinedOutput()
+	out, err := exec.Command(binPath, "--no-fir", "--no-daemon", "-f", "json", "--no-type-oracle", "-q", "../../playground/android-app/").CombinedOutput()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
@@ -765,7 +765,7 @@ func TestAllRulesFlag(t *testing.T) {
 	dir := writeTempKt(t, "Magic.kt", "package test\n\nfun example() {\n    val x = 42\n    println(x)\n}\n")
 
 	// Run without --all-rules
-	stdoutDefault, _, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", dir)
+	stdoutDefault, _, _ := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", dir)
 	var resultDefault map[string]interface{}
 	if err := json.Unmarshal([]byte(stdoutDefault), &resultDefault); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
@@ -773,7 +773,7 @@ func TestAllRulesFlag(t *testing.T) {
 	defaultRuleCount := resultDefault["rules"]
 
 	// Run with --all-rules
-	stdoutAll, _, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--all-rules", dir)
+	stdoutAll, _, _ := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--all-rules", dir)
 	var resultAll map[string]interface{}
 	if err := json.Unmarshal([]byte(stdoutAll), &resultAll); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
@@ -793,7 +793,7 @@ func TestAllRulesFlag(t *testing.T) {
 func TestWarningsAsErrorsFlag(t *testing.T) {
 	dir := writeTempKt(t, "Warn.kt", "package test\n\nfun example() {\n    val x = 1\n}\n")
 
-	stdout, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--warnings-as-errors", dir)
+	stdout, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--warnings-as-errors", dir)
 	if code != 1 {
 		t.Fatalf("expected exit 1 with --warnings-as-errors, got %d", code)
 	}
@@ -819,7 +819,7 @@ func TestDisableRulesFlag(t *testing.T) {
 	// MagicNumber is active by default; disable it via --disable-rules
 	dir := writeTempKt(t, "Disable.kt", "package test\n\nfun example() {\n    val x = 1\n}\n")
 
-	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--disable-rules", "UnusedVariable", dir)
+	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--disable-rules", "UnusedVariable", dir)
 
 	var result map[string]interface{}
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
@@ -838,7 +838,7 @@ func TestEnableRulesFlag(t *testing.T) {
 	// UndocumentedPublicFunction is inactive by default; enable it via --enable-rules
 	dir := writeTempKt(t, "Enable.kt", "package test\n\nfun publicFunction() {\n    println(\"hello\")\n}\n")
 
-	stdout, _, code := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--enable-rules", "UndocumentedPublicFunction", dir)
+	stdout, _, code := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--enable-rules", "UndocumentedPublicFunction", dir)
 	if code != 1 {
 		t.Fatalf("expected exit 1 with enabled rule finding, got %d", code)
 	}
@@ -867,7 +867,7 @@ func TestEnableRulesFlag(t *testing.T) {
 func TestPerfFlag(t *testing.T) {
 	dir := writeTempKt(t, "Perf.kt", "package test\n\nfun main() {\n    println(\"hi\")\n}\n")
 
-	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--perf", dir)
+	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--perf", dir)
 
 	var result map[string]interface{}
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
@@ -886,7 +886,7 @@ func TestPerfFlag(t *testing.T) {
 func TestPerfFlag_ModuleAwareAnalysisDoesNotSpanCrossFileWorkWithoutModules(t *testing.T) {
 	dir := writeTempKt(t, "PerfNoModules.kt", "package test\n\nfun main() {\n    println(\"hi\")\n}\n")
 
-	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--perf", dir)
+	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--perf", dir)
 
 	var result map[string]interface{}
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
@@ -919,7 +919,7 @@ func TestPerfFlag_ModuleAwareAnalysisDoesNotSpanCrossFileWorkWithoutModules(t *t
 func TestPerfFlag_NoDuplicateTypeIndexWhenResolverIndexSkipped(t *testing.T) {
 	dir := writeTempKt(t, "PerfNoTypeIndex.kt", "package test\n\nfun main() {\n    println(\"hi\")\n}\n")
 
-	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--perf", dir)
+	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--perf", dir)
 
 	var result map[string]interface{}
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
@@ -937,7 +937,7 @@ func TestPerfFlag_NoDuplicateTypeIndexWhenResolverIndexSkipped(t *testing.T) {
 func TestPerfRulesFlag_JSON(t *testing.T) {
 	dir := writeTempKt(t, "PerfRules.kt", "package test\n\nfun example() {\n    val x = 1\n}\n")
 
-	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--perf-rules", dir)
+	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--perf-rules", dir)
 
 	var result map[string]interface{}
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
@@ -1014,7 +1014,7 @@ func TestListExperiments_JSON(t *testing.T) {
 
 func TestExperimentFlag_RecordedInJSON(t *testing.T) {
 	dir := writeTempKt(t, "Perf.kt", "package test\n\nfun main() {\n    val x = 1\n}\n")
-	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-q", "-f", "json", "--experiment", "magic-number-ancestor-scan", dir)
+	stdout, _, _ := runKrit(t, "--no-cache", "--no-type-oracle", "-q", "-f", "json", "--experiment", "magic-number-ancestor-scan", dir)
 	var result map[string]interface{}
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatalf("invalid JSON output: %v\nstdout: %s", err, stdout)
@@ -1028,7 +1028,7 @@ func TestExperimentFlag_RecordedInJSON(t *testing.T) {
 func TestExperimentMatrix_BaselineAndSingles(t *testing.T) {
 	dir := writeTempKt(t, "Perf.kt", "package test\n\nfun main() {\n    val x = 1\n}\n")
 	stdout, _, code := runKrit(t,
-		"--no-cache", "--no-type-inference", "--no-type-oracle",
+		"--no-cache", "--no-type-oracle",
 		"--perf", "-q", "-f", "json",
 		"--experiment-candidates", "magic-number-ancestor-scan,unnecessary-safe-call-local-nullability",
 		"--experiment-matrix", "baseline,singles",
@@ -1067,7 +1067,7 @@ func TestExperimentMatrix_BaselineAndSingles(t *testing.T) {
 func TestVerboseFlag(t *testing.T) {
 	dir := writeTempKt(t, "Verb.kt", "package test\n\nfun main() {\n    println(\"hi\")\n}\n")
 
-	_, stderr, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", "-f", "json", "-v", dir)
+	_, stderr, _ := runKrit(t, "--no-cache", "--no-type-oracle", "-f", "json", "-v", dir)
 
 	if !strings.Contains(stderr, "verbose:") {
 		t.Fatalf("expected stderr to contain 'verbose:' with -v flag, got: %s", stderr)
@@ -1206,7 +1206,7 @@ func TestBaselineFlag_SuppressesKnownIssues(t *testing.T) {
 	os.WriteFile(ktFile, []byte("package test\nfun example() {\n    val x = 42\n}\n"), 0644)
 
 	// First run: get findings count without baseline
-	stdout1, _, _ := runKrit(t, "--no-cache", "--no-type-inference", "--no-type-oracle", dir)
+	stdout1, _, _ := runKrit(t, "--no-cache", "--no-type-oracle", dir)
 	var report1 struct {
 		Summary struct{ Total int } `json:"summary"`
 	}
@@ -1217,14 +1217,14 @@ func TestBaselineFlag_SuppressesKnownIssues(t *testing.T) {
 
 	// Create baseline from current findings
 	baselinePath := filepath.Join(dir, "baseline.xml")
-	runKrit(t, "--create-baseline", baselinePath, "--no-cache", "--no-type-inference", "--no-type-oracle", dir)
+	runKrit(t, "--create-baseline", baselinePath, "--no-cache", "--no-type-oracle", dir)
 
 	if _, err := os.Stat(baselinePath); err != nil {
 		t.Fatalf("baseline file not created: %v", err)
 	}
 
 	// Second run: with baseline, should suppress known issues
-	stdout2, _, _ := runKrit(t, "--baseline", baselinePath, "--no-cache", "--no-type-inference", "--no-type-oracle", dir)
+	stdout2, _, _ := runKrit(t, "--baseline", baselinePath, "--no-cache", "--no-type-oracle", dir)
 	var report2 struct {
 		Summary struct{ Total int } `json:"summary"`
 	}
@@ -1240,7 +1240,7 @@ func TestCreateBaselineFlag_CreatesValidXML(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "app.kt"), []byte("package test\nfun f() { val x = 42 }\n"), 0644)
 
 	baselinePath := filepath.Join(dir, "baseline.xml")
-	runKrit(t, "--create-baseline", baselinePath, "--no-cache", "--no-type-inference", "--no-type-oracle", dir)
+	runKrit(t, "--create-baseline", baselinePath, "--no-cache", "--no-type-oracle", dir)
 
 	data, err := os.ReadFile(baselinePath)
 	if err != nil {
@@ -1283,7 +1283,7 @@ func TestBaselineAuditSubcommand_FindsDeadEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, stderr, code := runKrit(t, "baseline-audit", "-f", "plain", "--baseline", baselinePath, "--config", configPath, "--no-cache", "--no-type-inference", "--no-type-oracle", dir)
+	stdout, stderr, code := runKrit(t, "baseline-audit", "-f", "plain", "--baseline", baselinePath, "--config", configPath, "--no-cache", "--no-type-oracle", dir)
 	if code != 0 {
 		t.Fatalf("baseline-audit failed: exit=%d stderr=%s stdout=%s", code, stderr, stdout)
 	}

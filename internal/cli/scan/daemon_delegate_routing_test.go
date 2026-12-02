@@ -2,6 +2,7 @@ package scan
 
 import (
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
@@ -33,11 +34,12 @@ func TestBuildDaemonAnalyzeArgs_ForwardsStrict(t *testing.T) {
 	}
 }
 
-// In-process, --no-type-inference turns the type oracle off (source inference
-// still runs), so a delegated scan asks the daemon for no type oracle.
+// --no-type-inference is a deprecated alias of --no-type-oracle: after the
+// alias is applied a delegated scan asks the daemon for no type oracle.
 func TestBuildDaemonAnalyzeArgs_NoTypeInferenceTurnsOffTypeOracle(t *testing.T) {
 	f := freshScanFlags(t)
 	*f.NoTypeInfer = true
+	applyNoTypeInferenceAlias(f, io.Discard)
 	if req := requestJSON(t, f); req["no_type_oracle"] != true {
 		t.Errorf("request no_type_oracle = %v, want true", req["no_type_oracle"])
 	}

@@ -228,6 +228,7 @@ func Run() int {
 	}
 
 	flag.Parse()
+	applyNoTypeInferenceAlias(f, os.Stderr)
 	f.skipPrimary = !primaryOutputRequested(f, flag.CommandLine)
 	defer memtune.Start()()
 	if baselineAuditVerb {

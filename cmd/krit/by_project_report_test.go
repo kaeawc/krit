@@ -48,7 +48,7 @@ func TestReportsAttributeFindingsToGradleProjects(t *testing.T) {
 
 	out := t.TempDir()
 	jsonReport, sarifReport := filepath.Join(out, "krit.json"), filepath.Join(out, "krit.sarif")
-	base := []string{"--no-daemon", "--no-cache", "--no-type-inference", "--no-type-oracle", "--no-fir",
+	base := []string{"--no-daemon", "--no-cache", "--no-type-oracle", "--no-fir",
 		"--enable-rules", "UnusedVariable", "--disable-rules", "InvalidPackageDeclaration",
 		"--report", "json=" + jsonReport, "--report", "sarif=" + sarifReport}
 	if _, stderr, code := runKrit(t, append(base, root)...); code != 1 {

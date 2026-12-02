@@ -2,6 +2,8 @@ package scan
 
 import (
 	"flag"
+	"fmt"
+	"io"
 
 	"github.com/kaeawc/krit/internal/cli/clishared"
 	"github.com/kaeawc/krit/internal/gradlemodel"
@@ -203,13 +205,13 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.Config = fs.String("config", "", "Path to YAML config file (default: auto-detect krit.yml or .krit.yml)")
 	f.List = fs.Bool("list-rules", false, "List all rules (add -v to show fixable)")
 	f.ListRulesCWE = fs.String("cwe", "", "Filter --list-rules by taxonomy ID (CWE/OWASP/SEI-CERT/MITRE; case-insensitive)")
-	f.NoTypeInfer = fs.Bool("no-type-inference", false, "Disable the type oracle, as --no-type-oracle does (faster but less precise); source-level type inference still runs (#1973)")
+	f.NoTypeInfer = fs.Bool("no-type-inference", false, "Deprecated alias of --no-type-oracle: turns off only the type oracle; source-level type inference still runs (#1973)")
 	f.ValidateConfig = fs.Bool("validate-config", false, "Validate config file and exit")
 	f.GenerateSchema = fs.Bool("generate-schema", false, "Print JSON Schema for krit.yml to stdout")
 	f.InputTypes = fs.String("input-types", "", "Load pre-built type oracle JSON (skip JVM invocation)")
 	f.OutputTypes = fs.String("output-types", "", "Run the krit-fir type oracle and write oracle JSON to this path, then exit")
 	f.DumpOracleDiagnostics = fs.Bool("dump-oracle-diagnostics", false, "Print retained Kotlin compiler diagnostics as JSON, then exit")
-	f.NoTypeOracle = fs.Bool("no-type-oracle", false, "Skip the JVM type oracle entirely (faster, less precise)")
+	f.NoTypeOracle = fs.Bool("no-type-oracle", false, "Skip the JVM type oracle entirely (faster, less precise); source-level type inference still runs")
 	f.OracleBackend = fs.String("oracle-backend", "", "Type oracle backend; only 'fir' (krit-fir) is supported. Overrides the oracle.backend value in krit.yml.")
 	f.NoCacheOracle = fs.Bool("no-cache-oracle", false, "Disable the on-disk incremental oracle cache (forces a full JVM run)")
 	f.GradleModel = fs.String("gradle-model", "", "Read exported Gradle model from DIR (overrides --no-gradle-model)")
@@ -288,4 +290,15 @@ func applyNoCache(f *scanFlags) {
 	*f.NoCrossFileCache = true
 	*f.NoResourceCache = true
 	*f.NoCacheOracle = true
+}
+
+// applyNoTypeInferenceAlias folds the deprecated --no-type-inference flag into
+// --no-type-oracle, so every consumer (the findings-bundle key, the daemon
+// request, delta re-launches) sees one spelling, and warns once on w (#1973).
+func applyNoTypeInferenceAlias(f *scanFlags, w io.Writer) {
+	if f == nil || f.NoTypeInfer == nil || !*f.NoTypeInfer {
+		return
+	}
+	fmt.Fprintln(w, "warning: --no-type-inference is deprecated; use --no-type-oracle (it only turns off the type oracle)")
+	*f.NoTypeOracle = true
 }

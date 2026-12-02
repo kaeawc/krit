@@ -56,3 +56,19 @@ func compilerErrorFilesDiagnostic(count int) string {
 	}
 	return fmt.Sprintf("%d requested %s gated by compiler errors", count, noun)
 }
+
+// snapshotBuildFailedPrefix starts the Snapshot detail krit-fir reports when its backend failed to build the
+// incremental snapshot (AnalysisSession's "building it failed: <exception>: <message>").
+const snapshotBuildFailedPrefix = "none: building it failed"
+
+// snapshotFailureWarning is the one-line default-output warning for a full check whose snapshot krit-fir could not
+// build: every later scan then pays the full FIR check again, which the --perf attribute alone never told the user
+// (#2132). "" when the check left a snapshot or declined to for another reason (compile errors, an opt-out), which
+// the verbose diagnostic already explains.
+func snapshotFailureWarning(result *Result) string {
+	if result == nil || result.Incremental == nil || !strings.HasPrefix(result.Incremental.Snapshot, snapshotBuildFailedPrefix) {
+		return ""
+	}
+	reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(result.Incremental.Snapshot, snapshotBuildFailedPrefix), ":"))
+	return "warning: incremental FIR is off: krit-fir could not build its snapshot, so every --fir scan is a full check (" + reason + ")"
+}

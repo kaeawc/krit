@@ -352,6 +352,9 @@ func (p *PendingPass) Finish(base []scanner.Finding) ([]scanner.Finding, error) 
 		cov.OutsidePR = p.outsidePR
 		opts.OnCoverage(cov)
 	}
+	if warning := snapshotFailureWarning(result); warning != "" {
+		reporter().Warnf("%s\n", warning)
+	}
 	if verbose {
 		if outcome.incrementalDiagnostic != "" {
 			fmt.Fprintf(opts.VerboseOut, "verbose: %s\n", outcome.incrementalDiagnostic)

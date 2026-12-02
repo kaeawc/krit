@@ -869,7 +869,11 @@ fun Chart(target: Target?, presenterFactory: PresenterFactory) {
 }
 
 func TestComposeRememberWithoutKey_Negative_StateSeeding(t *testing.T) {
-	for _, factory := range []string{"mutableStateOf(dataset)", "dataset.toMutableStateList()", "mutableIntStateOf(dataset.size)"} {
+	for _, factory := range []string{
+		"mutableStateOf(dataset)", "dataset.toMutableStateList()", "mutableIntStateOf(dataset.size)",
+		"MutableTransitionState(dataset.isEmpty())", "Animatable(dataset.size.toFloat())",
+		"SnapshotStateList<Int>().apply { addAll(dataset) }", "SnapshotStateMap<Int, Int>().apply { putAll(dataset.associateWith { it }) }",
+	} {
 		findings := runRuleByName(t, "ComposeRememberWithoutKey", `
 package test
 import androidx.compose.runtime.Composable
@@ -882,6 +886,26 @@ fun Chart(dataset: List<Int>) {
 `)
 		if len(findings) != 0 {
 			t.Errorf("%s: expected no findings, got %v", factory, findings)
+		}
+	}
+}
+
+// A holder that takes no seed (a no-arg LazyListState) does not excuse another captured parameter, and a call that
+// only reads a parameter is not a seed.
+func TestComposeRememberWithoutKey_StateHoldersDoNotSuppressOtherCaptures(t *testing.T) {
+	for _, calc := range []string{"Holder(LazyListState(), id)", "Holder(dataset)", "Holder(TextFieldState(), dataset.size)"} {
+		findings := runRuleByName(t, "ComposeRememberWithoutKey", `
+package test
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+
+@Composable
+fun Chart(dataset: List<Int>, id: Int) {
+    val holder = remember { `+calc+` }
+}
+`)
+		if len(findings) != 1 {
+			t.Errorf("%s: expected the stale capture to be reported, got %v", calc, findings)
 		}
 	}
 }

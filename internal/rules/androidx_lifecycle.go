@@ -447,7 +447,9 @@ func axlIsUnconfinedDispatcher(file *scanner.File, expr uint32) bool {
 		return true
 	}
 	switch strings.Join(strings.Fields(file.FlatNodeText(expr)), "") {
-	case "Dispatchers.Unconfined", "kotlinx.coroutines.Dispatchers.Unconfined":
+	case "Dispatchers.Unconfined":
+		return acrNameResolvesTo(file, "kotlinx.coroutines", "Dispatchers")
+	case "kotlinx.coroutines.Dispatchers.Unconfined":
 		return true
 	}
 	return false

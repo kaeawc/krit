@@ -301,6 +301,22 @@ fun t() = runTest {
     val owner = TestLifecycleOwner(Lifecycle.State.CREATED, UnconfinedTestDispatcher())
     owner.currentState = Lifecycle.State.STARTED
 }`, 0},
+		{"class member owner, implicit receiver", `
+class Holder {
+    private val owner = TestLifecycleOwner(coroutineDispatcher = UnconfinedTestDispatcher())
+    fun t() = runTest { owner.currentState = Lifecycle.State.STARTED }
+}`, 0},
+		{"positional Dispatchers.Unconfined", `
+fun t() = runTest {
+    val owner = TestLifecycleOwner(Lifecycle.State.CREATED, Dispatchers.Unconfined)
+    owner.currentState = Lifecycle.State.STARTED
+}`, 0},
+		{"owner declared in another function", `
+val shared = TestLifecycleOwner()
+fun t() = runTest {
+    val local = TestLifecycleOwner(coroutineDispatcher = UnconfinedTestDispatcher())
+    shared.currentState = Lifecycle.State.STARTED
+}`, 1},
 		{"standard test dispatcher still reports", `
 fun t() = runTest {
     val owner = TestLifecycleOwner(coroutineDispatcher = StandardTestDispatcher())
@@ -329,5 +345,28 @@ fun t() = runTest {
 				t.Fatalf("want %d findings, got %v", tc.want, got)
 			}
 		})
+	}
+}
+
+// A Dispatchers that is not kotlinx.coroutines.Dispatchers does not make an owner safe.
+func TestTestLifecycleOwnerInCoroutineLookalikeDispatchers(t *testing.T) {
+	src := `package com.example
+
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.testing.TestLifecycleOwner
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.test.runTest
+
+object Dispatchers {
+    val Unconfined: CoroutineDispatcher? = null
+}
+
+fun t() = runTest {
+    val owner = TestLifecycleOwner(coroutineDispatcher = Dispatchers.Unconfined)
+    owner.currentState = Lifecycle.State.STARTED
+}
+`
+	if got := runAxlRule(t, "TestLifecycleOwnerInCoroutine", "T.kt", src, librarymodel.ProjectProfile{}); len(got) != 1 {
+		t.Fatalf("want 1 finding for a lookalike Dispatchers, got %v", got)
 	}
 }

@@ -3697,19 +3697,21 @@ class Iter {
 
 func TestSleepInsteadOfDelay_MatchesDetektShapes(t *testing.T) {
 	flagged := map[string]string{
-		"qualified call":     "suspend fun a() { java.lang.Thread.sleep(10) }",
-		"callable reference": "suspend fun a() { run(Thread::sleep) }",
-		"flow builder":       "fun a() = flow<Int> { Thread.sleep(10) }",
-		"callbackFlow":       "fun a() = callbackFlow<Int> { Thread.sleep(10) }",
-		"runTest":            "fun a() = runTest { Thread.sleep(10) }",
-		"split across lines": "suspend fun a() { Thread\n        .sleep(10) }",
-		"launch with args":   "fun a(s: CoroutineScope) { s.launch(Dispatchers.IO) { Thread.sleep(10) } }",
-		"withContext":        "suspend fun a() { withContext(Dispatchers.IO) { Thread.sleep(10) } }",
-		"suspend builder":    "fun a() { val f = suspend { Thread.sleep(10) } }",
-		"run in suspend":     "suspend fun a() { run { Thread.sleep(10) } }",
-		"let in suspend":     "suspend fun a() { 1.let { Thread.sleep(10) } }",
-		"forEach in suspend": "suspend fun a() { listOf(1).forEach { Thread.sleep(10) } }",
-		"nested inline":      "fun a(s: CoroutineScope) { s.launch { run { Thread.sleep(10) } } }",
+		"qualified call":      "suspend fun a() { java.lang.Thread.sleep(10) }",
+		"callable reference":  "suspend fun a() { run(Thread::sleep) }",
+		"flow builder":        "fun a() = flow<Int> { Thread.sleep(10) }",
+		"callbackFlow":        "fun a() = callbackFlow<Int> { Thread.sleep(10) }",
+		"runTest withContext": "fun a() = runTest { withContext(Dispatchers.IO) { Thread.sleep(10) } }",
+		"runTest launch":      "fun a() = runTest { launch { Thread.sleep(10) } }",
+		"runTest not scope":   "suspend fun a() = runTest { }; suspend fun CoroutineScope.b() { Thread.sleep(10) }",
+		"split across lines":  "suspend fun a() { Thread\n        .sleep(10) }",
+		"launch with args":    "fun a(s: CoroutineScope) { s.launch(Dispatchers.IO) { Thread.sleep(10) } }",
+		"withContext":         "suspend fun a() { withContext(Dispatchers.IO) { Thread.sleep(10) } }",
+		"suspend builder":     "fun a() { val f = suspend { Thread.sleep(10) } }",
+		"run in suspend":      "suspend fun a() { run { Thread.sleep(10) } }",
+		"let in suspend":      "suspend fun a() { 1.let { Thread.sleep(10) } }",
+		"forEach in suspend":  "suspend fun a() { listOf(1).forEach { Thread.sleep(10) } }",
+		"nested inline":       "fun a(s: CoroutineScope) { s.launch { run { Thread.sleep(10) } } }",
 	}
 	for name, src := range flagged {
 		if got := runRuleByName(t, "SleepInsteadOfDelay", "package test\n"+src+"\n"); len(got) != 1 {
@@ -3729,6 +3731,14 @@ func TestSleepInsteadOfDelay_MatchesDetektShapes(t *testing.T) {
 		"thread builder":     "suspend fun a() { thread { Thread.sleep(10) } }",
 		"runnable lambda":    "suspend fun a() { val r = Runnable { Thread.sleep(10) } }",
 		"plain run":          "fun a() { run { Thread.sleep(10) } }",
+		// delay() in runTest or a TestScope receiver runs on virtual time, so Thread.sleep is a deliberate wall-clock wait.
+		"runTest body":               "fun a() = runTest { Thread.sleep(10) }",
+		"runTest nested inline":      "fun a() = runTest { run { Thread.sleep(10) } }",
+		"runTest with args":          "fun a() = runTest(timeout = 5.seconds) { Thread.sleep(10) }",
+		"TestScope receiver":         "suspend fun TestScope.a() { Thread.sleep(10) }",
+		"generic TestScope receiver": "suspend fun <T> TestScope.a() { Thread.sleep(10) }",
+		"qualified TestScope":        "suspend fun kotlinx.coroutines.test.TestScope.a() { Thread.sleep(10) }",
+		"TestScope reference":        "suspend fun TestScope.a() { run(Thread::sleep) }",
 	}
 	for name, src := range clean {
 		if got := runRuleByName(t, "SleepInsteadOfDelay", "package test\n"+src+"\n"); len(got) != 0 {

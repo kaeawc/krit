@@ -414,6 +414,15 @@ func returnThisTypeText(text string) string {
 	return b.String()
 }
 
+// returnThisVarianceRe matches a Kotlin use-site variance keyword opening a type argument.
+var returnThisVarianceRe = lazyre.New(`([<,])(?:out|in) `)
+
+// returnThisDropVariance removes use-site variance (`List<out T>`, `Comparable<in T>`) from a Kotlin type: an override
+// may spell a parameter with or without it, as Kotlin matches the overridden method's type either way.
+func returnThisDropVariance(typ string) string {
+	return returnThisVarianceRe.ReplaceAllString(typ, "$1")
+}
+
 func returnThisWordByte(c byte) bool {
 	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
@@ -422,6 +431,20 @@ func returnThisWordByte(c byte) bool {
 // parameter's type after its name, a Java formal parameter's type before it.
 func returnThisParamTypes(file *scanner.File, fn uint32) []string {
 	params := recyclerParams(file, fn)
+	// The method's own type parameters are named by position, so `<T> f(x: T)` overrides `<U> f(x: U)`.
+	own := map[string]string{}
+	if tps, ok := file.FlatFindChild(fn, "type_parameters"); ok {
+		i := 0
+		for tp := file.FlatFirstChild(tps); tp != 0; tp = file.FlatNextSib(tp) {
+			if file.FlatType(tp) != "type_parameter" {
+				continue
+			}
+			if id, ok := file.FlatFindChild(tp, "type_identifier"); ok {
+				own[file.FlatNodeText(id)] = fmt.Sprintf("$tp%d", i)
+			}
+			i++
+		}
+	}
 	types := make([]string, 0, len(params))
 	for _, p := range params {
 		name := recyclerParamNameNode(file, p)
@@ -436,7 +459,11 @@ func returnThisParamTypes(file *scanner.File, fn uint32) []string {
 			}
 			typ.WriteString(returnThisTypeText(file.FlatNodeText(c)))
 		}
-		types = append(types, typ.String())
+		text := returnThisSubstitute(typ.String(), own)
+		if file.Language != scanner.LangJava {
+			text = returnThisDropVariance(text)
+		}
+		types = append(types, text)
 	}
 	return types
 }

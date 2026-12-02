@@ -869,7 +869,11 @@ fun Chart(target: Target?, presenterFactory: PresenterFactory) {
 }
 
 func TestComposeRememberWithoutKey_Negative_StateSeeding(t *testing.T) {
-	for _, factory := range []string{"mutableStateOf(dataset)", "dataset.toMutableStateList()", "mutableIntStateOf(dataset.size)"} {
+	for _, factory := range []string{
+		"mutableStateOf(dataset)", "dataset.toMutableStateList()", "mutableIntStateOf(dataset.size)",
+		"MutableTransitionState(dataset.isEmpty())", "Animatable(dataset.size.toFloat())",
+		"SnapshotStateList<Int>().apply { addAll(dataset) }", "SnapshotStateMap<Int, Int>().apply { putAll(dataset.associateWith { it }) }",
+	} {
 		findings := runRuleByName(t, "ComposeRememberWithoutKey", `
 package test
 import androidx.compose.runtime.Composable

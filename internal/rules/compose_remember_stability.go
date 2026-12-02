@@ -545,15 +545,18 @@ func composeAssignmentDocumentedIdempotent(file *scanner.File, assignment uint32
 	return false
 }
 
-// composeSeedsMutableState reports whether the lambda calls a mutable-state factory,
-// which seeds a local copy from the parameter on purpose.
+// composeSeedsMutableState reports whether the lambda calls a mutable-state factory or builds a state holder
+// from an initial value, which seeds a local copy from the parameter on purpose.
 func composeSeedsMutableState(file *scanner.File, lambdaIdx uint32) bool {
 	seeds := false
 	file.FlatWalkNodes(lambdaIdx, "call_expression", func(call uint32) {
 		switch flatCallNameAny(file, call) {
 		case "mutableStateOf", "mutableIntStateOf", "mutableFloatStateOf", "mutableLongStateOf",
 			"mutableDoubleStateOf", "mutableStateListOf", "mutableStateMapOf", "toMutableStateList",
-			"toMutableStateMap":
+			"toMutableStateMap",
+			// State holders whose argument is an initial value: a key would reset the holder or restart its animation.
+			"MutableTransitionState", "Animatable", "SnapshotStateList", "SnapshotStateMap", "TextFieldState",
+			"LazyListState":
 			seeds = true
 		}
 	})

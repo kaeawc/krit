@@ -78,7 +78,8 @@ internal object ComposeRememberWithoutKey : FirFunctionCallChecker(MppCheckerKin
     private val stateSeedingFactories = setOf(
         "mutableStateOf", "mutableIntStateOf", "mutableFloatStateOf", "mutableLongStateOf",
         "mutableDoubleStateOf", "mutableStateListOf", "mutableStateMapOf", "toMutableStateList",
-        "toMutableStateMap",
+        "toMutableStateMap", "MutableTransitionState", "Animatable", "SnapshotStateList", "SnapshotStateMap",
+        "TextFieldState", "LazyListState",
     )
 
     context(context: CheckerContext, reporter: DiagnosticReporter)

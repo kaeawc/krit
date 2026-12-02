@@ -5,33 +5,40 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
-
-	"github.com/kaeawc/krit/internal/hashutil"
+	"sync/atomic"
 )
 
 // xmlLineCache holds the lines of XML and Gradle files that have findings
 // without a precise column, so repeated findings in one file read it once.
-// It lives as long as the process, which in the daemon, LSP and MCP spans
-// many scans, so each entry records the size and mtime it was read at and is
-// reused only while the file still has them (#1852).
+// The process lives across many scans in the daemon, LSP and MCP, so the
+// cache is scoped to one scan: ResetXMLLineCache starts a new generation when
+// an analysis begins, dropping every entry, and an entry is served only to the
+// generation that read it. A scan therefore sees one consistent read of each
+// file, memory stays bounded by the files one scan reports on, and nothing
+// has to be stat'd per finding (#1852, #1882).
 var xmlLineCache sync.Map // path -> *xmlLinesEntry
 
+var xmlLineGeneration atomic.Uint64
+
 type xmlLinesEntry struct {
-	size  int64
-	mtime time.Time
-	lines [][]byte
+	generation uint64
+	lines      [][]byte
 }
 
-// xmlLines returns the lines of path, or nil when it cannot be read.
+// ResetXMLLineCache starts a new scan's view of XML and Gradle file lines. Call
+// it when an analysis begins (a dispatcher is built, or a long-lived one
+// begins a request), so files edited since the previous scan are read again.
+func ResetXMLLineCache() {
+	xmlLineGeneration.Add(1)
+	xmlLineCache.Clear()
+}
+
+// xmlLines returns the lines of path as the current scan first read them, or
+// nil when it cannot be read.
 func xmlLines(path string) [][]byte {
-	info, err := os.Stat(path)
-	if err != nil {
-		xmlLineCache.Delete(path)
-		return nil
-	}
+	generation := xmlLineGeneration.Load()
 	if v, ok := xmlLineCache.Load(path); ok {
-		if e := v.(*xmlLinesEntry); e.size == info.Size() && e.mtime.Equal(info.ModTime()) {
+		if e := v.(*xmlLinesEntry); e.generation == generation {
 			return e.lines
 		}
 	}
@@ -41,14 +48,10 @@ func xmlLines(path string) [][]byte {
 		return nil
 	}
 	lines := bytes.Split(data, []byte("\n"))
-	// A file written within the filesystem's mtime granularity can change
-	// again without its size or mtime moving, so only a file that was
-	// already older than that when it was stat'd is cached. The stat comes
-	// before the read, so the cached lines are never older than it.
-	if hashutil.StatTrustedNow(info) {
-		xmlLineCache.Store(path, &xmlLinesEntry{size: info.Size(), mtime: info.ModTime(), lines: lines})
-	} else {
-		xmlLineCache.Delete(path)
+	// A scan that began after this read started stores under its own
+	// generation only, so a late store cannot serve stale lines to it.
+	if xmlLineGeneration.Load() == generation {
+		xmlLineCache.Store(path, &xmlLinesEntry{generation: generation, lines: lines})
 	}
 	return lines
 }
@@ -86,7 +89,12 @@ func xmlIndentCol(path string, line int) int {
 	if line > len(lines) {
 		return 0
 	}
-	l := lines[line-1]
+	return indentColOf(lines[line-1])
+}
+
+// indentColOf returns the 1-based column of the first non-blank byte of l, or 0
+// when l is blank or starts a CRLF line ending.
+func indentColOf(l []byte) int {
 	for i, b := range l {
 		if b != ' ' && b != '\t' {
 			if b == '\r' {
@@ -101,11 +109,24 @@ func xmlIndentCol(path string, line int) int {
 // anchorXMLColumn gives XML and Gradle findings that carry only a line the
 // column of the statement start (first non-blank byte) so they do not point
 // into indentation.
-func anchorXMLColumn(file string, line, col int) int {
+//
+// bufferLines, when non-nil, are the lines of the content the scan analyzes
+// (an open editor buffer); the indent is read from them instead of from disk,
+// which may hold different text.
+func anchorXMLColumn(file string, line, col int, bufferLines []string) int {
 	if col > 1 || line < 1 {
 		return col
 	}
 	if !strings.HasSuffix(file, ".xml") && !strings.HasSuffix(file, ".gradle") && !strings.HasSuffix(file, ".gradle.kts") {
+		return col
+	}
+	if bufferLines != nil {
+		if line > len(bufferLines) {
+			return col
+		}
+		if c := indentColOf([]byte(bufferLines[line-1])); c > 0 {
+			return c
+		}
 		return col
 	}
 	if c := xmlIndentCol(file, line); c > 0 {

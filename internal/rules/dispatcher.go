@@ -159,6 +159,7 @@ type Dispatcher struct {
 // belongs to whichever dispatcher was built last, such as a daemon project run.
 // A project run builds its own dispatcher and does not need to call it.
 func (d *Dispatcher) BeginRequest() {
+	api.ResetXMLLineCache()
 	setSharedFileFacts(d.fileFacts)
 	filefacts.ForgetRequestFacts(d.fileFacts)
 }
@@ -168,6 +169,7 @@ func (d *Dispatcher) BeginRequest() {
 // that rule's SetResolverHook. Callers that have no resolver pass nil.
 func NewDispatcher(rules []*api.Rule, resolver typeinfer.TypeResolver) *Dispatcher {
 	d := &Dispatcher{fileFacts: filefacts.NewCache()}
+	api.ResetXMLLineCache()
 	setSharedFileFacts(d.fileFacts)
 	if resolver != nil {
 		d.typeResolver = resolver

@@ -97,6 +97,11 @@ func Load(dir string) (*Model, []string, error) {
 				warnings = append(warnings, fmt.Sprintf("%s: project %s directory missing: %s", path, project.Path, project.Dir))
 				continue
 			}
+			if staleProject(&project) {
+				warnings = append(warnings, fmt.Sprintf("%s: project %s no longer exists in the build: %s has no build script and none of its %d source directories exist; ignoring it (delete the file, kritExportModel does not remove models of projects that left the build)",
+					path, project.Path, project.Dir, listedSourceDirs(&project)))
+				continue
+			}
 			project.SchemaVersion = file.Schema
 			resolveRClassJars(&project)
 			warnings = append(warnings, expandGeneratedSourceJars(&project, path)...)
@@ -107,9 +112,54 @@ func Load(dir string) (*Model, []string, error) {
 	return model, warnings, nil
 }
 
+// buildScriptNames are the files that make a directory a build target of one of the build systems the model
+// is exported from.
+var buildScriptNames = []string{"build.gradle", "build.gradle.kts", "BUILD", "BUILD.bazel"}
+
+// staleProject reports whether a model file's project has left the build: its directory exists as a plain folder
+// (no build script) and every source directory the model lists for it is gone. kritExportModel writes one file
+// per project and never removes the file of a project that was deleted or renamed, so the file lingers, with
+// classpath entries nothing refreshes. A project that lists no source directory is kept, as is one with a build
+// script.
+func staleProject(project *Project) bool {
+	if listedSourceDirs(project) == 0 {
+		return false
+	}
+	for _, name := range buildScriptNames {
+		if _, err := os.Stat(filepath.Join(project.Dir, name)); err == nil {
+			return false
+		}
+	}
+	for _, set := range project.SourceSets {
+		for _, dirs := range [][]string{set.SourceDirs, set.GeneratedSourceDirs} {
+			for _, dir := range dirs {
+				if info, err := os.Stat(dir); err == nil && info.IsDir() {
+					return false
+				}
+			}
+		}
+		for _, file := range set.SourceFiles {
+			if _, err := os.Stat(file); err == nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// listedSourceDirs counts the source and generated source directories the project's source sets list.
+func listedSourceDirs(project *Project) int {
+	n := 0
+	for _, set := range project.SourceSets {
+		n += len(set.SourceDirs) + len(set.GeneratedSourceDirs) + len(set.SourceFiles)
+	}
+	return n
+}
+
 // Identity names what Load accepts from the model files directly in dir: each
 // file's current content and, since Load skips a project whose directory is
-// missing, which of its relocated project directories exist. Keys of cached
+// missing or that has left the build,
+// which of its relocated projects it keeps. Keys of cached
 // output that carries the model's project attribution use it. "" when dir
 // cannot be read; "unreadable" when one of its files cannot.
 func Identity(dir string) string {
@@ -129,22 +179,17 @@ func Identity(dir string) string {
 		}
 		b.WriteString(entry.Name() + "=" + hashutil.HashHex(data) + ";")
 		var file struct {
-			RootDir        string `json:"rootDir"`
-			GradleUserHome string `json:"gradleUserHome"`
-			Projects       []struct {
-				Dir string `json:"dir"`
-			} `json:"projects"`
+			RootDir        string    `json:"rootDir"`
+			GradleUserHome string    `json:"gradleUserHome"`
+			Projects       []Project `json:"projects"`
 		}
 		if json.Unmarshal(data, &file) != nil {
 			continue
 		}
 		rewrites := modelRelocations(dir, file.RootDir, file.GradleUserHome)
 		for _, project := range file.Projects {
-			projectDir := filepath.ToSlash(project.Dir)
-			for _, r := range rewrites {
-				projectDir = r.apply(projectDir)
-			}
-			if info, err := os.Stat(projectDir); err == nil && info.IsDir() {
+			relocateProject(&project, rewrites)
+			if info, err := os.Stat(project.Dir); err == nil && info.IsDir() && !staleProject(&project) {
 				b.WriteByte('1')
 			} else {
 				b.WriteByte('0')

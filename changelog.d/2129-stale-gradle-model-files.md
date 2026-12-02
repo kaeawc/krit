@@ -1,0 +1,2 @@
+### Fixed
+- krit ignores the Gradle model file of a project that left the build: one whose directory is a plain folder (no build script) and whose listed source directories are all gone. `kritExportModel` never removes such a file, and its stale classpath inflated the "missing classpath entries" warning with entries a rerun of the export could not fix. The warning now names the file to delete (part of #2129; the plugin still leaves the file behind).

@@ -162,3 +162,94 @@ func TestExpandedSourceSets(t *testing.T) {
 		t.Fatalf("generated classpath=%v", got)
 	}
 }
+
+// kritExportModel never removes the model file of a project that left the build, so Load skips a project whose
+// directory is a plain folder (no build script) with every listed source directory gone, once, with a warning that
+// names the file, and its classpath stays out of the model (#2129).
+func TestLoadSkipsProjectsThatLeftTheBuild(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "model")
+	liveLib := filepath.Join(root, "live.jar")
+	write(t, liveLib, "live")
+	project := func(path, projectDir, jar string, sourceDirs ...string) string {
+		body, err := json.Marshal(map[string]interface{}{
+			"schema": 2,
+			"projects": []interface{}{map[string]interface{}{
+				"path": path, "dir": projectDir,
+				"sourceSets": []interface{}{map[string]interface{}{
+					"name": "main", "kind": "main", "sourceDirs": sourceDirs, "classpath": []string{jar},
+				}},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+
+	// A live project: a build script and an existing source directory.
+	liveDir := filepath.Join(root, "live")
+	write(t, filepath.Join(liveDir, "build.gradle.kts"), "")
+	write(t, filepath.Join(liveDir, "src", "main", "kotlin", "A.kt"), "")
+	write(t, filepath.Join(dir, "live.json"), project(":live", liveDir, liveLib, filepath.Join(liveDir, "src", "main", "kotlin")))
+
+	// Left the build: a plain folder, its sources deleted, its jars long gone.
+	goneDir := filepath.Join(root, "gone")
+	write(t, filepath.Join(goneDir, "leftover.txt"), "")
+	write(t, filepath.Join(dir, "gone.json"), project(":gone", goneDir, filepath.Join(root, "removed.jar"), filepath.Join(goneDir, "src", "main", "kotlin")))
+
+	// Not stale: a build script keeps the project even with its sources gone (a fresh checkout before codegen).
+	scriptDir := filepath.Join(root, "scripted")
+	write(t, filepath.Join(scriptDir, "build.gradle"), "")
+	write(t, filepath.Join(dir, "scripted.json"), project(":scripted", scriptDir, liveLib, filepath.Join(scriptDir, "src", "main", "kotlin")))
+
+	// Not stale: nothing is listed to prove the project is gone.
+	bareDir := filepath.Join(root, "bare")
+	write(t, filepath.Join(bareDir, "leftover.txt"), "")
+	write(t, filepath.Join(dir, "bare.json"), project(":bare", bareDir, liveLib))
+
+	m, warnings, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, p := range m.Projects {
+		paths = append(paths, p.Path)
+	}
+	if want := []string{":bare", ":live", ":scripted"}; !reflect.DeepEqual(paths, want) {
+		t.Fatalf("projects = %v, want %v", paths, want)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "gone.json") || !strings.Contains(warnings[0], ":gone") {
+		t.Fatalf("warnings = %v, want one naming gone.json and :gone", warnings)
+	}
+	if _, missing := m.Classpath(); missing != 0 {
+		t.Fatalf("the stale project's jars were counted missing: %d", missing)
+	}
+}
+
+// Output keyed on Identity follows whether a project counts as part of the build.
+func TestIdentityFollowsStaleProjects(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "model")
+	projectDir := filepath.Join(root, "p")
+	sources := filepath.Join(projectDir, "src")
+	write(t, filepath.Join(projectDir, "x.txt"), "")
+	body, err := json.Marshal(map[string]interface{}{
+		"schema": 2,
+		"projects": []interface{}{map[string]interface{}{
+			"path": ":p", "dir": projectDir,
+			"sourceSets": []interface{}{map[string]interface{}{"name": "main", "kind": "main", "sourceDirs": []string{sources}}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "p.json"), string(body))
+	stale := Identity(dir)
+	if err := os.MkdirAll(sources, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if revived := Identity(dir); revived == stale {
+		t.Fatal("identity did not change when the project's source directory came back")
+	}
+}

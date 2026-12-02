@@ -44,6 +44,14 @@ func (r *DuplicateIncludedIDsResourceRule) Meta() api.RuleDescriptor {
 		ID:            "DuplicateIncludedIdsResource",
 		RuleSet:       "android-lint",
 		DefaultActive: true,
+		Options: []api.ConfigOption{
+			api.BoolOption(api.BoolOptionSpec[DuplicateIncludedIDsResourceRule]{
+				Name:        "includeIdReplacesRoot",
+				Default:     false,
+				Description: "Treat an <include> that sets its own android:id as replacing the included layout's root id, as the inflater does, so two included layouts that share a root id do not collide. Lint ignores the include's id and reports them.",
+				Apply:       func(r *DuplicateIncludedIDsResourceRule, v bool) { r.IncludeIDReplacesRoot = v },
+			}),
+		},
 	}
 }
 

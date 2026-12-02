@@ -314,6 +314,9 @@ func (r *IDTypePrefixMismatchResourceRule) check(ctx *api.Context) {
 type DuplicateIncludedIDsResourceRule struct {
 	LayoutResourceBase
 	AndroidRule
+	// IncludeIDReplacesRoot makes an <include> that sets its own android:id hide the included root's id, as the
+	// inflater does. Lint does not, so the default keeps Lint's findings.
+	IncludeIDReplacesRoot bool
 }
 
 // Confidence reports a tier-2 (medium) base confidence. Android resource-id rule. Detection flags R.id/R.layout usage patterns
@@ -325,11 +328,15 @@ func layoutDisplayPath(l *android.Layout) string {
 	return layoutResourceDir(l.FilePath) + "/" + filepath.Base(l.FilePath)
 }
 
-// definedNewIDs lists the distinct @+id/ definitions of a layout in document order.
-func definedNewIDs(l *android.Layout) []string {
+// definedNewIDs lists the distinct @+id/ definitions of a layout in document order. With skipRoot the root view's
+// id is left out: an <include> that sets its own android:id replaces the included root's id when inflated.
+func definedNewIDs(l *android.Layout, skipRoot bool) []string {
 	var ids []string
 	seen := map[string]bool{}
 	walkViews(l.RootView, func(v *android.View) {
+		if skipRoot && v == l.RootView {
+			return
+		}
 		if v.ID == "" || v.Type == "include" || !strings.HasPrefix(v.ID, "@+id/") || seen[v.ID] {
 			return
 		}
@@ -345,6 +352,35 @@ func includeTarget(v *android.View) (string, bool) {
 	}
 	name := strings.TrimPrefix(v.Attributes["layout"], "@layout/")
 	return name, name != "" && name != v.Attributes["layout"]
+}
+
+// resourceIncludeEdge is one <include> and the layout it resolves to.
+type resourceIncludeEdge struct {
+	view   *android.View
+	target *android.Layout
+}
+
+// layoutsWithHiddenRoot lists the layouts reachable from top whose root id the inflater replaces: every include that
+// reaches the layout sets its own id (replaces). One include without an id inflates the root under its own id,
+// whichever include a walk meets first.
+func layoutsWithHiddenRoot(top *android.Layout, includesOf func(*android.Layout) []resourceIncludeEdge, replaces func(resourceIncludeEdge) bool) map[*android.Layout]bool {
+	reached, keeps := map[*android.Layout]bool{top: true}, map[*android.Layout]bool{}
+	for queue := []*android.Layout{top}; len(queue) > 0; queue = queue[1:] {
+		for _, e := range includesOf(queue[0]) {
+			if !replaces(e) {
+				keeps[e.target] = true
+			}
+			if !reached[e.target] {
+				reached[e.target] = true
+				queue = append(queue, e.target)
+			}
+		}
+	}
+	hidden := make(map[*android.Layout]bool, len(reached))
+	for l := range reached {
+		hidden[l] = l != top && !keeps[l]
+	}
+	return hidden
 }
 
 func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
@@ -366,24 +402,28 @@ func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
 		return variants[name]["layout"]
 	}
 
-	// Lint ignores an <include>'s own android:id here, so it never hides the included root's id.
-	type includeEdge struct {
-		view   *android.View
-		target *android.Layout
-	}
+	// Lint ignores an <include>'s own android:id here, so it never hides the included root's id. The inflater does
+	// replace it, so includeIdReplacesRoot (off by default, #2139) skips the root's id for such an include.
+	// replacesRoot reports whether the include replaces the included layout's root id.
+	replacesRoot := func(e resourceIncludeEdge) bool { return r.IncludeIDReplacesRoot && e.view.ID != "" }
 
 	for _, top := range idx.AllLayouts() {
 		dir := layoutResourceDir(top.FilePath)
-		includesOf := func(l *android.Layout) []includeEdge {
-			var edges []includeEdge
+		includesOf := func(l *android.Layout) []resourceIncludeEdge {
+			var edges []resourceIncludeEdge
 			walkViews(l.RootView, func(v *android.View) {
 				if name, ok := includeTarget(v); ok {
 					if next := resolve(dir, name); next != nil {
-						edges = append(edges, includeEdge{v, next})
+						edges = append(edges, resourceIncludeEdge{v, next})
 					}
 				}
 			})
 			return edges
+		}
+
+		var rootHidden map[*android.Layout]bool
+		if r.IncludeIDReplacesRoot {
+			rootHidden = layoutsWithHiddenRoot(top, includesOf, replacesRoot)
 		}
 
 		// Like Lint, each layout is walked once per top layout, so a layout included several times counts once.
@@ -391,7 +431,7 @@ func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
 		var subtreeIDs func(l *android.Layout) []string
 		subtreeIDs = func(l *android.Layout) []string {
 			visited[l] = true
-			ids := definedNewIDs(l)
+			ids := definedNewIDs(l, rootHidden[l])
 			seen := map[string]bool{}
 			for _, id := range ids {
 				seen[id] = true
@@ -417,7 +457,7 @@ func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
 			walk = func(l *android.Layout, stack []string) {
 				seen[l] = true
 				stack = append(append([]string(nil), stack...), layoutDisplayPath(l))
-				for _, d := range definedNewIDs(l) {
+				for _, d := range definedNewIDs(l, rootHidden[l]) {
 					if d == id {
 						found = append(found, strings.Join(stack, " => ")+" defines "+id)
 						break
@@ -451,7 +491,7 @@ func (r *DuplicateIncludedIDsResourceRule) check(ctx *api.Context) {
 		}
 
 		ids := map[string]bool{}
-		for _, id := range definedNewIDs(top) {
+		for _, id := range definedNewIDs(top, false) {
 			ids[id] = true
 		}
 		for _, e := range includesOf(top) {

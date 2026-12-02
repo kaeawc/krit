@@ -259,6 +259,10 @@ func registerAccessibilityRules() {
 				if isInsidePreviewOrSampleFunctionFlatWithConfig(file, idx, customPreviewConfigFromFields(r.CustomPreviewWildcard, r.CustomPreviewPrefixes)) {
 					return
 				}
+				// Debug, playground and sandbox screens are developer tooling, as for ComposeTextFieldMissingLabel.
+				if composeDebugToolingPath(projectPath(ctx, file.Path), projectPathMarkers(ctx, r.NonProductionPathMarkers)) {
+					return
+				}
 				if fn, ok := flatEnclosingFunction(file, idx); ok && composePrivateFunctionOnlyCalledFromPreviews(file, fn) {
 					return
 				}

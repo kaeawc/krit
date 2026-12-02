@@ -80,6 +80,11 @@ func (r *ComposeSemanticsMissingRoleRule) Meta() api.RuleDescriptor {
 				Description: "Annotation prefixes to treat as preview scaffolding, e.g. Custom matches CustomPreview.",
 				Apply:       func(r *ComposeSemanticsMissingRoleRule, v []string) { r.CustomPreviewPrefixes = v },
 			}),
+			api.StringListOption(api.StringListOptionSpec[ComposeSemanticsMissingRoleRule]{
+				Name:        "nonProductionPathMarkers",
+				Description: "Path substrings that mark sources as not user-facing, in addition to the built-in debug, playground and sandbox markers. Under a marked project root they match the path relative to that root, so folders above the checkout never match; a marker written as an absolute path inside the root still matches.",
+				Apply:       func(r *ComposeSemanticsMissingRoleRule, v []string) { r.NonProductionPathMarkers = v },
+			}),
 		},
 	}
 }

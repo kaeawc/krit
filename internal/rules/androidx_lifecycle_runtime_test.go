@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/kaeawc/krit/internal/librarymodel"
@@ -103,5 +104,146 @@ class Model {
 	}
 	if len(lines) != 2 || lines[0] != 9 || lines[1] != 13 {
 		t.Fatalf("want findings on lines [9 13], got %v", lines)
+	}
+}
+
+// After `x = rhs` Kotlin types x as rhs's type, so assigning a value that is not provably nullable keeps the smart
+// cast a null check gave, while the null literal or a nullable value ends it (#2125).
+func TestNullSafeMutableLiveDataAssignmentKeepsSmartCastForNonNull(t *testing.T) {
+	src := `package test
+
+import androidx.lifecycle.MutableLiveData
+
+fun nonNullCall(): String = "a"
+fun nullableCall(): String? = null
+
+class Model {
+    val live = MutableLiveData<String>()
+
+    fun assignsConstant(y: String?) {
+        var x: String? = y
+        if (x != null) { x = "a"; live.value = x }
+    }
+
+    fun assignsAfterElvis(y: String?) {
+        var x: String? = y
+        x ?: return
+        x = nonNullCall()
+        live.value = x
+    }
+
+    fun assignsNullable(y: String?) {
+        var x: String? = y
+        if (x != null) { x = y; live.value = x }
+    }
+
+    fun assignsNullLiteral(y: String?) {
+        var x: String? = y
+        if (x != null) { x = null; live.value = x }
+    }
+
+    fun assignsNullableCall(y: String?) {
+        var x: String? = y
+        x ?: return
+        x = nullableCall()
+        live.value = x
+    }
+
+    fun assignsItself(y: String?) {
+        var x: String? = y
+        if (x != null) { x = x; live.value = x }
+    }
+}
+`
+	got := runAxlRule(t, "NullSafeMutableLiveData", "Model.kt", src, librarymodel.ProjectProfile{})
+	var lines []int
+	for _, f := range got {
+		lines = append(lines, f.Line)
+	}
+	// Only the assignments of a nullable value or of null report; x = x keeps the proof that held before it.
+	want := []int{25, 30, 37}
+	if fmt.Sprint(lines) != fmt.Sprint(want) {
+		t.Fatalf("want findings on lines %v, got %v", want, lines)
+	}
+}
+
+// A receiverless call, or one on `this`, reaches the suspend members a class inherits from a same-file supertype,
+// not only those of the enclosing class (#2125).
+func TestUnsafeLifecycleWhenUsageInheritedSameFileSuspendMembers(t *testing.T) {
+	src := `package test
+
+import android.widget.TextView
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.whenStarted
+
+open class BaseFragment : Fragment() {
+    suspend fun load() {}
+}
+
+interface Loader {
+    suspend fun fetch() {}
+}
+
+class Screen : BaseFragment(), Loader {
+    lateinit var label: TextView
+
+    suspend fun inherited() {
+        lifecycle.whenStarted {
+            try {
+                load()
+            } finally {
+                label.text = "x"
+            }
+        }
+    }
+
+    suspend fun thisQualified() {
+        lifecycle.whenStarted {
+            try {
+                this.load()
+            } finally {
+                label.text = "x"
+            }
+        }
+    }
+
+    suspend fun fromInterface() {
+        lifecycle.whenStarted {
+            try {
+                fetch()
+            } finally {
+                label.text = "x"
+            }
+        }
+    }
+}
+
+open class Unrelated {
+    suspend fun load() {}
+}
+
+class Plain : Fragment() {
+    lateinit var label: TextView
+
+    fun load() {}
+
+    suspend fun notInherited() {
+        lifecycle.whenStarted {
+            try {
+                load()
+            } finally {
+                label.text = "x"
+            }
+        }
+    }
+}
+`
+	got := runAxlRule(t, "UnsafeLifecycleWhenUsage", "Screen.kt", src, librarymodel.ProjectProfile{})
+	var lines []int
+	for _, f := range got {
+		lines = append(lines, f.Line)
+	}
+	if want := []int{23, 33, 43}; fmt.Sprint(lines) != fmt.Sprint(want) {
+		t.Fatalf("want findings on lines %v, got %v", want, lines)
 	}
 }

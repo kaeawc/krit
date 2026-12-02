@@ -1,0 +1,2 @@
+### Fixed
+- `NullSafeMutableLiveData` no longer reports a value after `x = rhs` when `rhs` is not provably nullable (Kotlin types `x` as `rhs`'s type, so the smart cast holds); the `null` literal or a nullable right side still ends it. `UnsafeLifecycleWhenUsage` follows suspend members a class inherits from a same-file superclass or interface, for receiverless and `this`-qualified calls, as it did before #2114. Both match Lint 2.11.1 again (#2125).

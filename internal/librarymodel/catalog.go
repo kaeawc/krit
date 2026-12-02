@@ -726,7 +726,7 @@ func (c VersionCatalog) PluginByIDOrAlias(idOrAlias string) (CatalogPlugin, bool
 			return plugin, true
 		}
 	}
-	return CatalogPlugin{}, false
+	return lookupCatalogAlias(c.Plugins, idOrAlias)
 }
 
 func applyCatalogProfileFacts(profile *ProjectProfile, content string, cfgPluginIDs []string, catalog VersionCatalog, source string) {
@@ -735,7 +735,7 @@ func applyCatalogProfileFacts(profile *ProjectProfile, content string, cfgPlugin
 	}
 	for _, match := range catalogPluginAliasRe.FindAllStringSubmatch(content, -1) {
 		alias := catalogAccessorToAlias(match[1])
-		if plugin, ok := catalog.Plugins[alias]; ok {
+		if plugin, ok := lookupCatalogAlias(catalog.Plugins, alias); ok {
 			applyCatalogPlugin(profile, plugin)
 		}
 	}
@@ -786,7 +786,7 @@ var (
 func applyCatalogVersionAccessors(profile *ProjectProfile, content string, catalog VersionCatalog) {
 	apply := func(re *regexp.Regexp, fn func(string)) {
 		for _, match := range re.FindAllStringSubmatch(content, -1) {
-			if version := catalog.Versions[catalogAccessorToAlias(match[1])]; version != "" {
+			if version, _ := lookupCatalogAlias(catalog.Versions, catalogAccessorToAlias(match[1])); version != "" {
 				fn(normalizeVersion(version))
 			}
 		}
@@ -838,14 +838,15 @@ func applyCatalogLibraryDependencies(profile *ProjectProfile, content string, ca
 		}
 		alias, bundle := catalogLibraryAccessorToAlias(match[2])
 		if bundle {
-			for _, libraryAlias := range catalog.Bundles[alias] {
-				if library, ok := catalog.Libraries[libraryAlias]; ok {
+			bundleLibraries, _ := lookupCatalogAlias(catalog.Bundles, alias)
+			for _, libraryAlias := range bundleLibraries {
+				if library, ok := lookupCatalogAlias(catalog.Libraries, libraryAlias); ok {
 					addCatalogDependency(profile, source, seen, configuration, library)
 				}
 			}
 			continue
 		}
-		library, ok := catalog.Libraries[alias]
+		library, ok := lookupCatalogAlias(catalog.Libraries, alias)
 		if !ok {
 			continue
 		}
@@ -879,13 +880,13 @@ func unresolvedCatalogAliases(content string, catalog VersionCatalog, source str
 	var aliases []UnresolvedCatalogAlias
 	for _, match := range catalogPluginAliasRe.FindAllStringSubmatch(content, -1) {
 		alias := catalogAccessorToAlias(match[1])
-		if _, ok := catalog.Plugins[alias]; !ok {
+		if _, ok := lookupCatalogAlias(catalog.Plugins, alias); !ok {
 			aliases = append(aliases, UnresolvedCatalogAlias{Kind: CatalogAliasPlugin, Alias: alias, Source: source})
 		}
 	}
 	for _, match := range catalogVersionAccessorRe.FindAllStringSubmatch(content, -1) {
 		alias := catalogAccessorToAlias(match[1])
-		if _, ok := catalog.Versions[alias]; !ok {
+		if _, ok := lookupCatalogAlias(catalog.Versions, alias); !ok {
 			aliases = append(aliases, UnresolvedCatalogAlias{Kind: CatalogAliasVersion, Alias: alias, Source: source})
 		}
 	}
@@ -898,12 +899,12 @@ func unresolvedCatalogAliases(content string, catalog VersionCatalog, source str
 		}
 		alias, bundle := catalogLibraryAccessorToAlias(match[2])
 		if bundle {
-			if _, ok := catalog.Bundles[alias]; !ok {
+			if _, ok := lookupCatalogAlias(catalog.Bundles, alias); !ok {
 				aliases = append(aliases, UnresolvedCatalogAlias{Kind: CatalogAliasBundle, Alias: alias, Source: source})
 			}
 			continue
 		}
-		if _, ok := catalog.Libraries[alias]; !ok {
+		if _, ok := lookupCatalogAlias(catalog.Libraries, alias); !ok {
 			aliases = append(aliases, UnresolvedCatalogAlias{Kind: CatalogAliasLibrary, Alias: alias, Source: source})
 		}
 	}
@@ -912,6 +913,40 @@ func unresolvedCatalogAliases(content string, catalog VersionCatalog, source str
 
 func catalogAccessorToAlias(accessor string) string {
 	return strings.Join(strings.Split(accessor, "."), "-")
+}
+
+// sameCatalogAlias reports whether two catalog aliases name the same entry: Gradle reads '-', '_' and '.' in an alias
+// as one separator, so `androidx_corektx` is reached through libs.androidx.corektx, which catalogAccessorToAlias maps
+// to `androidx-corektx` (#2101). Every separator is one byte, so aliases of different lengths never match.
+func sameCatalogAlias(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		if a[i] != b[i] && (!isCatalogSeparator(a[i]) || !isCatalogSeparator(b[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+func isCatalogSeparator(c byte) bool { return c == '-' || c == '_' || c == '.' }
+
+// lookupCatalogAlias returns the entry of m keyed by alias, or, failing that, by the alias that differs from it only
+// in its separators. Two such keys in one map (a merge of catalogs can produce them; Gradle rejects them in one)
+// resolve to the smaller key, so a repeated scan answers the same.
+func lookupCatalogAlias[V any](m map[string]V, alias string) (V, bool) {
+	if v, ok := m[alias]; ok {
+		return v, true
+	}
+	var found V
+	best, ok := "", false
+	for k, v := range m {
+		if sameCatalogAlias(k, alias) && (!ok || k < best) {
+			found, best, ok = v, k, true
+		}
+	}
+	return found, ok
 }
 
 func catalogLibraryAccessorToAlias(accessor string) (string, bool) {

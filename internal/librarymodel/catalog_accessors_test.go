@@ -448,3 +448,110 @@ func TestProgrammaticCatalogIgnoresStringLiterals(t *testing.T) {
 		})
 	}
 }
+
+// Gradle reads '-', '_' and '.' in a catalog alias as one separator, so a catalog keyed with underscores
+// (androidx_corektx) is reached through libs.androidx.corektx (#2101).
+func TestProfileResolvesCatalogAliasesAcrossSeparators(t *testing.T) {
+	catalog := ParseVersionCatalogContent(`
+[versions]
+core = "1.19.1"
+kotlin_lang = "2.4.0"
+compileSdk_level = "36"
+
+[libraries]
+androidx_corektx = { module = "androidx.core:core-ktx", version.ref = "core" }
+"androidx.lifecycle_runtime" = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version = "2.9.0" }
+android-material = { module = "com.google.android.material:material", version = "1.12.0" }
+
+[bundles]
+ui_kit = ["androidx_corektx", "android-material"]
+
+[plugins]
+kotlin_android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin_lang" }
+`)
+	content := `
+plugins {
+    alias(libs.plugins.kotlin.android)
+}
+android {
+    compileSdk = libs.versions.compileSdk.level.get().toInt()
+}
+dependencies {
+    implementation(libs.androidx.corektx)
+    implementation(libs.androidx.lifecycle.runtime)
+    implementation(libs.bundles.ui.kit)
+}
+`
+	profile := ProfileFromGradleContentWithCatalog("app/build.gradle.kts", content, catalog)
+	if len(profile.UnresolvedCatalogAliases) != 0 {
+		t.Fatalf("unresolved aliases: %+v", profile.UnresolvedCatalogAliases)
+	}
+	for _, want := range []string{"core-ktx", "lifecycle-runtime-ktx", "material"} {
+		found := false
+		for _, dep := range profile.Dependencies {
+			found = found || dep.Name == want
+		}
+		if !found {
+			t.Errorf("dependency %s not resolved: %+v", want, profile.Dependencies)
+		}
+	}
+	if profile.CompileSdkVersion != 36 {
+		t.Errorf("compileSdk = %d, want 36 through libs.versions.compileSdk.level", profile.CompileSdkVersion)
+	}
+}
+
+func TestLookupCatalogAlias(t *testing.T) {
+	m := map[string]string{"androidx_corektx": "a", "foo-bar": "b", "foo_bar": "c", "plain": "d", "ab": "e"}
+	for alias, want := range map[string]string{
+		"androidx-corektx": "a", // separators differ
+		"androidx.corektx": "a",
+		"foo_bar":          "c", // an exact key wins over a separator match
+		"foo-bar":          "b",
+		"foo.bar":          "b", // two keys match: the smaller one, whatever the map's iteration order
+		"plain":            "d",
+	} {
+		for i := 0; i < 20; i++ {
+			if got, ok := lookupCatalogAlias(m, alias); !ok || got != want {
+				t.Fatalf("lookup %q = %q, %t; want %q", alias, got, ok, want)
+			}
+		}
+	}
+	for _, alias := range []string{"androidx-core-ktx", "a-b", "plainx", "PLAIN", ""} {
+		if got, ok := lookupCatalogAlias(m, alias); ok {
+			t.Errorf("lookup %q = %q, want a miss", alias, got)
+		}
+	}
+}
+
+// A plugin id is found by its own text before an alias that differs from it only in separators, and a catalog
+// declared in a settings file resolves aliases across separators too.
+func TestCatalogPluginByIDOrAliasAndSettingsCatalogs(t *testing.T) {
+	catalog := ParseVersionCatalogContent(`
+[plugins]
+android_application = { id = "com.android.application", version = "8.5.0" }
+com-android-library = { id = "org.example.other", version = "1.0" }
+`)
+	if p, ok := catalog.PluginByIDOrAlias("android.application"); !ok || p.ID != "com.android.application" {
+		t.Errorf("alias across separators: %+v %t", p, ok)
+	}
+	if p, ok := catalog.PluginByIDOrAlias("com.android.application"); !ok || p.ID != "com.android.application" {
+		t.Errorf("plugin id: %+v %t", p, ok)
+	}
+	// "com.android.library" is not a plugin id here; the alias differing only in separators answers.
+	if p, ok := catalog.PluginByIDOrAlias("com.android.library"); !ok || p.ID != "org.example.other" {
+		t.Errorf("alias fallback: %+v %t", p, ok)
+	}
+	settings := ParseSettingsVersionCatalogContent(`
+dependencyResolutionManagement {
+    versionCatalogs {
+        create("libs") {
+            library("androidx_corektx", "androidx.core", "core-ktx").version("1.19.1")
+        }
+    }
+}
+`)
+	profile := ProfileFromGradleContentWithCatalog("app/build.gradle.kts", "dependencies { implementation(libs.androidx.corektx) }", settings)
+	if len(profile.UnresolvedCatalogAliases) != 0 || len(profile.Dependencies) != 1 || profile.Dependencies[0].Name != "core-ktx" {
+		t.Errorf("settings catalog: %+v %+v", profile.Dependencies, profile.UnresolvedCatalogAliases)
+	}
+}

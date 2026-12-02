@@ -738,3 +738,26 @@ func TestInvokeGraceExitFrom(t *testing.T) {
 		})
 	}
 }
+
+// The default test-data excludes apply below the source directory only, so a project checked out under a folder
+// named testData is still collected (#1701).
+func TestCollectKtFiles_TestDataAboveSourceDirDoesNotExclude(t *testing.T) {
+	sourceDir := filepath.Join(t.TempDir(), "testData", "repo", "src", "main", "kotlin")
+	keep := filepath.Join(sourceDir, "Keep.kt")
+	skipped := filepath.Join(sourceDir, "test-resources", "Skipped.kt")
+	for _, path := range []string{keep, skipped} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("package test"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := CollectKtFiles([]string{sourceDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsPath(files, keep) || containsPath(files, skipped) {
+		t.Fatalf("want only %s, got %v", keep, files)
+	}
+}

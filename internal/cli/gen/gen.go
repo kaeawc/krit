@@ -188,7 +188,7 @@ func symbolKindLabel(kind string) string {
 func testFileSummaries(files []*scanner.File, root string, sourceRoots []string) []TestFileSummary {
 	var tests []TestFileSummary
 	for _, file := range files {
-		if file == nil || !pathUnderAnyRoot(file.Path, sourceRoots) || !scanner.IsTestFile(filepath.ToSlash(file.Path)) {
+		if file == nil || !pathUnderAnyRoot(file.Path, sourceRoots) || !scanner.IsTestFileIn(root, file.Path) {
 			continue
 		}
 		tests = append(tests, TestFileSummary{

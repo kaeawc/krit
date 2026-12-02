@@ -416,7 +416,7 @@ func CollectKotlinAndJavaFiles(ctx context.Context, paths []string, excludes []s
 			if fileignore.DefaultPrunedWithinRepo(p) {
 				continue
 			}
-			if isExcludedByPattern(p, excludes) {
+			if fileignore.ExcludedByPatternUnder("", p, excludes) {
 				continue
 			}
 			if matcher.Ignored(p, false) {
@@ -546,7 +546,7 @@ func collectSourceFiles(paths []string, excludes []string, isSourceFile func(str
 		}
 		matcher := fileignore.MatcherForPath(p, info, ignoreMatchers)
 		if !info.IsDir() {
-			if isSourceFile(p) && !fileignore.DefaultPrunedWithinRepo(p) && !matcher.Ignored(p, false) && !isExcludedByPattern(p, excludes) {
+			if isSourceFile(p) && !fileignore.DefaultPrunedWithinRepo(p) && !matcher.Ignored(p, false) && !fileignore.ExcludedByPatternUnder("", p, excludes) {
 				addFile(p)
 			}
 			continue
@@ -838,24 +838,10 @@ func partitionIndexedPaths(paths []string, workers int) [][]indexedPath {
 
 // isExcluded reports whether path, found while walking root, is skipped by
 // the built-in test-data heuristic, a documentation-sample check, or a user
-// exclude pattern. The built-in heuristic sees only the part of path below
-// root (#1549).
+// exclude pattern. The built-in heuristic and the user patterns see only the
+// part of path below root (#1549, #1701).
 func isExcluded(root, path string, excludes []string) bool {
-	return fileignore.TestDataPathUnder(root, path) || fileignore.DocSamplePath(path) || isExcludedByPattern(path, excludes)
-}
-
-func isExcludedByPattern(path string, excludes []string) bool {
-	path = filepath.ToSlash(path)
-	path = strings.ReplaceAll(path, `\`, "/")
-	for _, pattern := range excludes {
-		if matched, _ := filepath.Match(pattern, filepath.Base(path)); matched {
-			return true
-		}
-		if strings.Contains(path, strings.Trim(pattern, "*")) {
-			return true
-		}
-	}
-	return false
+	return fileignore.TestDataPathUnder(root, path) || fileignore.DocSamplePath(path) || fileignore.ExcludedByPatternUnder(root, path, excludes)
 }
 
 func bytesEqualString(b []byte, s string) bool {

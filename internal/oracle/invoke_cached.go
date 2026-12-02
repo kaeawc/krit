@@ -56,24 +56,28 @@ func readFilterListFile(path string) (map[string]bool, error) {
 }
 
 // defaultExcludeGlobs mirrors the DEFAULT_EXCLUDE_GLOBS constant on the
-// krit-fir Kotlin side. Files whose absolute path contains any of these
-// substrings are skipped by the JVM-side analyze loop; we apply the same
-// filter Go-side before classify so excluded files don't leak into the
-// miss list. If this drifts from the Kotlin default, krit-fir wins
+// krit-fir Kotlin side. Files whose path below the source directory contains
+// any of these substrings are skipped by the JVM-side analyze loop; we apply
+// the same filter Go-side before classify so excluded files don't leak into
+// the miss list. If this drifts from the Kotlin default, krit-fir wins
 // (the jar's filter is authoritative); Go just avoids extra work.
 var defaultExcludeSubstrings = []string{
 	"/testData/",
 	"/test-resources/",
 }
 
-// excludedByDefault returns true if path matches any default exclude
-// pattern. Uses substring matching rather than glob matching to avoid a
-// dependency; the krit-fir default patterns (**/testData/** and
-// **/test-resources/**) are semantically equivalent to "path contains
-// /testData/ or /test-resources/ as a directory segment".
-func excludedByDefault(path string) bool {
+// ExcludedByDefaultUnder reports whether path, found under the source directory root, is in a default-excluded
+// directory (testData/ or test-resources/). Only the part of path below root counts, so a project checked out
+// under a folder with such a name is still analysed (#1701). Uses substring matching rather than glob matching
+// to avoid a dependency: "a directory segment named testData or test-resources below root".
+func ExcludedByDefaultUnder(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		rel = path
+	}
+	slash := "/" + strings.TrimPrefix(filepath.ToSlash(rel), "/")
 	for _, s := range defaultExcludeSubstrings {
-		if strings.Contains(path, s) {
+		if strings.Contains(slash, s) {
 			return true
 		}
 	}
@@ -150,7 +154,7 @@ func walkKotlinRoot(root string, ignoreMatchers map[string]*fileignore.Matcher) 
 			if fileignore.DefaultPrunedDir(base) || matcher.Ignored(p, true) {
 				return filepath.SkipDir
 			}
-			if base == "testData" || base == "test-resources" {
+			if p != root && (base == "testData" || base == "test-resources") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -164,7 +168,7 @@ func walkKotlinRoot(root string, ignoreMatchers map[string]*fileignore.Matcher) 
 		if !strings.HasSuffix(name, ".kt") && !strings.HasSuffix(name, ".kts") {
 			return nil
 		}
-		if matcher.Ignored(p, false) || excludedByDefault(p) {
+		if matcher.Ignored(p, false) || ExcludedByDefaultUnder(root, p) {
 			return nil
 		}
 		out = append(out, p)

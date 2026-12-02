@@ -62,7 +62,7 @@ func evaluateSLOs(slos []config.SLOConfig, graph *module.Graph, moduleFiles map[
 	if graph == nil || len(slos) == 0 {
 		return nil
 	}
-	locByModule := moduleLineCounts(moduleFiles)
+	locByModule := moduleLineCounts(graph.RootDir, moduleFiles)
 	countsByModule := moduleFindingCounts(graph, findings)
 
 	var out []scanner.Finding
@@ -99,11 +99,11 @@ type sloCounts struct {
 	errors   int
 }
 
-func moduleLineCounts(moduleFiles map[string][]*scanner.File) map[string]int {
+func moduleLineCounts(root string, moduleFiles map[string][]*scanner.File) map[string]int {
 	counts := make(map[string]int, len(moduleFiles))
 	for modPath, files := range moduleFiles {
 		for _, file := range files {
-			if file == nil || scanner.IsTestFile(filepath.ToSlash(file.Path)) {
+			if file == nil || scanner.IsTestFileIn(root, file.Path) {
 				continue
 			}
 			counts[modPath] += len(file.Lines)

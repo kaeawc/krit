@@ -95,6 +95,25 @@ func layoutVariants() []layoutVariant {
 	}
 }
 
+// statementColumn returns the 1-based column of the first non-blank byte of the 1-based line of text, or 1 for a
+// blank line or one that starts with a CRLF line ending.
+func statementColumn(text string, line int) int {
+	lines := strings.Split(text, "\n")
+	if line < 1 || line > len(lines) {
+		return 1
+	}
+	for i := 0; i < len(lines[line-1]); i++ {
+		switch lines[line-1][i] {
+		case ' ', '\t':
+		case '\r':
+			return 1
+		default:
+			return i + 1
+		}
+	}
+	return 1
+}
+
 // lineOf returns the 1-based line holding the first occurrence of token.
 func lineOf(text, token string) int {
 	i := strings.Index(text, token)
@@ -122,9 +141,9 @@ func TestGradleKtsRuleAnchors(t *testing.T) {
 				var got []int
 				for _, f := range runGradleRule(findGradleRule(t, ruleID), "build.gradle.kts", text, cfg) {
 					got = append(got, f.Line)
-					// Gradle rules anchor on the line of the offending statement, at column 1.
-					if f.Col != 1 {
-						t.Errorf("column = %d, want 1", f.Col)
+					// Gradle rules anchor on the line of the offending statement, at its first non-blank byte.
+					if want := statementColumn(text, f.Line); f.Col != want {
+						t.Errorf("column = %d, want %d", f.Col, want)
 					}
 				}
 				sort.Ints(got)

@@ -1,0 +1,2 @@
+### Fixed
+- The XML and Gradle line cache that anchors findings without a column is scoped to one scan: it resets when an analysis begins and is not stat-validated per finding. This removes the daemon save-then-scan slowdown (a just-edited file was re-read and re-split for every finding, 0.65 s to 2.2 s on a 5,000-finding `strings.xml`), bounds the cache's memory, and no longer serves stale lines for a same-size rewrite with a restored mtime. Findings anchored in an editor buffer take their indent from the buffer, not from disk (#1882).

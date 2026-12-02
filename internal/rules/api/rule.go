@@ -1259,7 +1259,11 @@ func (c *Context) stamp(f *scanner.Finding) {
 	if c.File != nil && f.File == "" {
 		f.File = c.File.Path
 	}
-	f.Col = anchorXMLColumn(f.File, f.Line, f.Col)
+	var bufferLines []string
+	if c.File != nil && f.File == c.File.Path && len(c.File.Content) > 0 {
+		bufferLines = c.File.Lines
+	}
+	f.Col = anchorXMLColumn(f.File, f.Line, f.Col, bufferLines)
 	c.fillSpan(f)
 }
 

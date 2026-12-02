@@ -833,6 +833,8 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 		return ProjectAnalysisResult{}, err
 	}
 	readBound := analysisReadBound(in.Args.StartTime)
+	// One scan sees one read of each XML and Gradle file it anchors findings in (#1882).
+	api.ResetXMLLineCache()
 	in.Args.ActiveRules = api.ResolveActiveRulesAtDepth(in.Args.ActiveRules, in.Args.TargetedResolution)
 	args := in.Args
 	if in.Host.PreparseBundleShortcut {

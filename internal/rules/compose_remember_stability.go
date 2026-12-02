@@ -555,8 +555,7 @@ func composeSeedsMutableState(file *scanner.File, lambdaIdx uint32) bool {
 			"mutableDoubleStateOf", "mutableStateListOf", "mutableStateMapOf", "toMutableStateList",
 			"toMutableStateMap",
 			// State holders whose argument is an initial value: a key would reset the holder or restart its animation.
-			"MutableTransitionState", "Animatable", "SnapshotStateList", "SnapshotStateMap", "TextFieldState",
-			"LazyListState":
+			"MutableTransitionState", "Animatable", "SnapshotStateList", "SnapshotStateMap":
 			seeds = true
 		}
 	})

@@ -79,7 +79,6 @@ internal object ComposeRememberWithoutKey : FirFunctionCallChecker(MppCheckerKin
         "mutableStateOf", "mutableIntStateOf", "mutableFloatStateOf", "mutableLongStateOf",
         "mutableDoubleStateOf", "mutableStateListOf", "mutableStateMapOf", "toMutableStateList",
         "toMutableStateMap", "MutableTransitionState", "Animatable", "SnapshotStateList", "SnapshotStateMap",
-        "TextFieldState", "LazyListState",
     )
 
     context(context: CheckerContext, reporter: DiagnosticReporter)

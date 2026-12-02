@@ -140,7 +140,7 @@ func handleAnalyzeProject(ctx context.Context, state *daemonState, raw json.RawM
 	}
 	streamVerboseOutput(ctx, state, args, in.Host.Reporter)
 	forwardPreflightWarnings(preflightWarnings.Bytes(), in.Host.Reporter, os.Stderr)
-	state.applyDirtySet(&in, cold, state.watcherCoversTree(), dirty)
+	state.applyDirtySet(&in, cold, state.watcherVouchesForRun(), dirty)
 
 	// Defer pipeline execution into WriteRawResponse so the
 	// OutputPhase JSON streams directly into the connection instead

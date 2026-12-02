@@ -9,7 +9,7 @@ import (
 // while walking root. A pattern matches the file's base name as a glob, or, with its leading and trailing stars
 // trimmed, as a substring of the path below root, so `**/build/**` never matches a project checked out under an
 // ancestor named build (#1701). A pattern spelled as an absolute path inside root still matches. A path outside
-// root, or an empty root, is matched in full.
+// root, or an empty root, is matched in full: a file named on the command line is matched as the user spelled it.
 func ExcludedByPatternUnder(root, path string, excludes []string) bool {
 	if len(excludes) == 0 {
 		return false

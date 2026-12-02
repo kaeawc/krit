@@ -182,7 +182,7 @@ func CollectFilesCachedWithIndex(roots []string, filters FilewalkFilters, cacheD
 			// A file named on the command line is a direct request, so the
 			// built-in test-data heuristic does not drop it; user excludes
 			// still apply.
-			if filters.Match(filepath.Base(root)) && !fileignore.DefaultPrunedWithinRepo(root) && !fileignore.ExcludedByPatternUnder(filepath.Dir(root), root, filters.Excludes) {
+			if filters.Match(filepath.Base(root)) && !fileignore.DefaultPrunedWithinRepo(root) && !fileignore.ExcludedByPatternUnder("", root, filters.Excludes) {
 				out = append(out, root)
 			}
 			continue

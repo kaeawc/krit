@@ -1053,3 +1053,26 @@ func TestCollectKotlinFilesExcludesIgnoreFoldersAboveTheRoot(t *testing.T) {
 		t.Fatalf("got %v, want only %s", files, keep)
 	}
 }
+
+// A file named on the command line is matched against the user's excludes as spelled (#1701).
+func TestCollectKotlinFilesExcludesApplyToExplicitFilesAsSpelled(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	gen := filepath.Join("src", "generated", "Gen.kt")
+	keep := filepath.Join("src", "Keep.kt")
+	for _, path := range []string{gen, keep} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("package test"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := CollectKotlinFiles([]string{gen, keep}, []string{"src/generated"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0] != keep {
+		t.Fatalf("got %v, want only %s", files, keep)
+	}
+}

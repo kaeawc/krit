@@ -416,7 +416,7 @@ func CollectKotlinAndJavaFiles(ctx context.Context, paths []string, excludes []s
 			if fileignore.DefaultPrunedWithinRepo(p) {
 				continue
 			}
-			if fileignore.ExcludedByPatternUnder(filepath.Dir(p), p, excludes) {
+			if fileignore.ExcludedByPatternUnder("", p, excludes) {
 				continue
 			}
 			if matcher.Ignored(p, false) {
@@ -546,7 +546,7 @@ func collectSourceFiles(paths []string, excludes []string, isSourceFile func(str
 		}
 		matcher := fileignore.MatcherForPath(p, info, ignoreMatchers)
 		if !info.IsDir() {
-			if isSourceFile(p) && !fileignore.DefaultPrunedWithinRepo(p) && !matcher.Ignored(p, false) && !fileignore.ExcludedByPatternUnder(filepath.Dir(p), p, excludes) {
+			if isSourceFile(p) && !fileignore.DefaultPrunedWithinRepo(p) && !matcher.Ignored(p, false) && !fileignore.ExcludedByPatternUnder("", p, excludes) {
 				addFile(p)
 			}
 			continue

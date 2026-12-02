@@ -3732,12 +3732,13 @@ func TestSleepInsteadOfDelay_MatchesDetektShapes(t *testing.T) {
 		"runnable lambda":    "suspend fun a() { val r = Runnable { Thread.sleep(10) } }",
 		"plain run":          "fun a() { run { Thread.sleep(10) } }",
 		// delay() in runTest or a TestScope receiver runs on virtual time, so Thread.sleep is a deliberate wall-clock wait.
-		"runTest body":          "fun a() = runTest { Thread.sleep(10) }",
-		"runTest nested inline": "fun a() = runTest { run { Thread.sleep(10) } }",
-		"runTest with args":     "fun a() = runTest(timeout = 5.seconds) { Thread.sleep(10) }",
-		"TestScope receiver":    "suspend fun TestScope.a() { Thread.sleep(10) }",
-		"qualified TestScope":   "suspend fun kotlinx.coroutines.test.TestScope.a() { Thread.sleep(10) }",
-		"TestScope reference":   "suspend fun TestScope.a() { run(Thread::sleep) }",
+		"runTest body":               "fun a() = runTest { Thread.sleep(10) }",
+		"runTest nested inline":      "fun a() = runTest { run { Thread.sleep(10) } }",
+		"runTest with args":          "fun a() = runTest(timeout = 5.seconds) { Thread.sleep(10) }",
+		"TestScope receiver":         "suspend fun TestScope.a() { Thread.sleep(10) }",
+		"generic TestScope receiver": "suspend fun <T> TestScope.a() { Thread.sleep(10) }",
+		"qualified TestScope":        "suspend fun kotlinx.coroutines.test.TestScope.a() { Thread.sleep(10) }",
+		"TestScope reference":        "suspend fun TestScope.a() { run(Thread::sleep) }",
 	}
 	for name, src := range clean {
 		if got := runRuleByName(t, "SleepInsteadOfDelay", "package test\n"+src+"\n"); len(got) != 0 {

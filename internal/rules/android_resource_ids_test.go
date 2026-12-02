@@ -124,6 +124,54 @@ func TestDuplicateIncludedIdsResource_ReportsAtTheLaterInclude(t *testing.T) {
 		}
 	})
 
+	t.Run("includeIdReplacesRoot: one include without an id keeps the root id, in either order", func(t *testing.T) {
+		impl := r.Implementation.(*rules.DuplicateIncludedIDsResourceRule)
+		t.Cleanup(func() { impl.IncludeIDReplacesRoot = false })
+		impl.IncludeIDReplacesRoot = true
+		withID := map[string]string{"android:id": "@+id/slot"}
+		for name, includes := range map[string][]*android.View{
+			"with id first":    {include("b", 4, withID), include("b", 5, nil), include("c", 6, withID)},
+			"without id first": {include("b", 4, nil), include("b", 5, withID), include("c", 6, withID)},
+		} {
+			for _, v := range includes {
+				if v.Attributes["android:id"] != "" {
+					v.ID = v.Attributes["android:id"]
+				}
+			}
+			a := layout("a", idView("LinearLayout", "", includes...))
+			b := layout("b", idView("FrameLayout", "@+id/root"))
+			c := layout("c", idView("FrameLayout", "@+id/root"))
+			// b's root id appears (one include gives it none), c's is replaced: no collision.
+			if got := runResourceRule(r, layoutsIndex(a, b, c)); len(got) != 0 {
+				t.Errorf("%s: want 0 findings, got %+v", name, got)
+			}
+			// d is also included without an id and has the same root id as b: a real collision.
+			d := layout("d", idView("FrameLayout", "@+id/root"))
+			a2 := layout("a", idView("LinearLayout", "", append(includes, include("d", 7, nil))...))
+			if got := runResourceRule(r, layoutsIndex(a2, b, c, d)); len(got) != 1 {
+				t.Errorf("%s: want the b/d root collision, got %+v", name, got)
+			}
+		}
+	})
+
+	t.Run("includeIdReplacesRoot: a nested include with an id hides only its own target's root", func(t *testing.T) {
+		impl := r.Implementation.(*rules.DuplicateIncludedIDsResourceRule)
+		t.Cleanup(func() { impl.IncludeIDReplacesRoot = false })
+		impl.IncludeIDReplacesRoot = true
+		nested := include("c", 3, map[string]string{"android:id": "@+id/inner"})
+		nested.ID = "@+id/inner"
+		a := layout("a", idView("LinearLayout", "", idView("TextView", "@+id/root"), include("b", 4, nil)))
+		b := layout("b", idView("FrameLayout", "@+id/other", nested))
+		c := layout("c", idView("FrameLayout", "@+id/root"))
+		if got := runResourceRule(r, layoutsIndex(a, b, c)); len(got) != 0 {
+			t.Errorf("the nested root id is replaced by the include's, want 0 findings, got %+v", got)
+		}
+		impl.IncludeIDReplacesRoot = false
+		if got := runResourceRule(r, layoutsIndex(a, b, c)); len(got) != 1 {
+			t.Errorf("Lint's behavior keeps the nested root id, want 1 finding, got %+v", got)
+		}
+	})
+
 	t.Run("tools:ignore on the include silences the finding", func(t *testing.T) {
 		a := layout("a", idView("LinearLayout", "", idView("TextView", "@+id/x"), include("b", 4, map[string]string{"tools:ignore": "DuplicateIncludedIds"})))
 		if got := runResourceRule(r, layoutsIndex(a, defines("b", "@+id/x"))); len(got) != 0 {

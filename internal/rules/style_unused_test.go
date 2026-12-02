@@ -1861,3 +1861,21 @@ private class ~Name Clash~
 		}
 	}
 }
+
+func TestUnusedPrivateFunction_InjectMethodIsAnEntryPoint(t *testing.T) {
+	findings := runRuleByName(t, "UnusedPrivateFunction", `
+package test
+import javax.inject.Inject
+class Screen {
+    var settings: String? = null
+    @Inject
+    private fun injectSettings(value: String) {
+        settings = value
+    }
+    private fun reallyUnused() {}
+}
+`)
+	if len(findings) != 1 || findings[0].Line != 10 {
+		t.Fatalf("expected only reallyUnused on line 10, got %v", findings)
+	}
+}

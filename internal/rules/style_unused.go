@@ -198,6 +198,7 @@ var entryPointAnnotationNames = map[string]bool{
 	"Parameters":    true,
 	"Provides":      true, // Dagger
 	"Binds":         true,
+	"Inject":        true, // method injection: the generated members injector calls it
 	"BindsInstance": true,
 	"Module":        true,
 	"JvmStatic":     true,

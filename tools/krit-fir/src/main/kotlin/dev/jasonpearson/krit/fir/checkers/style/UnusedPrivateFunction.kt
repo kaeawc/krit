@@ -51,7 +51,7 @@ internal object UnusedPrivateFunction : FirFileChecker(MppCheckerKind.Common), F
         "Preview", "ComposePreview", "PreviewParameter", "PreviewLightDark", "DarkPreview", "LightPreview",
         "NightPreview", "DayPreview", "Test", "ParameterizedTest", "BeforeEach", "AfterEach", "BeforeAll",
         "AfterAll", "Before", "After", "BeforeClass", "AfterClass", "ParameterizedRobolectricTestRunner.Parameters",
-        "Parameters", "Provides", "Binds", "BindsInstance", "Module", "JvmStatic", "JvmName", "JvmField", "Keep",
+        "Parameters", "Provides", "Binds", "Inject", "BindsInstance", "Module", "JvmStatic", "JvmName", "JvmField", "Keep",
         "UsedByReflection", "UsedByNative", "VisibleForTesting", "SerializedName", "JsonCreator", "JsonProperty",
     )
 

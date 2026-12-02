@@ -97,3 +97,50 @@ func checkHashStepFailsWithGo(t *testing.T, script string) {
 		}
 	}
 }
+
+// TestKritFirJarCachesAreKeyedOnTheJarSourceHash: every workflow step that
+// caches the krit-fir shadow jar (tools/krit-fir/build/libs) skips the Gradle
+// build on an exact hit, so its key must change with every input of the jar.
+// hashFiles over .kt/.kts missed LICENSE, the notices, the Gradle properties
+// and resources, so a PR changing only one of those ran its checks against
+// the previous jar (#2074). The key must end in the hash an earlier step of
+// the same job computes with krit-dev-jar-hash.
+func TestKritFirJarCachesAreKeyedOnTheJarSourceHash(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", ".github", "workflows", "*.yml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no workflows found: %v", err)
+	}
+	keyRe := regexp.MustCompile(`\$\{\{ steps\.([A-Za-z0-9_-]+)\.outputs\.hash \}\}$`)
+	checked := 0
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wf workflow
+		if err := yaml.Unmarshal(data, &wf); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		for name, job := range wf.Jobs {
+			hashSteps := map[string]bool{}
+			for _, step := range job.Steps {
+				if strings.Contains(step.Run, "go run ./cmd/krit-dev-jar-hash krit-fir") && step.ID != "" {
+					hashSteps[step.ID] = true
+					checkHashStepFailsWithGo(t, step.Run)
+				}
+				if !strings.HasPrefix(step.Uses, "actions/cache@") || !strings.Contains(step.With["path"], "tools/krit-fir/build/libs") {
+					continue
+				}
+				checked++
+				key := step.With["key"]
+				m := keyRe.FindStringSubmatch(key)
+				if strings.Contains(key, "hashFiles") || m == nil || !hashSteps[m[1]] {
+					t.Errorf("%s job %s: krit-fir jar cache key %q must end in ${{ steps.<id>.outputs.hash }} from an earlier step that runs `go run ./cmd/krit-dev-jar-hash krit-fir`", filepath.Base(file), name, key)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no workflow caches tools/krit-fir/build/libs; update this test")
+	}
+}

@@ -718,7 +718,7 @@ func catalogSourceCacheKey(sources []CatalogSource) string {
 }
 
 func (c VersionCatalog) PluginByIDOrAlias(idOrAlias string) (CatalogPlugin, bool) {
-	if plugin, ok := c.Plugins[idOrAlias]; ok {
+	if plugin, ok := lookupCatalogAlias(c.Plugins, idOrAlias); ok {
 		return plugin, true
 	}
 	for _, plugin := range c.Plugins {
@@ -735,7 +735,7 @@ func applyCatalogProfileFacts(profile *ProjectProfile, content string, cfgPlugin
 	}
 	for _, match := range catalogPluginAliasRe.FindAllStringSubmatch(content, -1) {
 		alias := catalogAccessorToAlias(match[1])
-		if plugin, ok := catalog.Plugins[alias]; ok {
+		if plugin, ok := lookupCatalogAlias(catalog.Plugins, alias); ok {
 			applyCatalogPlugin(profile, plugin)
 		}
 	}
@@ -786,7 +786,7 @@ var (
 func applyCatalogVersionAccessors(profile *ProjectProfile, content string, catalog VersionCatalog) {
 	apply := func(re *regexp.Regexp, fn func(string)) {
 		for _, match := range re.FindAllStringSubmatch(content, -1) {
-			if version := catalog.Versions[catalogAccessorToAlias(match[1])]; version != "" {
+			if version, _ := lookupCatalogAlias(catalog.Versions, catalogAccessorToAlias(match[1])); version != "" {
 				fn(normalizeVersion(version))
 			}
 		}
@@ -838,14 +838,15 @@ func applyCatalogLibraryDependencies(profile *ProjectProfile, content string, ca
 		}
 		alias, bundle := catalogLibraryAccessorToAlias(match[2])
 		if bundle {
-			for _, libraryAlias := range catalog.Bundles[alias] {
-				if library, ok := catalog.Libraries[libraryAlias]; ok {
+			bundleLibraries, _ := lookupCatalogAlias(catalog.Bundles, alias)
+			for _, libraryAlias := range bundleLibraries {
+				if library, ok := lookupCatalogAlias(catalog.Libraries, libraryAlias); ok {
 					addCatalogDependency(profile, source, seen, configuration, library)
 				}
 			}
 			continue
 		}
-		library, ok := catalog.Libraries[alias]
+		library, ok := lookupCatalogAlias(catalog.Libraries, alias)
 		if !ok {
 			continue
 		}
@@ -879,13 +880,13 @@ func unresolvedCatalogAliases(content string, catalog VersionCatalog, source str
 	var aliases []UnresolvedCatalogAlias
 	for _, match := range catalogPluginAliasRe.FindAllStringSubmatch(content, -1) {
 		alias := catalogAccessorToAlias(match[1])
-		if _, ok := catalog.Plugins[alias]; !ok {
+		if _, ok := lookupCatalogAlias(catalog.Plugins, alias); !ok {
 			aliases = append(aliases, UnresolvedCatalogAlias{Kind: CatalogAliasPlugin, Alias: alias, Source: source})
 		}
 	}
 	for _, match := range catalogVersionAccessorRe.FindAllStringSubmatch(content, -1) {
 		alias := catalogAccessorToAlias(match[1])
-		if _, ok := catalog.Versions[alias]; !ok {
+		if _, ok := lookupCatalogAlias(catalog.Versions, alias); !ok {
 			aliases = append(aliases, UnresolvedCatalogAlias{Kind: CatalogAliasVersion, Alias: alias, Source: source})
 		}
 	}
@@ -898,12 +899,12 @@ func unresolvedCatalogAliases(content string, catalog VersionCatalog, source str
 		}
 		alias, bundle := catalogLibraryAccessorToAlias(match[2])
 		if bundle {
-			if _, ok := catalog.Bundles[alias]; !ok {
+			if _, ok := lookupCatalogAlias(catalog.Bundles, alias); !ok {
 				aliases = append(aliases, UnresolvedCatalogAlias{Kind: CatalogAliasBundle, Alias: alias, Source: source})
 			}
 			continue
 		}
-		if _, ok := catalog.Libraries[alias]; !ok {
+		if _, ok := lookupCatalogAlias(catalog.Libraries, alias); !ok {
 			aliases = append(aliases, UnresolvedCatalogAlias{Kind: CatalogAliasLibrary, Alias: alias, Source: source})
 		}
 	}
@@ -912,6 +913,31 @@ func unresolvedCatalogAliases(content string, catalog VersionCatalog, source str
 
 func catalogAccessorToAlias(accessor string) string {
 	return strings.Join(strings.Split(accessor, "."), "-")
+}
+
+// catalogAliasKey is the form two spellings of a catalog alias are compared in: Gradle reads '-', '_' and '.' in an
+// alias as the same separator, so `androidx_corektx` is reached through libs.androidx.corektx, which
+// catalogAccessorToAlias maps to `androidx-corektx` (#2101).
+func catalogAliasKey(alias string) string {
+	return strings.NewReplacer("_", "-", ".", "-").Replace(alias)
+}
+
+// lookupCatalogAlias returns the entry of m keyed by alias, or by an alias that differs from it only in its
+// separators.
+func lookupCatalogAlias[V any](m map[string]V, alias string) (V, bool) {
+	if v, ok := m[alias]; ok {
+		return v, true
+	}
+	if len(m) > 0 && strings.ContainsAny(alias, "-_.") {
+		key := catalogAliasKey(alias)
+		for k, v := range m {
+			if catalogAliasKey(k) == key {
+				return v, true
+			}
+		}
+	}
+	var zero V
+	return zero, false
 }
 
 func catalogLibraryAccessorToAlias(accessor string) (string, bool) {

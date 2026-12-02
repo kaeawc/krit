@@ -448,3 +448,54 @@ func TestProgrammaticCatalogIgnoresStringLiterals(t *testing.T) {
 		})
 	}
 }
+
+// Gradle reads '-', '_' and '.' in a catalog alias as one separator, so a catalog keyed with underscores
+// (androidx_corektx) is reached through libs.androidx.corektx (#2101).
+func TestProfileResolvesCatalogAliasesAcrossSeparators(t *testing.T) {
+	catalog := ParseVersionCatalogContent(`
+[versions]
+core = "1.19.1"
+kotlin_lang = "2.4.0"
+compileSdk_level = "36"
+
+[libraries]
+androidx_corektx = { module = "androidx.core:core-ktx", version.ref = "core" }
+"androidx.lifecycle_runtime" = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version = "2.9.0" }
+android-material = { module = "com.google.android.material:material", version = "1.12.0" }
+
+[bundles]
+ui_kit = ["androidx_corektx", "android-material"]
+
+[plugins]
+kotlin_android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin_lang" }
+`)
+	content := `
+plugins {
+    alias(libs.plugins.kotlin.android)
+}
+android {
+    compileSdk = libs.versions.compileSdk.level.get().toInt()
+}
+dependencies {
+    implementation(libs.androidx.corektx)
+    implementation(libs.androidx.lifecycle.runtime)
+    implementation(libs.bundles.ui.kit)
+}
+`
+	profile := ProfileFromGradleContentWithCatalog("app/build.gradle.kts", content, catalog)
+	if len(profile.UnresolvedCatalogAliases) != 0 {
+		t.Fatalf("unresolved aliases: %+v", profile.UnresolvedCatalogAliases)
+	}
+	for _, want := range []string{"core-ktx", "lifecycle-runtime-ktx", "material"} {
+		found := false
+		for _, dep := range profile.Dependencies {
+			found = found || dep.Name == want
+		}
+		if !found {
+			t.Errorf("dependency %s not resolved: %+v", want, profile.Dependencies)
+		}
+	}
+	if profile.CompileSdkVersion != 36 {
+		t.Errorf("compileSdk = %d, want 36 through libs.versions.compileSdk.level", profile.CompileSdkVersion)
+	}
+}

@@ -67,8 +67,8 @@ func registerDiHygieneRules() {
 			Check: func(ctx *api.Context) {
 				idx, file := ctx.Idx, ctx.File
 				// Exact names: "@Binds" must not match @BindsOptionalOf or @BindsInstance.
-				isBinds := flatHasAnnotationNamed(file, idx, "Binds")
-				isOptionalOf := flatHasAnnotationNamed(file, idx, "BindsOptionalOf")
+				isBinds := hasDIAnnotationFlat(file, idx, "Binds", daggerOrMetroBindsPackages)
+				isOptionalOf := hasDIAnnotationFlat(file, idx, "BindsOptionalOf", daggerOrMetroBindsPackages)
 				if !isBinds && !isOptionalOf {
 					return
 				}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/store"
 )
 
 // A hit names the file the way the request spelled it, not the way the run
@@ -83,5 +84,87 @@ func TestCheckFilesLeavesOtherFilesInAnEntryAlone(t *testing.T) {
 	}
 	if len(files) != 2 || files[0] != file || files[1] != sibling {
 		t.Errorf("hit names %v, want [%s %s]", files, file, sibling)
+	}
+}
+
+// The content-keyed store holds one entry per content, so two files with the
+// same bytes must each get their own name back from a hit, not the name of
+// whichever file wrote the entry (#2144).
+func TestStoreHitNamesTheRequestedFile(t *testing.T) {
+	repo := t.TempDir()
+	a := filepath.Join(repo, "a", "Dup.kt")
+	b := filepath.Join(repo, "b", "Dup.kt")
+	for _, path := range []string{a, b} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("class Dup\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(repo)
+
+	var ruleSetHash [16]byte
+	writer := &Cache{Files: make(map[string]FileEntry)}
+	writer.AttachStore(store.New(t.TempDir()), ruleSetHash)
+	cols := scanner.CollectFindings([]scanner.Finding{
+		{File: "a/Dup.kt", Line: 1, Col: 1, Rule: "R", RuleSet: "s", Severity: "warning", Message: "m"},
+		{File: "gradle.properties", Line: 2, Col: 1, Rule: "R", RuleSet: "s", Severity: "warning", Message: "other file"},
+	})
+	writer.UpdateEntryColumns("a/Dup.kt", &cols)
+
+	for name, spelling := range map[string]struct{ file, want, wantOther string }{
+		"relative a": {"a/Dup.kt", "a/Dup.kt", "gradle.properties"},
+		"relative b": {"b/Dup.kt", "b/Dup.kt", "gradle.properties"},
+		"absolute b": {b, b, filepath.Join(repo, "gradle.properties")},
+	} {
+		res := writer.CheckFiles([]string{spelling.file}, "rules", repo)
+		got := res.CachedColumns.Findings()
+		if len(got) != 2 || got[0].File != spelling.want || got[1].File != spelling.wantOther {
+			t.Errorf("%s: hit names %+v, want %s and %s", name, got, spelling.want, spelling.wantOther)
+		}
+	}
+}
+
+// Another file an entry names is stored absolute and respelled like the
+// request: relative to the working directory when the request spelled its file
+// relative, so a scan from the project root and one from a subdirectory print
+// the paths a fresh analysis would (#2144).
+func TestFileEntryRespellsOtherFilesLikeTheRequest(t *testing.T) {
+	repo := t.TempDir()
+	lib := filepath.Join(repo, "lib")
+	if err := os.MkdirAll(lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(repo, "app", "A.kt")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("class A\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	c := &Cache{Files: make(map[string]FileEntry)}
+	c.SetHeader("1", "rules", []string{repo})
+	cols := scanner.CollectFindings([]scanner.Finding{
+		{File: "app/A.kt", Line: 1, Col: 1, Rule: "R", RuleSet: "s", Severity: "warning", Message: "m"},
+		{File: "gradle.properties", Line: 1, Col: 1, Rule: "R", RuleSet: "s", Severity: "warning", Message: "m"},
+	})
+	c.UpdateEntryColumns("app/A.kt", &cols)
+
+	namesFrom := func(dir, request string) []string {
+		t.Chdir(dir)
+		res := c.CheckFiles([]string{request}, "rules", repo)
+		var names []string
+		for _, f := range res.CachedColumns.Findings() {
+			names = append(names, f.File)
+		}
+		return names
+	}
+	if got := namesFrom(repo, "app/A.kt"); len(got) != 2 || got[0] != "app/A.kt" || got[1] != "gradle.properties" {
+		t.Errorf("from the project root: %v", got)
+	}
+	if got := namesFrom(lib, "../app/A.kt"); len(got) != 2 || got[0] != "../app/A.kt" || got[1] != "../gradle.properties" {
+		t.Errorf("from a subdirectory: %v", got)
 	}
 }

@@ -453,6 +453,40 @@ func GradlePropertiesFilesFor(scriptPath string) []string {
 	return nil
 }
 
+// GradlePropertyInputFilesFor lists the existing properties files the module-scope Gradle rules read for the build
+// script at scriptPath, beyond GradlePropertiesFilesFor's chain: the script's local.properties, and in the
+// directory holding settings.gradle(.kts) (the script's own without one) the gradle/gradle.properties,
+// local.properties and gradle/wrapper/gradle-wrapper.properties DependencyVerificationDisabled, UsingHttp and
+// ProxyPassword read. The pipeline folds them into the findings cache keys.
+func GradlePropertyInputFilesFor(scriptPath string) []string {
+	own := filepath.Dir(scriptPath)
+	root := own
+	for dir := own; ; {
+		if fileExists(filepath.Join(dir, "settings.gradle.kts")) || fileExists(filepath.Join(dir, "settings.gradle")) {
+			root = dir
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	var files []string
+	for _, candidate := range []string{
+		filepath.Join(own, "local.properties"),
+		filepath.Join(root, "gradle.properties"),
+		filepath.Join(root, "local.properties"),
+		filepath.Join(root, "gradle", "gradle.properties"),
+		filepath.Join(root, "gradle", "wrapper", "gradle-wrapper.properties"),
+	} {
+		if fileExists(candidate) {
+			files = append(files, candidate)
+		}
+	}
+	return files
+}
+
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()

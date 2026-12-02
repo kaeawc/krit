@@ -195,8 +195,9 @@ var gradleFilesMemo runScoped[string]
 
 // gradleFilesFingerprint hashes the Gradle inputs a rule reads from beside the build scripts the scan holds
 // (#1975): each script's gradle.properties files (rules.GradlePropertiesFilesFor, which ObsoleteKotlinVersionFlags
-// and the other property rules read) and every version catalog source librarymodel's discovery finds for it,
-// each with its kind and accessor name. A project-scope rule such as VersionCatalogDuplicateVersion reads the
+// and the other property rules read), the other properties files the module-scope rules read
+// (rules.GradlePropertyInputFilesFor: local.properties, gradle/gradle.properties, the wrapper properties; #2144),
+// and every version catalog source librarymodel's discovery finds for it, each with its kind and accessor name. A project-scope rule such as VersionCatalogDuplicateVersion reads the
 // catalog of the module graph's root and reports on it, which no source hash covers. Discovery runs again every
 // run, so a created or deleted file, and a settings edit that changes which catalogs are imported, move the key,
 // and the content of every file found is keyed. The fingerprint is computed once per run for every key that folds
@@ -212,6 +213,9 @@ func gradleFilesFingerprint(project *android.Project) string {
 		var sources []string
 		for _, script := range project.GradlePaths {
 			for _, props := range rules.GradlePropertiesFilesFor(script) {
+				propertySet[props] = true
+			}
+			for _, props := range rules.GradlePropertyInputFilesFor(script) {
 				propertySet[props] = true
 			}
 			found, _ := discovery.FindVersionCatalogSourcesForGradlePath(script)

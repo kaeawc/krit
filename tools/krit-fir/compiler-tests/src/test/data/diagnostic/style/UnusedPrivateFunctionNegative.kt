@@ -7,6 +7,7 @@ import kotlin.reflect.KProperty
 
 annotation class Preview
 annotation class Provides
+annotation class Inject
 annotation class Test
 annotation class JvmStatic2
 annotation class BigPreviews
@@ -110,6 +111,16 @@ private fun wrappedPreview() {}
 
 @Provides
 private fun provided(): Int = 1
+
+class MethodInjected {
+    var value = 0
+
+    // Method injection: the DI framework's generated members injector calls it.
+    @Inject
+    private fun injectValue(v: Int) {
+        value = v
+    }
+}
 
 class Tests {
     @Test

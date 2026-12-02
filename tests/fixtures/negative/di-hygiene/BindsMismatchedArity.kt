@@ -1,7 +1,8 @@
 package dihygiene
 
+import dagger.Binds
+
 annotation class Module
-annotation class Binds
 annotation class Named(val value: String)
 annotation class SomeQualifier
 

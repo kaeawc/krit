@@ -84,6 +84,8 @@ func (r *TestLifecycleOwnerInCoroutineRule) Meta() api.RuleDescriptor {
 				"released lifecycle-runtime-testing 2.11.1 and kotlinx-coroutines-test 1.10.2 classes.",
 			"As in the detector, the last assignment in the runTest body decides: `x.currentState = " +
 				"Lifecycle.State.X` reports, and a later assignment of another constant clears it.",
+			"An owner declared in the file as `TestLifecycleOwner(..., coroutineDispatcher = UnconfinedTestDispatcher(...) " +
+				"| Dispatchers.Unconfined)` is not reported: its setter runs inline and cannot hang.",
 		}}
 }
 
@@ -387,7 +389,8 @@ func (r *TestLifecycleOwnerInCoroutineRule) check(ctx *api.Context) {
 		if target == 0 || value == 0 || axlAssignsLocal(file, target) || !axlFieldLike(file, value) {
 			return
 		}
-		sets = axlRightmostName(file, target) == "currentState" && axlLifecycleStates[axlRightmostName(file, value)]
+		sets = axlRightmostName(file, target) == "currentState" && axlLifecycleStates[axlRightmostName(file, value)] &&
+			!axlOwnerDispatchesInline(file, target)
 	})
 	if !sets {
 		return
@@ -395,6 +398,59 @@ func (r *TestLifecycleOwnerInCoroutineRule) check(ctx *api.Context) {
 	_, nameNode, _ := acrCallCallee(file, call)
 	ctx.EmitAtNode(nameNode, "Incorrect use of currentState property inside of Coroutine, please use the "+
 		"suspending setCurrentState() function.")
+}
+
+// axlOwnerDispatchesInline reports whether the assignment target's receiver is declared in this file as
+// `TestLifecycleOwner(..., coroutineDispatcher = UnconfinedTestDispatcher(...) | Dispatchers.Unconfined)`. The
+// currentState setter's runBlocking then runs inline on the caller and cannot hang.
+func axlOwnerDispatchesInline(file *scanner.File, target uint32) bool {
+	last := flatLastNamedChild(file, target)
+	if last == 0 || file.FlatType(last) != "navigation_suffix" {
+		return false
+	}
+	decl := acrAssignableReceiverDeclaration(file, target, last)
+	if decl == 0 || file.FlatType(decl) != "property_declaration" {
+		return false
+	}
+	init := ktxPropertyInitializer(file, decl)
+	if init == 0 || !acrCallTargets(file, init, "androidx.lifecycle.testing", "TestLifecycleOwner") {
+		return false
+	}
+	suffix, ok := file.FlatFindChild(init, "call_suffix")
+	if !ok {
+		return false
+	}
+	args, ok := file.FlatFindChild(suffix, "value_arguments")
+	if !ok {
+		return false
+	}
+	position := 0
+	for arg := file.FlatFirstChild(args); arg != 0; arg = file.FlatNextSib(arg) {
+		if file.FlatType(arg) != "value_argument" {
+			continue
+		}
+		label := flatValueArgumentLabel(file, arg)
+		if label == "coroutineDispatcher" || (label == "" && position == 1) {
+			return axlIsUnconfinedDispatcher(file, flatValueArgumentExpression(file, arg))
+		}
+		position++
+	}
+	return false
+}
+
+// axlIsUnconfinedDispatcher reports whether expr is `UnconfinedTestDispatcher(...)` or `Dispatchers.Unconfined`.
+func axlIsUnconfinedDispatcher(file *scanner.File, expr uint32) bool {
+	if expr == 0 {
+		return false
+	}
+	if acrCallTargets(file, expr, "kotlinx.coroutines.test", "UnconfinedTestDispatcher") {
+		return true
+	}
+	switch strings.Join(strings.Fields(file.FlatNodeText(expr)), "") {
+	case "Dispatchers.Unconfined", "kotlinx.coroutines.Dispatchers.Unconfined":
+		return true
+	}
+	return false
 }
 
 // axlAssignsLocal reports whether an assignment target is a bare name declared as a local or parameter.

@@ -66,8 +66,9 @@ func (r *UnsafeLifecycleWhenUsageRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "UnsafeLifecycleWhenUsage", RuleSet: "android-lint", DefaultActive: true,
 		KnownLimitations: []string{
 			"Suspend calls are calls of same-file suspend functions the call can reach (receiverless calls of " +
-				"functions in an enclosing scope, calls on a value declared as that same-file class, and same-file " +
-				"extensions), of the kotlinx.coroutines top-level suspend " +
+				"functions in an enclosing scope or inherited from a same-file supertype, calls on a value declared as " +
+				"that same-file class, and same-file extensions; a receiverless call inside `with(other) { }` or " +
+				"`other.run { }` is not attributed to `other`), of the kotlinx.coroutines top-level suspend " +
 				"functions, and of suspend members (await, first, collect, send, ...) on a value declared as a " +
 				"kotlinx.coroutines Flow, Channel, Deferred or Job; " +
 				"View access is a call or property on a value declared as an android.view.View subclass. Calls are " +

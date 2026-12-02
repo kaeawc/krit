@@ -718,7 +718,7 @@ func catalogSourceCacheKey(sources []CatalogSource) string {
 }
 
 func (c VersionCatalog) PluginByIDOrAlias(idOrAlias string) (CatalogPlugin, bool) {
-	if plugin, ok := lookupCatalogAlias(c.Plugins, idOrAlias); ok {
+	if plugin, ok := c.Plugins[idOrAlias]; ok {
 		return plugin, true
 	}
 	for _, plugin := range c.Plugins {
@@ -726,7 +726,7 @@ func (c VersionCatalog) PluginByIDOrAlias(idOrAlias string) (CatalogPlugin, bool
 			return plugin, true
 		}
 	}
-	return CatalogPlugin{}, false
+	return lookupCatalogAlias(c.Plugins, idOrAlias)
 }
 
 func applyCatalogProfileFacts(profile *ProjectProfile, content string, cfgPluginIDs []string, catalog VersionCatalog, source string) {
@@ -915,29 +915,38 @@ func catalogAccessorToAlias(accessor string) string {
 	return strings.Join(strings.Split(accessor, "."), "-")
 }
 
-// catalogAliasKey is the form two spellings of a catalog alias are compared in: Gradle reads '-', '_' and '.' in an
-// alias as the same separator, so `androidx_corektx` is reached through libs.androidx.corektx, which
-// catalogAccessorToAlias maps to `androidx-corektx` (#2101).
-func catalogAliasKey(alias string) string {
-	return strings.NewReplacer("_", "-", ".", "-").Replace(alias)
+// sameCatalogAlias reports whether two catalog aliases name the same entry: Gradle reads '-', '_' and '.' in an alias
+// as one separator, so `androidx_corektx` is reached through libs.androidx.corektx, which catalogAccessorToAlias maps
+// to `androidx-corektx` (#2101). Every separator is one byte, so aliases of different lengths never match.
+func sameCatalogAlias(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		if a[i] != b[i] && (!isCatalogSeparator(a[i]) || !isCatalogSeparator(b[i])) {
+			return false
+		}
+	}
+	return true
 }
 
-// lookupCatalogAlias returns the entry of m keyed by alias, or by an alias that differs from it only in its
-// separators.
+func isCatalogSeparator(c byte) bool { return c == '-' || c == '_' || c == '.' }
+
+// lookupCatalogAlias returns the entry of m keyed by alias, or, failing that, by the alias that differs from it only
+// in its separators. Two such keys in one map (a merge of catalogs can produce them; Gradle rejects them in one)
+// resolve to the smaller key, so a repeated scan answers the same.
 func lookupCatalogAlias[V any](m map[string]V, alias string) (V, bool) {
 	if v, ok := m[alias]; ok {
 		return v, true
 	}
-	if len(m) > 0 && strings.ContainsAny(alias, "-_.") {
-		key := catalogAliasKey(alias)
-		for k, v := range m {
-			if catalogAliasKey(k) == key {
-				return v, true
-			}
+	var found V
+	best, ok := "", false
+	for k, v := range m {
+		if sameCatalogAlias(k, alias) && (!ok || k < best) {
+			found, best, ok = v, k, true
 		}
 	}
-	var zero V
-	return zero, false
+	return found, ok
 }
 
 func catalogLibraryAccessorToAlias(accessor string) (string, bool) {

@@ -1611,3 +1611,55 @@ fun Item(f: () -> Unit) { Row(Modifier.semantics { role = Role.Button }.then(Mod
 		})
 	}
 }
+
+// ComposeSemanticsMissingRole skips the built-in debug, playground and sandbox paths and the sources a configured
+// nonProductionPathMarkers marks, as ComposeTextFieldMissingLabel does (#2136).
+func TestComposeSemanticsMissingRole_NonProductionPaths(t *testing.T) {
+	var impl *rules.ComposeSemanticsMissingRoleRule
+	for _, r := range api.Registry {
+		if r.ID == "ComposeSemanticsMissingRole" {
+			impl = r.Implementation.(*rules.ComposeSemanticsMissingRoleRule)
+		}
+	}
+	if impl == nil {
+		t.Fatal("ComposeSemanticsMissingRole not registered")
+	}
+	const code = `
+package test
+
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+
+@Composable
+fun Row(modifier: Modifier) {}
+
+@Composable
+fun Settings(onTap: () -> Unit) {
+    Row(modifier = Modifier.clickable { onTap() })
+}
+`
+	run := func(path string) int { return len(runRuleByNameOnPath(t, "ComposeSemanticsMissingRole", path, code)) }
+	if n := run("app/src/main/kotlin/Settings.kt"); n != 1 {
+		t.Fatalf("a production path is reported, got %d", n)
+	}
+	for _, path := range []string{
+		"tools/playground/src/main/kotlin/Settings.kt",
+		"tools/sandbox/src/main/kotlin/Settings.kt",
+		"app/src/debug/kotlin/Settings.kt",
+	} {
+		if n := run(path); n != 0 {
+			t.Errorf("%s is developer tooling and should be skipped, got %d findings", path, n)
+		}
+	}
+	const prototype = "app/src/staging/kotlin/Settings.kt"
+	if n := run(prototype); n != 1 {
+		t.Fatalf("a path with no marker is reported by default, got %d", n)
+	}
+	saved := impl.NonProductionPathMarkers
+	t.Cleanup(func() { impl.NonProductionPathMarkers = saved })
+	impl.NonProductionPathMarkers = []string{"/src/staging/"}
+	if n := run(prototype); n != 0 {
+		t.Fatalf("a configured marker should skip the file, got %d", n)
+	}
+}

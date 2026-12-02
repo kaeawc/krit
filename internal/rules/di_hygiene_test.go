@@ -1522,3 +1522,31 @@ abstract class M3 {
 		t.Errorf("expected the @Singleton provider in the companion, got %v", findings)
 	}
 }
+
+func TestBindsMismatchedArityRequiresDaggerOrMetroAnnotation(t *testing.T) {
+	const body = `
+interface Foo
+
+abstract class M {
+    @Binds abstract fun bind(): Foo
+    @BindsOptionalOf abstract fun opt(x: Int): Foo
+}
+`
+	cases := []struct {
+		name, header string
+		want         int
+	}{
+		{"imported lookalike", "package test\n\nimport com.other.Binds\nimport com.other.BindsOptionalOf\n", 0},
+		{"dagger import", "package test\n\nimport dagger.Binds\nimport dagger.BindsOptionalOf\n", 2},
+		{"metro import", "package test\n\nimport dev.zacsweers.metro.Binds\nimport dev.zacsweers.metro.BindsOptionalOf\n", 2},
+		{"local lookalike", "package test\n\nannotation class Binds\nannotation class BindsOptionalOf\n", 0},
+		{"no import or declaration", "package test\n\n", 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runRuleByName(t, "BindsMismatchedArity", tc.header+body); len(got) != tc.want {
+				t.Fatalf("want %d findings, got %d: %v", tc.want, len(got), got)
+			}
+		})
+	}
+}

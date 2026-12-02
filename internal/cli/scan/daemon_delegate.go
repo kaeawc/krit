@@ -953,9 +953,6 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 		includeColumns = true
 		wireFormat = "json"
 	}
-	// In-process, --no-type-inference turns the type oracle off (the resolver
-	// it gates is not pre-built); source-level inference still runs (#1973).
-	noTypeOracle := *f.NoTypeOracle || *f.NoTypeInfer
 	return daemon.AnalyzeProjectArgs{
 		Paths:                     paths,
 		Cwd:                       callerCwd(),
@@ -989,7 +986,7 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 		OracleBackend:             *f.OracleBackend,
 		Fir:                       *f.Fir && !*f.NoFir,
 		NoFir:                     *f.NoFir || !*f.Fir,
-		NoTypeOracle:              noTypeOracle,
+		NoTypeOracle:              *f.NoTypeOracle,
 		NoCacheOracle:             *f.NoCacheOracle,
 		GradleModel:               *f.GradleModel,
 		NoGradleModel:             *f.NoGradleModel,

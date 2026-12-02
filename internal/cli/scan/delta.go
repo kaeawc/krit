@@ -225,9 +225,6 @@ func deltaSnapshotArgsForFlags(f *scanFlags, paths []string, repoRoot, tmp strin
 	case *f.NoGradleModel:
 		args = append(args, "--no-gradle-model")
 	}
-	if *f.NoTypeInfer {
-		args = append(args, "--no-type-inference")
-	}
 	if *f.NoTypeOracle {
 		args = append(args, "--no-type-oracle")
 	}

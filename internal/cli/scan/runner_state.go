@@ -613,9 +613,7 @@ func (r *runner) filterRules() (handled bool, code int) {
 // scan.go:431-445 line-for-line.
 func (r *runner) bootstrapResolver() {
 	r.tracker.TrackVoid("bootstrapResolver", func() {
-		if !*r.f.NoTypeInfer {
-			r.resolver = typeinfer.NewResolver()
-		}
+		r.resolver = typeinfer.NewResolver()
 		r.reporter = installDiagnosticReporter(*r.f.Verbose)
 
 		runOutputTypesFlag(outputTypesOpts{

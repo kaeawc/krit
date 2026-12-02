@@ -68,7 +68,7 @@ in-process) and a row here.
 | `--no-resource-cache` | not needed | the daemon keeps no on-disk resource index cache |
 | `--clear-cache`, `--clear-matrix-cache` | in-process | a running daemon's clear verbs serve them first; with no daemon they clear in-process |
 | `--no-matrix-cache` | not needed | read by `--experiment-matrix`, which runs in-process |
-| `--no-type-inference` | forwarded | `no_type_oracle`: in-process the flag turns the type oracle off, and source inference still runs |
+| `--no-type-inference` | forwarded | deprecated alias of `--no-type-oracle`; sent as `no_type_oracle` |
 | `--no-type-oracle`, `--no-cache-oracle` | forwarded | `no_type_oracle`, `no_cache_oracle` |
 | `--oracle-backend` | forwarded | `oracle_backend`, validated by the daemon |
 | `--no-oracle-filter` | in-process | changes which files the resident type oracle loads; it is the findings-equivalence baseline for the filter |
@@ -549,10 +549,9 @@ process-wide state for one scan keeps that scan in-process (#1956):
   findings-equivalence baseline for the oracle filter, and would change what
   the daemon's resident oracle has loaded.
 
-`--no-type-inference` is forwarded as `no_type_oracle`. In-process it only
-turns the type oracle off: the resolver it gates is not pre-built, and the
-index phase builds the source-level resolver anyway, so a delegated scan asks
-the daemon for no type oracle and gets the same findings. `--disable-related`
+`--no-type-inference` is a deprecated alias of `--no-type-oracle` (it warns on
+stderr, then sets the same flag), so it is forwarded as `no_type_oracle`.
+In-process it only turns the type oracle off; source-level inference still runs. `--disable-related`
 is resolved by the CLI, which adds the related rules (from each rule's
 `RelatedRules` metadata) to the `disable_rules` list it sends. `--strict` rides
 on the `strict` field the daemon has honoured since #229.

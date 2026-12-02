@@ -12,8 +12,8 @@ complete -c krit -l all-rules -d 'Enable all rules'
 complete -c krit -l no-cache -d 'Disable cache'
 complete -c krit -l clear-cache -d 'Delete cache and exit'
 complete -c krit -l cache-dir -d 'Override incremental cache directory' -xa '(__fish_complete_directories)'
-complete -c krit -l no-type-inference -d 'Disable type inference'
-complete -c krit -l no-type-oracle -d 'Disable type oracle'
+complete -c krit -l no-type-oracle -d 'Skip the JVM type oracle'
+complete -c krit -l no-type-inference -d 'Deprecated alias of --no-type-oracle'
 complete -c krit -l daemon -d 'Enable persistent type oracle daemon'
 complete -c krit -l input-types -d 'Load pre-built type oracle JSON' -rF
 complete -c krit -l output-types -d 'Output type oracle JSON' -rF

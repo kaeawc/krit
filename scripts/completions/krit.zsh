@@ -16,8 +16,8 @@ _krit() {
         '--no-cache[Disable incremental cache]' \
         '--clear-cache[Delete cache and exit]' \
         '--cache-dir[Override incremental cache directory]:dir:_directories' \
-        '--no-type-inference[Disable type inference]' \
-        '--no-type-oracle[Disable type oracle]' \
+        '--no-type-oracle[Skip the JVM type oracle]' \
+        '--no-type-inference[Deprecated alias of --no-type-oracle]' \
         '--daemon[Enable persistent type oracle daemon]' \
         '--input-types[Load pre-built type oracle JSON]:file:_files -g "*.json"' \
         '--output-types[Output type oracle JSON]:file:_files -g "*.json"' \

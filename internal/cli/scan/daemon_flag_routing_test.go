@@ -61,7 +61,7 @@ var forwardedScanFlags = []scanFlagRoute{
 	{name: "no-cache", why: "no_cache, confirmed by resident_state_bypassed"},
 	{name: "no-parse-cache", why: "no_parse_cache, confirmed by parse_cache_bypassed"},
 	{name: "list-rules", why: "list-rules meta verb"},
-	{name: "no-type-inference", why: "no_type_oracle: in-process, the flag turns the type oracle off and source inference still runs"},
+	{name: "no-type-inference", why: "deprecated alias of --no-type-oracle; sent as no_type_oracle"},
 	{name: "validate-config", why: "validate-config meta verb"},
 	{name: "input-types", value: "types.json", why: "input_types_path, absolute"},
 	{name: "output-types", value: "types.json", why: "dump-types meta verb"},
@@ -233,7 +233,8 @@ func outcomeFor(t *testing.T, repoDir string, args []string) delegationOutcome {
 	if err := fs.Parse(args); err != nil {
 		t.Fatalf("parse %q: %v", args, err)
 	}
-	if *f.PerfRules { // as Run does before delegating
+	applyNoTypeInferenceAlias(f, io.Discard) // as Run does before delegating
+	if *f.PerfRules {
 		*f.Perf = true
 	}
 	verb, ok := scanDelegation(f, fs, fs.Args(), repoDir)

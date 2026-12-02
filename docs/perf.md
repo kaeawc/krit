@@ -302,18 +302,15 @@ it if you have headroom and Krit is CPU-bound.
 These reduce precision in exchange for time. Off by default; flip when you
 need the throughput more than the accuracy.
 
-### `--no-type-inference`
-
-Turns the JVM type oracle off, as `--no-type-oracle` does, and a
-daemon-delegated scan sends it as `--no-type-oracle`. Despite the name,
-source-level type inference still runs: the index phase builds the resolver
-whether or not the flag is set (#1973).
-
 ### `--no-type-oracle`
 
 Skips the JVM-backed krit-fir type oracle entirely. Strictly faster
 than `--no-cache-oracle`. Loses precision on rules tagged `NeedsOracle` —
-they're skipped instead of running with degraded data.
+they're skipped instead of running with degraded data. Source-level type
+inference still runs: the index phase builds the resolver either way.
+
+`--no-type-inference` is a deprecated alias: it does the same and prints a
+warning naming `--no-type-oracle` (#1973).
 
 ### `--no-fir`
 

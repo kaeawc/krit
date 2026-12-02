@@ -17,8 +17,8 @@ _krit() {
         '--no-cache[Disable incremental cache]' \
         '--clear-cache[Delete cache and exit]' \
         '--cache-dir[Override incremental cache directory]:dir:_directories' \
-        '--no-type-inference[Disable type inference]' \
-        '--no-type-oracle[Disable type oracle]' \
+        '--no-type-oracle[Skip the JVM type oracle]' \
+        '--no-type-inference[Deprecated alias of --no-type-oracle]' \
         '--daemon[Enable persistent type oracle daemon]' \
         '--gradle-model[Exported Gradle model directory]:dir:_directories' \
         '--no-gradle-model[Disable Gradle model discovery]' \

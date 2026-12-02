@@ -79,3 +79,24 @@ class Outer {
 		t.Fatalf("expected a custom FragmentFactory fragment to be skipped, got %v", findings)
 	}
 }
+
+func TestFragmentConstructor_ClassLevelInjectIsSkipped(t *testing.T) {
+	src := `package p
+
+import androidx.fragment.app.Fragment
+
+class Repo
+
+@Inject
+class ClassInjected(private val repo: Repo) : Fragment()
+
+@AssistedInject
+class ClassAssisted(private val repo: Repo) : Fragment()
+
+class Plain(private val repo: Repo) : Fragment()
+`
+	findings := runRuleByName(t, "FragmentConstructor", src)
+	if len(findings) != 1 || findings[0].Line != 13 {
+		t.Fatalf("expected only the unannotated Plain fragment on line 13, got %v", findings)
+	}
+}

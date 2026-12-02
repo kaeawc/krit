@@ -66,7 +66,7 @@ var fragmentSuperclasses = []string{
 type fragmentConstructorState struct {
 	hasNoArgCtor bool
 	hasParamCtor bool
-	// hasInjectCtor is true when a constructor is DI-annotated, which implies a custom FragmentFactory.
+	// hasInjectCtor is true when the class or a constructor is DI-annotated, which implies a custom FragmentFactory.
 	hasInjectCtor bool
 	// privateNoArgCtor is the first declared no-arg constructor marked private or protected, or 0.
 	privateNoArgCtor uint32
@@ -89,6 +89,10 @@ func fragmentCtorIsInjectAnnotatedFlat(file *scanner.File, ctor uint32) bool {
 
 func fragmentConstructorStateFlat(file *scanner.File, classDecl uint32) fragmentConstructorState {
 	state := fragmentConstructorState{}
+	// A class-level @Inject / @AssistedInject (Metro style) means the same as one on the primary constructor.
+	if hasAnnotationFlat(file, classDecl, "Inject") || hasAnnotationFlat(file, classDecl, "AssistedInject") {
+		state.hasInjectCtor = true
+	}
 	hasPrimary, hasSecondary, implicitPrimary := false, false, false
 	// record notes one constructor. A primary constructor whose parameters all have defaults, or a
 	// secondary one annotated @JvmOverloads, also gets a JVM no-arg overload. Visibility is not considered.

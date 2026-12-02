@@ -133,8 +133,9 @@ internal object FragmentConstructor :
         @OptIn(DirectDeclarationsAccess::class)
         val constructors = declaration.declarations.filterIsInstance<FirConstructor>()
         if (constructors.isEmpty()) return
-        // A DI-annotated constructor means a custom FragmentFactory builds the class.
-        if (constructors.any { isInjectAnnotated(it) }) return
+        // A DI-annotated class or constructor (Metro puts the annotation on the
+        // class) means a custom FragmentFactory builds the class.
+        if (declaration.hasAnnotationNamed(injectAnnotationNames) || constructors.any { isInjectAnnotated(it) }) return
         // Go reports the declaration's first line, where its modifier list
         // (annotations included) starts, else the `class` keyword.
         val anchor = source.getChild(KtNodeTypes.MODIFIER_LIST, depth = 1)

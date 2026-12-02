@@ -266,3 +266,107 @@ class Screen : Fragment() {
 		t.Errorf("star-imported androidx Fragment: want 1 finding, got %v", got)
 	}
 }
+
+// An owner built with an unconfined dispatcher runs the setter's runBlocking inline, so it cannot hang (#2135).
+func TestTestLifecycleOwnerInCoroutineUnconfinedOwner(t *testing.T) {
+	header := `package com.example
+
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.testing.TestLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+
+`
+	cases := []struct {
+		name, body string
+		want       int
+	}{
+		{"top-level unconfined test dispatcher", `
+private val pageOwner = TestLifecycleOwner(Lifecycle.State.RESUMED, coroutineDispatcher = UnconfinedTestDispatcher())
+fun t() = runTest { pageOwner.currentState = Lifecycle.State.CREATED }`, 0},
+		{"local unconfined test dispatcher", `
+fun t() = runTest {
+    val owner = TestLifecycleOwner(coroutineDispatcher = UnconfinedTestDispatcher())
+    owner.currentState = Lifecycle.State.STARTED
+}`, 0},
+		{"Dispatchers.Unconfined", `
+fun t() = runTest {
+    val owner = TestLifecycleOwner(coroutineDispatcher = Dispatchers.Unconfined)
+    owner.currentState = Lifecycle.State.STARTED
+}`, 0},
+		{"positional dispatcher", `
+fun t() = runTest {
+    val owner = TestLifecycleOwner(Lifecycle.State.CREATED, UnconfinedTestDispatcher())
+    owner.currentState = Lifecycle.State.STARTED
+}`, 0},
+		{"class member owner, implicit receiver", `
+class Holder {
+    private val owner = TestLifecycleOwner(coroutineDispatcher = UnconfinedTestDispatcher())
+    fun t() = runTest { owner.currentState = Lifecycle.State.STARTED }
+}`, 0},
+		{"positional Dispatchers.Unconfined", `
+fun t() = runTest {
+    val owner = TestLifecycleOwner(Lifecycle.State.CREATED, Dispatchers.Unconfined)
+    owner.currentState = Lifecycle.State.STARTED
+}`, 0},
+		{"owner declared in another function", `
+val shared = TestLifecycleOwner()
+fun t() = runTest {
+    val local = TestLifecycleOwner(coroutineDispatcher = UnconfinedTestDispatcher())
+    shared.currentState = Lifecycle.State.STARTED
+}`, 1},
+		{"standard test dispatcher still reports", `
+fun t() = runTest {
+    val owner = TestLifecycleOwner(coroutineDispatcher = StandardTestDispatcher())
+    owner.currentState = Lifecycle.State.STARTED
+}`, 1},
+		{"no dispatcher still reports", `
+fun t() = runTest {
+    val owner = TestLifecycleOwner()
+    owner.currentState = Lifecycle.State.STARTED
+}`, 1},
+		{"other receiver still reports", `
+fun t(owner: TestLifecycleOwner) = runTest {
+    owner.currentState = Lifecycle.State.STARTED
+}`, 1},
+		{"another owner is not exempted", `
+fun t() = runTest {
+    val safe = TestLifecycleOwner(coroutineDispatcher = UnconfinedTestDispatcher())
+    val owner = TestLifecycleOwner()
+    owner.currentState = Lifecycle.State.STARTED
+}`, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runAxlRule(t, "TestLifecycleOwnerInCoroutine", "T.kt", header+tc.body, librarymodel.ProjectProfile{})
+			if len(got) != tc.want {
+				t.Fatalf("want %d findings, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
+// A Dispatchers that is not kotlinx.coroutines.Dispatchers does not make an owner safe.
+func TestTestLifecycleOwnerInCoroutineLookalikeDispatchers(t *testing.T) {
+	src := `package com.example
+
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.testing.TestLifecycleOwner
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.test.runTest
+
+object Dispatchers {
+    val Unconfined: CoroutineDispatcher? = null
+}
+
+fun t() = runTest {
+    val owner = TestLifecycleOwner(coroutineDispatcher = Dispatchers.Unconfined)
+    owner.currentState = Lifecycle.State.STARTED
+}
+`
+	if got := runAxlRule(t, "TestLifecycleOwnerInCoroutine", "T.kt", src, librarymodel.ProjectProfile{}); len(got) != 1 {
+		t.Fatalf("want 1 finding for a lookalike Dispatchers, got %v", got)
+	}
+}

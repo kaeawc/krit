@@ -531,7 +531,7 @@ func registerCoroutinesSleepInsteadOfDelay() {
 			idx, file := ctx.Idx, ctx.File
 			if file.FlatType(idx) == "callable_reference" {
 				// detekt also reports a reference passed as an argument, such as `run(Thread::sleep)`, not a stored one.
-				if !isThreadSleepSpelling(file.FlatNodeText(idx), "::") || !isCallArgumentFlat(file, idx) || !isInsideSuspendContextFlat(file, idx) {
+				if !isThreadSleepSpelling(file.FlatNodeText(idx), "::") || !isCallArgumentFlat(file, idx) || !isInsideRealTimeSuspendContextFlat(file, idx) {
 					return
 				}
 				ctx.Emit(r.Finding(file, file.FlatRow(idx)+1, file.FlatCol(idx)+1, sleepInsteadOfDelayMessage))
@@ -547,7 +547,7 @@ func registerCoroutinesSleepInsteadOfDelay() {
 			if !isThreadSleepSpelling(file.FlatNodeText(callee), ".") {
 				return
 			}
-			if !isInsideSuspendContextFlat(file, idx) {
+			if !isInsideRealTimeSuspendContextFlat(file, idx) {
 				return
 			}
 			f := r.Finding(file, callLine(file, idx), callCol(file, idx), sleepInsteadOfDelayMessage)

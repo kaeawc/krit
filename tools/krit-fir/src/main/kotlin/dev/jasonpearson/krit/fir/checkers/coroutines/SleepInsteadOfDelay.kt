@@ -2,6 +2,7 @@ package dev.jasonpearson.krit.fir.checkers.coroutines
 
 import dev.jasonpearson.krit.fir.FirRule
 import dev.jasonpearson.krit.fir.report
+import dev.jasonpearson.krit.fir.support.classIdOf
 import dev.jasonpearson.krit.fir.support.hasSuspendFunctionType
 import dev.jasonpearson.krit.fir.support.runsInPlace
 import dev.jasonpearson.krit.fir.support.unwrapArgument
@@ -21,6 +22,8 @@ import org.jetbrains.kotlin.fir.expressions.FirCallableReferenceAccess
 import org.jetbrains.kotlin.fir.expressions.FirFunctionCall
 import org.jetbrains.kotlin.fir.references.toResolvedCallableSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirCallableSymbol
+import org.jetbrains.kotlin.fir.types.classId
+import org.jetbrains.kotlin.fir.types.coneTypeOrNull
 import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 
@@ -34,7 +37,9 @@ import org.jetbrains.kotlin.name.Name
 // callee to java.lang.Thread.sleep and reads the context from the compiler:
 // the enclosing function is `suspend`, or the enclosing lambda has a suspend
 // function type, looking outward through lambdas of inline calls and local
-// variable initializers. A crossinline lambda can run later outside the
+// variable initializers. A suspend function or lambda whose receiver is
+// kotlinx.coroutines.test.TestScope (the runTest body) is not one: delay()
+// there runs on virtual time. A crossinline lambda can run later outside the
 // coroutine, so it is looked through only for suspendCoroutine and
 // suspendCancellableCoroutine, which run it before they suspend. Like Go it
 // also reports a `Thread::sleep` reference passed as a call argument, on the
@@ -49,6 +54,7 @@ internal object SleepInsteadOfDelay : FirFunctionCallChecker(MppCheckerKind.Comm
     private const val MESSAGE = "This use of Thread.sleep() inside a suspend function should be replaced by delay()."
     private val threadFqName = FqName("java.lang.Thread")
     private val sleepName = Name.identifier("sleep")
+    private val testScopeId = classIdOf("kotlinx.coroutines.test", "TestScope")
 
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(expression: FirFunctionCall) {
@@ -72,6 +78,11 @@ internal object SleepInsteadOfDelay : FirFunctionCallChecker(MppCheckerKind.Comm
         return id.callableName == sleepName && id.classId?.asSingleFqName() == threadFqName
     }
 
+    // delay() in the runTest body or a TestScope receiver lambda or function runs on the test scheduler's
+    // virtual clock, so a Thread.sleep there is a deliberate wall-clock wait and delay() would not replace it.
+    private fun hasTestScopeReceiver(function: FirFunction): Boolean =
+        function.receiverParameter?.typeRef?.coneTypeOrNull?.classId == testScopeId
+
     // The nearest enclosing function decides, passing through lambdas that run in place and the
     // initializers of local variables, which run in the enclosing function.
     context(context: CheckerContext)
@@ -80,11 +91,11 @@ internal object SleepInsteadOfDelay : FirFunctionCallChecker(MppCheckerKind.Comm
         for (index in elements.indices.reversed()) {
             val verdict = when (val element = elements[index]) {
                 is FirAnonymousFunction -> when {
-                    hasSuspendFunctionType(element) -> true
+                    hasSuspendFunctionType(element) -> !hasTestScopeReceiver(element)
                     runsInPlace(elements, index, element) -> null
                     else -> false
                 }
-                is FirNamedFunction -> element.symbol.isSuspend
+                is FirNamedFunction -> element.symbol.isSuspend && !hasTestScopeReceiver(element)
                 is FirProperty -> if (element.isLocal) null else false
                 is FirFunction, is FirClass -> false
                 else -> null

@@ -180,23 +180,57 @@ var coroutineBuilders = map[string]bool{
 // collide. Classified per roadmap/17.
 func (r *SleepInsteadOfDelayRule) Confidence() float64 { return api.ConfidenceMedium }
 
-func isInsideSuspendContextFlat(file *scanner.File, idx uint32) bool {
+// isInsideRealTimeSuspendContextFlat reports whether idx runs in a suspend function or coroutine-builder lambda, except the contexts where delay() runs on
+// a test scheduler's virtual clock: the body of runTest and a function with a TestScope receiver. A
+// Thread.sleep there is a deliberate wall-clock wait, and delay() would not replace it.
+func isInsideRealTimeSuspendContextFlat(file *scanner.File, idx uint32) bool {
+	suspend, virtualTime := nearestSuspendContextFlat(file, idx)
+	return suspend && !virtualTime
+}
+
+// nearestSuspendContextFlat walks outward to the nearest suspend function or coroutine-builder lambda.
+// virtualTime is true when that context is the runTest body or a function with a TestScope receiver.
+func nearestSuspendContextFlat(file *scanner.File, idx uint32) (suspend, virtualTime bool) {
 	for p, ok := file.FlatParent(idx); ok; p, ok = file.FlatParent(p) {
 		switch file.FlatType(p) {
 		case "function_declaration":
-			return hasSuspendModifierFlat(file, p)
+			return hasSuspendModifierFlat(file, p), functionHasTestScopeReceiverFlat(file, p)
 		case "lambda_literal":
 			name := lambdaCalleeNameFlat(file, p)
 			if coroutineBuilders[name] {
-				return true
+				return true, name == "runTest"
 			}
 			// An inline lambda runs in the caller's context, so keep looking outward.
 			if !inlineLambdaFunctions[name] {
-				return false
+				return false, false
 			}
 		}
 	}
+	return false, false
+}
+
+// functionHasTestScopeReceiverFlat reports whether fn is an extension on kotlinx.coroutines.test.TestScope.
+func functionHasTestScopeReceiverFlat(file *scanner.File, fn uint32) bool {
+	// The receiver is the child before the "." that precedes the function name.
+	recv := uint32(0)
+	for child := file.FlatFirstChild(fn); child != 0; child = file.FlatNextSib(child) {
+		switch file.FlatType(child) {
+		case "user_type", "receiver_type":
+			recv = child
+		case ".":
+			if recv == 0 {
+				return false
+			}
+			return isTestScopeText(strings.Join(strings.Fields(file.FlatNodeText(recv)), ""))
+		case "function_value_parameters", "simple_identifier":
+			return false
+		}
+	}
 	return false
+}
+
+func isTestScopeText(text string) bool {
+	return text == "TestScope" || text == "kotlinx.coroutines.test.TestScope"
 }
 
 // inlineLambdaFunctions are stdlib inline functions whose lambda runs in the caller's context, so a

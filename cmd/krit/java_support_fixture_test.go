@@ -94,7 +94,6 @@ func runJavaSupportFixture(t *testing.T, project string) javaSupportReport {
 	t.Helper()
 	stdout, stderr, code := runKrit(t,
 		"--no-cache",
-		"--no-type-inference",
 		"--no-type-oracle",
 		"--all-rules",
 		"--perf",

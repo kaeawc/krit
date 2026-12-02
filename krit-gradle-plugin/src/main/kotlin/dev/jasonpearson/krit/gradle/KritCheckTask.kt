@@ -273,7 +273,7 @@ abstract class KritCheckTask @Inject constructor(
         if (config.isPresent) { add("--config"); add(config.get().asFile.absolutePath) }
         if (baseline.isPresent) { add("--baseline"); add(baseline.get().asFile.absolutePath) }
         if (noCache.get()) add("--no-cache")
-        if (!typeInference.get()) add("--no-type-inference")
+        if (!typeInference.get()) add("--no-type-oracle")
         if (!fir.get()) add("--no-fir")
         if (cacheDir.isPresent) { add("--cache-dir"); add(cacheDir.get().asFile.absolutePath) }
         if (basePath.isPresent) { add("--base-path"); add(basePath.get().asFile.absolutePath) }

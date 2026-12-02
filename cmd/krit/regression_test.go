@@ -107,7 +107,6 @@ func runRegressionScan(t *testing.T, projectPath string) []normalizedFinding {
 		"--no-daemon",
 		"-f", "json",
 		"-no-cache",
-		"-no-type-inference",
 		"-no-type-oracle",
 		"-q",
 		projectPath,

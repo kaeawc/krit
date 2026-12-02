@@ -32,7 +32,7 @@ func serializableUsageRule(t *testing.T) (*api.Rule, *rules.SerializableUsageRul
 
 // runSerializableUsage runs the rule over a project of the given files (relative path -> source), with a source
 // resolver indexed over all of them as the pipeline builds it, and returns `path:line:col` for each finding, sorted.
-// A nil resolver runs the rule as `--no-type-inference` does.
+// A nil resolver runs the rule as `--no-type-oracle` does.
 func runSerializableUsage(t *testing.T, srcs map[string]string, withResolver bool) []string {
 	t.Helper()
 	rule, _ := serializableUsageRule(t)

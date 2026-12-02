@@ -116,7 +116,7 @@ abstract class KritFormatTask @Inject constructor(
             add("-j"); add(parallel.get().toString())
             if (config.isPresent) { add("--config"); add(config.get().asFile.absolutePath) }
             if (noCache.get()) add("--no-cache")
-            if (!typeInference.get()) add("--no-type-inference")
+            if (!typeInference.get()) add("--no-type-oracle")
             add("-q")
             sourceFiles.forEach { add(it.absolutePath) }
         }

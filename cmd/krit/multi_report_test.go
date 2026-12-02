@@ -67,7 +67,7 @@ func TestMultipleReportsFromOneRun(t *testing.T) {
 		"checkstyle": filepath.Join(out, "krit.xml"),
 		"plain":      filepath.Join(out, "krit.txt"),
 	}
-	args := []string{"--no-daemon", "--no-cache", "--no-type-inference", "--no-type-oracle",
+	args := []string{"--no-daemon", "--no-cache", "--no-type-oracle",
 		"--enable-rules", "UnusedVariable", "--disable-rules", "InvalidPackageDeclaration"}
 	for _, format := range []string{"json", "sarif", "checkstyle", "plain"} {
 		args = append(args, "--report", format+"="+reports[format])

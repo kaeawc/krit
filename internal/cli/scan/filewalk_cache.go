@@ -20,7 +20,7 @@ import (
 
 const (
 	filewalkCacheMagic    uint32 = 0x4b465743 // "KFWC"
-	filewalkCacheVersion  uint32 = 2          // v2: racily-clean directories are not cached
+	filewalkCacheVersion  uint32 = 3          // v3: user excludes match below the scan root; v2: racily-clean directories are not cached
 	filewalkCacheDirName         = "filewalk-cache"
 	filewalkCacheFileName        = "index.bin"
 	filewalkHeaderSize           = 4 + 4 + 4 + 8 // magic + version + crc32 + length (bytes)
@@ -59,24 +59,9 @@ func (f FilewalkFilters) Match(name string) bool {
 
 // isExcluded reports whether path, found while walking root, should be
 // skipped. Mirrors internal/scanner: the built-in test-data heuristic sees
-// only the part of path below root (#1549), and user exclusion patterns see
-// the whole path.
+// only the part of path below root (#1549), and so do user exclusion patterns (#1701).
 func (f FilewalkFilters) isExcluded(root, path string) bool {
-	return fileignore.TestDataPathUnder(root, path) || f.excludedByPattern(path)
-}
-
-// excludedByPattern reports whether a user-specified exclude pattern
-// matches path.
-func (f FilewalkFilters) excludedByPattern(path string) bool {
-	for _, pattern := range f.Excludes {
-		if matched, _ := filepath.Match(pattern, filepath.Base(path)); matched {
-			return true
-		}
-		if strings.Contains(path, strings.Trim(pattern, "*")) {
-			return true
-		}
-	}
-	return false
+	return fileignore.TestDataPathUnder(root, path) || fileignore.ExcludedByPatternUnder(root, path, f.Excludes)
 }
 
 // filewalkPayload is the gob-encoded body of the on-disk cache. It is
@@ -197,7 +182,7 @@ func CollectFilesCachedWithIndex(roots []string, filters FilewalkFilters, cacheD
 			// A file named on the command line is a direct request, so the
 			// built-in test-data heuristic does not drop it; user excludes
 			// still apply.
-			if filters.Match(filepath.Base(root)) && !fileignore.DefaultPrunedWithinRepo(root) && !filters.excludedByPattern(root) {
+			if filters.Match(filepath.Base(root)) && !fileignore.DefaultPrunedWithinRepo(root) && !fileignore.ExcludedByPatternUnder(filepath.Dir(root), root, filters.Excludes) {
 				out = append(out, root)
 			}
 			continue

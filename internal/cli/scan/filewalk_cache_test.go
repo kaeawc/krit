@@ -622,3 +622,22 @@ func TestCollectFilesCached_TestDataMatchedBelowRootOnly(t *testing.T) {
 		}
 	})
 }
+
+// User excludes match the path below the scan root, so a checkout under a folder named build is still scanned
+// while a build folder inside the project is excluded (#1701).
+func TestFilewalkExcludesIgnoreFoldersAboveTheRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "build", "repo")
+	cache := t.TempDir()
+	keep := filepath.Join(root, "src", "Keep.kt")
+	writeFile(t, keep, "")
+	writeFile(t, filepath.Join(root, "gen", "build", "Skip.kt"), "")
+
+	filters := FilewalkFilters{Extensions: []string{".kt"}, Excludes: []string{"**/build/**"}}
+	got, err := CollectFilesCached([]string{root}, filters, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != keep {
+		t.Fatalf("got %v, want only %s", got, keep)
+	}
+}

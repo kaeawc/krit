@@ -2188,7 +2188,7 @@ func countOf(n int, noun string) string {
 	return strconv.Itoa(n) + " " + noun + "s"
 }
 
-// underSourceDirs keeps the files that lie under one of dirs and are not in a directory the oracle
+// underSourceDirs keeps the files that lie under one of dirs and are not in a directory below it that the oracle
 // never compiles (test data). Build scripts and other Kotlin outside the source sets are dropped:
 // the oracle has no module for them.
 func underSourceDirs(files, dirs []string) []string {
@@ -2199,12 +2199,12 @@ func underSourceDirs(files, dirs []string) []string {
 	var out []string
 	for _, f := range files {
 		abs := filepath.Clean(oracle.AbsolutePath(f))
-		if strings.Contains(abs, "/testData/") || strings.Contains(abs, "/test-resources/") {
-			continue
-		}
 		for dir := filepath.Dir(abs); ; dir = filepath.Dir(dir) {
 			if roots[dir] {
-				out = append(out, f)
+				// Only the part below the source directory counts: a checkout under testData/ is analysed.
+				if !oracle.ExcludedByDefaultUnder(dir, abs) {
+					out = append(out, f)
+				}
 				break
 			}
 			if parent := filepath.Dir(dir); parent == dir {

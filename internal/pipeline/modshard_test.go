@@ -20,3 +20,14 @@ func TestUnderSourceDirsKeepsOnlySourceSetFiles(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// A checkout under a folder named testData is still analysed: only the part below the source directory counts
+// (#1701).
+func TestUnderSourceDirsIgnoresTestDataAboveTheSourceDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "testData", "repo", "lib", "src", "main", "kotlin")
+	files := []string{filepath.Join(dir, "A.kt"), filepath.Join(dir, "test-resources", "B.kt")}
+	got := underSourceDirs(files, []string{dir})
+	if len(got) != 1 || got[0] != files[0] {
+		t.Fatalf("got %v, want only %s", got, files[0])
+	}
+}

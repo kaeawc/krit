@@ -1,0 +1,2 @@
+### Fixed
+- A daemon whose first scan overlapped the watcher's initial directory walk (a daemon autostarted by a scan, then an edit within a few seconds) no longer reads an empty dirty set as "nothing changed" on its next scan: an edit made before a directory's watch was registered reached neither the first scan's snapshot nor the dirty set. The scan after one that began before the watcher covered the tree validates every file against disk once (#1862).

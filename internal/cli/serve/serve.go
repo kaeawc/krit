@@ -263,6 +263,22 @@ func run(args []string) int {
 
 func (s *daemonState) setWatcherCovers(fn func() bool) { s.watcherCovers.Store(&fn) }
 
+// watcherVouchesForRun reports whether a warm analyze may read an empty dirty
+// set as "nothing changed": the watcher covers the tree now, and it already
+// did when the previous analyze began. An edit made while the previous run was
+// reading files, before the initial walk had registered the watch on its
+// directory, is in neither that run's snapshot nor the dirty set, so the run
+// after a scan that overlapped the walk validates every file against disk
+// once (#1862). Call it once per analyze, under analyzeMu.
+func (s *daemonState) watcherVouchesForRun() bool {
+	covers := s.watcherCoversTree()
+	previous := s.prevRunCovered.Swap(covers)
+	if s.watcherCovers.Load() == nil {
+		return covers // tests that drive daemonState directly have no watcher to wait for
+	}
+	return covers && previous
+}
+
 // watcherCoversTree reports whether a warm analyze may trust the
 // watcher's dirty set.
 func (s *daemonState) watcherCoversTree() bool {
@@ -393,6 +409,10 @@ type daemonState struct {
 	// analyze trusts the watcher's dirty set only while it returns true.
 	// Unset (tests that drive daemonState directly) means covered.
 	watcherCovers atomic.Pointer[func() bool]
+
+	// prevRunCovered is whether the watcher covered the tree when the
+	// previous analyze began (see watcherVouchesForRun).
+	prevRunCovered atomic.Bool
 
 	// strictVerify, when true, makes every analyze-project call rerun
 	// the same scan in-process from cold caches and fail the response

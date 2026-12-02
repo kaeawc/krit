@@ -886,15 +886,20 @@ func appendSpelled(collector *scanner.FindingCollector, columns *scanner.Finding
 // columns is not modified.
 func spellColumns(columns scanner.FindingColumns, abs, path string) (scanner.FindingColumns, bool) {
 	relative := !filepath.IsAbs(path)
-	cwd := ""
-	if relative {
-		cwd, _ = os.Getwd()
-	}
+	cwd, haveCwd := "", false
 	spell := func(f string) string {
 		switch {
 		case f == abs || f == storeSelfFile:
 			return path
-		case relative && cwd != "" && filepath.IsAbs(f):
+		case relative && filepath.IsAbs(f):
+			// The working directory is read once per call, and only for a name that may need it.
+			if !haveCwd {
+				cwd, _ = os.Getwd()
+				haveCwd = true
+			}
+			if cwd == "" {
+				return f
+			}
 			if rel, err := filepath.Rel(cwd, f); err == nil {
 				return rel
 			}

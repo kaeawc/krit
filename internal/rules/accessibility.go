@@ -747,6 +747,8 @@ type ComposeSemanticsMissingRoleRule struct {
 	BaseRule
 	CustomPreviewWildcard bool
 	CustomPreviewPrefixes []string
+	// NonProductionPathMarkers are extra path substrings that mark sources as not user-facing.
+	NonProductionPathMarkers []string
 }
 
 func (r *ComposeSemanticsMissingRoleRule) Confidence() float64 { return api.ConfidenceMedium }

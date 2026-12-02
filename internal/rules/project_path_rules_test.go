@@ -71,6 +71,10 @@ func TestRulePathHeuristicsIgnoreFoldersAboveProjectRoot(t *testing.T) {
 			content: "package p\n\nimport okhttp3.OkHttpClient\n\nclass Client {\n    fun makeRequest(url: String) {\n        val client = OkHttpClient.Builder()\n            .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)\n            .build()\n        val request = Request.Builder().url(url).build()\n        client.newCall(request).execute()\n    }\n}\n",
 		},
 		{
+			rule: "ComposeSemanticsMissingRole", folder: "playground", inside: "tools/playground/src/main/kotlin/p/Screen.kt",
+			content: "package p\n\nimport androidx.compose.foundation.clickable\nimport androidx.compose.runtime.Composable\nimport androidx.compose.ui.Modifier\n\n@Composable\nfun Row(modifier: Modifier) {}\n\n@Composable\nfun SettingsPanel(onTap: () -> Unit) {\n    Row(modifier = Modifier.clickable { onTap() })\n}\n",
+		},
+		{
 			rule: "TestOnlyImportInProduction", folder: "mocks", inside: "mocks/src/main/kotlin/p/ProdClass.kt",
 			content: "package p\n\nimport io.mockk.mockk\n\nclass ProdClass {\n    val mock = mockk<String>()\n}\n",
 		},

@@ -232,3 +232,60 @@ func TestDetectProject_IncludesSettingsAndInitScripts(t *testing.T) {
 		t.Fatalf("unexpected GradlePaths %v", proj.GradlePaths)
 	}
 }
+
+func TestModuleBuildScript(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string) string {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// A build with a settings file at its root, a module, a nested module and a directory of no module.
+	rootScript := write("proj/build.gradle.kts")
+	write("proj/settings.gradle.kts")
+	appScript := write("proj/app/build.gradle.kts")
+	write("proj/app/src/main/java/A.kt")
+	nestedScript := write("proj/app/feature/build.gradle")
+	write("proj/app/feature/src/B.kt")
+	write("proj/tools/C.kt")
+	// A build script above the project, with no settings file between: read when nothing nearer exists.
+	write("build.gradle.kts")
+
+	for name, tc := range map[string]struct{ path, want string }{
+		"below a module":                  {"proj/app/src/main/java", appScript},
+		"a file below a module":           {"proj/app/src/main/java/A.kt", appScript},
+		"the module itself":               {"proj/app", appScript},
+		"a nested module wins":            {"proj/app/feature/src", nestedScript},
+		"a directory of no module":        {"proj/tools", rootScript},
+		"the project root has its script": {"proj", rootScript},
+	} {
+		if got := ModuleBuildScript(filepath.Join(root, filepath.FromSlash(tc.path))); got != tc.want {
+			t.Errorf("%s: ModuleBuildScript = %q, want %q", name, got, tc.want)
+		}
+	}
+
+	// The search ends at a settings file: a build's tree never reads the script of an unrelated build above it.
+	write("loose/settings.gradle.kts")
+	write("loose/src/D.kt")
+	if got := ModuleBuildScript(filepath.Join(root, "loose", "src")); got != "" {
+		t.Errorf("a build without a root script reads %q from above its settings file", got)
+	}
+	if got, want := ModuleBuildScript(filepath.Join(root, "other", "src")), filepath.Join(root, "build.gradle.kts"); got != want {
+		t.Errorf("a path with no settings file before the script above it: got %q, want %q", got, want)
+	}
+
+	proj := &Project{GradlePaths: []string{appScript}}
+	addScanModuleScripts(proj, []string{
+		filepath.Join(root, "proj", "app", "src"), // already held through GradlePaths
+		filepath.Join(root, "proj", "app", "feature", "src"),
+		filepath.Join(root, "proj", "app", "feature"), // the same script again
+	})
+	if len(proj.ModuleScripts) != 1 || proj.ModuleScripts[0] != nestedScript {
+		t.Errorf("ModuleScripts = %v, want only %s", proj.ModuleScripts, nestedScript)
+	}
+}

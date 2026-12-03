@@ -107,27 +107,4 @@ func withScanModuleScripts(project *android.Project, scanPaths []string) *androi
 
 // scanPathModuleScript returns the build script of the module a scan path lies in: the first build.gradle.kts or
 // build.gradle at or above it, as the rules find a file's module (workModuleRoot). "" when there is none.
-func scanPathModuleScript(path string) string {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return ""
-	}
-	dir := abs
-	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
-		dir = filepath.Dir(abs)
-	}
-	for depth := 0; depth < 24; depth++ {
-		for _, name := range []string{"build.gradle.kts", "build.gradle"} {
-			script := filepath.Join(dir, name)
-			if info, err := os.Stat(script); err == nil && !info.IsDir() {
-				return script
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	return ""
-}
+func scanPathModuleScript(path string) string { return android.ModuleBuildScript(path) }

@@ -1,0 +1,2 @@
+### Fixed
+- A scan below an Android module's root (`app/src/main/java`) reads that module's build script for library facts, so rules gated on a declared dependency (`MissingOnRenderProcessGone`, `RequiresFeature`, `RequiresWindowSdk` and the other dependency-gated ports) report as they do on a scan of the project or of the module. The facts' fingerprint covers the script, so a warm run follows an edit to it. The script is read for facts only: no Gradle rule reports on it (#2037).

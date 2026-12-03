@@ -26,6 +26,10 @@ func TestBundleHitOutputCarriesProjectAttribution(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(root, strings.TrimPrefix(project, ":")), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		// A directory with no build script and no sources is a project that left the build, which the model ignores.
+		if err := os.WriteFile(filepath.Join(root, strings.TrimPrefix(project, ":"), "build.gradle.kts"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.MkdirAll(modelDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -114,6 +118,9 @@ func TestBundleHitOutputKeyFollowsAcceptedProjects(t *testing.T) {
 		t.Fatalf("served = %v; a project without its directory must not be attributed:\n%s", ok, out)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "app", "build.gradle.kts"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if out, ok := serve(nil); ok {

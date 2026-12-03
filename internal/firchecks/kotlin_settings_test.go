@@ -141,6 +141,10 @@ func TestResponseWarningsReachResult(t *testing.T) {
 
 func TestModuleSpecsFromModelKeepSettingsPerSourceSet(t *testing.T) {
 	root := t.TempDir()
+	// The projects' directory has a build script, so their (absent) source directories do not mark them as left the build.
+	if err := os.WriteFile(filepath.Join(root, "build.gradle.kts"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(root, "model")
 	write := func(name, body string) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

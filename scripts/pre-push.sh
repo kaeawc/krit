@@ -411,8 +411,17 @@ run_changelog() {
 	step "changelog fragments"
 	go run ./internal/devtools/changelogfrag lint ||
 		fail changelog "Fix the fragments above; see changelog.d/README.md."
-	go run ./internal/devtools/changelogfrag check -base "$BASE" ||
-		fail changelog "Add a changelog.d/ fragment instead; see changelog.d/README.md."
+	local out
+	if ! out=$(go run ./internal/devtools/changelogfrag check -base "$BASE" 2>&1); then
+		printf '%s\n' "$out" >&2
+		# A shallow clone is told only to unshallow: no fragment would help.
+		case "$out" in
+			*"git fetch --unshallow"*) fail changelog "Run git fetch --unshallow and retry." ;;
+			*) fail changelog "Add a changelog.d/ fragment instead; see changelog.d/README.md." ;;
+		esac
+		return 0
+	fi
+	printf '%s\n' "$out"
 }
 
 # go_test_timeout prints the -timeout make test passes to go test, so a

@@ -61,5 +61,10 @@ commit that added `changelog.d/README.md` landed on `main` (the cut-over). So:
 - Squashing an old branch into a new commit (`git reset --soft` and a plain `git commit`) gives its lines a new
   author date, so they lose the exemption. `git commit -C <a commit from before the cut-over>` reuses that commit's
   author date; or move the entry to a fragment.
+- A merge commit that resolves a conflict in `CHANGELOG.md` with a line that differs from both parents gets that line
+  blamed to the merge, whose author date is after the cut-over, so the line loses the exemption. Resolve the conflict
+  by keeping the line from one parent as it was, or move the entry to a fragment.
 
-The check needs the history back to the cut-over, so a shallow clone fails with a `git fetch --unshallow` hint.
+The check needs the history back to the merge base and to the commit that added this file. A shallow clone is
+refused, with a `git fetch --unshallow` hint and nothing else, only when its history stops before either; a deeper
+one is checked like any other.

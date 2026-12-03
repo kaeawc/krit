@@ -1,0 +1,2 @@
+### Fixed
+- The changelog check (`changelogfrag check`, the pre-push hook and CI) refuses a shallow clone only when its history stops before the merge base or the commit that added `changelog.d/README.md`, and says only to `git fetch --unshallow`; a deep enough shallow clone is checked like any other, and the hook no longer adds "add a fragment" after the unshallow hint. `changelog.d/README.md` documents that a conflict-resolving merge loses the old-branch exemption. New tests pin the `--ignore-revs-file ""` blame call and the boundary-line branch (#2060).

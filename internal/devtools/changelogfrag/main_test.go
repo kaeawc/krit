@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -591,6 +592,92 @@ func TestCheckShallowCloneSaysToUnshallow(t *testing.T) {
 	_, err := check(gitRepo{dir: clone}, "origin/main", "HEAD")
 	if err == nil || !strings.Contains(err.Error(), "git fetch --unshallow") {
 		t.Fatalf("want a git fetch --unshallow hint, got %v", err)
+	}
+}
+
+// A shallow clone is refused only when its history stops before what the check needs: a deep enough one is checked
+// like any other, and the refusal says to unshallow and nothing else (#2060).
+func TestCheckShallowCloneNeedsHistoryOnlyToTheCutover(t *testing.T) {
+	build := func() *fixtureRepo {
+		r := newCutoverRepo(t) // base, then the commit that added changelog.d/README.md, on branch work
+		r.git("", "checkout", "-q", "main")
+		for i := 0; i < 8; i++ {
+			r.commit(afterCutover, "filler", map[string]string{"filler.txt": strings.Repeat("x\n", i+1)})
+		}
+		r.git("", "checkout", "-q", "-b", "feature")
+		return r
+	}
+	for _, tc := range []struct {
+		name      string
+		depth     string
+		direct    bool
+		wantHint  bool
+		wantFresh bool
+	}{
+		// 8 fillers + README + base are on main: depth 11 reaches the README commit and cuts only base, depth 5 cuts
+		// the README commit itself.
+		{name: "deep enough passes", depth: "11"},
+		{name: "deep enough still catches a direct edit", depth: "11", direct: true, wantFresh: true},
+		{name: "cut before the README commit", depth: "5", wantHint: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := build()
+			if tc.direct {
+				r.commit(afterCutover, "direct", map[string]string{"CHANGELOG.md": withEntry("- Direct (#3).")})
+			} else {
+				r.commit(afterCutover, "fragment", map[string]string{"changelog.d/3-x.md": "### Fixed\n- x\n"})
+			}
+			clone := filepath.Join(t.TempDir(), "clone")
+			r.git("", "clone", "-q", "--depth", tc.depth, "--no-single-branch", "file://"+r.dir, clone)
+			_, err := check(gitRepo{dir: clone}, "origin/main", "origin/feature")
+			switch {
+			case tc.wantHint:
+				var missing historyMissingError
+				if !errors.As(err, &missing) || !strings.Contains(err.Error(), "git fetch --unshallow") {
+					t.Fatalf("want a history-missing error with the unshallow hint, got %v", err)
+				}
+				if strings.Contains(err.Error(), "changelog.d/ fragment") {
+					t.Errorf("the unshallow refusal must not suggest a fragment: %v", err)
+				}
+			case tc.wantFresh:
+				if err == nil || !strings.Contains(err.Error(), "CHANGELOG.md:6: - Direct (#3).") {
+					t.Fatalf("want the direct edit reported, got %v", err)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("a deep enough shallow clone should pass, got %v", err)
+				}
+			}
+		})
+	}
+}
+
+// A line blame has no branch commit for counts as new, and one authored before the cut-over is exempt (#2060).
+func TestFreshEdits(t *testing.T) {
+	edits := []directEdit{{line: 6, text: "- old"}, {line: 7, text: "- boundary"}, {line: 8, text: "- new"}}
+	authored := map[int]int64{6: 100, 8: 300}
+	got := freshEdits(edits, authored, 200)
+	if want := []directEdit{{line: 7, text: "- boundary"}, {line: 8, text: "- new"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("fresh = %v, want %v", got, want)
+	}
+}
+
+// A user's blame.ignoreRevsFile must not move the credit for a line to another commit: the check blames with
+// --ignore-revs-file "" (#2060).
+func TestCheckBlameIgnoresConfiguredIgnoreRevs(t *testing.T) {
+	r := newCutoverRepo(t)
+	r.commit(afterCutover, "direct", map[string]string{"CHANGELOG.md": withEntry("- Direct (#3).")})
+	rev := strings.TrimSpace(r.git("", "rev-parse", "HEAD"))
+	ignore := filepath.Join(t.TempDir(), "ignore-revs")
+	if err := os.WriteFile(ignore, []byte(rev+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "blame.ignoreRevsFile")
+	t.Setenv("GIT_CONFIG_VALUE_0", ignore)
+	_, err := check(gitRepo{dir: r.dir}, "main", "HEAD")
+	if err == nil || !strings.Contains(err.Error(), "CHANGELOG.md:6: - Direct (#3).") {
+		t.Fatalf("want the direct edit reported despite the ignore-revs config, got %v", err)
 	}
 }
 

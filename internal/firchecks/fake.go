@@ -158,5 +158,27 @@ func (p *ProductionFirChecker) CompileTarget() CompileTarget {
 	return target
 }
 
-// Compile-time check.
-var _ FirChecker = (*ProductionFirChecker)(nil)
+// Production returns p itself.
+func (p *ProductionFirChecker) Production() *ProductionFirChecker { return p }
+
+// ProductionBacked is a FirChecker whose checks run with a production
+// checker's jar and compile target. The settings split, the source-set
+// isolation and the incremental diagnostic read them through Production.
+type ProductionBacked interface {
+	FirChecker
+	Production() *ProductionFirChecker
+}
+
+// productionOf returns the production checker behind c, or nil.
+func productionOf(c FirChecker) *ProductionFirChecker {
+	if backed, ok := c.(ProductionBacked); ok {
+		return backed.Production()
+	}
+	return nil
+}
+
+// Compile-time checks.
+var (
+	_ FirChecker       = (*ProductionFirChecker)(nil)
+	_ ProductionBacked = (*ProductionFirChecker)(nil)
+)

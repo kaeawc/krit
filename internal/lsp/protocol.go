@@ -31,6 +31,12 @@ type InitOptions struct {
 	IndexOnInitialize *bool    `json:"indexOnInitialize,omitempty"`
 	Classpath         []string `json:"classpath,omitempty"`
 	UseOracleDaemon   *bool    `json:"useOracleDaemon,omitempty"`
+	// Fir selects FIR checks for open files: "auto" (default; on when a
+	// build model and krit-fir.jar are found), "on" or "off".
+	Fir string `json:"fir,omitempty"`
+	// FirLatencyBudgetSeconds bounds one FIR check; past it the Go
+	// diagnostics stay. Zero or absent uses the default.
+	FirLatencyBudgetSeconds int `json:"firLatencyBudgetSeconds,omitempty"`
 }
 
 // DidChangeConfigurationParams contains the parameters for workspace/didChangeConfiguration.
@@ -84,6 +90,18 @@ type TextDocumentSyncOptions struct {
 	OpenClose bool `json:"openClose"`
 	// Change is the sync kind: 0=None, 1=Full, 2=Incremental.
 	Change int `json:"change"`
+	// Save asks the client to send didSave, which starts a FIR check.
+	Save *SaveOptions `json:"save,omitempty"`
+}
+
+// SaveOptions describes the didSave notifications the server wants.
+type SaveOptions struct {
+	IncludeText bool `json:"includeText"`
+}
+
+// DidSaveTextDocumentParams contains the parameters for didSave.
+type DidSaveTextDocumentParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
 }
 
 // DiagnosticOptions describes diagnostic provider capabilities.

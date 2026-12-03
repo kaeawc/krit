@@ -41,6 +41,9 @@ type Server struct {
 	reader *bufio.Reader
 	writer io.Writer
 	mu     sync.Mutex // protects writes
+	// analyzeMu serializes use of the shared resolver and analyzer: the
+	// message loop, the didChange debounce and FIR checks all analyze files.
+	analyzeMu sync.Mutex
 
 	// LSP state
 	initialized bool
@@ -57,6 +60,8 @@ type Server struct {
 	resolver         typeinfer.TypeResolver
 	cfg              *config.Config
 	firPreflightOnce sync.Once
+	// fir runs FIR checks for saved open files (initializationOptions.fir).
+	fir *firDiagnostics
 
 	// workspace is the content-addressed parse cache shared across LSP
 	// requests on the same buffer.
@@ -138,6 +143,7 @@ func NewServer(reader *bufio.Reader, writer io.Writer) *Server {
 		reader:            reader,
 		writer:            writer,
 		docs:              make(map[string]*Document),
+		fir:               newFIRDiagnostics(),
 		workspace:         pipeline.NewWorkspaceState(""),
 		log:               logger.New(logger.Config{Format: logger.FormatText, Level: slog.LevelInfo}),
 		indexOnInitialize: true,
@@ -280,6 +286,8 @@ func (s *Server) handleTextDocumentMessage(req *Request) bool {
 		s.handleDidChange(req)
 	case "textDocument/didClose":
 		s.handleDidClose(req)
+	case "textDocument/didSave":
+		s.handleDidSave(req)
 	case "textDocument/codeAction":
 		s.handleCodeAction(req)
 	case "textDocument/codeLens":
@@ -337,7 +345,13 @@ func (s *Server) handleInitialize(req *Request) {
 	s.indexOnInitialize = true
 	if params.InitializationOptions != nil {
 		var opts InitOptions
-		if err := json.Unmarshal(params.InitializationOptions, &opts); err == nil {
+		err := json.Unmarshal(params.InitializationOptions, &opts)
+		var typeErr *json.UnmarshalTypeError
+		if err != nil {
+			// A mistyped field leaves the others decoded; apply those.
+			s.log.Warn("initializationOptions: could not decode every field", "err", err)
+		}
+		if err == nil || errors.As(err, &typeErr) {
 			if opts.ConfigPath != "" {
 				s.configPath = opts.ConfigPath
 				s.logInfo("initialize: configPath=%s", s.configPath)
@@ -351,6 +365,7 @@ func (s *Server) handleInitialize(req *Request) {
 			if opts.UseOracleDaemon != nil {
 				s.useOracleDaemon = *opts.UseOracleDaemon
 			}
+			s.fir.configure(opts.Fir, opts.FirLatencyBudgetSeconds)
 		}
 	}
 
@@ -363,6 +378,7 @@ func (s *Server) handleInitialize(req *Request) {
 			TextDocumentSync: &TextDocumentSyncOptions{
 				OpenClose: true,
 				Change:    1, // Full sync
+				Save:      &SaveOptions{},
 			},
 			// Server uses push model (publishDiagnostics notifications on
 			// didOpen/didChange). Do not advertise DiagnosticProvider —
@@ -400,6 +416,7 @@ func (s *Server) handleInitialized(_ *Request) {
 func (s *Server) handleShutdown(req *Request) {
 	s.shutdown = true
 	s.cancelWorkspaceIndex()
+	s.fir.cancelAll()
 	s.releaseOracleDaemon()
 	s.logInfo("shutdown requested")
 	s.sendResponse(req.ID, nil, nil)
@@ -449,6 +466,19 @@ func (s *Server) handleDidOpen(req *Request) {
 
 	// didOpen fires analysis immediately (no debounce)
 	s.analyzeAndPublish(uri, content)
+	s.scheduleFIR(uri)
+}
+
+// handleDidSave starts a FIR check of the saved file. The Go diagnostics of
+// the last edit stay until it finishes.
+func (s *Server) handleDidSave(req *Request) {
+	var params DidSaveTextDocumentParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		s.log.Warn("didSave params error", "err", err)
+		return
+	}
+	s.logInfo("didSave: %s", params.TextDocument.URI)
+	s.scheduleFIR(params.TextDocument.URI)
 }
 
 // handleDidChange processes document changes (full sync) with debounce.
@@ -465,6 +495,8 @@ func (s *Server) handleDidChange(req *Request) {
 	if len(params.ContentChanges) == 0 {
 		return
 	}
+	// The buffer no longer matches the file a FIR check compiles.
+	s.fir.cancel(uri)
 	content := []byte(params.ContentChanges[len(params.ContentChanges)-1].Text)
 
 	s.docsMu.Lock()
@@ -525,6 +557,7 @@ func (s *Server) handleDidClose(req *Request) {
 	}
 
 	uri := params.TextDocument.URI
+	s.fir.cancel(uri)
 
 	s.docsMu.Lock()
 	if doc, ok := s.docs[uri]; ok {
@@ -591,11 +624,13 @@ func (s *Server) loadConfigAndBuildDispatcher() {
 	// before dispatch. Without this wiring, type-aware rules silently
 	// degrade to their fallback heuristics — matching the CLI behaviour
 	// required by the TypeResolutionService acceptance criteria.
+	s.analyzeMu.Lock()
 	s.resolver = typeinfer.NewResolver()
 	s.analyzer = pipeline.NewSingleFileAnalyzer(nil, s.resolver)
 	if s.rootURI != "" {
 		s.analyzer.SetProjectRootFor([]string{uriToPath(s.rootURI)})
 	}
+	s.analyzeMu.Unlock()
 	s.logInfo("dispatcher: %d active rules", len(s.analyzer.ActiveRules))
 }
 
@@ -616,6 +651,7 @@ func (s *Server) handleDidChangeConfiguration(_ *Request) {
 
 	for i, uri := range uris {
 		s.analyzeAndPublish(uri, contents[i])
+		s.scheduleFIR(uri)
 	}
 }
 
@@ -660,28 +696,15 @@ func (s *Server) analyzeAndPublish(uri string, content []byte) {
 	if !strings.HasSuffix(path, ".kt") && !strings.HasSuffix(path, ".kts") {
 		return
 	}
-	s.noticeFIRPreflight(path)
+	if s.fir.mode != firModeOff {
+		s.noticeFIRPreflight(path)
+	}
 
-	file, err := s.workspace.ParseFile(context.Background(), path, content)
-	if err != nil {
-		s.log.Warn("parse error", "uri", uri, "err", err)
+	file, columns, ok := s.analyzeGo(uri, content)
+	if !ok {
 		s.publishDiagnostics(uri, nil)
 		return
 	}
-
-	// Index the current buffer into the type resolver so rules
-	// declaring NeedsResolver see up-to-date scope / class / import
-	// data. Single-file indexing is cheap; full-workspace indexing is
-	// intentionally skipped because the LSP only holds one buffer at a
-	// time.
-	if indexer, ok := s.resolver.(interface {
-		IndexFilesParallel([]*scanner.File, int)
-	}); ok {
-		indexer.IndexFilesParallel([]*scanner.File{file}, 1)
-	}
-
-	// Run per-file rules through the shared pipeline analyzer.
-	columns := s.analyzer.AnalyzeFileColumns(file)
 
 	// Store findings and cached tree alongside the document for code actions
 	s.docsMu.Lock()
@@ -695,6 +718,31 @@ func (s *Server) analyzeAndPublish(uri string, content []byte) {
 	diagnostics := FindingColumnsToDiagnosticsInContent(&columns, file.Content)
 
 	s.publishDiagnostics(uri, diagnostics)
+}
+
+// analyzeGo parses content and runs the per-file Go rules on it.
+func (s *Server) analyzeGo(uri string, content []byte) (*scanner.File, scanner.FindingColumns, bool) {
+	file, err := s.workspace.ParseFile(context.Background(), uriToPath(uri), content)
+	if err != nil {
+		s.log.Warn("parse error", "uri", uri, "err", err)
+		return nil, scanner.FindingColumns{}, false
+	}
+
+	s.analyzeMu.Lock()
+	defer s.analyzeMu.Unlock()
+	// Index the current buffer into the type resolver so rules
+	// declaring NeedsResolver see up-to-date scope / class / import
+	// data. Single-file indexing is cheap; full-workspace indexing is
+	// intentionally skipped because the LSP only holds one buffer at a
+	// time.
+	if indexer, ok := s.resolver.(interface {
+		IndexFilesParallel([]*scanner.File, int)
+	}); ok {
+		indexer.IndexFilesParallel([]*scanner.File{file}, 1)
+	}
+
+	// Run per-file rules through the shared pipeline analyzer.
+	return file, s.analyzer.AnalyzeFileColumns(file), true
 }
 
 func (s *Server) noticeFIRPreflight(path string) {
@@ -922,7 +970,9 @@ func (s *Server) formattingColumns(uri string) (content []byte, columns scanner.
 				}
 			}
 			if file != nil {
+				s.analyzeMu.Lock()
 				columns = s.analyzer.AnalyzeFileColumns(file)
+				s.analyzeMu.Unlock()
 			}
 		}
 	}

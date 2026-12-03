@@ -320,22 +320,26 @@ func loadScanGradleContext(ctx context.Context, f *scanFlags) error {
 		f.modelClasspath = model
 	}
 	if !*f.Init && !*f.Version && *f.Completions == "" {
-		var verboseOut io.Writer
-		if *f.Verbose {
-			verboseOut = os.Stderr
-		}
-		built := make(map[string]bool, len(f.projectOutputs))
-		for project := range f.projectOutputs {
-			built[project] = true
-		}
-		f.modelSourceDirs, f.modelGeneratedSourceDirs, f.modelJvmTarget = loadGradleCompileContextBuilt(flag.Args(), *f.GradleModel, *f.NoGradleModel, built, verboseOut)
-		f.modelSourceDirs, f.modelGeneratedSourceDirs = withGeneratedSrcjars(f.modelSourceDirs, f.modelGeneratedSourceDirs, *f.GeneratedSrcjars, *f.Verbose, os.Stderr)
-		// Built project dependencies resolve from their outputs, not from source context.
-		f.modelClasspath = dedupePreservingOrder(append(f.modelClasspath, gradlemodel.ProjectOutputEntries(f.projectOutputs)...))
-		f.modelKotlin = loadGradleKotlinSettings(flag.Args(), *f.GradleModel, *f.NoGradleModel, *f.Verbose, os.Stderr)
-		f.modelKotlin = withConfiguredCompilerPlugins(f.modelKotlin, quietScanConfig(f), *f.Verbose, os.Stderr)
+		m := f.firModelContext()
+		m.loadCompileContext(flag.Args(), *f.GeneratedSrcjars, quietScanConfig(f), *f.Verbose, os.Stderr)
+		f.modelClasspath, f.modelSourceDirs, f.modelGeneratedSourceDirs = m.Classpath, m.SourceDirs, m.GeneratedSourceDirs
+		f.modelJvmTarget, f.modelKotlin = m.JvmTarget, m.Kotlin
 	}
 	return nil
+}
+
+// firModelContext is the scan's model-derived compile context.
+func (f *scanFlags) firModelContext() FIRModelContext {
+	return FIRModelContext{
+		ModelDir:            *f.GradleModel,
+		NoModel:             *f.NoGradleModel,
+		ProjectOutputs:      f.projectOutputs,
+		Classpath:           f.modelClasspath,
+		SourceDirs:          f.modelSourceDirs,
+		GeneratedSourceDirs: f.modelGeneratedSourceDirs,
+		JvmTarget:           f.modelJvmTarget,
+		Kotlin:              f.modelKotlin,
+	}
 }
 
 // loadFallbackGradleClasspath loads the model after a degraded preflight, so

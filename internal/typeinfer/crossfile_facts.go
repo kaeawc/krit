@@ -63,6 +63,10 @@ type crossFileClass struct {
 	// FunInterface is ClassInfo.IsFunInterface: whether other files' object
 	// literals of this interface are SAM-convertible.
 	FunInterface bool `json:"fi,omitempty"`
+	// Annotations are the class's own annotations (#1620).
+	Annotations []string `json:"a,omitempty"`
+	// MemberAnnotations are the annotations on the class's members (#1620).
+	MemberAnnotations []string `json:"ma,omitempty"`
 }
 
 type crossFileExtension struct {
@@ -124,6 +128,9 @@ func (f crossFileFrags) addClasses(classes []*ClassInfo, imports *ImportTable) {
 			Members: ci.Members,
 
 			FunInterface: ci.IsFunInterface,
+			Annotations:  ci.Annotations,
+
+			MemberAnnotations: ci.MemberAnnotations,
 		}
 		class.SupertypeImports = supertypeImports(ci, imports)
 		name := ci.FQN

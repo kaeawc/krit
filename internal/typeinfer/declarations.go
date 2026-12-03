@@ -332,6 +332,7 @@ func (r *defaultResolver) indexClassFlat(flatIdx uint32, file *scanner.File, it 
 		IsNested:         false,
 		File:             file.Path,
 		Line:             declarationLine(file, flatIdx),
+		Annotations:      flatDeclarationAnnotations(file, flatIdx, it),
 	}
 	parentIdx, hasParent := file.FlatParent(flatIdx)
 	info.IsNested = hasParent && parentIdx != 0
@@ -340,8 +341,10 @@ func (r *defaultResolver) indexClassFlat(flatIdx uint32, file *scanner.File, it 
 	}
 
 	info.Members = r.primaryConstructorMembersFlat(flatIdx, file, it)
+	info.MemberAnnotations = flatConstructorPropertyAnnotations(file, flatIdx, it)
 	if bodyIdx := flatFindNamedChildOfType(file, flatIdx, "class_body"); bodyIdx != 0 {
 		info.Members = append(info.Members, r.extractMembersFlat(bodyIdx, file, it)...)
+		info.MemberAnnotations = mergeAnnotations(info.MemberAnnotations, flatBodyMemberAnnotations(file, bodyIdx, it))
 		r.indexCompanionMembersFlat(bodyIdx, file, it, name)
 	}
 

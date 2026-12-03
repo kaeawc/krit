@@ -48,7 +48,8 @@ const (
 	// Bumped to 28 when Java supertype resolution changed: member types over
 	// single-type imports, java.lang names, known on-demand library classes
 	// and the default package (#1983).
-	typeIndexCacheVersion = 28
+	// Bumped to 29 when classes gained Annotations and MemberAnnotations (#1620).
+	typeIndexCacheVersion = 29
 )
 
 var (

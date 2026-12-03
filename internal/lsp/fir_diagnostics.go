@@ -285,6 +285,9 @@ func (s *Server) startFIRPass(uri string, run *firRun) *firPass {
 	production := scan.NewModelFIRChecker(paths, s.cfg, model, f.testChecker == nil, s.Verbose, false)
 	checkCtx, cancelCheck := context.WithTimeout(run.ctx, f.budget)
 	pass := &firPass{cancel: cancelCheck, path: path, file: file, goFindings: columns.Findings(), content: content, version: version}
+	s.analyzeMu.Lock()
+	activeRules := s.analyzer.ActiveRules
+	s.analyzeMu.Unlock()
 	opts := scan.FIRPassOptions(scan.FIRPassInputs{
 		Enabled:     true,
 		Paths:       paths,
@@ -292,7 +295,7 @@ func (s *Server) startFIRPass(uri string, run *firRun) *firPass {
 		Verbose:     s.Verbose,
 		VerboseOut:  logw,
 		Checker:     production,
-		ActiveRules: s.analyzer.ActiveRules,
+		ActiveRules: activeRules,
 		Config:      s.cfg,
 		Parsed:      pipeline.ParseResult{KotlinFiles: []*scanner.File{file}, KotlinPaths: paths},
 		OnDegraded: func(err error) {

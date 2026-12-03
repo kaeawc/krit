@@ -328,6 +328,45 @@ func TestFIRGatedFileNoticeOncePerSession(t *testing.T) {
 	}
 }
 
+// A mistyped option is logged and the other options still apply.
+func TestInitializationOptionsMistypedFieldKeepsTheRest(t *testing.T) {
+	var output strings.Builder
+	init := buildRequest(1, "initialize", map[string]any{
+		"rootUri":               "file:///tmp/fir-init-mistyped",
+		"capabilities":          map[string]any{},
+		"initializationOptions": map[string]any{"fir": false, "configPath": "/tmp/fir-init-mistyped/krit.yml", "firLatencyBudgetSeconds": 9},
+	})
+	s := NewServer(bufio.NewReader(strings.NewReader(string(init))), &output)
+	s.Run()
+	if s.configPath != "/tmp/fir-init-mistyped/krit.yml" {
+		t.Fatalf("configPath = %q; a mistyped fir dropped the other options", s.configPath)
+	}
+	if s.fir.budget != 9*time.Second {
+		t.Fatalf("budget = %v, want 9s", s.fir.budget)
+	}
+}
+
+// Go analysis from FIR checks and the message loop shares one resolver and
+// analyzer; concurrent calls must not race (run with -race).
+func TestAnalyzeGoConcurrentCallsAreSerialized(t *testing.T) {
+	var output strings.Builder
+	s := NewServer(bufio.NewReader(strings.NewReader("")), &output)
+	s.loadConfigAndBuildDispatcher()
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			uri := "file:///tmp/concurrent/F" + string(rune('A'+i)) + ".kt"
+			content := []byte("package demo\n\nclass F" + string(rune('A'+i)) + " {\n  fun f(s: String) = s ?: \"x\"\n}\n")
+			if _, _, ok := s.analyzeGo(uri, content); !ok {
+				t.Errorf("analyzeGo(%s) failed", uri)
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+
 func TestFIRInitializationOptions(t *testing.T) {
 	cases := []struct {
 		mode   string

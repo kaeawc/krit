@@ -41,6 +41,9 @@ type Server struct {
 	reader *bufio.Reader
 	writer io.Writer
 	mu     sync.Mutex // protects writes
+	// analyzeMu serializes use of the shared resolver and analyzer: the
+	// message loop, the didChange debounce and FIR checks all analyze files.
+	analyzeMu sync.Mutex
 
 	// LSP state
 	initialized bool
@@ -342,7 +345,13 @@ func (s *Server) handleInitialize(req *Request) {
 	s.indexOnInitialize = true
 	if params.InitializationOptions != nil {
 		var opts InitOptions
-		if err := json.Unmarshal(params.InitializationOptions, &opts); err == nil {
+		err := json.Unmarshal(params.InitializationOptions, &opts)
+		var typeErr *json.UnmarshalTypeError
+		if err != nil {
+			// A mistyped field leaves the others decoded; apply those.
+			s.log.Warn("initializationOptions: could not decode every field", "err", err)
+		}
+		if err == nil || errors.As(err, &typeErr) {
 			if opts.ConfigPath != "" {
 				s.configPath = opts.ConfigPath
 				s.logInfo("initialize: configPath=%s", s.configPath)
@@ -615,11 +624,13 @@ func (s *Server) loadConfigAndBuildDispatcher() {
 	// before dispatch. Without this wiring, type-aware rules silently
 	// degrade to their fallback heuristics — matching the CLI behaviour
 	// required by the TypeResolutionService acceptance criteria.
+	s.analyzeMu.Lock()
 	s.resolver = typeinfer.NewResolver()
 	s.analyzer = pipeline.NewSingleFileAnalyzer(nil, s.resolver)
 	if s.rootURI != "" {
 		s.analyzer.SetProjectRootFor([]string{uriToPath(s.rootURI)})
 	}
+	s.analyzeMu.Unlock()
 	s.logInfo("dispatcher: %d active rules", len(s.analyzer.ActiveRules))
 }
 
@@ -717,6 +728,8 @@ func (s *Server) analyzeGo(uri string, content []byte) (*scanner.File, scanner.F
 		return nil, scanner.FindingColumns{}, false
 	}
 
+	s.analyzeMu.Lock()
+	defer s.analyzeMu.Unlock()
 	// Index the current buffer into the type resolver so rules
 	// declaring NeedsResolver see up-to-date scope / class / import
 	// data. Single-file indexing is cheap; full-workspace indexing is
@@ -957,7 +970,9 @@ func (s *Server) formattingColumns(uri string) (content []byte, columns scanner.
 				}
 			}
 			if file != nil {
+				s.analyzeMu.Lock()
 				columns = s.analyzer.AnalyzeFileColumns(file)
+				s.analyzeMu.Unlock()
 			}
 		}
 	}

@@ -276,3 +276,21 @@ func TestScriptPolicyExcludesSuppressCrossFileFindings(t *testing.T) {
 		t.Error("detekt-style rules must still report in a script")
 	}
 }
+
+// The architecture rules whose findings sit on a module's build script keep the Gradle script scope, so the script
+// policy does not drop them when a directory scan parses the script as Kotlin (#1761).
+func TestModuleRulesAnchoredOnBuildScriptsRunOnGradleScripts(t *testing.T) {
+	gradle := rules.ScriptExcludedRules(scanner.ScriptGradle)
+	standalone := rules.ScriptExcludedRules(scanner.ScriptStandalone)
+	for _, id := range []string{"ModuleDependencyCycle", "LayerDependencyViolation"} {
+		if gradle[id] {
+			t.Errorf("%s is excluded on Gradle build scripts, which drops its findings on build.gradle.kts", id)
+		}
+		if !standalone[id] {
+			t.Errorf("%s should stay off standalone scripts", id)
+		}
+	}
+	if !gradle["PackageDependencyCycle"] {
+		t.Error("PackageDependencyCycle anchors on source files and stays off scripts")
+	}
+}

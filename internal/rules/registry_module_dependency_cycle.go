@@ -13,7 +13,7 @@ func registerModuleDependencyCycleRules() {
 		}
 		api.Register(&api.Rule{
 			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
-			Needs: api.NeedsModuleIndex, Confidence: r.Confidence(), Implementation: r,
+			Needs: api.NeedsModuleIndex, Confidence: r.Confidence(), Scripts: api.ScriptsGradle, Implementation: r,
 			Check:         r.check,
 			DefaultActive: true,
 		})

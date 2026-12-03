@@ -23,7 +23,7 @@ Each rule has a script scope. `krit --list-rules --format json` prints it as `sc
 | --- | --- |
 | style, naming, complexity, exceptions, potential-bugs, empty-blocks, coroutines, performance, security, comments, licensing, release-engineering, supply-chain | run |
 | android-lint, a11y, compose, database, di-hygiene, i18n, observability, privacy, resource-cost | skipped |
-| architecture, libraries, dead-code, testing-quality, precompile | skipped (module and public-API rules) |
+| architecture, libraries, dead-code, testing-quality, precompile | skipped (module and public-API rules), except `ModuleDependencyCycle` and `LayerDependencyViolation`, whose findings sit on a module's `build.gradle.kts` and so keep the Gradle script scope |
 
 Gradle rules (dependency, version catalog, plugin and Android Gradle checks) read build scripts
 in their own phase. The script scope does not apply to them.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -204,6 +205,37 @@ func TestPassCancelStopsTheEarlySplit(t *testing.T) {
 	}
 	close(release)
 	<-pending.Done()
+}
+
+// A source file added under a root while the early split ran is one its stats
+// never covered, so the compilation fingerprint leaves its result unused.
+func TestPassDiscardsAnEarlySplitWhenASourceWasAdded(t *testing.T) {
+	p := newPrefetchProject(t)
+	stubMisses(t, true)
+	var mu sync.Mutex
+	calls := 0
+	p.opts.SettingsSplitter = func(context.Context, string, []string, []byte) ([]byte, []string, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		return nil, nil, nil
+	}
+	p.opts.SplitGate = allowConcurrentSplit
+	p.prefetched(t, verdictRule)
+	if err := os.WriteFile(filepath.Join(p.src, "C.kt"), []byte("fun c() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := p.opts
+	var verbose syncBuilder
+	opts.Verbose, opts.VerboseOut = true, &verbose
+	pending := StartPass(context.Background(), opts)
+	<-pending.Done()
+	if calls != 2 {
+		t.Fatalf("splitter ran %d times; want the early split and a rerun over the added source", calls)
+	}
+	if line := "not used (a source changed since they started)"; !strings.Contains(verbose.String(), line) {
+		t.Fatalf("verbose output lacks %q:\n%s", line, verbose.String())
+	}
 }
 
 // A split the oracle's prefetch started for another request is cancelled, and

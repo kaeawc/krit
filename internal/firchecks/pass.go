@@ -313,7 +313,8 @@ func (p *PendingPass) earlySplit(requested, sourceDirs, classpath, rules []strin
 		return nil
 	}
 	sources := captureSourceStats(checkCompilationSources(sourceDirs, requested))
-	return startEarlySplit(p.ctx, opts.SettingsSplitter, jarPath, requested, request, sources)
+	compilation := checkCompilation(sourceDirs, requested, classpath, jarPath)
+	return startEarlySplit(p.ctx, opts.SettingsSplitter, jarPath, requested, request, sources, compilation)
 }
 
 func cloneRuleConfigValue(value any) any {

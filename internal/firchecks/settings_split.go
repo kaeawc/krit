@@ -45,9 +45,12 @@ type earlySplit struct {
 	// sources are the compiled sources as they were when the split started;
 	// an edit since leaves its result unused, as it does a prefetched check.
 	sources map[string]sourceStat
-	cancel  context.CancelFunc
-	done    chan struct{}
-	stopped sync.Once
+	// compilation fingerprints the compilation as it was then; a source file
+	// added under a root since is seen here, not in sources.
+	compilation string
+	cancel      context.CancelFunc
+	done        chan struct{}
+	stopped     sync.Once
 
 	// Set before done is closed.
 	data      []byte
@@ -56,11 +59,12 @@ type earlySplit struct {
 	duration  time.Duration
 }
 
-// startEarlySplit runs splitter over request in the background; sources are
-// the compiled sources' stats taken no later than now.
-func startEarlySplit(ctx context.Context, splitter SettingsSplitter, jarPath string, requested []string, request []byte, sources map[string]sourceStat) *earlySplit {
+// startEarlySplit runs splitter over request in the background; sources and
+// compilation are the compiled sources' stats and fingerprint taken no later
+// than now.
+func startEarlySplit(ctx context.Context, splitter SettingsSplitter, jarPath string, requested []string, request []byte, sources map[string]sourceStat, compilation string) *earlySplit {
 	ctx, cancel := context.WithCancel(ctx)
-	e := &earlySplit{request: request, sources: sources, cancel: cancel, done: make(chan struct{})}
+	e := &earlySplit{request: request, sources: sources, compilation: compilation, cancel: cancel, done: make(chan struct{})}
 	files := oracle.AbsolutePaths(requested)
 	go func() {
 		defer close(e.done)
@@ -163,7 +167,8 @@ type splitOutcome struct {
 // completion over unchanged sources; reused is false, and the early split
 // stopped, otherwise. Each fallback logs one -v line, so a speedup that stops
 // applying shows.
-func awaitEarlySplit(ctx context.Context, opts PassOptions, early *earlySplit, request []byte) (data []byte, rechecked []string, reused bool) {
+// compilation is the fingerprint of the compilation as it is now.
+func awaitEarlySplit(ctx context.Context, opts PassOptions, early *earlySplit, request []byte, compilation func() string) (data []byte, rechecked []string, reused bool) {
 	if early == nil {
 		return nil, nil, false
 	}
@@ -190,7 +195,7 @@ func awaitEarlySplit(ctx context.Context, opts PassOptions, early *earlySplit, r
 		unused(early.err.Error())
 		return nil, nil, false
 	}
-	if !sourceStatsUnchanged(early.sources) {
+	if !sourceStatsUnchanged(early.sources) || compilation() != early.compilation {
 		unused("a source changed since they started")
 		return nil, nil, false
 	}
@@ -242,7 +247,9 @@ func splitSettings(ctx context.Context, opts PassOptions, requested, sourceDirs,
 		out.err = err
 		return out
 	}
-	data, rechecked, reused := awaitEarlySplit(ctx, opts, early, request)
+	data, rechecked, reused := awaitEarlySplit(ctx, opts, early, request, func() string {
+		return checkCompilation(sourceDirs, requested, classpath, jarPath)
+	})
 	switch {
 	case reused:
 		out.concurrent, out.duration = true, early.duration

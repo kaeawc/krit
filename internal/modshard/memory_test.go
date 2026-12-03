@@ -31,10 +31,13 @@ func TestConcurrentSplitFits(t *testing.T) {
 		{name: "memory unknown", memoryMB: 0, reason: "available memory unknown"},
 		{name: "opted out", memoryMB: 96 << 10, env: map[string]string{ConcurrentSplitEnv: "0"}, reason: ConcurrentSplitEnv + "=0"},
 		{name: "large FIR daemon heap", memoryMB: 96 << 10, env: map[string]string{"KRIT_FIR_XMX": "80g"}, reason: "merged check 81920 MB"},
-		{name: "FIR daemon heap from its JVM args", memoryMB: 96 << 10, env: map[string]string{"KRIT_FIR_JVM_ARGS": "-Xmx60g"}, reason: "merged check 61440 MB"},
-		// The oracle's JVM does not read KRIT_FIR_XMX.
-		{name: "FIR daemon heap on the oracle", memoryMB: 96 << 10, onOracle: true, env: map[string]string{"KRIT_FIR_XMX": "80g"}, want: true, reason: "merged check 24576 MB"},
-		{name: "large oracle heap", memoryMB: 96 << 10, onOracle: true, env: map[string]string{"KRIT_ORACLE_EXTRA_JVM_ARGS": "-XX:+UseG1GC -Xmx60g"}, reason: "merged check 61440 MB"},
+		{name: "FIR daemon heap from its JVM args", memoryMB: 96 << 10, env: map[string]string{"KRIT_FIR_JVM_ARGS": "-Xmx64g"}, reason: "merged check 65536 MB"},
+		// A prefetch miss runs the merged check on the FIR daemon's JVM, so the
+		// gate on the oracle sizes it as the larger of the two heaps.
+		{name: "FIR daemon heap on the oracle", memoryMB: 96 << 10, onOracle: true, env: map[string]string{"KRIT_FIR_XMX": "80g"}, reason: "merged check 81920 MB"},
+		{name: "larger oracle heap on the oracle", memoryMB: 96 << 10, onOracle: true, env: map[string]string{"KRIT_FIR_XMX": "8g", "KRIT_ORACLE_EXTRA_JVM_ARGS": "-Xmx64g"}, reason: "merged check 65536 MB"},
+		{name: "initial heap without a maximum", memoryMB: 96 << 10, env: map[string]string{"KRIT_FIR_JVM_ARGS": "-Xms64g"}, reason: "merged check 65536 MB"},
+		{name: "large oracle heap", memoryMB: 96 << 10, onOracle: true, env: map[string]string{"KRIT_ORACLE_EXTRA_JVM_ARGS": "-XX:+UseG1GC -Xmx64g"}, reason: "merged check 65536 MB"},
 		// The FIR daemon does not read KRIT_ORACLE_EXTRA_JVM_ARGS.
 		{name: "oracle heap off the oracle", memoryMB: 96 << 10, env: map[string]string{"KRIT_ORACLE_EXTRA_JVM_ARGS": "-Xmx60g"}, want: true, reason: "merged check 24576 MB"},
 	} {
@@ -72,7 +75,11 @@ func TestHeapMB(t *testing.T) {
 		{[]string{"-XX:MaxRAMPercentage=50", "-Xmx2g"}, 2048},
 		{[]string{"-Xmx2g", "-Xmx6g"}, 6144},
 		{[]string{"-Xmxbogus"}, 4096},
-		{[]string{"-Xms8g"}, 4096},
+		{[]string{"-Xms8g"}, 8192},
+		{[]string{"-Xms2g"}, 4096},
+		{[]string{"-XX:InitialHeapSize=8g"}, 8192},
+		{[]string{"-Xms8g", "-Xmx2g"}, 2048},
+		{[]string{"-Xms8g", "-XX:MaxRAMPercentage=50"}, 8192},
 	} {
 		if got := heapMB(16384, tc.args); got != tc.want {
 			t.Errorf("heapMB(16384, %q) = %d, want %d", tc.args, got, tc.want)

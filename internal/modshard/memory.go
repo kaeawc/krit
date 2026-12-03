@@ -64,8 +64,9 @@ const ConcurrentSplitEnv = "KRIT_FIR_SPLIT_CONCURRENT"
 // check does, and why. Both must fit in three quarters of the available memory, which leaves the
 // rest to krit itself and to what the JVMs use beyond their heaps: the heap of the JVM the merged
 // check runs on plus the heaps of the worker JVMs the split starts. onOracle reports that the check
-// rides on the type oracle's compile, whose JVM takes its flags from KRIT_ORACLE_EXTRA_JVM_ARGS;
-// otherwise it runs on krit-fir's own JVM, sized by KRIT_FIR_XMX and KRIT_FIR_JVM_ARGS. Without a
+// rides on the type oracle's compile, whose JVM takes its flags from KRIT_ORACLE_EXTRA_JVM_ARGS,
+// and falls back to krit-fir's own JVM when that response is unusable, so the larger of the two
+// heaps counts; otherwise it runs on krit-fir's own JVM, sized by KRIT_FIR_XMX and KRIT_FIR_JVM_ARGS. Without a
 // heap flag either JVM caps its heap at a quarter of the memory. With the memory unknown the split
 // stays serial.
 func ConcurrentSplitFits(onOracle bool) (bool, string) {
@@ -77,6 +78,11 @@ func ConcurrentSplitFits(onOracle bool) (bool, string) {
 		return false, "available memory unknown"
 	}
 	merged := heapMB(total, mergedJVMArgs(onOracle, os.Getenv))
+	if onOracle {
+		// A prefetch the oracle's response does not answer falls back to krit-fir's own JVM,
+		// so the gate holds for whichever of the two runs the check.
+		merged = max(merged, heapMB(total, mergedJVMArgs(false, os.Getenv)))
+	}
 	parallel := defaultWorkers()
 	workers := 0
 	for _, threads := range workerLayout(parallel) {
@@ -108,9 +114,10 @@ func mergedJVMArgs(onOracle bool, getenv func(string) string) []string {
 
 // heapMB is the heap cap a JVM launched with args gets on a machine of total MB, as HotSpot sets
 // it: the last -Xmx or -XX:MaxHeapSize, which beats -XX:MaxRAMPercentage wherever it appears, else
-// that percentage of total, by default 25.
+// that percentage of total, by default 25, raised to the last -Xms or -XX:InitialHeapSize, since
+// HotSpot lifts the default maximum to the initial heap.
 func heapMB(total int, args []string) int {
-	explicit, percent := 0, 25.0
+	explicit, initial, percent := 0, 0, 25.0
 	for _, arg := range args {
 		if v, ok := strings.CutPrefix(arg, "-Xmx"); ok {
 			if mb := sizeMB(v); mb > 0 {
@@ -119,6 +126,14 @@ func heapMB(total int, args []string) int {
 		} else if v, ok := strings.CutPrefix(arg, "-XX:MaxHeapSize="); ok {
 			if mb := sizeMB(v); mb > 0 {
 				explicit = mb
+			}
+		} else if v, ok := strings.CutPrefix(arg, "-Xms"); ok {
+			if mb := sizeMB(v); mb > 0 {
+				initial = mb
+			}
+		} else if v, ok := strings.CutPrefix(arg, "-XX:InitialHeapSize="); ok {
+			if mb := sizeMB(v); mb > 0 {
+				initial = mb
 			}
 		} else if v, ok := strings.CutPrefix(arg, "-XX:MaxRAMPercentage="); ok {
 			if p, err := strconv.ParseFloat(v, 64); err == nil && p > 0 && p <= 100 {
@@ -129,7 +144,7 @@ func heapMB(total int, args []string) int {
 	if explicit > 0 {
 		return explicit
 	}
-	return int(float64(total) * percent / 100)
+	return max(initial, int(float64(total)*percent/100))
 }
 
 // sizeMB parses a JVM memory size such as "8g", "512m" or a byte count, rounded down to MB but

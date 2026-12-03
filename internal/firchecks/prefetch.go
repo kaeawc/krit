@@ -126,7 +126,7 @@ func (p *Prefetch) prepare() ([]byte, func([]byte)) {
 	p.plan, p.files, p.configs, p.compilation, p.resp = plan, files, configsKey(plan.configs), compilation, nil
 	p.sourceStats = sourceStats
 	p.mu.Unlock()
-	p.startSplit(plan, sourceStats)
+	p.startSplit(plan, sourceStats, compilation)
 	return request, func(data []byte) {
 		resp, err := decodeCheckResponse(data, prefetchRequestID, spelling)
 		if err != nil || missingKnownFIRRules(plan.rules, resp) {
@@ -256,7 +256,7 @@ func keepPaths(byPath map[string]string, want map[string]bool) map[string]string
 // startSplit starts the settings-group recheck of plan alongside the oracle's
 // compile when the gate allows it, once per prefetch (#2130). sourceStats are
 // those the prefetched check is reused against, so an edit drops both.
-func (p *Prefetch) startSplit(plan passPlan, sourceStats map[string]sourceStat) {
+func (p *Prefetch) startSplit(plan passPlan, sourceStats map[string]sourceStat, compilation string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.splitDecided || p.opts.SettingsSplitter == nil || p.opts.SplitGate == nil {
@@ -270,7 +270,7 @@ func (p *Prefetch) startSplit(plan passPlan, sourceStats map[string]sourceStat) 
 	if err != nil {
 		return
 	}
-	p.split = startEarlySplit(context.Background(), p.opts.SettingsSplitter, p.checker.JarPath, plan.requested, request, sourceStats)
+	p.split = startEarlySplit(context.Background(), p.opts.SettingsSplitter, p.checker.JarPath, plan.requested, request, sourceStats, compilation)
 }
 
 // claimSplit hands the split the prefetch started to the pass, once. decided

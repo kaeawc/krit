@@ -5,6 +5,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/typeinfer"
 )
 
 // Ports of RenderProcessGoneDetector and CrossOriginIsolatedAllowlistDetector from androidx.webkit:webkit 1.18.0,
@@ -52,8 +53,8 @@ func (r *MissingOnRenderProcessGoneRule) Meta() api.RuleDescriptor {
 		KnownLimitations: []string{
 			"As in Lint, whose check ships in the androidx.webkit:webkit AAR, it runs only when the project declares " +
 				"that dependency.",
-			"An onRenderProcessGone inherited from a project superclass is found through same-file classes only; a " +
-				"class whose superclass is declared in another file is not reported.",
+			"An onRenderProcessGone inherited from a project superclass is found through the classes the resolver " +
+				"indexes; a class whose superclass chain passes through a library class krit cannot see is not reported.",
 		}}
 }
 
@@ -222,9 +223,9 @@ func axlExtendsWebViewClient(ctx *api.Context, cls uint32) bool {
 }
 
 // axlHandlesRenderProcessGone reports whether the class declares a two-parameter onRenderProcessGone, or inherits one
-// from a same-file superclass other than WebViewClient/WebViewClientCompat. A superclass declared in another file
-// counts as handling it, so the rule abstains: reading it would make the verdict depend on another file's contents,
-// which the per-file findings cache does not key on (#1778).
+// from a superclass other than WebViewClient/WebViewClientCompat: a same-file class, or one the resolver indexes in
+// another file (the per-file cache re-analyzes this file when that class's members change, #1778). A chain that
+// passes through a class the resolver cannot see counts as handling it, so the rule abstains.
 func axlHandlesRenderProcessGone(ctx *api.Context, cls uint32, depth int) bool {
 	file := ctx.File
 	if body := axlClassBody(file, cls); body != 0 && axlBodyHandlesRenderProcessGone(file, body) {
@@ -247,7 +248,44 @@ func axlHandlesRenderProcessGone(ctx *api.Context, cls uint32, depth int) bool {
 			}
 			continue
 		}
+		if axlResolverChainMayHandleRenderProcessGone(ctx.Resolver, axlTypeFQN(ctx, ref.name, ref.simple), map[string]bool{}) {
+			return true
+		}
+	}
+	return false
+}
+
+// axlResolverChainMayHandleRenderProcessGone walks the project class fqn and its superclasses through the resolver.
+// It is true when one declares a two-parameter onRenderProcessGone or the chain leaves the classes the resolver
+// indexes without reaching WebViewClient; false when the chain ends at WebViewClient or WebViewClientCompat with no
+// handler, or when fqn is an interface.
+func axlResolverChainMayHandleRenderProcessGone(resolver typeinfer.TypeResolver, fqn string, seen map[string]bool) bool {
+	if _, ok := axlWebViewClientClasses[fqn]; ok {
+		return false
+	}
+	if resolver == nil || fqn == "" || len(seen) > 16 {
 		return true
+	}
+	if seen[fqn] {
+		return false
+	}
+	seen[fqn] = true
+	info := resolver.ClassHierarchy(fqn)
+	if info == nil || info.FQN != fqn {
+		return true
+	}
+	if strings.Contains(info.Kind, "interface") {
+		return false
+	}
+	for _, m := range info.Members {
+		if m.Kind == "function" && m.Name == "onRenderProcessGone" && len(m.Params) == 2 {
+			return true
+		}
+	}
+	for _, super := range slackRecordedSupertypes(info) {
+		if axlResolverChainMayHandleRenderProcessGone(resolver, slackSupertypeFQN(resolver, info, super), seen) {
+			return true
+		}
 	}
 	return false
 }

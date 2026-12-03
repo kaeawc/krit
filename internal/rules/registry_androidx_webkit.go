@@ -18,6 +18,7 @@ var (
 func registerAndroidxWebkitRules() {
 	both := []scanner.Language{scanner.LangKotlin, scanner.LangJava}
 	gated := axlRuleOptions{NeedsLibraryFacts: true}
+	gatedResolver := axlRuleOptions{NeedsLibraryFacts: true, OptionalResolver: true}
 	mainOnly := func(coords []librarymodel.Coordinate, check func(*api.Context)) func(*api.Context) {
 		return func(ctx *api.Context) {
 			if !isProjectTestFile(ctx, ctx.File.Path) &&
@@ -31,7 +32,7 @@ func registerAndroidxWebkitRules() {
 		RuleSetName: "android-lint", Sev: "warning",
 		Desc: "Detects WebViewClients that do not implement onRenderProcessGone, so a render-process crash takes the app down."}}
 	registerAxlRule(render.BaseRule, render, []string{"class_declaration", "object_literal", "call_expression",
-		"object_creation_expression"}, both, gated, mainOnly(axlWebkitCoordinates, render.check))
+		"object_creation_expression"}, both, gatedResolver, mainOnly(axlWebkitCoordinates, render.check))
 
 	allow := &CrossOriginIsolatedAllowlistRule{BaseRule: BaseRule{RuleName: "CrossOriginIsolatedAllowlist",
 		RuleSetName: "android-lint", Sev: "warning",

@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -110,7 +109,10 @@ const racyModTime = math.MinInt64
 // breaks and a leading BOM no longer hide line-based findings, and
 // EqualsOnSignatureLine/UnusedImport fixes change, so findings differ for
 // unchanged source.
-const cachePayloadVersion = "v21"
+// v22: entries name files absolute, and an entry in the content-keyed store
+// names its own file by a placeholder a hit fills in with the request's
+// spelling, so entries written under the old relative names are dropped (#2144).
+const cachePayloadVersion = "v22"
 
 // DefaultDir returns Krit's repo-local incremental cache directory.
 func DefaultDir(repoDir string) string {
@@ -859,21 +861,72 @@ func absoluteColumnFiles(columns scanner.FindingColumns) scanner.FindingColumns 
 	})
 }
 
+// storeSelfFile stands for the entry's own file in a content-keyed store entry.
+// The store is keyed by content only, so two files with the same bytes share an
+// entry; naming the file by a placeholder lets each hit fill in its own
+// spelling instead of carrying the name of whichever file wrote the entry.
+const storeSelfFile = "\x00self"
+
 // appendSpelled adds an entry's columns to collector with the file at abs
 // named as the request spelled it (path), so a hit carries the same file names
 // a fresh analysis of this request would, whichever spelling or directory the
-// run that wrote the entry used. Names of other files stay as stored.
+// run that wrote the entry used. Other files an entry names are stored
+// absolute and are respelled the same way: relative to the working directory
+// when the request spelled path relative.
 func appendSpelled(collector *scanner.FindingCollector, columns *scanner.FindingColumns, abs, path string) {
-	if path != abs && slices.Contains(columns.Files, abs) {
-		spelled := mapColumnFiles(*columns, func(f string) string {
-			if f == abs {
-				return path
-			}
-			return f
-		})
+	if spelled, changed := spellColumns(*columns, abs, path); changed {
 		columns = &spelled
 	}
 	collector.AppendColumns(columns)
+}
+
+// spellColumns names the entry's own file (abs, or the storeSelfFile
+// placeholder) as path, and any other absolute name relative to the working
+// directory when path is relative. It reports whether any name changed;
+// columns is not modified.
+func spellColumns(columns scanner.FindingColumns, abs, path string) (scanner.FindingColumns, bool) {
+	relative := !filepath.IsAbs(path)
+	cwd, haveCwd := "", false
+	spell := func(f string) string {
+		switch {
+		case f == abs || f == storeSelfFile:
+			return path
+		case relative && filepath.IsAbs(f):
+			// The working directory is read once per call, and only for a name that may need it.
+			if !haveCwd {
+				cwd, _ = os.Getwd()
+				haveCwd = true
+			}
+			if cwd == "" {
+				return f
+			}
+			if rel, err := filepath.Rel(cwd, f); err == nil {
+				return rel
+			}
+		}
+		return f
+	}
+	for _, f := range columns.Files {
+		if spell(f) != f {
+			return mapColumnFiles(columns, spell), true
+		}
+	}
+	return columns, false
+}
+
+// selfNamedColumns names the file at abs (which spellings may reach as path)
+// by storeSelfFile and every other file absolute, the form a store entry is
+// written in. columns is not modified.
+func selfNamedColumns(columns scanner.FindingColumns, abs, path string) scanner.FindingColumns {
+	return mapColumnFiles(columns, func(f string) string {
+		if f == "" {
+			return f
+		}
+		if f == path || absPath(f) == abs {
+			return storeSelfFile
+		}
+		return absPath(f)
+	})
 }
 
 func normalizeAbsPath(path string) string {
@@ -915,7 +968,7 @@ func (c *Cache) checkFilesFromStore(filePaths []string, result *Result, collecto
 		}
 		result.CachedPaths[path] = true
 		result.CachedHashes[path] = hex.EncodeToString(fh[:])
-		collector.AppendColumns(&cols)
+		appendSpelled(collector, &cols, absPath(path), path)
 		result.TotalCached++
 	}
 	result.CachedColumns = *collector.Columns()
@@ -1034,7 +1087,8 @@ func (c *Cache) updateEntry(path string, content []byte, columns scanner.Finding
 	}
 	analyzed := hashutil.HashBytes(content)
 	if c.backingStore != nil {
-		data, err := json.Marshal(columns)
+		abs, _ := filepath.Abs(path)
+		data, err := json.Marshal(selfNamedColumns(columns, abs, path))
 		if err != nil {
 			return
 		}
@@ -1053,7 +1107,6 @@ func (c *Cache) updateEntry(path string, content []byte, columns scanner.Finding
 			// the declaration facts the next run's #1778 pass compares. The
 			// entry has no content hash and an mtime no file has, so a run
 			// without the store never serves it as a hit.
-			abs, _ := filepath.Abs(path)
 			c.filesMu.Lock()
 			c.Files[abs] = FileEntry{ModTime: racyModTime, Decls: decls}
 			c.filesMu.Unlock()

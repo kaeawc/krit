@@ -1392,8 +1392,11 @@ func TestUpdateEntryColumns_WithBackingStore(t *testing.T) {
 	if gotCols.Len() != 1 {
 		t.Errorf("expected 1 finding in store, got %d", gotCols.Len())
 	}
-	if got := gotCols.Findings(); !reflect.DeepEqual(got, findings) {
-		t.Fatalf("store findings mismatch:\nwant: %#v\ngot:  %#v", findings, got)
+	// The store is keyed by content, so the entry names its own file by a placeholder each hit fills in.
+	wantStored := append([]scanner.Finding(nil), findings...)
+	wantStored[0].File = storeSelfFile
+	if got := gotCols.Findings(); !reflect.DeepEqual(got, wantStored) {
+		t.Fatalf("store findings mismatch:\nwant: %#v\ngot:  %#v", wantStored, got)
 	}
 
 	// The in-memory Files map must NOT be written when a backing store is attached.

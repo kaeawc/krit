@@ -393,7 +393,12 @@ func returnThisParamsMatch(file *scanner.File, m uint32, params []string, subst 
 		})
 	}
 	for i, typ := range own {
-		if returnThisSubstitute(typ, subst) != params[i] {
+		got := returnThisSubstitute(typ, subst)
+		if file.Language != scanner.LangJava {
+			// The substituted type arguments are spelled as the subclass wrote them, variance included.
+			got = returnThisDropVariance(got)
+		}
+		if got != params[i] {
 			return false
 		}
 	}

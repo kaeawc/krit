@@ -40,6 +40,20 @@ class TextReader : Reader<CharSequence>() {
     override fun sortWith(comparator: Comparator<CharSequence>): Reader<CharSequence> = TextReader()
 }
 `, 1},
+		{"variance in the subclass's supertype argument", `
+open class Box<T> {
+    @ReturnThis
+    open fun add(value: T): Box<T> = this
+}
+
+class ListBox : Box<List<out CharSequence>>() {
+    override fun add(value: List<out CharSequence>): Box<List<out CharSequence>> = ListBox()
+}
+
+class PlainListBox : Box<List<out CharSequence>>() {
+    override fun add(value: List<CharSequence>): Box<List<out CharSequence>> = PlainListBox()
+}
+`, 2},
 		{"own type parameters named differently", `
 open class Shadow {
     @ReturnThis

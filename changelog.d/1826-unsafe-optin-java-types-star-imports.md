@@ -1,0 +1,2 @@
+### Fixed
+- `UnsafeOptInUsageError` and `UnsafeOptInUsageWarning` report a Java type reference to a marked class (a field, local or parameter type, a type argument, a cast), as Lint does, and resolve a marked top-level Kotlin function brought in by a star import (`import com.ex.api.*`) unless the file's own package declares a function of that name. The four Java type-reference divergences recorded against the Lint CLI are gone (#1826).

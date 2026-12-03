@@ -41,8 +41,11 @@ class Host(private val webView: WebView) {
 	kotlin := func(annotation, imports string) string {
 		return "package p\n\n" + imports + "\nopen class KBridge {\n    " + annotation + "fun go() {}\n}\n"
 	}
+	javaImporting := func(imports, annotation string) string {
+		return "package p;\n\n" + imports + "\n\npublic class JBridge {\n    " + annotation + "public void go() {}\n}\n"
+	}
 	java := func(annotation string) string {
-		return "package p;\n\nimport android.webkit.JavascriptInterface;\n\npublic class JBridge {\n    " + annotation + "public void go() {}\n}\n"
+		return javaImporting("import android.webkit.JavascriptInterface;", annotation)
 	}
 	child := func(super string) string { return "package p\n\nclass ChildBridge : " + super + "\n" }
 	scan := func(extra ...string) string {
@@ -75,6 +78,7 @@ class Host(private val webView: WebView) {
 		{"Kotlin bridge annotated", kotlin("@JavascriptInterface ", imp), java(""), child("KBridge()"), "Host.kt:8"},
 		{"Java bridge annotated", kotlin("", imp), java("@JavascriptInterface\n    "), child("KBridge()"), "Host.kt:7\nHost.kt:9"},
 		{"annotation through a star import", kotlin("@JavascriptInterface ", "import android.webkit.*\n"), java(""), child("KBridge()"), "Host.kt:8"},
+		{"Java annotation through a star import", kotlin("", imp), javaImporting("import android.webkit.*;", "@JavascriptInterface\n    "), child("KBridge()"), "Host.kt:7\nHost.kt:9"},
 		{"lookalike annotation", kotlin("@JavascriptInterface ", "import com.mycorp.JavascriptInterface\n"), java(""), child("KBridge()"), "Host.kt:7\nHost.kt:8\nHost.kt:9"},
 		{"superclass is a library class", kotlin("", imp), java(""), child("com.thirdparty.Base()"), "Host.kt:7\nHost.kt:8"},
 		{"annotation restored", kotlin("@JavascriptInterface ", imp), java(""), child("KBridge()"), "Host.kt:8"},

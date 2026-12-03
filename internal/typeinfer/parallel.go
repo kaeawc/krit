@@ -679,13 +679,20 @@ func javaAnnotationNames(facts *javafacts.JavaFileFacts, written []string) []str
 	if len(written) == 0 {
 		return nil
 	}
-	out := make([]string, len(written))
-	for i, name := range written {
-		out[i] = name
-		if !strings.Contains(name, ".") {
-			if fqn := facts.Imports[name]; fqn != "" {
-				out[i] = fqn
-			}
+	out := make([]string, 0, len(written))
+	for _, name := range written {
+		if strings.Contains(name, ".") {
+			out = append(out, name)
+			continue
+		}
+		if fqn := facts.Imports[name]; fqn != "" {
+			out = append(out, fqn)
+			continue
+		}
+		// Only an on-demand import could provide it: keep the name, and add the candidates, as for Kotlin.
+		out = append(out, name)
+		for _, pkg := range facts.WildcardImports {
+			out = append(out, "?"+strings.TrimSuffix(strings.TrimSuffix(pkg, "*"), ".")+"."+name)
 		}
 	}
 	return out

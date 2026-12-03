@@ -220,10 +220,11 @@ func javascriptInterfaceType(file *scanner.File, resolver typeinfer.TypeResolver
 		}
 		if full, ok := lintImportsOf(file).bySimple[simple]; ok {
 			typ = full
+		} else if fqn := javascriptInterfaceUnimportedClass(file, resolver, simple); fqn != "" {
+			// A class of the file's package, or of a star import, wins over the default imports, as in Kotlin.
+			typ = fqn
 		} else if name, ok := javascriptInterfaceImplicitTypes[simple]; ok {
 			return javascriptInterfaceClass{name: name}, true
-		} else if fqn := javascriptInterfaceUnimportedClass(file, resolver, simple); fqn != "" {
-			typ = fqn
 		} else {
 			return javascriptInterfaceClass{}, false
 		}

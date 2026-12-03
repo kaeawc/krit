@@ -83,3 +83,27 @@ public class Bridge {
 		t.Errorf("MemberAnnotations = %v, want %v", info.MemberAnnotations, want)
 	}
 }
+
+func TestJavaAnnotationsThroughStarImportAddCandidates(t *testing.T) {
+	file := parseTempJavaFile(t, t.TempDir(), "Star.java", `package q;
+
+import android.webkit.*;
+
+public class Star {
+    @JavascriptInterface
+    public void go() {}
+}
+`)
+	var info *ClassInfo
+	for _, ci := range IndexFileParallel(file).Classes {
+		if ci.Name == "Star" {
+			info = ci
+		}
+	}
+	if info == nil {
+		t.Fatal("Star not indexed")
+	}
+	if !slices.Contains(info.MemberAnnotations, "?android.webkit.JavascriptInterface") {
+		t.Errorf("MemberAnnotations = %v, want the star-import candidate", info.MemberAnnotations)
+	}
+}

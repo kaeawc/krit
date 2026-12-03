@@ -370,9 +370,15 @@ func (r *defaultResolver) primaryConstructorMembersFlat(classDecl uint32, file *
 		if _, binding := file.FlatFindChild(param, "binding_pattern_kind"); !binding {
 			continue
 		}
-		name := flatFirstIdentifierText(file, param)
-		if name == "" {
-			continue
+		// The direct simple_identifier child, not one inside an annotation argument (`@Named(FOO) val a`).
+		name := ""
+		for part := file.FlatFirstChild(param); part != 0 && name == ""; part = file.FlatNextSib(part) {
+			if file.FlatType(part) == "simple_identifier" {
+				name = file.FlatNodeText(part)
+			}
+		}
+		if name == "" || classParameterIsVararg(file, param) {
+			continue // a vararg property has an array type this index does not model
 		}
 		mods := flatReadModifierFlags(file, param)
 		members = append(members, MemberInfo{
@@ -381,9 +387,24 @@ func (r *defaultResolver) primaryConstructorMembersFlat(classDecl uint32, file *
 			Type:       r.resolveParamTypeFlat(param, file, it),
 			Visibility: mods.visibility,
 			IsOverride: mods.override,
+			IsAbstract: mods.abstract,
 		})
 	}
 	return members
+}
+
+// classParameterIsVararg reports whether a class_parameter carries the vararg modifier, written before its name.
+func classParameterIsVararg(file *scanner.File, param uint32) bool {
+	text := file.FlatNodeText(param)
+	if i := strings.IndexByte(text, ':'); i >= 0 {
+		text = text[:i]
+	}
+	for _, word := range strings.Fields(text) {
+		if word == "vararg" {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *defaultResolver) buildForStatementScopeFlat(idx uint32, file *scanner.File, scope *ScopeTable, it *ImportTable) {

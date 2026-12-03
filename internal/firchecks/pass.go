@@ -76,6 +76,10 @@ type PassOptions struct {
 	// differ from the merged session's, one session per settings group, before
 	// the Isolator runs.
 	SettingsSplitter SettingsSplitter
+	// SplitGate, when set, decides whether the settings-group sessions start
+	// as soon as the check request is known, alongside the merged check, or
+	// after it (#2130). Nil keeps them after the merged check.
+	SplitGate SplitGate
 	// OnCoverage, when set, receives the pass's coverage once its verdict is
 	// applied (not called when the checker failed).
 	OnCoverage func(output.FirCoverage)
@@ -205,13 +209,18 @@ func StartPass(ctx context.Context, opts PassOptions) *PendingPass {
 	go func() {
 		defer close(p.finished)
 		sub := tracker.Serial("firCheck")
+		early := p.earlySplit(requested, sourceDirs, classpath, ruleNames, configs, facts)
 		checkStart := time.Now()
 		result, err := opts.Checker.Check(requested, sourceDirs, classpath, ruleNames, configs, facts)
 		duration := time.Since(checkStart)
 		var split splitOutcome
 		if err == nil && result != nil && opts.SettingsSplitter != nil {
-			split = splitSettings(p.ctx, opts, requested, sourceDirs, classpath, ruleNames, configs, facts, result)
+			split = splitSettings(p.ctx, opts, requested, sourceDirs, classpath, ruleNames, configs, facts, result, early)
 			if split.ran {
+				order := "serial"
+				if split.concurrent {
+					order = "concurrent"
+				}
 				perf.AddEntryDetails(sub, "firSettingsSplit", split.duration, map[string]int64{
 					"rechecked":          int64(split.rechecked),
 					"replaced":           int64(split.replaced),
@@ -219,8 +228,13 @@ func StartPass(ctx context.Context, opts PassOptions) *PendingPass {
 					"newlyGated":         int64(split.newlyGated),
 					"targetGated":        int64(split.targetGated),
 					"kept":               int64(split.kept),
-				}, nil)
+					// How long the pass waited for the sessions after the
+					// merged check; the rest of duration overlapped it.
+					"waitMs": split.wait.Milliseconds(),
+				}, map[string]string{"order": order})
 			}
+		} else {
+			early.stop()
 		}
 		var isolation isolationOutcome
 		if err == nil && result != nil && opts.Isolator != nil {
@@ -269,6 +283,37 @@ func StartPass(ctx context.Context, opts PassOptions) *PendingPass {
 		p.done <- checkOutcome{result: result, err: err, duration: duration, incrementalDiagnostic: incrementalDiagnostic, isolation: isolation, split: split}
 	}()
 	return p
+}
+
+// earlySplit returns the settings split running alongside the merged check:
+// the one the oracle's prefetch started for this check, or else one started
+// now when the gate allows it. Nil when the split runs after the check.
+func (p *PendingPass) earlySplit(requested, sourceDirs, classpath, rules []string, configs RuleConfigs, facts FileFacts) *earlySplit {
+	opts := p.opts
+	if opts.SettingsSplitter == nil {
+		return nil
+	}
+	var prefetch *Prefetch
+	if checker := productionOf(opts.Checker); checker != nil {
+		prefetch = checker.Prefetch
+	}
+	if early, decided := prefetch.claimSplit(); decided {
+		if early != nil {
+			// The pass owns it now: cancelling the pass stops its sessions.
+			context.AfterFunc(p.ctx, early.cancel)
+		}
+		return early
+	}
+	if !concurrentSplit(opts, false) {
+		return nil
+	}
+	jarPath, target := splitTarget(opts.Checker)
+	request, _, err := encodeSplitRequest(requested, sourceDirs, classpath, rules, configs, facts, target)
+	if err != nil {
+		return nil
+	}
+	sources := captureSourceStats(checkCompilationSources(sourceDirs, requested))
+	return startEarlySplit(p.ctx, opts.SettingsSplitter, jarPath, requested, request, sources)
 }
 
 func cloneRuleConfigValue(value any) any {

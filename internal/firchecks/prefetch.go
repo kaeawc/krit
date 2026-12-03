@@ -4,9 +4,11 @@ package firchecks
 // produced for this scan's FIR pass (#739).
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/kaeawc/krit/internal/oracle"
 )
@@ -35,6 +37,11 @@ type Prefetch struct {
 	compilation string
 	sourceStats map[string]sourceStat
 	resp        *CheckResponse
+	// split is the settings-group recheck started alongside the oracle's
+	// compile, until a pass claims it; splitDecided reports that the gate
+	// was asked.
+	split        *earlySplit
+	splitDecided bool
 }
 
 // NewPrefetch returns a prefetch for the pass opts describes: the pass the
@@ -119,6 +126,7 @@ func (p *Prefetch) prepare() ([]byte, func([]byte)) {
 	p.plan, p.files, p.configs, p.compilation, p.resp = plan, files, configsKey(plan.configs), compilation, nil
 	p.sourceStats = sourceStats
 	p.mu.Unlock()
+	p.startSplit(plan, sourceStats)
 	return request, func(data []byte) {
 		resp, err := decodeCheckResponse(data, prefetchRequestID, spelling)
 		if err != nil || missingKnownFIRRules(plan.rules, resp) {
@@ -243,4 +251,62 @@ func keepPaths(byPath map[string]string, want map[string]bool) map[string]string
 		}
 	}
 	return out
+}
+
+// startSplit starts the settings-group recheck of plan alongside the oracle's
+// compile when the gate allows it, once per prefetch (#2130). sourceStats are
+// those the prefetched check is reused against, so an edit drops both.
+func (p *Prefetch) startSplit(plan passPlan, sourceStats map[string]sourceStat) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.splitDecided || p.opts.SettingsSplitter == nil || p.opts.SplitGate == nil {
+		return
+	}
+	p.splitDecided = true
+	if !concurrentSplit(p.opts, true) {
+		return
+	}
+	request, err := splitRequestOf(p.opts, plan)
+	if err != nil {
+		return
+	}
+	p.split = startEarlySplit(context.Background(), p.opts.SettingsSplitter, p.checker.JarPath, plan.requested, request, sourceStats)
+}
+
+// claimSplit hands the split the prefetch started to the pass, once. decided
+// reports whether the prefetch already asked the gate, so the pass does not
+// ask again; early is nil when the gate kept the split serial. Either way the
+// split is decided afterwards: the caller owns the decision, so a prepare that
+// comes later starts no second split.
+func (p *Prefetch) claimSplit() (early *earlySplit, decided bool) {
+	if p == nil {
+		return nil, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	early, decided = p.split, p.splitDecided
+	p.split, p.splitDecided = nil, true
+	return early, decided
+}
+
+// prefetchCloseWait bounds how long Close waits for an unclaimed split's
+// worker JVMs to exit.
+const prefetchCloseWait = 30 * time.Second
+
+// Close stops a settings split no pass claimed, such as when the scan ends
+// before its FIR pass starts, and waits for its worker JVMs to exit; nil-safe.
+func (p *Prefetch) Close() {
+	early, _ := p.claimSplit()
+	if early == nil {
+		return
+	}
+	stopped := make(chan struct{})
+	go func() {
+		early.stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(prefetchCloseWait):
+	}
 }

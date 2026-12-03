@@ -339,8 +339,9 @@ func (r *defaultResolver) indexClassFlat(flatIdx uint32, file *scanner.File, it 
 		info.Outer = flatEnclosingClassFQN(file, flatIdx, pkg)
 	}
 
+	info.Members = r.primaryConstructorMembersFlat(flatIdx, file, it)
 	if bodyIdx := flatFindNamedChildOfType(file, flatIdx, "class_body"); bodyIdx != 0 {
-		info.Members = r.extractMembersFlat(bodyIdx, file, it)
+		info.Members = append(info.Members, r.extractMembersFlat(bodyIdx, file, it)...)
 		r.indexCompanionMembersFlat(bodyIdx, file, it, name)
 	}
 

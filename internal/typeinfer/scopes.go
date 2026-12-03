@@ -353,6 +353,39 @@ func (r *defaultResolver) indexPrimaryConstructorPropsFlat(classDecl uint32, fil
 	}
 }
 
+// primaryConstructorMembersFlat returns each `val`/`var` class_parameter of the class's primary constructor as a
+// property member, as Kotlin declares it on the class. Plain constructor parameters are constructor-local and left
+// out.
+func (r *defaultResolver) primaryConstructorMembersFlat(classDecl uint32, file *scanner.File, it *ImportTable) []MemberInfo {
+	pc, ok := file.FlatFindChild(classDecl, "primary_constructor")
+	if !ok {
+		return nil
+	}
+	var members []MemberInfo
+	for i := 0; i < file.FlatNamedChildCount(pc); i++ {
+		param := file.FlatNamedChild(pc, i)
+		if param == 0 || file.FlatType(param) != "class_parameter" {
+			continue
+		}
+		if _, binding := file.FlatFindChild(param, "binding_pattern_kind"); !binding {
+			continue
+		}
+		name := flatFirstIdentifierText(file, param)
+		if name == "" {
+			continue
+		}
+		mods := flatReadModifierFlags(file, param)
+		members = append(members, MemberInfo{
+			Name:       name,
+			Kind:       "property",
+			Type:       r.resolveParamTypeFlat(param, file, it),
+			Visibility: mods.visibility,
+			IsOverride: mods.override,
+		})
+	}
+	return members
+}
+
 func (r *defaultResolver) buildForStatementScopeFlat(idx uint32, file *scanner.File, scope *ScopeTable, it *ImportTable) {
 	childScope := scope.NewScopeForNode(flatScopeSpan{start: file.FlatStartByte(idx), end: file.FlatEndByte(idx)})
 	r.indexForVariableFlat(idx, file, childScope)

@@ -595,13 +595,24 @@ func TestCheckShallowCloneSaysToUnshallow(t *testing.T) {
 	}
 }
 
+func (g gitRepo) mustRun(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := g.run(args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // A shallow clone is refused only when its history stops before what the check needs: a deep enough one is checked
 // like any other, and the refusal says to unshallow and nothing else (#2060).
 func TestCheckShallowCloneNeedsHistoryOnlyToTheCutover(t *testing.T) {
 	build := func() *fixtureRepo {
-		r := newCutoverRepo(t) // base, then the commit that added changelog.d/README.md, on branch work
-		r.git("", "checkout", "-q", "main")
-		for i := 0; i < 8; i++ {
+		r := newFixtureRepo(t)
+		r.commit(beforeCutover, "ancient", map[string]string{"ancient.txt": "x\n"})
+		r.commit(beforeCutover, "base", map[string]string{"CHANGELOG.md": baseChangelog})
+		r.commit(cutover, "fragments (#1807)", map[string]string{"changelog.d/README.md": "# Fragments\n"})
+		for i := 0; i < 12; i++ {
 			r.commit(afterCutover, "filler", map[string]string{"filler.txt": strings.Repeat("x\n", i+1)})
 		}
 		r.git("", "checkout", "-q", "-b", "feature")
@@ -614,10 +625,11 @@ func TestCheckShallowCloneNeedsHistoryOnlyToTheCutover(t *testing.T) {
 		wantHint  bool
 		wantFresh bool
 	}{
-		// 8 fillers + README + base are on main: depth 11 reaches the README commit and cuts only base, depth 5 cuts
-		// the README commit itself.
-		{name: "deep enough passes", depth: "11"},
-		{name: "deep enough still catches a direct edit", depth: "11", direct: true, wantFresh: true},
+		// main holds an ancient commit, base, the README commit and 12 fillers (15 commits): depth 14 cuts only the
+		// ancient commit, so the clone is shallow with the README commit and its parent visible; depth 5 cuts the
+		// README commit itself.
+		{name: "deep enough passes", depth: "14"},
+		{name: "deep enough still catches a direct edit", depth: "14", direct: true, wantFresh: true},
 		{name: "cut before the README commit", depth: "5", wantHint: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -629,6 +641,9 @@ func TestCheckShallowCloneNeedsHistoryOnlyToTheCutover(t *testing.T) {
 			}
 			clone := filepath.Join(t.TempDir(), "clone")
 			r.git("", "clone", "-q", "--depth", tc.depth, "--no-single-branch", "file://"+r.dir, clone)
+			if shallow := strings.TrimSpace(gitRepo{dir: clone}.mustRun(t, "rev-parse", "--is-shallow-repository")); shallow != "true" {
+				t.Fatalf("the fixture clone must be shallow, got %q", shallow)
+			}
 			_, err := check(gitRepo{dir: clone}, "origin/main", "origin/feature")
 			switch {
 			case tc.wantHint:

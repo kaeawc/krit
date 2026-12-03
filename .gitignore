@@ -96,3 +96,4 @@ docs/rules/
 # Bazel module (bazel/) local runs
 bazel/**/bazel-*
 bazel/**/MODULE.bazel.lock
+/changelogfrag

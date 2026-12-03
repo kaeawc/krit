@@ -1,11 +1,11 @@
 package rules
 
 import (
-	"github.com/kaeawc/krit/internal/typeinfer"
 	"strings"
 
 	"github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/typeinfer"
 )
 
 // JavascriptInterfaceRule mirrors Lint's JavascriptInterface (JavaScriptInterfaceDetector): an object passed to

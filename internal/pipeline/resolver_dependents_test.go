@@ -326,3 +326,37 @@ func TestResolverRuleCacheFollowsJavaSupertypes(t *testing.T) {
 		})
 	}
 }
+
+// #1898: after a run re-analyzes the dependents of a declaration change, the next edit of the same file that changes
+// no declaration must not re-analyze them again, on every dispatch path.
+func TestResolverDependentsNotReanalyzedOnTheNextNeutralEdit(t *testing.T) {
+	for _, mode := range []struct {
+		name                          string
+		withIndex, bundle, byManifest bool
+	}{
+		{"with-code-index", true, false, false},
+		{"without-code-index", false, false, false},
+		{"bundle", true, true, false},
+		{"bundle-daemon", true, true, true},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			h := newResolverHarness(t, mode.withIndex, map[string]string{
+				"BaseView.kt": baseViewIsView, "MyView.kt": myView, "SubView.kt": subView, "Unrelated.kt": unrelated,
+			})
+			h.bundle, h.priorFromManifest = mode.bundle, mode.byManifest
+			h.run(true)
+			h.write("BaseView.kt", baseViewNotView)
+			if n := h.wantWarmMatchesCold("declaration change"); n == 0 && !mode.bundle {
+				t.Fatal("the declaration change re-analyzed no dependents")
+			}
+			h.write("BaseView.kt", strings.Replace(baseViewNotView, "= 1", "= 2", 1))
+			if n := h.wantWarmMatchesCold("body-only edit after"); n != 0 {
+				t.Fatalf("a body-only edit right after re-analyzed %d dependents", n)
+			}
+			h.write("BaseView.kt", "package p\n\nimport java.util.Date\n\nopen class BaseView {\n    fun helper(): Int = 2\n}\n")
+			if n := h.wantWarmMatchesCold("import-only edit"); n != 0 {
+				t.Fatalf("an import-only edit re-analyzed %d dependents", n)
+			}
+		})
+	}
+}

@@ -164,3 +164,24 @@ func TestIncrementalFIRResponseErrorCountWithoutPlan(t *testing.T) {
 		t.Fatalf("diagnostic = %q, want %q", got, want)
 	}
 }
+
+func TestSnapshotFailureWarning(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result *Result
+		want   string
+	}{
+		{"nil result", nil, ""},
+		{"no plan", &Result{}, ""},
+		{"snapshot built", &Result{Incremental: &IncrementalPlan{Path: "full", Snapshot: "built"}}, ""},
+		{"compile errors", &Result{Incremental: &IncrementalPlan{Path: "full", Snapshot: "none: compile errors in 20 files, more than the 15 a snapshot leaves out"}}, ""},
+		{"build failed", &Result{Incremental: &IncrementalPlan{Path: "full", Reason: "cold", Snapshot: "none: building it failed: IllegalStateException: snapshot backend exited with INTERNAL_ERROR"}},
+			"warning: incremental FIR is off: krit-fir could not build its snapshot, so every --fir scan is a full check (IllegalStateException: snapshot backend exited with INTERNAL_ERROR)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := snapshotFailureWarning(tc.result); got != tc.want {
+				t.Fatalf("warning = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

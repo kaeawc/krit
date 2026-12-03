@@ -352,6 +352,7 @@ func (p *PendingPass) Finish(base []scanner.Finding) ([]scanner.Finding, error) 
 		cov.OutsidePR = p.outsidePR
 		opts.OnCoverage(cov)
 	}
+	warnSnapshotFailure(result)
 	if verbose {
 		if outcome.incrementalDiagnostic != "" {
 			fmt.Fprintf(opts.VerboseOut, "verbose: %s\n", outcome.incrementalDiagnostic)
@@ -371,6 +372,13 @@ func (p *PendingPass) Finish(base []scanner.Finding) ([]scanner.Finding, error) 
 		}
 	}
 	return merged, nil
+}
+
+// warnSnapshotFailure tells the user, in default output, that krit-fir could not build its incremental snapshot.
+func warnSnapshotFailure(result *Result) {
+	if warning := snapshotFailureWarning(result); warning != "" {
+		reporter().Warnf("%s\n", warning)
+	}
 }
 
 // reportDegraded makes a pass whose result holds only Go findings visible:

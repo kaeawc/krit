@@ -5,6 +5,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/typeinfer"
 )
 
 // Ports of RenderProcessGoneDetector and CrossOriginIsolatedAllowlistDetector from androidx.webkit:webkit 1.18.0,
@@ -52,8 +53,9 @@ func (r *MissingOnRenderProcessGoneRule) Meta() api.RuleDescriptor {
 		KnownLimitations: []string{
 			"As in Lint, whose check ships in the androidx.webkit:webkit AAR, it runs only when the project declares " +
 				"that dependency.",
-			"An onRenderProcessGone inherited from a project superclass is found through same-file classes only; a " +
-				"class whose superclass is declared in another file is not reported.",
+			"An onRenderProcessGone inherited from a project superclass is found through the classes the resolver " +
+				"indexes; a class whose superclass chain passes through a library class krit cannot see, or a Java class (the " +
+				"resolver records no Java methods), is not reported.",
 		}}
 }
 
@@ -222,9 +224,9 @@ func axlExtendsWebViewClient(ctx *api.Context, cls uint32) bool {
 }
 
 // axlHandlesRenderProcessGone reports whether the class declares a two-parameter onRenderProcessGone, or inherits one
-// from a same-file superclass other than WebViewClient/WebViewClientCompat. A superclass declared in another file
-// counts as handling it, so the rule abstains: reading it would make the verdict depend on another file's contents,
-// which the per-file findings cache does not key on (#1778).
+// from a superclass other than WebViewClient/WebViewClientCompat: a same-file class, or one the resolver indexes in
+// another file (the per-file cache re-analyzes this file when that class's members change, #1778). A chain that
+// passes through a class the resolver cannot see counts as handling it, so the rule abstains.
 func axlHandlesRenderProcessGone(ctx *api.Context, cls uint32, depth int) bool {
 	file := ctx.File
 	if body := axlClassBody(file, cls); body != 0 && axlBodyHandlesRenderProcessGone(file, body) {
@@ -240,6 +242,7 @@ func axlHandlesRenderProcessGone(ctx *api.Context, cls uint32, depth int) bool {
 			return false
 		}
 	}
+	state := axlRenderNone
 	for _, ref := range refs {
 		if local := lintSameFileClass(file, ref.simple); local != 0 && !ref.qualified {
 			if axlHandlesRenderProcessGone(ctx, local, depth+1) {
@@ -247,9 +250,53 @@ func axlHandlesRenderProcessGone(ctx *api.Context, cls uint32, depth int) bool {
 			}
 			continue
 		}
-		return true
+		state = max(state, axlRenderChainState(ctx.Resolver, axlTypeFQN(ctx, ref.name, ref.simple), map[string]bool{}))
 	}
-	return false
+	return state == axlRenderHandled || state == axlRenderUnknown
+}
+
+// axlRenderState is what a supertype chain says about onRenderProcessGone, ordered so that the larger of two states
+// wins when a class has several supertypes: a handler beats a chain that provably ends at WebViewClient, which beats an
+// unseen class (the class has one superclass, so an unseen sibling is an interface and cannot supply a handler).
+type axlRenderState int
+
+const (
+	axlRenderNone    axlRenderState = iota // an interface, or a cycle: no WebViewClient behind it
+	axlRenderUnknown                       // passes through a class the resolver cannot see
+	axlRenderReaches                       // ends at WebViewClient or WebViewClientCompat with no handler
+	axlRenderHandled                       // declares a two-parameter onRenderProcessGone
+)
+
+// axlRenderChainState walks the project class fqn and its supertypes through the resolver.
+func axlRenderChainState(resolver typeinfer.TypeResolver, fqn string, seen map[string]bool) axlRenderState {
+	if _, ok := axlWebViewClientClasses[fqn]; ok {
+		return axlRenderReaches
+	}
+	if resolver == nil || fqn == "" || len(seen) > 16 {
+		return axlRenderUnknown
+	}
+	if seen[fqn] {
+		return axlRenderNone
+	}
+	seen[fqn] = true
+	info := resolver.ClassHierarchy(fqn)
+	if info == nil || info.FQN != fqn {
+		return axlRenderUnknown
+	}
+	if strings.HasSuffix(info.File, ".java") {
+		// The resolver records no members for a Java class, so its methods are unseen.
+		return axlRenderUnknown
+	}
+	for _, m := range info.Members {
+		if m.Kind == "function" && m.Name == "onRenderProcessGone" && len(m.Params) == 2 {
+			return axlRenderHandled
+		}
+	}
+	state := axlRenderNone
+	for _, super := range slackRecordedSupertypes(info) {
+		state = max(state, axlRenderChainState(resolver, slackSupertypeFQN(resolver, info, super), seen))
+	}
+	return state
 }
 
 // axlClassBody returns the class_body of a Kotlin class or object literal, or of a Java class.

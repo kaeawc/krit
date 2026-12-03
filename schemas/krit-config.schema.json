@@ -7907,7 +7907,7 @@
           }
         },
         "MissingOnRenderProcessGone": {
-          "description": "Detects WebViewClients that do not implement onRenderProcessGone, so a render-process crash takes the app down. [precision: ast-backed] [noisiness: normal]\nCaveat: As in Lint, whose check ships in the androidx.webkit:webkit AAR, it runs only when the project declares that dependency.\nCaveat: An onRenderProcessGone inherited from a project superclass is found through same-file classes only; a class whose superclass is declared in another file is not reported.",
+          "description": "Detects WebViewClients that do not implement onRenderProcessGone, so a render-process crash takes the app down. [precision: ast-backed] [noisiness: normal]\nCaveat: As in Lint, whose check ships in the androidx.webkit:webkit AAR, it runs only when the project declares that dependency.\nCaveat: An onRenderProcessGone inherited from a project superclass is found through the classes the resolver indexes; a class whose superclass chain passes through a library class krit cannot see, or a Java class (the resolver records no Java methods), is not reported.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

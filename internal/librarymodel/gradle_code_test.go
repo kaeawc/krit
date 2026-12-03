@@ -44,6 +44,10 @@ func TestGradleCode(t *testing.T) {
 		{"groovy slash divides after an operand", true, `x = a / b # { # / c #`},
 		{"groovy slash divides after a closing bracket", true, `x = (a) / # b / #`},
 		{"groovy divide-assign", true, `x /= # y #`},
+		{"groovy slash after an increment divides", true, `i++ / # 2 / #`},
+		{"groovy comment ending in an operator doesn't open a string", true, "x = a // note =\n/ # b / #"},
+		{"groovy slash with no closer divides", true, `x = a + / # b #`},
+		{"groovy dollar-slash after a name", true, `a$/ # b /$ #`},
 		{"kotlin slash never starts a string", false, `x = # / # "@" #`},
 		{"unterminated line string ends at the newline", false, "# \"@{\n#"},
 	} {

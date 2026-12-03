@@ -194,31 +194,45 @@ func (lx *gradleLexer) tripleLiteral(i int, quote byte) int {
 	return i
 }
 
-// slashyOpensAt reports whether a Groovy slashy string opens at i: `$/`, or a '/' that follows nothing, an operator or
-// an opening or separating punctuation mark, never an operand. Comments were ruled out by the caller.
+// slashyOpensAt reports whether a Groovy slashy string opens at i: `$/` outside a name, or a '/' that follows
+// nothing, an operator or an opening or separating punctuation mark, never an operand, and that has a closing '/'.
+// Comments were ruled out by the caller.
 func (lx *gradleLexer) slashyOpensAt(i int) bool {
-	if strings.HasPrefix(lx.src[i:], "$/") {
-		return true
+	src := lx.src
+	if strings.HasPrefix(src[i:], "$/") {
+		return i == 0 || !isGradleNameByte(src[i-1])
 	}
-	if lx.src[i] != '/' {
-		return false
-	}
-	if i+1 < len(lx.src) && lx.src[i+1] == '=' {
+	if src[i] != '/' || (i+1 < len(src) && src[i+1] == '=') {
 		return false
 	}
 	for j := i - 1; j >= 0; j-- {
-		switch c := lx.src[j]; c {
-		case ' ', '\t', '\r':
+		c := src[j]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || !lx.code[j] {
+			// Whitespace, or text of a comment or a string, which the quotes around it already stand for.
 			continue
-		case '\n':
-			// A statement may start with a slashy string, but a name or a closing bracket ending the line before
-			// does not take one.
-			continue
-		default:
-			return strings.IndexByte("(,=:{[;!&|?+-*%<>~", c) >= 0
+		}
+		if (c == '+' || c == '-') && j > 0 && src[j-1] == c {
+			return false // `i++ / 2`
+		}
+		if strings.IndexByte("(,=:{[;!&|?+-*%<>~", c) < 0 {
+			return false
+		}
+		break
+	}
+	// With no closing slash it is a division, not a string that swallows the rest of the script.
+	for k := i + 1; k < len(src); k++ {
+		switch src[k] {
+		case '\\':
+			k++
+		case '/':
+			return true
 		}
 	}
-	return true
+	return false
+}
+
+func isGradleNameByte(c byte) bool {
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // slashy skips the slashy string that opens at i and returns the index after it. A backslash escapes the next byte in

@@ -46,8 +46,14 @@ func sdkLevelsFingerprint(project *android.Project) string {
 	android.WarmSDKLevels(probes)
 	// Module directories are spelled relative to the directory all of them
 	// share, so the same checkout at another absolute path keys its caches
-	// the same (#1662).
-	root := fsutil.CommonDir(probes)
+	// the same (#1662). The scan root joins them, so a lone declaring script
+	// that moves between directories of the checkout changes the record
+	// instead of always reading "." (#1855).
+	anchors := probes
+	if project.Root != "" {
+		anchors = append(append([]string(nil), probes...), filepath.Join(project.Root, "x"))
+	}
+	root := fsutil.CommonDir(anchors)
 	var resolver android.SDKLevelResolver
 	var b strings.Builder
 	for _, probe := range probes {

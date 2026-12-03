@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kaeawc/krit/internal/bazel"
+	"github.com/kaeawc/krit/internal/fsutil"
 	"github.com/kaeawc/krit/internal/trackedfiles"
 )
 
@@ -22,6 +23,10 @@ type Project struct {
 	// them, because a dependency-gated rule needs its module's declared dependencies; they are not Gradle paths of
 	// the scan, so no Gradle rule reports on them.
 	ModuleScripts []string
+	// Root is the directory the scan paths share: the anchor cache keys spell module directories against, so a
+	// checkout at another absolute path keys the same while a script that moves inside it does not (#1855). Empty
+	// when the project was not detected from scan paths.
+	Root string
 }
 
 // ModuleBuildScript returns the build script of the module a path lies in: the first build.gradle.kts or build.gradle
@@ -203,8 +208,26 @@ func DetectProjectWithIndex(scanPaths []string, index trackedfiles.Index) *Proje
 	addBazelResourceDirs(proj, seen)
 	addDeclaredResDirs(proj, seen)
 	addScanModuleScripts(proj, scanPaths)
+	proj.Root = scanRoot(scanPaths)
 
 	return proj
+}
+
+// scanRoot returns the directory the scan paths share, as an absolute path: a path's own directory, or its parent
+// for a file. "" when there is none.
+func scanRoot(scanPaths []string) string {
+	var dirs []string
+	for _, p := range scanPaths {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			continue
+		}
+		if info, err := os.Stat(abs); err == nil && !info.IsDir() {
+			abs = filepath.Dir(abs)
+		}
+		dirs = append(dirs, filepath.Join(abs, "x"))
+	}
+	return fsutil.CommonDir(dirs)
 }
 
 // addBazelResourceDirs adds the directories that BUILD files name in

@@ -6,6 +6,7 @@ import (
 	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/firchecks"
 	"github.com/kaeawc/krit/internal/gradlemodel"
+	"github.com/kaeawc/krit/internal/modshard"
 	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/output"
 	"github.com/kaeawc/krit/internal/perf"
@@ -105,6 +106,9 @@ type FIRPassInputs struct {
 	OnCoverage       func(output.FirCoverage)
 	// Only is PR mode (firchecks.PassOptions.Only).
 	Only []string
+	// ConcurrentSplit lets the settings-group sessions run alongside the
+	// merged check when memory allows (firchecks.PassOptions.SplitGate).
+	ConcurrentSplit bool
 }
 
 // FIRPassOptions builds the --fir pass options the CLI scan runs, so every
@@ -134,6 +138,9 @@ func FIRPassOptions(in FIRPassInputs) firchecks.PassOptions {
 		opts.Checker, opts.SourceDirs, opts.Classpath = checker, checker.SourceDirs, checker.Classpath
 		opts.Isolator = SourceSetIsolator(in.Paths, in.Model.ModelDir, in.Model.NoModel, in.NoCache, in.Model.ProjectOutputs, verboseWriter(in.Verbose))
 		opts.SettingsSplitter = SettingsSplitter(in.Paths, in.Model.ModelDir, in.Model.NoModel, in.NoCache, in.Model.ProjectOutputs, verboseWriter(in.Verbose))
+		if in.ConcurrentSplit && opts.SettingsSplitter != nil {
+			opts.SplitGate = modshard.ConcurrentSplitFits
+		}
 	}
 	return opts
 }

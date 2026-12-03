@@ -141,7 +141,7 @@ func Run(ctx context.Context, in Input) (Result, error) {
 	lap("cache keys")
 	logf("verbose: module oracle: %d modules (%d cached, %d to analyze), %d dependency projects without a built jar\n", len(units), res.CachedUnits, len(stale), missing)
 	if len(stale) > 0 {
-		failed, workers, err := analyze(ctx, in, stale, keyOf)
+		failed, workers, _, err := analyze(ctx, in, stale, keyOf)
 		if err != nil {
 			return res, err
 		}
@@ -376,7 +376,7 @@ func addResidualUnits(ctx context.Context, in Input, model *gradlemodel.Model, u
 	rkeys, rstale, rkeyOf, rrequested := keyUnits(in, residual, ident, parseCheckContext(in.CheckRequest))
 	logf("verbose: module oracle: %d residual source roots for %d uncovered files (%d to analyze)\n", len(residual), len(uncovered), len(rstale))
 	if len(rstale) > 0 {
-		failed, _, err := analyze(ctx, in, rstale, rkeyOf)
+		failed, _, _, err := analyze(ctx, in, rstale, rkeyOf)
 		if err != nil {
 			return units, keys, nil, nil, err
 		}
@@ -406,8 +406,10 @@ func reportUncovered(logf func(string, ...any), files []string) {
 	}
 }
 
-// analyze runs the stale units on worker JVMs. It returns how many units failed.
-func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]string) (failed, workers int, err error) {
+// analyze runs the stale units on worker JVMs. It returns how many units failed
+// and, as workerErr, the first worker JVM that exited abnormally (a unit can
+// also fail inside a JVM that finishes normally, such as a compiler exception).
+func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]string) (failed, workers int, workerErr, err error) {
 	workers = in.Workers
 	if workers <= 0 {
 		workers = defaultWorkers()
@@ -416,18 +418,18 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 	threads := workerLayout(workers)
 	tmp, err := os.MkdirTemp("", "krit-modshard-")
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	defer os.RemoveAll(tmp)
 	factsDir := filepath.Join(tmp, "facts")
 	if err := os.MkdirAll(factsDir, 0o755); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	checkPath := ""
 	if len(in.CheckRequest) > 0 {
 		checkPath = filepath.Join(tmp, "check-request.json")
 		if err := os.WriteFile(checkPath, in.CheckRequest, 0o644); err != nil {
-			return 0, 0, err
+			return 0, 0, nil, err
 		}
 	}
 	jvm := chooseWorkerJVM(in)
@@ -442,7 +444,7 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 		if err != nil {
 			// Running workers still use tmp; wait for them before the deferred cleanup removes it.
 			wg.Wait()
-			return 0, 0, err
+			return 0, 0, nil, err
 		}
 		wg.Add(1)
 		go func() {
@@ -458,7 +460,7 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 	}
 	wg.Wait()
 	if firstErr != nil && ctx.Err() != nil {
-		return 0, workers, firstErr
+		return 0, workers, nil, firstErr
 	}
 	if firstErr != nil && in.Logf != nil {
 		in.Logf("verbose: module worker failed; its unfinished modules have no facts: %v\n", firstErr)
@@ -479,7 +481,7 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 			}
 		}
 	}
-	return failed, workers, nil
+	return failed, workers, firstErr, nil
 }
 
 func writeRequest(dir string, shard int, group []Unit) (string, error) {

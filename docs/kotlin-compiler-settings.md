@@ -147,6 +147,37 @@ by content under `.krit/module-facts/settings-groups`.
 `KRIT_MODULE_SHARDS=merged` turns the split off and keeps the single merged
 session. The type oracle still compiles with the merged settings.
 
+A `krit --fir` scan starts the group sessions as soon as the check request is
+known, so they compile while the merged check does (#2130): with the type
+oracle's compile when the check rides on it, or with the pass's own check
+otherwise. The group plan needs only the merged request's settings, not its
+results, and the verdicts are merged after the merged check exactly as in the
+serial order. The pass uses the early sessions' result only for a request
+byte-identical to the one it would send after the merged check, only when
+every session finished (a worker JVM that died leaves the run incomplete), and
+only when no source changed since they started. Otherwise it stops them, logs
+why under `-v`, and runs the split again after the merged check; sessions that
+finished are cached, so the rerun compiles only the rest. A cancelled scan or
+a failed merged check stops them too. The sessions run alongside the merged
+check only when the heap of the JVM it runs on plus the worker heaps fit in
+three quarters of the available memory. That heap is the type oracle's when
+the check rides on the oracle's compile (an `-Xmx`, `-XX:MaxHeapSize` or
+`-XX:MaxRAMPercentage` in `KRIT_ORACLE_EXTRA_JVM_ARGS`), and krit-fir's own
+otherwise (`KRIT_FIR_XMX`, or such a flag in `KRIT_FIR_JVM_ARGS`); without one,
+a quarter of the memory. Otherwise, with the memory unknown, or with
+`KRIT_FIR_SPLIT_CONCURRENT=0`, they run after it as before. `-v` logs the
+decision:
+
+```
+verbose: FIR settings: group sessions run alongside the merged check (merged check 24576 MB + 7 workers 35840 MB fit in 73728 MB, three quarters of 98304 MB)
+```
+
+In `--perf`, `firSettingsSplit` keeps the group sessions' wall time; its
+`order` attribute is `concurrent` or `serial`, and `waitMs` is how long the
+pass waited for them after the merged check returned, so the rest of the
+duration overlapped it. The editor (LSP) and `krit serve` keep the serial
+order.
+
 For per-module `analyzeModules` requests, `ModuleSpecsFromModel` builds one
 `ModuleSpec` per source set whose `compilerArgs` hold that source set's own
 settings, and `krit-fir` compiles each module under only its own arguments.

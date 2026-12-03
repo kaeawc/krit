@@ -309,7 +309,9 @@ func SettingsSplitter(scanPaths []string, modelDir string, modelDisabled, noCach
 // request's kotlinArgs and compiler plugins), each group compiled as one
 // module with its own settings. It returns the merged check response for the
 // files those sessions checked and those files; both are empty when every
-// scanned source set compiles like the merged session.
+// scanned source set compiles like the merged session. When a worker left a
+// session without facts, the error wraps firchecks.ErrIncompleteSplit and the
+// response answers the sessions that finished.
 func CheckSettingsGroups(ctx context.Context, in Input) ([]byte, []string, SplitResult, error) {
 	logf := in.Logf
 	if logf == nil {
@@ -336,14 +338,24 @@ func CheckSettingsGroups(ctx context.Context, in Input) ([]byte, []string, Split
 		return nil, nil, split, err
 	}
 	keys, stale, keyOf, requested := keyUnits(in, units, newIdentities(), check)
+	// incomplete reports sessions left without facts because a worker JVM exited
+	// abnormally (killed short of memory, say); the finished ones still answer,
+	// and a rerun compiles only the rest (cached by content). A session that
+	// failed inside a JVM that finished normally fails the same way on a rerun,
+	// so it does not make the run incomplete.
+	var incomplete error
 	if len(stale) > 0 {
-		if _, _, err := analyze(ctx, in, stale, keyOf); err != nil {
+		failed, _, workerErr, err := analyze(ctx, in, stale, keyOf)
+		if err != nil {
 			return nil, nil, split, err
+		}
+		if failed > 0 && workerErr != nil {
+			incomplete = fmt.Errorf("%w: %d of %d group sessions have no facts: %w", firchecks.ErrIncompleteSplit, failed, len(stale), workerErr)
 		}
 	}
 	done, doneKeys, rechecked := finishedUnits(in.CacheDir, units, keys, requested)
 	if len(rechecked) == 0 {
-		return nil, nil, split, nil
+		return nil, nil, split, incomplete
 	}
 	sort.Strings(rechecked)
 	check.files = make(map[string]bool, len(rechecked))
@@ -355,7 +367,7 @@ func CheckSettingsGroups(ctx context.Context, in Input) ([]byte, []string, Split
 		return nil, nil, split, err
 	}
 	prune(in.CacheDir, keys)
-	return resp, rechecked, split, nil
+	return resp, rechecked, split, incomplete
 }
 
 // planSettingsSessions returns the group units that need a session of their

@@ -905,6 +905,7 @@ func (r *runner) firPassOptions(parsed pipeline.ParseResult) firCheckerOpts {
 		OnDegraded:       r.markFirDegraded,
 		OnCoverage:       func(c output.FirCoverage) { r.firCoverage = &c },
 		Only:             r.prFiles,
+		ConcurrentSplit:  true,
 	})
 }
 

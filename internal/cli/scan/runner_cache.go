@@ -21,6 +21,10 @@ func (r *runner) close() {
 	if r == nil {
 		return
 	}
+	if r.firChecker != nil {
+		// A settings split started with the oracle's compile that no pass claimed.
+		r.firChecker.Prefetch.Close()
+	}
 	r.flushCaches()
 	stopCPUProfile(r.cpuProfileFile)
 }

@@ -299,7 +299,7 @@ func receiverFilterVariableUses(file *scanner.File, callable, local, call uint32
 // receiver ends.
 type filterAddAction struct {
 	pos, end, receiverEnd, arg uint32
-	receiver                  uint32 // the receiver node
+	receiver                   uint32 // the receiver node
 }
 
 // filterCallableIndex is what the filter walks read of one callable, gathered once (#1835): the addAction calls by

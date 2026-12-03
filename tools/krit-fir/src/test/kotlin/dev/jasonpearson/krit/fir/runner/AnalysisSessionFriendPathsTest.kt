@@ -11,6 +11,7 @@ import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -27,12 +28,15 @@ class AnalysisSessionFriendPathsTest {
         return out
     }
 
-    private fun errorsFor(friends: List<String>, lib: File): Map<String, String> {
+    private fun resultFor(friends: List<String>, lib: File): BatchResult {
         val dir = tmp.resolve("src-${friends.size}").toFile().apply { mkdirs() }
         val file = File(dir, "UsesSecret.kt").apply { writeText("package t\n\nfun probe(): Int = lib.secret().length\n") }
         val session = AnalysisSession(listOf(dir.path), listOf(testStdlib, lib.path), "", friendPaths = friends)
         try {
-            return session.check(1, listOf(FileRef(file.path)), setOf("ProtocolProbe")).errorFiles.mapKeys { File(it.key).name }
+            val result = session.check(1, listOf(FileRef(file.path)), setOf("ProtocolProbe"))
+            // A compiler crash leaves errorFiles empty, which would pass the positive case.
+            assertEquals(emptyMap(), result.crashed)
+            return result
         } finally {
             session.dispose()
         }
@@ -40,8 +44,10 @@ class AnalysisSessionFriendPathsTest {
 
     @Test fun friendPathsMakeAnInternalDeclarationResolve() {
         val lib = lib()
-        assertEquals(emptyMap(), errorsFor(listOf(lib.path), lib))
-        val stranger = errorsFor(emptyList(), lib)
+        val friend = resultFor(listOf(lib.path), lib)
+        assertEquals(emptyMap(), friend.errorFiles)
+        assertNull(friend.firstCompilerError)
+        val stranger = resultFor(emptyList(), lib).errorFiles.mapKeys { File(it.key).name }
         assertEquals(setOf("UsesSecret.kt"), stranger.keys)
         assertTrue("internal" in stranger.getValue("UsesSecret.kt"), stranger.toString())
     }

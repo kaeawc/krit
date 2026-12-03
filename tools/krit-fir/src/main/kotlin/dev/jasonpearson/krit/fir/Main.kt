@@ -802,7 +802,7 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
     val kotlinArgs = extractStringArray(json, "kotlinArgs") ?: emptyList()
     val compilerPluginClasspath = extractStringArray(json, "compilerPluginClasspath") ?: emptyList()
     val compilerPluginOptions = extractStringArray(json, "compilerPluginOptions") ?: emptyList()
-    val friendPaths = extractStringArray(json, "friendPaths") ?: emptyList()
+    val friendPaths = extractStringArray(json, "friendPaths").orEmpty()
     val incrementalDir = extractString(json, "incrementalDir")?.takeIf { it.isNotBlank() }
     val rules = extractStringArray(json, "rules") ?: emptyList()
     val pluginJars = extractStringArray(json, "jars") ?: emptyList()
@@ -815,7 +815,8 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
         id = id, command = command, files = files, sourceDirs = sourceDirs, generatedSourceDirs = generatedSourceDirs,
         classpath = classpath,
         jvmTarget = jvmTarget, kotlinArgs = kotlinArgs, compilerPluginClasspath = compilerPluginClasspath,
-        compilerPluginOptions = compilerPluginOptions, friendPaths = friendPaths, rules = rules, ruleConfigs = ruleConfigs, testFiles = testFiles,
+        compilerPluginOptions = compilerPluginOptions, friendPaths = friendPaths,
+        rules = rules, ruleConfigs = ruleConfigs, testFiles = testFiles,
         scanPaths = scanPaths, sdkLevels = sdkLevels, pluginJars = pluginJars, path = path, source = source,
         ruleIds = ruleIds, projectPayloads = payloads, incrementalDir = incrementalDir,
     )

@@ -1051,6 +1051,12 @@ func unsafeIntentPermissionProtects(file *scanner.File, arg uint32, depth int) b
 		if init := lintInitializerOf(file, arg, text, true); init != 0 {
 			return unsafeIntentPermissionProtects(file, init, depth+1)
 		}
+		// A property of this file whose value comes from a getter, which Lint evaluates through its body.
+		if lintNameBinderAt(file, arg, text) == 0 {
+			if body := unsafeIntentGetterValue(file, arg, text); body != 0 {
+				return unsafeIntentPermissionProtects(file, body, depth+1)
+			}
+		}
 		// A parameter, including a lambda's implicit `it`, has no value to evaluate; any other name is a field or
 		// property declared elsewhere.
 		return text != "it" && !lintNameIsParameterAt(file, arg, text)
@@ -1069,6 +1075,49 @@ func unsafeIntentPermissionProtects(file *scanner.File, arg uint32, depth int) b
 		return true
 	}
 	return false
+}
+
+// unsafeIntentGetterValue returns the expression a same-file Kotlin property called name, declared at the top level
+// or in a class that holds use, yields through its getter (`val perm get() = expr`, or a getter block whose only
+// statement is `return expr`), or 0 when the property has no getter, has an initializer, or the getter holds
+// anything else.
+func unsafeIntentGetterValue(file *scanner.File, use uint32, name string) uint32 {
+	for _, d := range lintDeclarationsNamed(file)[name] {
+		if file.FlatType(d.decl) != "property_declaration" || d.init != 0 {
+			continue
+		}
+		// A same-named getter property of an unrelated class is not the one the use reads.
+		if container, ok := file.FlatParent(d.decl); ok && file.FlatType(container) == "class_body" && !flatNodeContains(file, container, use) {
+			continue
+		}
+		getter, ok := file.FlatFindChild(d.decl, "getter")
+		if !ok {
+			if next, found := file.FlatNextSibling(d.decl); found && file.FlatType(next) == "getter" {
+				getter = next
+			} else {
+				continue
+			}
+		}
+		body, ok := file.FlatFindChild(getter, "function_body")
+		if !ok {
+			return 0
+		}
+		if strings.HasPrefix(strings.TrimSpace(file.FlatNodeText(body)), "=") {
+			return lintLastNamedChild(file, body)
+		}
+		// `{ return expr }`: the block's only statement.
+		statements, ok := file.FlatFindChild(body, "statements")
+		if !ok || file.FlatNamedChildCount(statements) != 1 {
+			return 0
+		}
+		stmt := file.FlatNamedChild(statements, 0)
+		text := strings.TrimSpace(file.FlatNodeText(stmt))
+		if file.FlatType(stmt) != "jump_expression" || !strings.HasPrefix(text, "return") || strings.HasPrefix(text, "return@") {
+			return 0
+		}
+		return lintLastNamedChild(file, stmt)
+	}
+	return 0
 }
 
 // receiverClassOf returns the project class a registered receiver argument instantiates: a constructor call, or a

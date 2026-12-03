@@ -350,7 +350,9 @@ func (s *javaOnlyScan) checkFunction(fn uint32) {
 // so a same-named method with another number of parameters is an overload, not the one overridden. When the
 // method has an overload taking as many parameters, the declared parameter types tell them apart (types is the
 // override's list, in returnThisParamTypes's form); where it has none, the count alone decides, so an override that
-// spells a generic parameter with its type argument still matches.
+// spells a generic parameter with its type argument still matches. A same-count overload makes the comparison
+// exact text, so an override spelling a generic parameter with its type argument, or a Kotlin override of a Java
+// method (`Int` for `int`), is missed there.
 func (s *javaOnlyScan) superMethod(fqn, name string, params int, types []string, seen map[string]bool) (*javaOnlyMethod, *javaOnlyClass) {
 	supers := slackDirectSupertypes(s.h, fqn)
 	for _, super := range supers {

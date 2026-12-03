@@ -1502,6 +1502,7 @@ func TestMatchingDeclarationName_MultiDeclarationFiles(t *testing.T) {
 
 // The cross-file harness runs with the file-facts cache installed, so a timing built on it measures the memoized path.
 func TestCrossFileHarnessInstallsTheFileFactsCache(t *testing.T) {
+	t.Cleanup(rules.ClearFileFactsForTest)
 	rules.ClearFileFactsForTest()
 	if rules.FileFactsInstalled() {
 		t.Fatal("the cache should be absent before the harness runs")

@@ -76,6 +76,9 @@ type slackAnnotatedDecl struct {
 	// same owner in the same file (constructors: the class's other constructors).
 	arity     slackArity
 	overloads []slackArity
+	// paramTypes are the declared parameter types as returnThisParamTypes normalizes them, for told-apart same-arity
+	// overloads of a function a subtype overrides (JavaOnlyDetector).
+	paramTypes []string
 }
 
 // slackArity is the number of arguments a function or constructor accepts: min (parameters without a default or

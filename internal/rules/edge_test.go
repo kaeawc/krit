@@ -152,6 +152,9 @@ func runRuleByNameOnFile(t *testing.T, ruleName string, file *scanner.File) []sc
 
 // runCrossFileRuleOnFiles runs an index-backed rule over the given parsed files.
 func runCrossFileRuleOnFiles(r *api.Rule, files ...*scanner.File) []scanner.Finding {
+	// A dispatcher installs the file-facts cache the rule helpers memoize through (lintImportsOf and others), as
+	// the CLI's runs have; without one every helper call recomputes, a path the CLI never takes (#1921).
+	rules.NewDispatcher([]*api.Rule{r}, nil)
 	collector := scanner.NewFindingCollector(0)
 	// The pipeline indexes Java files as Java (their declarations are symbols too); passing them as Kotlin would
 	// hide every Java class from the rule.
@@ -1495,4 +1498,23 @@ func TestMatchingDeclarationName_MultiDeclarationFiles(t *testing.T) {
 			t.Errorf("%s: expected %d findings, got %d: %v", tc.name, tc.want, len(findings), findings)
 		}
 	}
+}
+
+// The cross-file harness runs with the file-facts cache installed, so a timing built on it measures the memoized path.
+func TestCrossFileHarnessInstallsTheFileFactsCache(t *testing.T) {
+	t.Cleanup(rules.ClearFileFactsForTest)
+	rules.ClearFileFactsForTest()
+	if rules.FileFactsInstalled() {
+		t.Fatal("the cache should be absent before the harness runs")
+	}
+	for _, r := range api.Registry {
+		if r.ID == "CompileTimeConstant" {
+			runCrossFileRuleOnFiles(r, parseInline(t, "package test\nfun f() {}\n"))
+			if !rules.FileFactsInstalled() {
+				t.Fatal("runCrossFileRuleOnFiles left the file-facts cache uninstalled")
+			}
+			return
+		}
+	}
+	t.Fatal("CompileTimeConstant not registered")
 }

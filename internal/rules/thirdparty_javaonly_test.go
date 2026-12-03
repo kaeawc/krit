@@ -81,3 +81,42 @@ fun use(s: Sub, b: Base, o: Overloads) {
 		t.Errorf("want the nested subtype (Use.kt:4), the unannotated override (Use.kt:10) and b.on() (Use.kt:19), got %v", got)
 	}
 }
+
+// #1921: two overloads that take the same number of parameters are told apart by their declared parameter types, so
+// an override of the one that is not @JavaOnly is not reported, and an override of the annotated one is. Where the
+// annotated method has no same-count overload, the count alone decides, so a generic parameter spelled with its
+// type argument still matches.
+func TestJavaOnlyDetectorSameCountOverloadsAreToldApartByType(t *testing.T) {
+	got := runSlackAnnotationRule(t, "JavaOnlyDetector", map[string]string{
+		"Api.kt": `package com.example
+
+import slack.lint.annotations.JavaOnly
+
+open class Base {
+  @JavaOnly open fun f(a: Int) {}
+  open fun f(a: String) {}
+}
+
+open class Generic<T> {
+  @JavaOnly open fun g(a: T) {}
+}
+`,
+		"Use.kt": `package com.example
+
+class OverridesAnnotated : Base() {
+  override fun f(a: Int) {}
+}
+
+class OverridesOther : Base() {
+  override fun f(a: String) {}
+}
+
+class OverridesGeneric : Generic<String>() {
+  override fun g(a: String) {}
+}
+`,
+	})
+	if strings.Join(got, " ") != "Use.kt:12 Use.kt:4" {
+		t.Errorf("want the override of the annotated f(Int) (Use.kt:4) and of g (Use.kt:12) only, got %v", got)
+	}
+}

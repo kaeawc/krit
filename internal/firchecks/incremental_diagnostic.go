@@ -70,5 +70,8 @@ func snapshotFailureWarning(result *Result) string {
 		return ""
 	}
 	reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(result.Incremental.Snapshot, snapshotBuildFailedPrefix), ":"))
+	if reason == "" {
+		return "warning: incremental FIR is off: krit-fir could not build its snapshot, so every --fir scan is a full check"
+	}
 	return "warning: incremental FIR is off: krit-fir could not build its snapshot, so every --fir scan is a full check (" + reason + ")"
 }

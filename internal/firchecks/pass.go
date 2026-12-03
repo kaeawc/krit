@@ -374,8 +374,6 @@ func (p *PendingPass) Finish(base []scanner.Finding) ([]scanner.Finding, error) 
 	return merged, nil
 }
 
-// reportDegraded makes a pass whose result holds only Go findings visible:
-// those findings look complete, so the warning is printed even without -v.
 // warnSnapshotFailure tells the user, in default output, that krit-fir could not build its incremental snapshot.
 func warnSnapshotFailure(result *Result) {
 	if warning := snapshotFailureWarning(result); warning != "" {
@@ -383,6 +381,8 @@ func warnSnapshotFailure(result *Result) {
 	}
 }
 
+// reportDegraded makes a pass whose result holds only Go findings visible:
+// those findings look complete, so the warning is printed even without -v.
 func reportDegraded(opts PassOptions, err error) {
 	reporter().Warnf("warning: --fir checker failed (%v); results contain Go-only findings\n", err)
 	if opts.OnDegraded != nil {

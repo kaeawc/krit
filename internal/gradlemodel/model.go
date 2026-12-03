@@ -51,6 +51,11 @@ type SourceSet struct {
 	BootClasspath       []string `json:"bootClasspath"`
 	ProjectDeps         []string `json:"projectDeps"`
 	JvmTarget           string   `json:"jvmTarget"`
+	// FriendPaths are jars whose `internal` declarations this source set may
+	// use (-Xfriend-paths): a Bazel target's `associates` class jars (#1731).
+	// The Gradle model leaves it empty; its test source sets see their main
+	// source set as a module friend instead.
+	FriendPaths []string `json:"friendPaths,omitempty"`
 	// Kotlin holds the compilation's Kotlin compiler settings (schema 2). It is
 	// nil for a schema 1 model or a source set without a Kotlin compile task.
 	Kotlin *KotlinOptions `json:"kotlin,omitempty"`

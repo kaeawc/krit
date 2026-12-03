@@ -1,0 +1,58 @@
+load("@krit//:defs.bzl", "krit_test")
+load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain")
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//typed:krit_report_test.bzl", "krit_report_test")
+
+# A target with `associates` uses its associate's `internal` declarations
+# (#1731). rules_kotlin compiles it against :lib's class jar with
+# -Xfriend-paths, and krit-fir must too: otherwise SecretUser.kt does not
+# compile, the file is gated, and the FIR-only finding the tests expect is
+# missing.
+kt_jvm_library(
+    name = "lib",
+    srcs = ["Secret.kt"],
+)
+
+kt_jvm_library(
+    name = "lib_test",
+    testonly = True,
+    srcs = ["SecretUser.kt"],
+    associates = [":lib"],
+)
+
+krit_report_test(
+    name = "associates_aspect_report_test",
+    expect = [
+        "associates/SecretUser.kt:3:",
+        "UnnecessarySafeCall",
+    ],
+    target = ":lib_test",
+)
+
+krit_test(
+    name = "associates_type_aware_krit_test",
+    tags = ["manual"],
+    targets = [":lib_test"],
+    type_aware = True,
+)
+
+sh_test(
+    name = "associates_type_aware_finding_test",
+    srcs = ["//typed:type_aware_finding_test.sh"],
+    args = [
+        "$(rootpath :associates_type_aware_krit_test)",
+        "associates/SecretUser.kt:3:",
+    ],
+    data = [":associates_type_aware_krit_test"],
+)
+
+# ABI jars without internal declarations, so only :lib's class jar has
+# secretName. scripts/bazel-e2e-local.sh runs this package's tests again with
+# --extra_toolchains=//associates:internal_stripping_toolchain.
+define_kt_toolchain(
+    name = "internal_stripping_toolchain",
+    experimental_remove_private_classes_in_abi_jars = True,
+    experimental_treat_internal_as_private_in_abi_jars = True,
+    experimental_use_abi_jars = True,
+)

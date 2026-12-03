@@ -10,6 +10,7 @@ package modshard
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -158,6 +159,13 @@ func planWith(model *gradlemodel.Model, repoRoot string, scanPaths []string, out
 					add(jar)
 				}
 				spec.Friends = append([]string(nil), own...)
+			}
+		}
+		// The model's jar friends (a Bazel target's associates) are already jars.
+		for _, jar := range spec.FriendPaths {
+			add(jar)
+			if !slices.Contains(spec.Friends, jar) {
+				spec.Friends = append(spec.Friends, jar)
 			}
 		}
 		spec.DependsOn = []string{}

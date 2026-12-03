@@ -377,6 +377,32 @@ the exported jars are gone; krit warns (`bazel model ... lists N classpath
 entries missing on disk`) and resolves their types as unknown until the
 next export.
 
+#### FIR diagnostics in the editor
+
+With a model and `krit-fir.jar` found, `krit-lsp` runs the FIR check for a
+Kotlin file when it is opened and each time it is saved, and replaces the
+file's diagnostics with the verdict `krit --fir <file>` reports for it: the
+same compile context (the file's source set, its classpath, Kotlin settings
+and compiler plugins), the same settings split and source-set isolation, and
+the same merge with the Go findings (`fir.goAuthoritativeRules`,
+`fir.requireAuthoritativeRules`). Edits publish the Go findings at once, as
+before; the next save runs FIR again. A newer edit or save cancels a check
+that is still running. Checks share one warm krit-fir daemon (the
+`KRIT_FIR_DAEMON_POOL` slot `krit-lsp`, unless the environment sets one) and
+the FIR cache under `.krit/`.
+
+`initializationOptions` control it:
+
+| Option | Values | Default |
+|---|---|---|
+| `fir` | `auto` (on when a model and the jar are found), `on`, `off` | `auto` |
+| `firLatencyBudgetSeconds` | seconds one check may run; past it the Go diagnostics stay and the log says so | `60` |
+
+When FIR cannot compile a file (compile errors or classpath entries missing
+on disk), its Go findings stand and the server shows one message per session
+with the CLI's top causes, such as `Unresolved reference 'androidx.compose'`.
+Unsaved buffers are not FIR-checked.
+
 ## GitHub Actions
 
 The repository root is a GitHub Action. It installs a krit release, puts

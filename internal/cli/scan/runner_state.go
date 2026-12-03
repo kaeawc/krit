@@ -26,7 +26,6 @@ import (
 	"github.com/kaeawc/krit/internal/output"
 	"github.com/kaeawc/krit/internal/perf"
 	"github.com/kaeawc/krit/internal/pipeline"
-	"github.com/kaeawc/krit/internal/projectroot"
 	"github.com/kaeawc/krit/internal/rules"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
@@ -885,31 +884,28 @@ func absoluteScanPaths(paths []string) []string {
 
 func (r *runner) firPassOptions(parsed pipeline.ParseResult) firCheckerOpts {
 	enabled := *r.f.Fir && !*r.f.NoFir
-	projectRoot, _ := projectroot.FindMarked(r.paths)
-	opts := firCheckerOpts{
-		Enabled:             enabled,
-		ProjectRoot:         projectRoot,
-		Verbose:             *r.f.Verbose,
-		ActiveRules:         r.activeRules,
-		Config:              r.cfg,
-		ParsedFiles:         parsed.KotlinFiles,
-		KotlinPaths:         parsed.KotlinPaths,
-		IncludeGenerated:    *r.f.IncludeGenerated,
-		GeneratedSourceDirs: r.f.modelGeneratedSourceDirs,
-		Tracker:             r.tracker,
-		VerboseOut:          os.Stderr,
-		Thorough:            r.depthPreset == DepthThorough,
-		OnDegraded:          r.markFirDegraded,
-		OnCoverage:          func(c output.FirCoverage) { r.firCoverage = &c },
-		Only:                r.prFiles,
-	}
+	var checker *firchecks.ProductionFirChecker
 	if enabled {
-		checker := r.productionFIRChecker()
-		opts.Checker, opts.SourceDirs, opts.Classpath = checker, checker.SourceDirs, checker.Classpath
-		opts.Isolator = SourceSetIsolator(r.paths, *r.f.GradleModel, *r.f.NoGradleModel, *r.f.NoCache, r.f.projectOutputs, verboseWriter(*r.f.Verbose))
-		opts.SettingsSplitter = SettingsSplitter(r.paths, *r.f.GradleModel, *r.f.NoGradleModel, *r.f.NoCache, r.f.projectOutputs, verboseWriter(*r.f.Verbose))
+		checker = r.productionFIRChecker()
 	}
-	return opts
+	return FIRPassOptions(FIRPassInputs{
+		Enabled:          enabled,
+		Paths:            r.paths,
+		Model:            r.f.firModelContext(),
+		NoCache:          *r.f.NoCache,
+		Verbose:          *r.f.Verbose,
+		VerboseOut:       os.Stderr,
+		Checker:          checker,
+		ActiveRules:      r.activeRules,
+		Config:           r.cfg,
+		Parsed:           parsed,
+		IncludeGenerated: *r.f.IncludeGenerated,
+		Tracker:          r.tracker,
+		Thorough:         r.depthPreset == DepthThorough,
+		OnDegraded:       r.markFirDegraded,
+		OnCoverage:       func(c output.FirCoverage) { r.firCoverage = &c },
+		Only:             r.prFiles,
+	})
 }
 
 // verboseWriter is stderr in verbose mode, else nil.
@@ -922,14 +918,7 @@ func verboseWriter(verbose bool) io.Writer {
 
 func (r *runner) productionFIRChecker() *firchecks.ProductionFirChecker {
 	if r.firChecker == nil {
-		checker := NewFIRChecker(r.paths, r.cfg, !*r.f.NoFirDaemon, *r.f.Verbose)
-		checker.NoCache = *r.f.NoCache
-		checker.Classpath = effectiveOracleClasspath(r.f.modelClasspath, r.cfg)
-		checker.SourceDirs = oracle.FilterFIRSourceDirs(oracle.UnionSourceDirs(checker.SourceDirs, r.f.modelSourceDirs))
-		checker.JvmTarget = r.f.modelJvmTarget
-		checker.Kotlin = r.f.modelKotlin
-		checker.GeneratedSourceDirs = r.f.modelGeneratedSourceDirs
-		r.firChecker = checker
+		r.firChecker = NewModelFIRChecker(r.paths, r.cfg, r.f.firModelContext(), !*r.f.NoFirDaemon, *r.f.Verbose, *r.f.NoCache)
 	}
 	return r.firChecker
 }

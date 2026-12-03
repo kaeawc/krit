@@ -240,3 +240,95 @@ class Protected(private val c: Context, private val r: BroadcastReceiver) {
 		t.Fatalf("messages = %q / %q", findings[0].Message, findings[1].Message)
 	}
 }
+
+// #2126: a bare `filter` that a local, a parameter or a nested class's member binds is another filter, so its
+// addAction calls and hand-offs are not the private member's; the member's own registration is judged on its own
+// actions. `this.filter.countActions()` is no hand-off, as `filter.countActions()` is not (#2126 P3).
+func TestUnspecifiedRegisterReceiverFlagPrivateMemberFilterShadowing(t *testing.T) {
+	findings := runRuleByName(t, "UnspecifiedRegisterReceiverFlag", `package com.example
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+class Registrar(private val context: Context, private val r: BroadcastReceiver, private val r2: BroadcastReceiver) {
+  private val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+  fun register() { context.registerReceiver(r, filter) }
+  fun other() {
+    val filter = IntentFilter("com.example.CUSTOM")
+    filter.addAction("com.example.MORE")
+    context.registerReceiver(r2, filter)
+  }
+  fun configure(filter: IntentFilter) { helper(filter) }
+  fun loop(filters: List<IntentFilter>) {
+    for (filter in filters) { helper(filter) }
+  }
+  fun lambda(filters: List<IntentFilter>) = filters.forEach { filter -> helper(filter) }
+  private fun helper(f: IntentFilter) {}
+  class Nested {
+    private val filter = IntentFilter("com.example.NESTED")
+    fun touch() { helper(filter) }
+    private fun helper(f: IntentFilter) {}
+  }
+}
+class Destructured(private val c: Context, private val r: BroadcastReceiver) {
+  private val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+  fun register() { c.registerReceiver(r, filter) }
+  fun pair(p: Pair<IntentFilter, Int>) {
+    val (filter, n) = p
+    helper(filter)
+  }
+  private fun helper(f: IntentFilter) {}
+}
+class ThisMember(private val c: Context, private val r: BroadcastReceiver) {
+  private val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+  fun register() {
+    val n = this.filter.countActions()
+    c.registerReceiver(r, filter)
+  }
+}
+class ThisHandoff(private val c: Context, private val r: BroadcastReceiver) {
+  private val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+  fun register() {
+    this.filter.also { helper(it) }
+    c.registerReceiver(r, filter)
+  }
+  private fun helper(f: IntentFilter) {}
+}
+`)
+	// Registrar's own registration (line 8) sees only SCREEN_OFF: protected, silent, while the local's registration
+	// is reported for its own filter (line 12). ThisMember is silent; ThisHandoff's filter is no longer inspectable.
+	if got, want := findingPositions(findings), "12:5,46:5"; got != want {
+		t.Fatalf("positions = %s, want %s", got, want)
+	}
+}
+
+// The same shadowing rules for a Java private final field (#2126).
+func TestUnspecifiedRegisterReceiverFlagPrivateFieldFilterShadowingJava(t *testing.T) {
+	got := findingPositions(runRuleByNameOnJava(t, "UnspecifiedRegisterReceiverFlag", `package com.example;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+class Registrar {
+  private final Context context;
+  private final BroadcastReceiver r;
+  private final IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+  Registrar(Context context, BroadcastReceiver r) { this.context = context; this.r = r; }
+  void register() { context.registerReceiver(r, filter); }
+  void other() {
+    IntentFilter filter = new IntentFilter("com.example.CUSTOM");
+    filter.addAction("com.example.MORE");
+    context.registerReceiver(r, filter);
+  }
+  void configure(IntentFilter filter) { helper(filter); }
+  void loop(java.util.List<IntentFilter> filters) {
+    for (IntentFilter filter : filters) { helper(filter); }
+  }
+  private void helper(IntentFilter f) {}
+}
+`))
+	// register() sees only the protected SCREEN_OFF; the local's own registration is reported for its filter.
+	if want := "15:5"; got != want {
+		t.Fatalf("java positions = %s, want %s", got, want)
+	}
+}

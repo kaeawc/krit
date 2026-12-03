@@ -63,3 +63,23 @@ func TestSDKLevelsFingerprintFollowsALoneScriptMoving(t *testing.T) {
 		t.Errorf("the same checkout at another path changed the fingerprint: %q vs %q", app, relocated)
 	}
 }
+
+// Several module directories keep their own anchor, so a scan of the repo and a scan of one module that holds all the
+// scripts key the same (#1855 review).
+func TestSDKLevelsFingerprintSharedAcrossScanDepths(t *testing.T) {
+	root := t.TempDir()
+	for _, module := range []string{"app/a", "app/b"} {
+		dir := filepath.Join(root, filepath.FromSlash(module))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "build.gradle.kts"), []byte("android { defaultConfig { minSdk = 21 } }\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole := sdkLevelsFingerprint(android.DetectProject([]string{root}))
+	module := sdkLevelsFingerprint(android.DetectProject([]string{filepath.Join(root, "app")}))
+	if whole == "" || whole != module {
+		t.Errorf("scan of the repo %q vs scan of app %q", whole, module)
+	}
+}

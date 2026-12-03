@@ -46,11 +46,14 @@ func sdkLevelsFingerprint(project *android.Project) string {
 	android.WarmSDKLevels(probes)
 	// Module directories are spelled relative to the directory all of them
 	// share, so the same checkout at another absolute path keys its caches
-	// the same (#1662). The scan root joins them, so a lone declaring script
-	// that moves between directories of the checkout changes the record
-	// instead of always reading "." (#1855).
+	// the same (#1662). When every probe sits in one directory, that directory
+	// is the only anchor and would always read ".", so the scan root joins
+	// them: a lone declaring script that moves between directories of the
+	// checkout then changes the record (#1855). Projects with several module
+	// directories keep their anchor, so scans of the repo and of one module
+	// share entries as before.
 	anchors := probes
-	if project.Root != "" {
+	if project.Root != "" && singleDir(probes) {
 		anchors = append(append([]string(nil), probes...), filepath.Join(project.Root, "x"))
 	}
 	root := fsutil.CommonDir(anchors)
@@ -66,6 +69,16 @@ func sdkLevelsFingerprint(project *android.Project) string {
 		return ""
 	}
 	return hashutil.HashHex([]byte(b.String()))[:16]
+}
+
+// singleDir reports whether every path lies directly in the same directory.
+func singleDir(paths []string) bool {
+	for _, p := range paths[1:] {
+		if filepath.Dir(p) != filepath.Dir(paths[0]) {
+			return false
+		}
+	}
+	return true
 }
 
 // withSDKLevels folds the project's SDK levels into the rule hash that keys every Android findings unit.

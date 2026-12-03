@@ -37,6 +37,12 @@ func TestResSrcDirsFromBuildScript(t *testing.T) {
 		{"missing dirs and outside dirs", "sourceSets { main { res.srcDirs = ['nope/res', '../elsewhere', '/tmp'] } }", nil},
 		{"computed paths", "sourceSets { main { res.srcDirs = [dir, \"$buildDir/gen/res\", rootProject.file('x')] } }", nil},
 		{"commented out", "sourceSets { main {\n // res.srcDirs = ['custom/res']\n } }", nil},
+		{"multi-line list", "sourceSets { main {\n res.srcDirs = [\n  'custom/res',\n  'extra/res'\n ]\n } }", []string{"custom/res", "extra/res"}},
+		{"multi-line call", "sourceSets { main {\n res.srcDirs(\n  \"custom/res\",\n  \"extra/res\"\n )\n } }", []string{"custom/res", "extra/res"}},
+		{"listOf call", "sourceSets { main { res.srcDirs = listOf(\"custom/res\") } }", []string{"custom/res"}},
+		{"other statements on the line", "sourceSets { main { res.srcDirs = ['custom/res']; assets.srcDirs = ['extra/res'] } }", []string{"custom/res"}},
+		{"other blocks' dirs", "sourceSets { main { java.srcDirs = ['extra/res']\n assets.srcDirs = ['more/res']\n resources.srcDirs = ['legacy/res'] } }", nil},
+		{"block comment", "sourceSets { main {\n /* res.srcDirs = ['custom/res'] */\n res.srcDirs += 'extra/res' /* ['more/res'] */\n } }", []string{"extra/res"}},
 		{"comment marker in a string", "sourceSets { main { res.srcDirs = ['custom/res'] } }\nurl 'https://example.com'", []string{"custom/res"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,5 +81,37 @@ func TestDetectProjectFindsDeclaredAndFlatResDirs(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ResDirs = %v, want %v (src/debug/res stays with the sibling-source-set helpers)", proj.ResDirs, want)
+	}
+}
+
+func TestResSrcDirsDoNotFollowSymlinksOutOfTheModule(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	module := filepath.Join(root, "app")
+	mkdirs(t, module, "inside/res")
+	if err := os.Symlink(outside, filepath.Join(module, "escape")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	got := ResSrcDirsFromBuildScript(filepath.Join(module, "build.gradle"), "sourceSets { main { res.srcDirs = ['escape', 'inside/res'] } }")
+	if want := []string{filepath.Join(module, "inside", "res")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestFlatLayoutResDirSkipsSourceTrees(t *testing.T) {
+	root := t.TempDir()
+	mkdirs(t, root, "eclipse/res", "app/src/main/res", "app/src/test/resources/res")
+	for rel, want := range map[string]string{
+		"eclipse/AndroidManifest.xml":                "eclipse/res",
+		"app/src/main/AndroidManifest.xml":           "",
+		"app/src/test/resources/AndroidManifest.xml": "",
+		"eclipse/missing/AndroidManifest.xml":        "",
+	} {
+		got := FlatLayoutResDir(filepath.Join(root, filepath.FromSlash(rel)))
+		if want != "" {
+			want = filepath.Join(root, filepath.FromSlash(want))
+		}
+		if got != want {
+			t.Errorf("%s: got %q, want %q", rel, got, want)
+		}
 	}
 }

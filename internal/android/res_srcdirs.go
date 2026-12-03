@@ -13,9 +13,9 @@ import (
 // `=`, `+=`, call and `srcDir` forms), in a `sourceSets { <name> { ... } }` block, a `getByName("<name>")` /
 // `named("<name>")` block, or on `sourceSets.<name>` / `sourceSets["<name>"]` directly.
 var (
-	resSrcDirsBlockRe  = lazyre.New(`(?s)(\w+)\s*\{[^{}]*?\bres(?:\.\s*(?:srcDirs?|setSrcDirs)|\s*\{\s*srcDirs?|\s*\{\s*setSrcDirs)\s*(?:=|\+=|\(|\s)\s*((?:\$\{[^}\n]*\}|[^}\n])+)`)
-	resSrcDirsNamedRe  = lazyre.New(`(?s)(?:getByName|named|maybeCreate|create)\(\s*["']([A-Za-z0-9_]+)["']\s*\)\s*\{[^{}]*?\bres(?:\.\s*(?:srcDirs?|setSrcDirs)|\s*\{\s*srcDirs?)\s*(?:=|\+=|\(|\s)\s*((?:\$\{[^}\n]*\}|[^}\n])+)`)
-	resSrcDirsDirectRe = lazyre.New(`sourceSets(?:\s*\.\s*(\w+)|\s*\[\s*["'](\w+)["']\s*\])\s*\.\s*res\s*\.\s*(?:srcDirs?|setSrcDirs)\s*(?:=|\+=|\(|\s)\s*((?:\$\{[^}\n]*\}|[^}\n])+)`)
+	resSrcDirsBlockRe  = lazyre.New(`(?s)(\w+)\s*\{[^{}]*?\bres(?:\.\s*(?:srcDirs?|setSrcDirs)|\s*\{\s*srcDirs?|\s*\{\s*setSrcDirs)\s*(?:=|\+=|\(|\s)\s*()`)
+	resSrcDirsNamedRe  = lazyre.New(`(?s)(?:getByName|named|maybeCreate|create)\(\s*["']([A-Za-z0-9_]+)["']\s*\)\s*\{[^{}]*?\bres(?:\.\s*(?:srcDirs?|setSrcDirs)|\s*\{\s*srcDirs?)\s*(?:=|\+=|\(|\s)\s*()`)
+	resSrcDirsDirectRe = lazyre.New(`sourceSets(?:\s*\.\s*(\w+)|\s*\[\s*["'](\w+)["']\s*\])\s*\.\s*res\s*\.\s*(?:srcDirs?|setSrcDirs)\s*(?:=|\+=|\(|\s)\s*()`)
 	resQuotedPathRe    = lazyre.New(`["']([^"'$]*|\$\{?projectDir\}?/[^"']*)["']`)
 )
 
@@ -51,49 +51,132 @@ func ResSrcDirsFromBuildScript(scriptPath, content string) []string {
 		}
 	}
 	content = stripGradleLineComments(content)
-	for _, m := range resSrcDirsBlockRe.FindAllStringSubmatch(content, -1) {
-		add(m[1], m[2])
+	for _, re := range []*lazyre.Regexp{resSrcDirsBlockRe, resSrcDirsNamedRe} {
+		for _, m := range re.FindAllStringSubmatchIndex(content, -1) {
+			add(content[m[2]:m[3]], resSrcDirsArgs(content, m[4]))
+		}
 	}
-	for _, m := range resSrcDirsNamedRe.FindAllStringSubmatch(content, -1) {
-		add(m[1], m[2])
-	}
-	for _, m := range resSrcDirsDirectRe.FindAllStringSubmatch(content, -1) {
-		add(m[1]+m[2], m[3])
+	for _, m := range resSrcDirsDirectRe.FindAllStringSubmatchIndex(content, -1) {
+		name := ""
+		if m[2] >= 0 {
+			name = content[m[2]:m[3]]
+		} else if m[4] >= 0 {
+			name = content[m[4]:m[5]]
+		}
+		add(name, resSrcDirsArgs(content, m[6]))
 	}
 	return out
 }
 
-// stripGradleLineComments blanks `//` comments, which no pattern here wants to read; a `//` inside a string literal
-// (a URL) is left alone.
+// stripGradleLineComments blanks `//` and `/* */` comments, which no pattern here wants to read, keeping newlines so
+// a statement still ends where it did; a comment marker inside a string literal (a URL) is left alone.
 func stripGradleLineComments(content string) string {
-	if !strings.Contains(content, "//") {
+	if !strings.Contains(content, "/") {
 		return content
 	}
-	lines := strings.Split(content, "\n")
-	for i, line := range lines {
-		inString := byte(0)
-		for j := 0; j < len(line); j++ {
-			c := line[j]
-			switch {
-			case inString != 0:
-				switch c {
-				case '\\':
-					j++
-				case inString:
-					inString = 0
-				}
-			case c == '"' || c == '\'':
-				inString = c
-			case c == '/' && j+1 < len(line) && line[j+1] == '/':
-				lines[i] = line[:j]
-				j = len(line)
+	out := []byte(content)
+	for i := 0; i < len(out); i++ {
+		switch {
+		case out[i] == '"' || out[i] == '\'':
+			i = skipQuoted(content, i)
+		case strings.HasPrefix(content[i:], "//"):
+			i = blankUntil(out, i, strings.IndexByte(content[i:], '\n'))
+		case strings.HasPrefix(content[i:], "/*"):
+			end := strings.Index(content[i+2:], "*/")
+			if end >= 0 {
+				end += 2
+			}
+			i = blankUntil(out, i, end)
+		}
+	}
+	return string(out)
+}
+
+// skipQuoted returns the index of the quote closing the string literal that opens at i, or the end of its line or
+// of the content when it is unterminated.
+func skipQuoted(content string, i int) int {
+	quote := content[i]
+	for i++; i < len(content); i++ {
+		switch content[i] {
+		case '\\':
+			i++
+		case quote:
+			return i
+		case '\n':
+			return i
+		}
+	}
+	return len(content)
+}
+
+// blankUntil overwrites the comment starting at i with spaces, keeping newlines, up to i+length (to the end when
+// length is negative), and returns the index of its last byte.
+func blankUntil(out []byte, i, length int) int {
+	stop := len(out)
+	if length >= 0 {
+		stop = i + length
+	}
+	for j := i; j < stop && j < len(out); j++ {
+		if out[j] != '\n' {
+			out[j] = ' '
+		}
+	}
+	return stop - 1
+}
+
+// resSrcDirsArgs returns the argument text starting at i: a bracketed or parenthesized list (which may span lines, and
+// follow a call name such as listOf), else the rest of the statement, which ends at a newline, ';' or '}'.
+func resSrcDirsArgs(content string, i int) string {
+	start := i
+	depth := 0
+	if callOpensBefore(content, i) {
+		depth = 1 // the call's own parenthesis, which the pattern consumed
+	}
+	for ; i < len(content); i++ {
+		switch c := content[i]; c {
+		case '"', '\'':
+			i = skipQuoted(content, i)
+		case '[', '(', '{':
+			depth++
+		case ']', ')', '}':
+			if depth == 0 {
+				return content[start:i]
+			}
+			if depth--; depth == 0 {
+				return content[start : i+1]
+			}
+		case '\n', ';':
+			if depth == 0 {
+				return content[start:i]
 			}
 		}
 	}
-	return strings.Join(lines, "\n")
+	return content[start:]
 }
 
+// callOpensBefore reports whether the last non-blank byte before i is '('.
+func callOpensBefore(content string, i int) bool {
+	for j := i - 1; j >= 0; j-- {
+		switch content[j] {
+		case ' ', '\t', '\r', '\n':
+		case '(':
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// isDirUnder reports whether dir lies strictly inside root once symlinks are resolved, so a link out of the module is
+// not followed.
 func isDirUnder(dir, root string) bool {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	rel, err := filepath.Rel(root, dir)
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
@@ -103,8 +186,10 @@ func isDirUnder(dir, root string) bool {
 // directory does not exist.
 func FlatLayoutResDir(manifestPath string) string {
 	dir := filepath.Dir(manifestPath)
-	if filepath.Base(filepath.Dir(dir)) == "src" {
-		return ""
+	for _, part := range strings.Split(filepath.ToSlash(dir), "/") {
+		if part == "src" {
+			return "" // src/<set>/AndroidManifest.xml, or a manifest deeper in a source tree
+		}
 	}
 	res := filepath.Join(dir, "res")
 	if info, err := os.Stat(res); err != nil || !info.IsDir() {

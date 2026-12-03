@@ -17,15 +17,63 @@ type Project struct {
 	// BazelPaths are Bazel BUILD files, workspace files (MODULE.bazel,
 	// WORKSPACE) and rules_jvm_external lock files.
 	BazelPaths []string
+	// ModuleScripts are the build scripts of the modules the scan paths lie in, when a scan path lies below its
+	// module's root (app/src/main/java), so the scan holds no build script of its own. The library profile reads
+	// them, because a dependency-gated rule needs its module's declared dependencies; they are not Gradle paths of
+	// the scan, so no Gradle rule reports on them.
+	ModuleScripts []string
+}
+
+// ModuleBuildScript returns the build script of the module a path lies in: the first build.gradle.kts or build.gradle
+// at or above it, or "" when there is none within 24 levels.
+func ModuleBuildScript(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return ""
+	}
+	dir := abs
+	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+		dir = filepath.Dir(abs)
+	}
+	for depth := 0; depth < 24; depth++ {
+		for _, name := range []string{"build.gradle.kts", "build.gradle"} {
+			script := filepath.Join(dir, name)
+			if info, err := os.Stat(script); err == nil && !info.IsDir() {
+				return script
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}
+
+// addScanModuleScripts records the module build script of each scan path that the scan itself does not hold.
+func addScanModuleScripts(proj *Project, scanPaths []string) {
+	held := make(map[string]bool, len(proj.GradlePaths))
+	for _, path := range proj.GradlePaths {
+		held[path] = true
+	}
+	for _, scanPath := range scanPaths {
+		if script := ModuleBuildScript(scanPath); script != "" && !held[script] {
+			held[script] = true
+			proj.ModuleScripts = append(proj.ModuleScripts, script)
+		}
+	}
 }
 
 // LibraryInputPaths returns the files the library profile is built from:
-// Gradle build and settings files plus Bazel workspace and lock files.
+// Gradle build and settings files, the build scripts of the modules a scan lies below, plus Bazel workspace and
+// lock files.
 func (p *Project) LibraryInputPaths() []string {
 	if p == nil {
 		return nil
 	}
 	paths := append([]string(nil), p.GradlePaths...)
+	paths = append(paths, p.ModuleScripts...)
 	for _, path := range p.BazelPaths {
 		if base := filepath.Base(path); bazel.IsWorkspaceFile(base) || bazel.IsLockFile(base) {
 			paths = append(paths, path)
@@ -146,6 +194,7 @@ func DetectProjectWithIndex(scanPaths []string, index trackedfiles.Index) *Proje
 		})
 	}
 	addBazelResourceDirs(proj, seen)
+	addScanModuleScripts(proj, scanPaths)
 
 	return proj
 }

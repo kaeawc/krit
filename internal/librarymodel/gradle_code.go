@@ -11,8 +11,9 @@ import "strings"
 //
 // Both DSLs: "..." and """...""" take templates; '...' (a Groovy string, a Kotlin character) and Groovy's
 // triple-single-quoted strings don't. A Kotlin raw string has no escapes; groovy selects Groovy's, where every
-// literal has them. Kotlin block comments nest, Groovy's end at the first */. Groovy's slashy strings aren't
-// recognized, as a slash can't be told from a division without parsing.
+// literal has them. Kotlin block comments nest, Groovy's end at the first */. Groovy's slashy strings
+// (/.../ and $/.../$) are recognized where a '/' follows an operator or opening punctuation, which a division
+// never does (slashyStartsAt).
 func gradleCode(src string, groovy bool) []bool {
 	return lexGradle(src, groovy).code
 }
@@ -88,6 +89,9 @@ func (lx *gradleLexer) scan(i int, inTemplate bool) int {
 			end := lx.blockCommentEnd(i)
 			lx.comments = append(lx.comments, [2]int{i, end})
 			i = end
+			continue
+		case lx.groovy && lx.slashyOpensAt(i):
+			i = lx.slashy(i)
 			continue
 		case c == '"' || c == '\'':
 			i = lx.literal(i)
@@ -186,6 +190,63 @@ func (lx *gradleLexer) tripleLiteral(i int, quote byte) int {
 			continue
 		}
 		i = lx.literalByte(i, quote)
+	}
+	return i
+}
+
+// slashyOpensAt reports whether a Groovy slashy string opens at i: `$/`, or a '/' that follows nothing, an operator or
+// an opening or separating punctuation mark, never an operand. Comments were ruled out by the caller.
+func (lx *gradleLexer) slashyOpensAt(i int) bool {
+	if strings.HasPrefix(lx.src[i:], "$/") {
+		return true
+	}
+	if lx.src[i] != '/' {
+		return false
+	}
+	if i+1 < len(lx.src) && lx.src[i+1] == '=' {
+		return false
+	}
+	for j := i - 1; j >= 0; j-- {
+		switch c := lx.src[j]; c {
+		case ' ', '\t', '\r':
+			continue
+		case '\n':
+			// A statement may start with a slashy string, but a name or a closing bracket ending the line before
+			// does not take one.
+			continue
+		default:
+			return strings.IndexByte("(,=:{[;!&|?+-*%<>~", c) >= 0
+		}
+	}
+	return true
+}
+
+// slashy skips the slashy string that opens at i and returns the index after it. A backslash escapes the next byte in
+// a plain slashy string; a dollar-slashy one (`$/ ... /$`) escapes with '$'.
+func (lx *gradleLexer) slashy(i int) int {
+	src := lx.src
+	open, end := 1, "/"
+	if src[i] == '$' {
+		open, end = 2, "/$"
+	}
+	for k := 0; k < open; k++ {
+		lx.code[i+k] = true
+	}
+	for i += open; i < len(src); {
+		switch {
+		case strings.HasPrefix(src[i:], end):
+			for k := 0; k < len(end); k++ {
+				lx.code[i+k] = true
+			}
+			return i + len(end)
+		case open == 1 && src[i] == '\\', open == 2 && src[i] == '$' && i+1 < len(src) && (src[i+1] == '$' || src[i+1] == '/'):
+			i += 2
+		case src[i] == '$' && i+1 < len(src) && src[i+1] == '{':
+			lx.code[i], lx.code[i+1] = true, true
+			i = lx.scan(i+2, true)
+		default:
+			i++
+		}
 	}
 	return i
 }

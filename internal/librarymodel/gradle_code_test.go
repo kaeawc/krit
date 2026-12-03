@@ -35,6 +35,16 @@ func TestGradleCode(t *testing.T) {
 		{"groovy triple-single-quoted string", true, "# '''@\n@'@{''' #"},
 		{"groovy triple-double escape", true, `# """@\"""@""" #`},
 		{"groovy GString template", true, `# "@${ # '@' }@" #`},
+		// Groovy slashy strings (#1937): after an operator or opening punctuation; after an operand a slash divides.
+		{"groovy slashy string", true, `x = /@{@"@'@/ #`},
+		{"groovy slashy string escape and template", true, `x = /@\/@${ # '@' }@/ #`},
+		{"groovy slashy string spans lines", true, "x = /@\n@{@/ #"},
+		{"groovy slashy string as an argument", true, `f(/@{@/, #)`},
+		{"groovy dollar-slashy string", true, "x = $/@\n@{ /@ $$@ $/@ /$ #"},
+		{"groovy slash divides after an operand", true, `x = a / b # { # / c #`},
+		{"groovy slash divides after a closing bracket", true, `x = (a) / # b / #`},
+		{"groovy divide-assign", true, `x /= # y #`},
+		{"kotlin slash never starts a string", false, `x = # / # "@" #`},
 		{"unterminated line string ends at the newline", false, "# \"@{\n#"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -93,5 +103,26 @@ func TestIsGroovyScript(t *testing.T) {
 		if got := isGroovyScript(path); got != want {
 			t.Errorf("isGroovyScript(%q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+// A settings declaration inside a Groovy slashy string is text, not a catalog entry (#1937).
+func TestParseSettingsVersionCatalogIgnoresSlashyStrings(t *testing.T) {
+	const src = `dependencyResolutionManagement {
+    versionCatalogs {
+        create("libs") {
+            def doc = /library("a", "g", "n")/
+            def other = $/plugin("p", "x.y")/$
+            library("real", "com.real", "lib")
+        }
+    }
+}
+`
+	catalog := parseSettingsVersionCatalog(src, true)
+	if _, ok := catalog.Libraries["real"]; !ok || len(catalog.Libraries) != 1 {
+		t.Errorf("libraries = %v, want only real", catalog.Libraries)
+	}
+	if len(catalog.Plugins) != 0 {
+		t.Errorf("plugins = %v, want none", catalog.Plugins)
 	}
 }

@@ -353,6 +353,60 @@ func (r *defaultResolver) indexPrimaryConstructorPropsFlat(classDecl uint32, fil
 	}
 }
 
+// primaryConstructorMembersFlat returns each `val`/`var` class_parameter of the class's primary constructor as a
+// property member, as Kotlin declares it on the class. Plain constructor parameters are constructor-local and left
+// out.
+func (r *defaultResolver) primaryConstructorMembersFlat(classDecl uint32, file *scanner.File, it *ImportTable) []MemberInfo {
+	pc, ok := file.FlatFindChild(classDecl, "primary_constructor")
+	if !ok {
+		return nil
+	}
+	var members []MemberInfo
+	for i := 0; i < file.FlatNamedChildCount(pc); i++ {
+		param := file.FlatNamedChild(pc, i)
+		if param == 0 || file.FlatType(param) != "class_parameter" {
+			continue
+		}
+		if _, binding := file.FlatFindChild(param, "binding_pattern_kind"); !binding {
+			continue
+		}
+		// The direct simple_identifier child, not one inside an annotation argument (`@Named(FOO) val a`).
+		name := ""
+		for part := file.FlatFirstChild(param); part != 0 && name == ""; part = file.FlatNextSib(part) {
+			if file.FlatType(part) == "simple_identifier" {
+				name = file.FlatNodeText(part)
+			}
+		}
+		if name == "" || classParameterIsVararg(file, param) {
+			continue // a vararg property has an array type this index does not model
+		}
+		mods := flatReadModifierFlags(file, param)
+		members = append(members, MemberInfo{
+			Name:       name,
+			Kind:       "property",
+			Type:       r.resolveParamTypeFlat(param, file, it),
+			Visibility: mods.visibility,
+			IsOverride: mods.override,
+			IsAbstract: mods.abstract,
+		})
+	}
+	return members
+}
+
+// classParameterIsVararg reports whether a class_parameter carries the vararg modifier, written before its name.
+func classParameterIsVararg(file *scanner.File, param uint32) bool {
+	text := file.FlatNodeText(param)
+	if i := strings.IndexByte(text, ':'); i >= 0 {
+		text = text[:i]
+	}
+	for _, word := range strings.Fields(text) {
+		if word == "vararg" {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *defaultResolver) buildForStatementScopeFlat(idx uint32, file *scanner.File, scope *ScopeTable, it *ImportTable) {
 	childScope := scope.NewScopeForNode(flatScopeSpan{start: file.FlatStartByte(idx), end: file.FlatEndByte(idx)})
 	r.indexForVariableFlat(idx, file, childScope)

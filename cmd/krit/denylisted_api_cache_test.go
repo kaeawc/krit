@@ -66,3 +66,62 @@ func TestDenyListedApiWarmRunAfterShadowSignatureChanges(t *testing.T) {
 	write("src/main/kotlin/p/Fns.kt", "package p\n\nfun String.runCatching(block: () -> Int): Int = block()\n")
 	check("an extension does not", []string{"Use.kt:3"})
 }
+
+// TestDenyListedApiWarmRunAfterConstructorPropertyTypeChanges edits only the file declaring a class whose primary
+// constructor holds the receiver's property: its type (Button, then Any), and the val dropped (#2153). Use.kt is
+// unchanged, so each warm run must match --no-cache.
+func TestDenyListedApiWarmRunAfterConstructorPropertyTypeChanges(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binding := func(params string) string {
+		return "package p\n\nimport android.widget.Button\n\nclass Binding(" + params + ") {\n    val extra: Any = 1\n}\n"
+	}
+	write("src/main/kotlin/p/Binding.kt", binding("val root: Button"))
+	write("src/main/kotlin/p/Use.kt", "package p\n\nfun clear(b: Binding) {\n    b.root.setOnClickListener(null)\n}\n")
+	scan := func(extra ...string) string {
+		t.Helper()
+		args := append([]string{"--no-daemon", "--no-type-oracle", "--enable-rules", "DenyListedApi", "-f", "json", "-q"}, extra...)
+		stdout, stderr, code := runKrit(t, append(args, dir)...)
+		if code > 1 {
+			t.Fatalf("krit exited %d: %s", code, stderr)
+		}
+		var report struct {
+			Findings []scopeFinding `json:"findings"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+		}
+		var keys []string
+		for _, f := range report.Findings {
+			if f.Rule == "DenyListedApi" {
+				keys = append(keys, fmt.Sprintf("%s:%d", filepath.Base(f.File), f.Line))
+			}
+		}
+		sort.Strings(keys)
+		return strings.Join(keys, "\n")
+	}
+	for _, step := range []struct{ name, params, want string }{
+		{"Button property", "val root: Button", "Use.kt:4"},
+		{"property retyped to Any", "val root: Any", ""},
+		{"Button property again", "val root: Button", "Use.kt:4"},
+		{"val dropped", "root: Button", ""},
+	} {
+		write("src/main/kotlin/p/Binding.kt", binding(step.params))
+		warm, uncached := scan(), scan("--no-cache")
+		if warm != uncached {
+			t.Fatalf("%s: warm scan differs from --no-cache:\nwarm:     %q\nno-cache: %q", step.name, warm, uncached)
+		}
+		if uncached != step.want {
+			t.Fatalf("%s: want %q, got %q", step.name, step.want, uncached)
+		}
+	}
+}

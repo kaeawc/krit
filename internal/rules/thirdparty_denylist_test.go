@@ -320,7 +320,7 @@ class Tappable(c: Context) : View(c) {
 }
 
 // #1888: a member function of a class in the file's package is not a top-level function, so it shadows nothing
-// outside its class; an implicit-receiver property write in apply; a constructor property of a class in another file;
+// outside its class; an implicit-receiver property write in apply; a constructor property of a class in another file (reported, #2153);
 // and an indexed Map<String, Button> read.
 func TestDenyListedApiPostMergeVerification(t *testing.T) {
 	for _, tc := range []struct {
@@ -347,10 +347,14 @@ func TestDenyListedApiPostMergeVerification(t *testing.T) {
 			"C.kt": "package com.ex\n\nimport java.util.Calendar\n\nclass Clock {\n  var timeInMillis = 0L\n}\n\n" +
 				"fun f(cal: Calendar) {\n  Clock().apply { timeInMillis = 5 }\n  cal.apply {\n    var timeInMillis = 0L\n    timeInMillis = 5\n  }\n}\n",
 		}, 0},
-		// A known false negative: the resolver records body members only, so a constructor property of a class in
-		// another file has no type here. Recording them would change member lookups for every resolver rule.
-		{"constructor property of a class in another file (known false negative)", "DenyListedApi", map[string]string{
+		// The resolver records the val/var parameters of a primary constructor as members (#2153), so the type of a
+		// constructor property of a class in another file is known; a plain parameter is not a property.
+		{"constructor property of a class in another file", "DenyListedApi", map[string]string{
 			"B.kt":   "package com.ex\n\nimport android.widget.Button\n\nclass Binding(val root: Button)\n",
+			"Use.kt": "package com.ex\n\nfun clear(b: Binding) {\n  b.root.setOnClickListener(null)\n}\n",
+		}, 1},
+		{"plain constructor parameter is not a property", "DenyListedApi", map[string]string{
+			"B.kt":   "package com.ex\n\nimport android.widget.Button\n\nclass Binding(root: Button) {\n  val root: Any = root\n}\n",
 			"Use.kt": "package com.ex\n\nfun clear(b: Binding) {\n  b.root.setOnClickListener(null)\n}\n",
 		}, 0},
 		{"indexed Map<String, Button>", "DenyListedApi", map[string]string{

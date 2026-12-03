@@ -25,7 +25,9 @@ type Project struct {
 }
 
 // ModuleBuildScript returns the build script of the module a path lies in: the first build.gradle.kts or build.gradle
-// at or above it, or "" when there is none within 24 levels.
+// at or above it, or "" when there is none within 24 levels. The search ends at the first directory holding a Gradle
+// settings file (the build's root, whose own script it still returns), so a path outside every module of its build
+// does not read the script of an unrelated build above it.
 func ModuleBuildScript(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -40,6 +42,11 @@ func ModuleBuildScript(path string) string {
 			script := filepath.Join(dir, name)
 			if info, err := os.Stat(script); err == nil && !info.IsDir() {
 				return script
+			}
+		}
+		for _, name := range []string{"settings.gradle.kts", "settings.gradle"} {
+			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() {
+				return ""
 			}
 		}
 		parent := filepath.Dir(dir)
@@ -141,7 +148,7 @@ func (p *Project) HasPathsUnder(dir string) bool {
 		return true
 	}
 	prefix := filepath.Clean(dir) + string(filepath.Separator)
-	for _, list := range [][]string{p.ManifestPaths, p.ResDirs, p.GradlePaths, p.BazelPaths} {
+	for _, list := range [][]string{p.ManifestPaths, p.ResDirs, p.GradlePaths, p.ModuleScripts, p.BazelPaths} {
 		for _, path := range list {
 			if strings.HasPrefix(filepath.Clean(path)+string(filepath.Separator), prefix) {
 				return true

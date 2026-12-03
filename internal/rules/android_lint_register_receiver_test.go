@@ -270,6 +270,15 @@ class Registrar(private val context: Context, private val r: BroadcastReceiver, 
     private fun helper(f: IntentFilter) {}
   }
 }
+class Destructured(private val c: Context, private val r: BroadcastReceiver) {
+  private val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+  fun register() { c.registerReceiver(r, filter) }
+  fun pair(p: Pair<IntentFilter, Int>) {
+    val (filter, n) = p
+    helper(filter)
+  }
+  private fun helper(f: IntentFilter) {}
+}
 class ThisMember(private val c: Context, private val r: BroadcastReceiver) {
   private val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
   fun register() {
@@ -288,7 +297,7 @@ class ThisHandoff(private val c: Context, private val r: BroadcastReceiver) {
 `)
 	// Registrar's own registration (line 8) sees only SCREEN_OFF: protected, silent, while the local's registration
 	// is reported for its own filter (line 12). ThisMember is silent; ThisHandoff's filter is no longer inspectable.
-	if got, want := findingPositions(findings), "12:5,37:5"; got != want {
+	if got, want := findingPositions(findings), "12:5,46:5"; got != want {
 		t.Fatalf("positions = %s, want %s", got, want)
 	}
 }
@@ -312,6 +321,9 @@ class Registrar {
     context.registerReceiver(r, filter);
   }
   void configure(IntentFilter filter) { helper(filter); }
+  void loop(java.util.List<IntentFilter> filters) {
+    for (IntentFilter filter : filters) { helper(filter); }
+  }
   private void helper(IntentFilter f) {}
 }
 `))

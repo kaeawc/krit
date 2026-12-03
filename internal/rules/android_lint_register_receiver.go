@@ -499,6 +499,11 @@ func receiverNameShadowed(file *scanner.File, use uint32, name string, body, mem
 			if t := file.FlatType(child); (t == "variable_declaration" || t == "multi_variable_declaration") && lintForDeclares(file, p, name) {
 				return true
 			}
+		case "enhanced_for_statement":
+			// Java `for (T name : xs)`: the loop variable's own declaration.
+			if file.FlatType(child) == "identifier" && file.FlatNodeText(child) == name && child != lintLastNamedChild(file, p) {
+				return true
+			}
 		case "class_body":
 			for m := file.FlatFirstChild(p); m != 0; m = file.FlatNextSib(m) {
 				if m != member && receiverDeclaresMember(file, m, name) {
@@ -514,8 +519,17 @@ func receiverNameShadowed(file *scanner.File, use uint32, name string, body, mem
 func receiverDeclaresLocal(file *scanner.File, stmt uint32, name string) bool {
 	switch file.FlatType(stmt) {
 	case "property_declaration":
-		vd, ok := file.FlatFindChild(stmt, "variable_declaration")
-		return ok && lintDeclaredName(file, vd) == name
+		if vd, ok := file.FlatFindChild(stmt, "variable_declaration"); ok {
+			return lintDeclaredName(file, vd) == name
+		}
+		// `val (a, b) = pair`
+		if multi, ok := file.FlatFindChild(stmt, "multi_variable_declaration"); ok {
+			found := false
+			file.FlatWalkNodes(multi, "variable_declaration", func(vd uint32) {
+				found = found || lintDeclaredName(file, vd) == name
+			})
+			return found
+		}
 	case "local_variable_declaration":
 		for d := file.FlatFirstChild(stmt); d != 0; d = file.FlatNextSib(d) {
 			if file.FlatType(d) == "variable_declarator" {

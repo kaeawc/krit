@@ -201,6 +201,7 @@ func DetectProjectWithIndex(scanPaths []string, index trackedfiles.Index) *Proje
 		})
 	}
 	addBazelResourceDirs(proj, seen)
+	addDeclaredResDirs(proj, seen)
 	addScanModuleScripts(proj, scanPaths)
 
 	return proj
@@ -219,6 +220,46 @@ func addBazelResourceDirs(proj *Project, seen map[string]bool) {
 				seen[dir] = true
 				proj.ResDirs = append(proj.ResDirs, dir)
 			}
+		}
+	}
+}
+
+// addDeclaredResDirs adds the resource directories that no src/main/res walk finds: the res beside a manifest of the
+// flat (Eclipse ADT) layout, and those a module build script names with res.srcDirs (#2099). Other src/<set>/res
+// directories stay with the helpers that merge them into their module's (SiblingSourceSetResDirs).
+func addDeclaredResDirs(proj *Project, seen map[string]bool) {
+	// Another spelling of a directory already listed (a trailing slash, a relative path) is the same directory.
+	listed := map[string]bool{}
+	for _, dir := range proj.ResDirs {
+		if abs, err := filepath.Abs(dir); err == nil {
+			listed[abs] = true
+		}
+	}
+	add := func(dir string) {
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
+		if !seen[dir] && !listed[dir] {
+			seen[dir] = true
+			listed[dir] = true
+			proj.ResDirs = append(proj.ResDirs, dir)
+		}
+	}
+	for _, manifest := range proj.ManifestPaths {
+		if dir := FlatLayoutResDir(manifest); dir != "" {
+			add(dir)
+		}
+	}
+	for _, script := range proj.GradlePaths {
+		if base := filepath.Base(script); base != "build.gradle" && base != "build.gradle.kts" {
+			continue
+		}
+		content, err := os.ReadFile(script)
+		if err != nil {
+			continue
+		}
+		for _, dir := range ResSrcDirsFromBuildScript(script, string(content)) {
+			add(dir)
 		}
 	}
 }

@@ -96,8 +96,10 @@ type PendingPass struct {
 	outsidePR           int
 	rules               []string
 	done                chan checkOutcome
-	ctx                 context.Context
-	cancel              context.CancelFunc
+	// finished is closed when the checker goroutine returns.
+	finished chan struct{}
+	ctx      context.Context
+	cancel   context.CancelFunc
 }
 
 type checkOutcome struct {
@@ -107,6 +109,18 @@ type checkOutcome struct {
 	incrementalDiagnostic string
 	isolation             isolationOutcome
 	split                 splitOutcome
+}
+
+// Done is closed once the checker, the settings split and the source-set
+// isolation have returned, even after Cancel. It is closed at once for a pass
+// that runs no check.
+func (p *PendingPass) Done() <-chan struct{} {
+	if p == nil || p.finished == nil {
+		closed := make(chan struct{})
+		close(closed)
+		return closed
+	}
+	return p.finished
 }
 
 // Cancel abandons a pending verdict without waiting for a JVM check.
@@ -183,11 +197,13 @@ func StartPass(ctx context.Context, opts PassOptions) *PendingPass {
 	p.opts.GeneratedSourceDirs = slices.Clone(opts.GeneratedSourceDirs)
 	p.ctx, p.cancel = context.WithCancel(ctx)
 	p.done = make(chan checkOutcome, 1)
+	p.finished = make(chan struct{})
 	tracker := opts.Tracker
 	if tracker == nil {
 		tracker = perf.New(false)
 	}
 	go func() {
+		defer close(p.finished)
 		sub := tracker.Serial("firCheck")
 		checkStart := time.Now()
 		result, err := opts.Checker.Check(requested, sourceDirs, classpath, ruleNames, configs, facts)
@@ -225,7 +241,7 @@ func StartPass(ctx context.Context, opts PassOptions) *PendingPass {
 		incrementalDiagnostic := ""
 		if err == nil {
 			noCache := false
-			if checker, ok := opts.Checker.(*ProductionFirChecker); ok {
+			if checker := productionOf(opts.Checker); checker != nil {
 				noCache = checker.NoCache
 			}
 			incrementalDiagnostic = incrementalFIRDiagnostic(result, noCache, os.Getenv("KRIT_FIR_INCREMENTAL"))

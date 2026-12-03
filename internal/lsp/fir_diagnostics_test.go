@@ -2,7 +2,9 @@ package lsp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +14,8 @@ import (
 	"time"
 
 	"github.com/kaeawc/krit/internal/firchecks"
+	"github.com/kaeawc/krit/internal/logger"
+	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
@@ -21,8 +25,11 @@ const firSample = "package sample\n\nfun greet(name: String?) {\n    println(nam
 type firTestServer struct {
 	s    *Server
 	out  *syncBuffer
+	logs *syncBuffer
+	root string
 	uri  string
 	path string
+	jar  string
 }
 
 // newFIRTestServer starts a server whose FIR checks use checker, on a saved
@@ -41,8 +48,16 @@ func newFIRTestServer(t *testing.T, mode string, checker firchecks.FirChecker) *
 	if err := os.WriteFile(path, []byte(firSample), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A stand-in jar, so the pass sees the jar path a real check would use.
+	jar := filepath.Join(root, "krit-fir.jar")
+	if err := os.WriteFile(jar, []byte("jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(oracle.BackendFIR.JarEnvVar(), jar)
 	out := newSyncBuffer()
+	logs := newSyncBuffer()
 	s := NewServer(bufio.NewReader(strings.NewReader("")), out)
+	s.log = logger.New(logger.Config{Writer: logs, Format: logger.FormatText, Level: slog.LevelInfo})
 	s.rootURI = pathToURI(root)
 	s.fir.configure(mode, 0)
 	s.fir.testChecker = checker
@@ -51,7 +66,7 @@ func newFIRTestServer(t *testing.T, mode string, checker firchecks.FirChecker) *
 	s.loadConfigAndBuildDispatcher()
 	s.initialized = true
 	t.Cleanup(s.fir.cancelAll)
-	return &firTestServer{s: s, out: out, uri: pathToURI(path), path: path}
+	return &firTestServer{s: s, out: out, logs: logs, root: root, uri: pathToURI(path), path: path, jar: jar}
 }
 
 func (ts *firTestServer) notify(t *testing.T, method string, params any) {
@@ -325,5 +340,254 @@ func TestFIRInitializationOptions(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), `"save":{"includeText":false}`) {
 		t.Fatalf("initialize result does not ask for didSave: %s", output.String())
+	}
+}
+
+// writeModel exports a build model for the sample file's source set, with a
+// compiler plugin, and returns the plugin jar.
+func (ts *firTestServer) writeModel(t *testing.T) string {
+	t.Helper()
+	plugin := filepath.Join(ts.root, "plugins", "widget-plugin.jar")
+	files := map[string]string{
+		filepath.Join(ts.root, "settings.gradle.kts"): "include(\":app\")\n",
+		plugin: "plugin",
+	}
+	model, err := json.Marshal(map[string]any{"schema": 2, "projects": []map[string]any{{
+		"path": ":app", "dir": filepath.Join(ts.root, "app"),
+		"sourceSets": []map[string]any{{
+			"name": "main", "kind": "main", "platform": "jvm",
+			"sourceDirs": []string{filepath.Dir(ts.path)},
+			"kotlin": map[string]any{
+				"compilerPluginClasspath": []string{plugin},
+				"compilerPluginOptions":   []string{"plugin:widget:mode=strict"},
+			},
+		}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[filepath.Join(ts.root, ".krit", "gradle-model", "model.json")] = string(model)
+	for path, body := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return plugin
+}
+
+// waitLog waits until the server log contains want.
+func (ts *firTestServer) waitLog(t *testing.T, want string) {
+	t.Helper()
+	if !ts.logs.waitUntil(5*time.Second, func(b []byte) bool { return strings.Contains(string(b), want) }) {
+		t.Fatalf("log never contained %q:\n%s", want, ts.logs.Bytes())
+	}
+}
+
+// blockFirst returns a channel closed when the first check starts and a
+// release function that lets it return StaleFinding.
+func blockFirst(t *testing.T, ts *firTestServer, checker *funcChecker, later ...func() []scanner.Finding) (started chan struct{}, release func()) {
+	t.Helper()
+	started = make(chan struct{})
+	gate := make(chan struct{})
+	release = sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	checker.calls = append([]func() []scanner.Finding{func() []scanner.Finding {
+		close(started)
+		<-gate
+		return []scanner.Finding{ts.firFinding("StaleFinding", 4)}
+	}}, later...)
+	return started, release
+}
+
+func waitStarted(t *testing.T, started chan struct{}) {
+	t.Helper()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first check never started")
+	}
+}
+
+func noStalePublish(t *testing.T, got [][]string) {
+	t.Helper()
+	for _, codes := range got {
+		if slices.Contains(codes, "StaleFinding") {
+			t.Fatalf("publishes = %v: a superseded check was published", got)
+		}
+	}
+}
+
+// The settings split and the source-set isolation read the krit-fir jar and
+// the compile target from the pass's checker, so the LSP must hand the pass
+// the production checker the model built, compiler plugins included.
+func TestFIRPassGivesSettingsSplitAndIsolationTheProductionChecker(t *testing.T) {
+	checker := firchecks.NewFakeFirChecker()
+	ts := newFIRTestServer(t, firModeOn, checker)
+	plugin := ts.writeModel(t)
+	checker.ErrorFiles[ts.path] = "Redeclaration: class Sample"
+
+	type recheck struct{ kind, jar, request string }
+	var mu sync.Mutex
+	var rechecks []recheck
+	var missing []string
+	record := func(kind string) func(context.Context, string, []string, []byte) ([]byte, []string, error) {
+		return func(_ context.Context, jarPath string, _ []string, request []byte) ([]byte, []string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			rechecks = append(rechecks, recheck{kind, jarPath, string(request)})
+			return nil, nil, nil
+		}
+	}
+	ts.s.fir.testPassHook = func(opts *firchecks.PassOptions) {
+		mu.Lock()
+		defer mu.Unlock()
+		if opts.SettingsSplitter == nil {
+			missing = append(missing, "settings splitter")
+		}
+		if opts.Isolator == nil {
+			missing = append(missing, "source-set isolator")
+		}
+		opts.SettingsSplitter = record("split")
+		opts.Isolator = record("isolate")
+	}
+	ts.open(t)
+	ts.waitPublishes(t, 2)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(missing) > 0 {
+		t.Fatalf("the LSP pass has no %v for a file with a build model", missing)
+	}
+	kinds := map[string]bool{}
+	for _, r := range rechecks {
+		kinds[r.kind] = true
+		if r.jar != ts.jar {
+			t.Errorf("%s recheck got jar %q, want %q", r.kind, r.jar, ts.jar)
+		}
+		if !strings.Contains(r.request, plugin) {
+			t.Errorf("%s recheck request lacks the source set's compiler plugin %s:\n%s", r.kind, plugin, r.request)
+		}
+	}
+	if !kinds["split"] || !kinds["isolate"] {
+		t.Fatalf("rechecks = %v, want a settings split and a source-set isolation", rechecks)
+	}
+}
+
+// FIR compiles the file on disk, so a buffer with unsaved edits keeps its Go
+// diagnostics until it is saved.
+func TestFIRSkipsUnsavedBuffer(t *testing.T) {
+	checker := firchecks.NewFakeFirChecker()
+	ts := newFIRTestServer(t, firModeOn, checker)
+	dirty := firSample + "\nfun other() { println(1) }\n"
+	ts.notify(t, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
+		"uri": ts.uri, "languageId": "kotlin", "version": 1, "text": dirty,
+	}})
+	ts.waitPublishes(t, 1)
+	ts.notify(t, "workspace/didChangeConfiguration", map[string]any{"settings": map[string]any{}})
+	ts.waitPublishes(t, 2)
+	time.Sleep(100 * time.Millisecond)
+	got := ts.publishes(t)
+	if len(got) != 2 {
+		t.Fatalf("publishes = %v, want the didOpen and didChangeConfiguration Go publishes only", got)
+	}
+	for _, codes := range got {
+		if n := strings.Count(strings.Join(codes, ","), "PrintlnInProduction"); n != 2 {
+			t.Fatalf("publishes = %v, want the Go findings of the unsaved buffer", got)
+		}
+	}
+	if len(checker.Called) != 0 {
+		t.Fatalf("checker ran %d times on a buffer that differs from the file on disk", len(checker.Called))
+	}
+	ts.waitLog(t, "unsaved edits")
+
+	if err := os.WriteFile(ts.path, []byte(dirty), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts.save(t)
+	ts.waitPublishes(t, 3)
+	if len(checker.Called) != 1 {
+		t.Fatalf("checker ran %d times after the save, want 1", len(checker.Called))
+	}
+}
+
+// A check past its budget keeps running in krit-fir. Saves made meanwhile
+// wait for it without spending their own budget, and only the newest waits.
+func TestFIRBudgetExpiryQueuesOnlyTheNewestSave(t *testing.T) {
+	checker := &funcChecker{}
+	ts := newFIRTestServer(t, firModeOn, checker)
+	ts.s.fir.budget = 100 * time.Millisecond
+	started, release := blockFirst(t, ts, checker,
+		func() []scanner.Finding { return []scanner.Finding{ts.firFinding("UnsafeCallOnNullableType", 4)} },
+		func() []scanner.Finding { return []scanner.Finding{ts.firFinding("ThirdCheck", 4)} },
+	)
+	ts.open(t)
+	waitStarted(t, started)
+	ts.waitLog(t, "latency budget")
+
+	ts.save(t)
+	ts.waitLog(t, "waits for an earlier FIR check")
+	ts.save(t)
+	// Longer than the budget: a waiting save must not run out its budget.
+	time.Sleep(300 * time.Millisecond)
+	if n := strings.Count(string(ts.logs.Bytes()), "latency budget"); n != 1 {
+		t.Fatalf("latency budget logged %d times, want once for the running check:\n%s", n, ts.logs.Bytes())
+	}
+	release()
+	got := ts.waitPublishes(t, 2)
+	noStalePublish(t, got)
+	if !slices.Contains(got[len(got)-1], "UnsafeCallOnNullableType") {
+		t.Fatalf("last publish = %v, want the newest save's verdict", got[len(got)-1])
+	}
+	time.Sleep(50 * time.Millisecond)
+	if checker.count() != 2 {
+		t.Fatalf("checker ran %d times, want 2: the superseded waiting save must not run", checker.count())
+	}
+}
+
+// didClose abandons a running check; the next didOpen checks again once
+// krit-fir has finished the abandoned one.
+func TestFIRDidCloseCancelsRunningCheck(t *testing.T) {
+	checker := &funcChecker{}
+	ts := newFIRTestServer(t, firModeOn, checker)
+	started, release := blockFirst(t, ts, checker,
+		func() []scanner.Finding { return []scanner.Finding{ts.firFinding("UnsafeCallOnNullableType", 4)} },
+	)
+	ts.open(t)
+	waitStarted(t, started)
+	ts.notify(t, "textDocument/didClose", map[string]any{"textDocument": map[string]any{"uri": ts.uri}})
+	ts.waitLog(t, "FIR check cancelled")
+	release()
+	time.Sleep(50 * time.Millisecond)
+	closed := len(ts.publishes(t))
+	ts.open(t)
+	got := ts.waitPublishes(t, closed+2)
+	noStalePublish(t, got)
+	if !slices.Contains(got[len(got)-1], "UnsafeCallOnNullableType") {
+		t.Fatalf("last publish = %v, want the reopened file's verdict", got[len(got)-1])
+	}
+}
+
+// An edit during a check makes its verdict stale: the edited buffer's Go
+// diagnostics stay.
+func TestFIRDidChangeDuringCheckKeepsEditedDiagnostics(t *testing.T) {
+	oldDebounce := debounceDelay
+	debounceDelay = 10 * time.Millisecond
+	t.Cleanup(func() { debounceDelay = oldDebounce })
+	checker := &funcChecker{}
+	ts := newFIRTestServer(t, firModeOn, checker)
+	started, release := blockFirst(t, ts, checker)
+	ts.open(t)
+	waitStarted(t, started)
+	ts.change(t, 2, firSample+"\nfun other() { println(1) }\n")
+	ts.waitPublishes(t, 2)
+	release()
+	time.Sleep(100 * time.Millisecond)
+	got := ts.publishes(t)
+	noStalePublish(t, got)
+	if n := strings.Count(strings.Join(got[len(got)-1], ","), "PrintlnInProduction"); n != 2 {
+		t.Fatalf("last publish = %v, want the edited buffer's Go findings", got[len(got)-1])
 	}
 }

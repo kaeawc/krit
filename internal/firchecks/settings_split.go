@@ -67,7 +67,7 @@ func splitSettings(ctx context.Context, opts PassOptions, requested, sourceDirs,
 	began := time.Now()
 	defer func() { out.duration = time.Since(began) }()
 	jarPath, target := "", CompileTarget{}
-	if checker, ok := opts.Checker.(*ProductionFirChecker); ok {
+	if checker := productionOf(opts.Checker); checker != nil {
 		jarPath, target = checker.JarPath, checker.CompileTarget()
 	}
 	refs := make([]fileRef, len(requested))

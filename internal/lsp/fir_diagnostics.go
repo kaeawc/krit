@@ -8,6 +8,8 @@ package lsp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -35,8 +37,8 @@ const (
 // are kept for that save.
 const defaultFIRBudget = 60 * time.Second
 
-// lspFIRDaemonPool is the krit-fir check daemon pool the LSP uses when the
-// user has not chosen one, so every module shares one warm JVM.
+// lspFIRDaemonPool prefixes the krit-fir check daemon pool the LSP uses when
+// the user has not chosen one, so every module shares one warm JVM.
 const lspFIRDaemonPool = "krit-lsp"
 
 // firDebounceDelay coalesces rapid saves into one FIR check. A variable so
@@ -51,14 +53,16 @@ type firDiagnostics struct {
 	mu   sync.Mutex
 	runs map[string]*firRun // URI -> latest scheduled check
 
-	// checkMu runs one JVM check at a time, so a cancelled check that is
-	// still compiling never makes a newer one start a second daemon.
-	checkMu sync.Mutex
+	// slot holds one token while krit-fir runs a check, so a cancelled check
+	// that is still compiling never makes a newer one start a second daemon.
+	slot chan struct{}
 
 	gatedNotice sync.Once
 
 	// testChecker, when set, replaces the production checker.
 	testChecker firchecks.FirChecker
+	// testPassHook, when set, sees the pass options before the pass starts.
+	testPassHook func(*firchecks.PassOptions)
 }
 
 type firRun struct {
@@ -68,8 +72,28 @@ type firRun struct {
 }
 
 func newFIRDiagnostics() *firDiagnostics {
-	return &firDiagnostics{mode: firModeAuto, budget: defaultFIRBudget, runs: map[string]*firRun{}}
+	return &firDiagnostics{mode: firModeAuto, budget: defaultFIRBudget, runs: map[string]*firRun{}, slot: make(chan struct{}, 1)}
 }
+
+// acquire takes the check slot, calling waiting first if another check holds
+// it. False when ctx ends first: a newer edit, save or close replaced the
+// check, so only the newest request of a file waits.
+func (f *firDiagnostics) acquire(ctx context.Context, waiting func()) bool {
+	select {
+	case f.slot <- struct{}{}:
+		return true
+	default:
+	}
+	waiting()
+	select {
+	case f.slot <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (f *firDiagnostics) release() { <-f.slot }
 
 // configure applies initializationOptions.
 func (f *firDiagnostics) configure(mode string, budgetSeconds int) {
@@ -149,6 +173,84 @@ func (f *firDiagnostics) current(uri string, run *firRun) bool {
 func (s *Server) runFIR(uri string, run *firRun) {
 	f := s.fir
 	defer run.cancel()
+	if !f.acquire(run.ctx, func() {
+		s.log.Info("FIR check waits for an earlier FIR check that is still running in krit-fir", "uri", uri)
+	}) {
+		s.log.Info("FIR check cancelled before it started: a newer edit, save or close replaced it", "uri", uri)
+		return
+	}
+	pass := s.startFIRPass(uri, run)
+	if pass == nil {
+		f.release()
+		return
+	}
+	defer pass.cancel()
+	// krit-fir keeps compiling after a cancel or a budget expiry, so the
+	// next check starts only once this one has returned.
+	go func() {
+		<-pass.pending.Done()
+		f.release()
+	}()
+	merged, err := pass.pending.Finish(pass.goFindings)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		s.log.Warn("FIR check exceeded the latency budget; Go diagnostics stay. krit-fir finishes the check before the next one starts", "uri", uri, "budget", f.budget)
+		return
+	case err != nil:
+		s.log.Info("FIR check cancelled: a newer edit, save or close replaced it", "uri", uri)
+		return
+	}
+	s.logInfo("FIR check: %s in %v", uri, time.Since(pass.start).Round(time.Millisecond))
+	own := merged[:0:0]
+	for _, finding := range merged {
+		if finding.File == pass.path {
+			own = append(own, finding)
+		}
+	}
+	cols := scanner.CollectFindings(own)
+	diagnostics := FindingColumnsToDiagnosticsInContent(&cols, pass.file.Content)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.current(uri, run) {
+		return
+	}
+	s.docsMu.Lock()
+	doc := s.docs[uri]
+	stale := doc == nil || doc.Version != pass.version || !bytes.Equal(doc.Content, pass.content)
+	if !stale {
+		doc.Findings = cols
+	}
+	s.docsMu.Unlock()
+	if stale {
+		return
+	}
+	if pass.coverage != nil {
+		s.noticeFIRGated(pass.path, *pass.coverage)
+	}
+	s.publishDiagnostics(uri, diagnostics)
+}
+
+// firPass is a started FIR check of one open file.
+type firPass struct {
+	pending *firchecks.PendingPass
+	// cancel ends the budget's context once the verdict is in.
+	cancel     context.CancelFunc
+	start      time.Time
+	path       string
+	file       *scanner.File
+	goFindings []scanner.Finding
+	content    []byte
+	version    int32
+	// coverage is set by the pass once its verdict is applied.
+	coverage *output.FirCoverage
+}
+
+// startFIRPass starts the check of the open file at uri, or returns nil when
+// it is closed, cancelled, unparsable, its buffer differs from the file on
+// disk, or its build model is unreadable.
+func (s *Server) startFIRPass(uri string, run *firRun) *firPass {
+	f := s.fir
 	s.docsMu.Lock()
 	doc := s.docs[uri]
 	var content []byte
@@ -158,31 +260,31 @@ func (s *Server) runFIR(uri string, run *firRun) {
 	}
 	s.docsMu.Unlock()
 	if doc == nil || run.ctx.Err() != nil {
-		return
+		return nil
 	}
 	path := uriToPath(uri)
+	// FIR compiles the file on disk; its verdict would not match unsaved edits.
+	if disk, err := os.ReadFile(path); err != nil || !bytes.Equal(disk, content) {
+		s.log.Info("FIR check skipped: the buffer has unsaved edits; Go diagnostics stay until it is saved", "uri", uri)
+		return nil
+	}
 	file, columns, ok := s.analyzeGo(uri, content)
 	if !ok {
-		return
+		return nil
 	}
 	logw := &logWriter{log: s.log}
 	paths := []string{path}
 	model, err := scan.LoadFIRModelContext(paths, s.cfg, s.Verbose, logw)
 	if err != nil {
 		s.log.Warn("FIR check skipped: build model unreadable; Go diagnostics stay", "uri", uri, "err", err)
-		return
+		return nil
 	}
+	if f.testChecker == nil {
+		useLSPDaemonPool(s.rootURI, path)
+	}
+	production := scan.NewModelFIRChecker(paths, s.cfg, model, f.testChecker == nil, s.Verbose, false)
 	checkCtx, cancelCheck := context.WithTimeout(run.ctx, f.budget)
-	defer cancelCheck()
-	var production *firchecks.ProductionFirChecker
-	var checker firchecks.FirChecker
-	if f.testChecker != nil {
-		production, checker = &firchecks.ProductionFirChecker{}, f.testChecker
-	} else {
-		useLSPDaemonPool()
-		production = scan.NewModelFIRChecker(paths, s.cfg, model, true, s.Verbose, false)
-		checker = production
-	}
+	pass := &firPass{cancel: cancelCheck, path: path, file: file, goFindings: columns.Findings(), content: content, version: version}
 	opts := scan.FIRPassOptions(scan.FIRPassInputs{
 		Enabled:     true,
 		Paths:       paths,
@@ -198,44 +300,18 @@ func (s *Server) runFIR(uri string, run *firRun) {
 				s.log.Warn("FIR check failed; Go diagnostics stay", "uri", uri, "err", err)
 			}
 		},
-		OnCoverage: func(cov output.FirCoverage) { s.noticeFIRGated(path, cov) },
+		OnCoverage: func(cov output.FirCoverage) { pass.coverage = &cov },
 		Only:       paths,
 	})
-	opts.Checker = &serialFIRChecker{inner: checker, mu: &f.checkMu, ctx: checkCtx}
-
-	start := time.Now()
-	merged, err := firchecks.StartPass(checkCtx, opts).Finish(columns.Findings())
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			s.log.Warn("FIR check exceeded the latency budget; Go diagnostics stay", "uri", uri, "budget", f.budget)
-		}
-		return
+	if f.testChecker != nil {
+		opts.Checker = &testBackedChecker{FirChecker: f.testChecker, production: production}
 	}
-	s.logInfo("FIR check: %s in %v", uri, time.Since(start).Round(time.Millisecond))
-	own := merged[:0:0]
-	for _, finding := range merged {
-		if finding.File == path {
-			own = append(own, finding)
-		}
+	if f.testPassHook != nil {
+		f.testPassHook(&opts)
 	}
-	cols := scanner.CollectFindings(own)
-	diagnostics := FindingColumnsToDiagnosticsInContent(&cols, file.Content)
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !f.current(uri, run) {
-		return
-	}
-	s.docsMu.Lock()
-	doc = s.docs[uri]
-	stale := doc == nil || doc.Version != version || !bytes.Equal(doc.Content, content)
-	if !stale {
-		doc.Findings = cols
-	}
-	s.docsMu.Unlock()
-	if !stale {
-		s.publishDiagnostics(uri, diagnostics)
-	}
+	pass.start = time.Now()
+	pass.pending = firchecks.StartPass(checkCtx, opts)
+	return pass
 }
 
 // noticeFIRGated tells the user once per session that FIR could not compile
@@ -252,30 +328,29 @@ func (s *Server) noticeFIRGated(path string, cov output.FirCoverage) {
 	})
 }
 
-// useLSPDaemonPool shares one krit-fir check daemon across modules unless
-// the user picked a pool.
-func useLSPDaemonPool() {
-	if os.Getenv(firchecks.FirDaemonPoolEnv) == "" {
-		_ = os.Setenv(firchecks.FirDaemonPoolEnv, lspFIRDaemonPool)
+// useLSPDaemonPool shares one krit-fir check daemon across the modules of
+// this workspace unless the user picked a pool. The pool name holds the
+// workspace root, so two workspaces do not retarget one daemon.
+func useLSPDaemonPool(rootURI, path string) {
+	if os.Getenv(firchecks.FirDaemonPoolEnv) != "" {
+		return
 	}
+	root := uriToPath(rootURI)
+	if root == "" {
+		root = filepath.Dir(path)
+	}
+	sum := sha256.Sum256([]byte(root))
+	_ = os.Setenv(firchecks.FirDaemonPoolEnv, lspFIRDaemonPool+"-"+hex.EncodeToString(sum[:4]))
 }
 
-// serialFIRChecker runs one check at a time and skips a check cancelled
-// while it waited.
-type serialFIRChecker struct {
-	inner firchecks.FirChecker
-	mu    *sync.Mutex
-	ctx   context.Context
+// testBackedChecker answers checks with a test checker while the pass reads
+// the jar and compile target of the production checker the model built.
+type testBackedChecker struct {
+	firchecks.FirChecker
+	production *firchecks.ProductionFirChecker
 }
 
-func (c *serialFIRChecker) Check(files []string, sourceDirs, classpath, rules []string, ruleConfigs firchecks.RuleConfigs, facts firchecks.FileFacts) (*firchecks.Result, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ctx.Err(); err != nil {
-		return nil, err
-	}
-	return c.inner.Check(files, sourceDirs, classpath, rules, ruleConfigs, facts)
-}
+func (c *testBackedChecker) Production() *firchecks.ProductionFirChecker { return c.production }
 
 // logWriter sends each written line to the server log.
 type logWriter struct {

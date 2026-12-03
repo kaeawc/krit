@@ -72,7 +72,7 @@ func isolateSourceSets(ctx context.Context, opts PassOptions, requested, sourceD
 	began := time.Now()
 	defer func() { out.duration = time.Since(began) }()
 	jarPath, target := "", CompileTarget{}
-	if checker, ok := opts.Checker.(*ProductionFirChecker); ok {
+	if checker := productionOf(opts.Checker); checker != nil {
 		jarPath, target = checker.JarPath, checker.CompileTarget()
 	}
 	// Only gated and crashed verdicts are replaced, so only those files are

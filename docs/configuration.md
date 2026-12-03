@@ -482,6 +482,12 @@ the embedded compiler so a project is analyzed under its own language level, and
 includes them in cache identities; see
 [Kotlin compiler settings](kotlin-compiler-settings.md).
 
+A source set may also list `friendPaths`: jars whose `internal` declarations
+its sources may use, which krit-fir passes as `-Xfriend-paths`. The Bazel
+model lists a target's `associates` there; a Gradle model leaves it out, since
+a test source set already sees its main source set's internals. A whole-repo
+FIR pass uses every source set's friend paths.
+
 ### Generated-source jars (`.srcjar`)
 
 Build systems that package generated code as source jars (Bazel's KSP, kapt,

@@ -298,6 +298,7 @@ internal fun runOneShot(
     val session = AnalysisSession(
         sources, classpath, jvmTarget, kotlinArgs, incrementalRecording = keepIncremental, incrementalPlanning = keepIncremental,
         compilerPlugins = compilerPlugins, generatedSourceDirs = checkRequest?.generatedSourceDirs,
+        friendPaths = checkRequest?.friendPaths.orEmpty(),
     ).also { it.snapshotRootOverride = snapshotRoot }
     (session.kotlinSettingsWarnings + session.compilerPluginWarnings).forEach { System.err.println(it) }
     val files = if (filesListPath.isNullOrBlank()) {
@@ -478,6 +479,7 @@ internal inline fun withActiveSession(
         request.kotlinArgs.ifEmpty { session.kotlinArgs },
         request.compilerPlugins().takeUnless { it.isEmpty } ?: session.compilerPlugins,
         request.generatedSourceDirs ?: session.generatedSourceDirs,
+        request.friendPaths.ifEmpty { session.friendPaths },
     )
     val response = try {
         body(rebuilt)
@@ -523,6 +525,7 @@ fun handleRequestLine(trimmed: String, session: AnalysisSession, startTime: Long
                     request.kotlinArgs.ifEmpty { session.kotlinArgs },
                     request.compilerPlugins().takeUnless { it.isEmpty } ?: session.compilerPlugins,
                     request.generatedSourceDirs ?: session.generatedSourceDirs,
+                    request.friendPaths.ifEmpty { session.friendPaths },
                 )
                 session.dispose()
                 val elapsed = System.currentTimeMillis() - start
@@ -613,8 +616,10 @@ internal fun sessionNeedsRebuild(request: CheckRequest, session: AnalysisSession
     // (withActiveSession); one that has them rebuilds when they differ (#1998).
     val generatedMismatch = request.generatedSourceDirs != null && session.generatedSourceDirs != null &&
         request.generatedSourceDirs.sorted() != session.generatedSourceDirs!!.sorted()
+    // Friend paths (#1731) follow the same rule.
+    val friendPathsMismatch = request.friendPaths.isNotEmpty() && request.friendPaths != session.friendPaths
     return sourceDirsMismatch || classpathMismatch || jvmTargetMismatch || kotlinSettingsMismatch ||
-        compilerPluginsMismatch || generatedMismatch
+        compilerPluginsMismatch || generatedMismatch || friendPathsMismatch
 }
 
 // ── Request model ─────────────────────────────────────────────────────────────
@@ -637,6 +642,9 @@ data class CheckRequest(
     // CompilerPlugins). A krit-owned field, never a compiler argument. Empty means "keep the session's".
     val compilerPluginClasspath: List<String> = emptyList(),
     val compilerPluginOptions: List<String> = emptyList(),
+    // Jars whose internal declarations the sources may use (-Xfriend-paths, a Bazel target's associates). A
+    // krit-owned field, never a compiler argument. Empty means "keep the session's".
+    val friendPaths: List<String> = emptyList(),
     val rules: List<String> = emptyList(),
     val ruleConfigs: Map<String, Map<String, Any?>> = emptyMap(),
     // Requested files krit classifies as test files (scanner.IsTestFile on the
@@ -794,6 +802,7 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
     val kotlinArgs = extractStringArray(json, "kotlinArgs") ?: emptyList()
     val compilerPluginClasspath = extractStringArray(json, "compilerPluginClasspath") ?: emptyList()
     val compilerPluginOptions = extractStringArray(json, "compilerPluginOptions") ?: emptyList()
+    val friendPaths = extractStringArray(json, "friendPaths").orEmpty()
     val incrementalDir = extractString(json, "incrementalDir")?.takeIf { it.isNotBlank() }
     val rules = extractStringArray(json, "rules") ?: emptyList()
     val pluginJars = extractStringArray(json, "jars") ?: emptyList()
@@ -806,7 +815,8 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
         id = id, command = command, files = files, sourceDirs = sourceDirs, generatedSourceDirs = generatedSourceDirs,
         classpath = classpath,
         jvmTarget = jvmTarget, kotlinArgs = kotlinArgs, compilerPluginClasspath = compilerPluginClasspath,
-        compilerPluginOptions = compilerPluginOptions, rules = rules, ruleConfigs = ruleConfigs, testFiles = testFiles,
+        compilerPluginOptions = compilerPluginOptions, friendPaths = friendPaths,
+        rules = rules, ruleConfigs = ruleConfigs, testFiles = testFiles,
         scanPaths = scanPaths, sdkLevels = sdkLevels, pluginJars = pluginJars, path = path, source = source,
         ruleIds = ruleIds, projectPayloads = payloads, incrementalDir = incrementalDir,
     )

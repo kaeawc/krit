@@ -164,6 +164,12 @@ class AnalysisSession(
      */
     val compilerPlugins: CompilerPlugins = CompilerPlugins.EMPTY,
     generatedSourceDirs: List<String>? = null,
+    /**
+     * Jars (or class directories) whose `internal` declarations the sources may use, passed as -Xfriend-paths to
+     * every non-module compilation: a Bazel target's `associates` (#1731). A module compilation takes its own
+     * module's friends ([ModuleCompilation]).
+     */
+    val friendPaths: List<String> = emptyList(),
 ) {
 
     /**
@@ -1248,6 +1254,7 @@ class AnalysisSession(
             (request.kotlinArgs.isEmpty() || KotlinCompilerSettings.parse(request.kotlinArgs).identity == kotlinSettings.identity) &&
             (request.compilerPluginClasspath.isEmpty() ||
                 request.compilerPlugins().identity == compilerPlugins.identity) &&
+            sameFiles(request.friendPaths, friendPaths) &&
             // The request's generated roots (#1998) must compile the sources as this session does: a rider check
             // compiled under another classification would be stored under its own set's fingerprint.
             MultiplatformSources.promotedGeneratedRoots(sourceDirs, request.generatedSourceDirs) ==
@@ -1310,6 +1317,9 @@ class AnalysisSession(
         // compilation takes only its own module's arguments (ModuleCompilation),
         // so one module's settings are never applied to another.
         if (module == null) kotlinSettings.applyTo(this)
+        if (module == null && this@AnalysisSession.friendPaths.isNotEmpty()) {
+            this.friendPaths = this@AnalysisSession.friendPaths.toTypedArray()
+        }
         destination = output.absolutePath
         noStdlib = true
         noReflect = true
@@ -1336,6 +1346,7 @@ class AnalysisSession(
                 .map { canonicalOrSelf(File(it)) }.sorted())
             .add("jvmTarget", compilationJvmTarget)
             .add("kotlinSettings", kotlinSettings.identity)
+            .add("friendPaths", friendPaths.map { canonicalOrSelf(File(it)) })
             // The Java sources are resolution inputs of every compile, not files the state tracks: an edit to one,
             // or one added or removed, has to give a new key. By content, as the .kt files are hashed.
             .add("javaSources", contentHashesOf(currentJavaSourceFiles()))
@@ -1421,10 +1432,11 @@ class AnalysisSession(
         sourceDirs: List<String>, classpath: List<String>, jvmTarget: String, kotlinArgs: List<String> = this.kotlinArgs,
         compilerPlugins: CompilerPlugins = this.compilerPlugins,
         generatedSourceDirs: List<String>? = this.generatedSourceDirs,
+        friendPaths: List<String> = this.friendPaths,
     ): AnalysisSession =
         AnalysisSession(
             sourceDirs, classpath, jvmTarget, kotlinArgs, incrementalRecording, incrementalSnapshot, incrementalPlanning,
-            compilerPlugins, generatedSourceDirs,
+            compilerPlugins, generatedSourceDirs, friendPaths,
         ).also {
             it.tieredRulePolicy = tieredRulePolicy
             it.plannerLimits = plannerLimits

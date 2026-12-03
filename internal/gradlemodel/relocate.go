@@ -130,6 +130,7 @@ func relocateProject(project *Project, rewrites []relocation) {
 		all(set.ClasspathEntries)
 		all(set.GeneratedClasspath)
 		all(set.BootClasspath)
+		all(set.FriendPaths)
 		if set.Kotlin != nil {
 			all(set.Kotlin.CompilerPluginClasspath)
 			// `plugin:<id>:<key>=<value>`: a file option (KGP's FilesSubpluginOption, such

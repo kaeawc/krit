@@ -44,6 +44,62 @@ def compile_classpath(target, include_own = False):
         if jar not in own
     ])
 
+def associate_jars(rule_attr):
+    """Returns the class jars of a target's `associates`, and the compile jars they replace.
+
+    rules_kotlin compiles a target with `associates` against each associate's
+    full class jar and passes it as `-Xfriend-paths`, so the target sees the
+    associate's `internal` declarations. Its ABI jar may have them removed
+    (`experimental_treat_internal_as_private_in_abi_jars`), so the class jar
+    replaces the ABI jar on krit's classpath too.
+
+    Args:
+      rule_attr: ctx.rule.attr of the analyzed target; a rule without
+        `associates` (not rules_kotlin) has none.
+
+    Returns:
+      struct(class_jars, compile_jars): class_jars a list of File in
+      `associates` order, compile_jars a dict of the associates' own compile
+      jars (File to True).
+    """
+    class_jars = []
+    compile_jars = {}
+    for associate in getattr(rule_attr, "associates", None) or []:
+        if JavaInfo not in associate:
+            continue
+        for output in associate[JavaInfo].java_outputs:
+            if output.class_jar and output.class_jar not in class_jars:
+                class_jars.append(output.class_jar)
+            if output.compile_jar:
+                compile_jars[output.compile_jar] = True
+    return struct(class_jars = class_jars, compile_jars = compile_jars)
+
+def with_associates(classpath, associates):
+    """Returns classpath with each associate compile jar replaced by the associates' class jars.
+
+    Args:
+      classpath: depset of File.
+      associates: an associate_jars struct.
+
+    Returns:
+      depset of File, in classpath order; the class jars take the place of
+      the first associate compile jar, or come last when there is none.
+    """
+    if not associates.class_jars:
+        return classpath
+    out = []
+    placed = False
+    for jar in classpath.to_list():
+        if jar in associates.compile_jars:
+            if not placed:
+                out.extend(associates.class_jars)
+                placed = True
+            continue
+        out.append(jar)
+    if not placed:
+        out.extend(associates.class_jars)
+    return depset(out)
+
 def label_name(label):
     """Returns a label as //pkg:name (main repository) or @repo//pkg:name."""
 
@@ -61,7 +117,8 @@ def krit_source_set(
         jvm_target = "",
         platform = "jvm",
         boot_classpath = [],
-        generated_classpath = []):
+        generated_classpath = [],
+        friend_paths = []):
     """Returns one source set of a krit model: one Bazel target.
 
     Args:
@@ -76,6 +133,8 @@ def krit_source_set(
       platform: "jvm" or "android".
       boot_classpath: list of boot classpath jar paths (android.jar).
       generated_classpath: list of generated class jar paths (R jars).
+      friend_paths: list of jar paths whose `internal` declarations the
+        target may use: its `associates`' class jars.
 
     Returns:
       A dict in the model's sourceSets schema.
@@ -94,6 +153,8 @@ def krit_source_set(
         "projectDeps": [],
         "jvmTarget": jvm_target,
     }
+    if friend_paths:
+        source_set["friendPaths"] = friend_paths
     if kotlin != None:
         source_set["kotlin"] = kotlin
     return source_set
@@ -127,7 +188,9 @@ def target_source_set(ctx, target, path, srcjars = [], classpath = None):
       path: function from File to the path krit sees (File.path in an
         action, File.short_path in runfiles).
       srcjars: the target's own .srcjar sources.
-      classpath: depset of jars; defaults to compile_classpath(target).
+      classpath: depset of jars; defaults to compile_classpath(target). The
+        class jars of the target's `associates` replace their compile jars in
+        it, and are the source set's friend paths.
 
     Returns:
       struct(source_set, inputs, android): the krit_source_set dict, a
@@ -135,6 +198,8 @@ def target_source_set(ctx, target, path, srcjars = [], classpath = None):
     """
     if classpath == None:
         classpath = compile_classpath(target)
+    associates = associate_jars(ctx.rule.attr)
+    classpath = with_associates(classpath, associates)
     kotlin = kotlin_settings(ctx, target)
     android = android_inputs(ctx, target)
     generated = srcjars + kotlin.generated_source_jars
@@ -152,6 +217,7 @@ def target_source_set(ctx, target, path, srcjars = [], classpath = None):
         platform = "android" if android.is_android else "jvm",
         boot_classpath = [path(f) for f in android.boot_classpath],
         generated_classpath = [path(f) for f in android.r_jars.to_list()],
+        friend_paths = [path(f) for f in associates.class_jars],
     )
     return struct(
         source_set = source_set,

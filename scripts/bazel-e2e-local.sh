@@ -321,6 +321,38 @@ if any(label.endswith("//typed/app:app") for label in ran):
 print("OK: compile avoidance (re-ran: %s)" % ", ".join(ran))
 PY
 
+# A target with `associates` (#1731): with ABI jars that strip internal
+# declarations, //associates:lib's compile jar has no secretName, so krit
+# must compile //associates:lib_test against lib's class jar, as a friend,
+# like rules_kotlin does. The package's tests (the aspect report and the
+# type-aware krit_test) must pass under that toolchain too.
+echo "== //associates under ABI jars without internal declarations"
+stripping=(--extra_toolchains=//associates:internal_stripping_toolchain)
+# shellcheck disable=SC2086
+env -u KRIT_BAZEL_RELEASE -u KRIT_FIR_JAR $BAZEL test \
+  --lockfile_mode=off \
+  --test_output=errors \
+  --noshow_progress \
+  --symlink_prefix=/ \
+  --disk_cache="$disk_cache" \
+  "${extra[@]}" "${stripping[@]}" //associates/...
+build "${extra[@]}" "${stripping[@]}" //associates:lib_test > /dev/null 2>&1 || build "${extra[@]}" "${stripping[@]}" //associates:lib_test
+# shellcheck disable=SC2086
+model="$($BAZEL info "${extra[@]}" "${stripping[@]}" bazel-bin 2> /dev/null)/associates/lib_test.krit-model/model.json"
+python3 - "$model" << 'PY'
+import json, sys
+source_set = json.load(open(sys.argv[1]))["projects"][0]["sourceSets"][0]
+friends = source_set.get("friendPaths", [])
+if len(friends) != 1 or not friends[0].endswith("associates/lib.jar"):
+    sys.exit("ERROR: //associates:lib_test's model has no friend path to lib's class jar: %s" % friends)
+if friends[0] not in source_set["classpath"]:
+    sys.exit("ERROR: lib's class jar is not on //associates:lib_test's classpath")
+abi = [jar for jar in source_set["classpath"] if "/associates/lib" in jar and jar.endswith(".abi.jar")]
+if abi:
+    sys.exit("ERROR: lib's ABI jar is still on //associates:lib_test's classpath: %s" % abi)
+print("OK: //associates:lib_test compiles against lib's class jar as a friend")
+PY
+
 # Large targets' actions run in the krit_large exec group, and an
 # execution platform's krit_large.<key> exec_properties reach them only.
 # //:krit_large_test_platform adds krit-e2e-large=1 that way; the property

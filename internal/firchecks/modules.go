@@ -26,14 +26,18 @@ type ModuleSpec struct {
 	SourceRoots []string `json:"sourceRoots"`
 	// SourceFiles, when set, narrows SourceRoots to these files: the module's own sources, for a
 	// directory several modules share (a Bazel package, #1775).
-	SourceFiles          []string         `json:"sourceFiles,omitempty"`
-	GeneratedSourceRoots []string         `json:"generatedSourceRoots"`
-	Classpath            []string         `json:"classpath"`
-	DependsOn            []string         `json:"dependsOn"`
-	Friends              []string         `json:"friends"`
-	CompilerArgs         []string         `json:"compilerArgs"`
-	JVMTarget            string           `json:"jvmTarget,omitempty"`
-	Fragments            []ModuleFragment `json:"fragments,omitempty"`
+	SourceFiles          []string `json:"sourceFiles,omitempty"`
+	GeneratedSourceRoots []string `json:"generatedSourceRoots"`
+	Classpath            []string `json:"classpath"`
+	DependsOn            []string `json:"dependsOn"`
+	Friends              []string `json:"friends"`
+	// FriendPaths are the model's jar friends (gradlemodel.SourceSet.FriendPaths, a Bazel target's
+	// associates). Friends holds module IDs here, so they travel apart: modshard.Plan, which turns
+	// module friends into built jars, adds them to Friends.
+	FriendPaths  []string         `json:"-"`
+	CompilerArgs []string         `json:"compilerArgs"`
+	JVMTarget    string           `json:"jvmTarget,omitempty"`
+	Fragments    []ModuleFragment `json:"fragments,omitempty"`
 	// CompilerPluginClasspath and CompilerPluginOptions are this module's own
 	// Kotlin compiler plugins (gradlemodel.CompilerPlugins).
 	CompilerPluginClasspath []string `json:"compilerPluginClasspath,omitempty"`
@@ -123,6 +127,7 @@ func ModuleSpecsFromModel(m *gradlemodel.Model) []ModuleSpec {
 				Classpath:            moduleClasspath(s),
 				DependsOn:            []string{},
 				Friends:              []string{},
+				FriendPaths:          slices.Clone(s.FriendPaths),
 				CompilerArgs:         nonNil(kotlin.CompilerArgs()),
 				JVMTarget:            s.JvmTarget,
 				// Like the compiler arguments, a module's plugins are its own.

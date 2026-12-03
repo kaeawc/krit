@@ -51,6 +51,11 @@ type KotlinSettings struct {
 	// arguments: CompilerArgs never renders them, and they reach krit-fir in
 	// fields of their own.
 	Plugins CompilerPlugins `json:"plugins,omitzero"`
+	// FriendPaths are the jars whose internal declarations the sources may
+	// use (SourceSet.FriendPaths). Like Plugins they are not compiler
+	// arguments: krit-fir owns -Xfriend-paths and takes them in a field of
+	// their own.
+	FriendPaths []string `json:"friendPaths,omitempty"`
 
 	// Notes explain defaulting decisions and Rejected lists every compiler
 	// argument that was not applied, with the reason. Neither is part of the
@@ -63,7 +68,7 @@ type KotlinSettings struct {
 // IsZero reports whether no setting would reach the compiler.
 func (s KotlinSettings) IsZero() bool {
 	return s.LanguageVersion == "" && s.APIVersion == "" && len(s.OptIns) == 0 && !s.Progressive && len(s.Flags) == 0 &&
-		s.Plugins.IsZero()
+		s.Plugins.IsZero() && len(s.FriendPaths) == 0
 }
 
 // kotlinSettingsIdentityVersion changes when the identity encoding or the
@@ -87,6 +92,11 @@ func (s KotlinSettings) Identity() string {
 	b.WriteString("|flags=")
 	b.WriteString(strings.Join(s.Flags, "\x1f"))
 	b.WriteString(s.Plugins.identity())
+	// Only when there are any, so settings without friends keep their identity.
+	if len(s.FriendPaths) > 0 {
+		b.WriteString("|friends=")
+		b.WriteString(strings.Join(s.FriendPaths, "\x1f"))
+	}
 	return b.String()
 }
 
@@ -128,6 +138,9 @@ func (s KotlinSettings) Describe() string {
 	args := s.CompilerArgs()
 	if !s.Plugins.IsZero() {
 		args = append(args, "compiler plugins: "+s.Plugins.Describe())
+	}
+	if len(s.FriendPaths) > 0 {
+		args = append(args, fmt.Sprintf("friend paths: %d", len(s.FriendPaths)))
 	}
 	return strings.Join(args, " ")
 }
@@ -565,6 +578,7 @@ func MergeKotlinSettings(sets []KotlinSettings, labels []string) KotlinSettings 
 	out.Plugins, pluginNotes = mergeCompilerPlugins(sets)
 	out.Notes = append(out.Notes, pluginNotes...)
 
+	out.FriendPaths = mergeFriendPaths(sets)
 	for _, settings := range sets {
 		out.OptIns = append(out.OptIns, settings.OptIns...)
 	}
@@ -599,6 +613,21 @@ func MergeKotlinSettings(sets []KotlinSettings, labels []string) KotlinSettings 
 		}
 	}
 	sort.Strings(out.Rejected)
+	return out
+}
+
+// mergeFriendPaths is the union of the sets' friend paths in first-seen
+// order. Like plugins, a friend only lets the source sets that use its
+// internals compile, and changes nothing for the others.
+func mergeFriendPaths(sets []KotlinSettings) []string {
+	var out []string
+	for _, settings := range sets {
+		for _, jar := range settings.FriendPaths {
+			if !slices.Contains(out, jar) {
+				out = append(out, jar)
+			}
+		}
+	}
 	return out
 }
 
@@ -667,7 +696,9 @@ func (m *Model) KotlinSettingsBySourceSet() []SourceSetKotlinSettings {
 			if s.Kotlin == nil && p.SchemaVersion >= 2 {
 				continue
 			}
-			out = append(out, SourceSetKotlinSettings{Project: p.Path, SourceSet: s.Name, Settings: ResolveKotlinSettings(s.Kotlin)})
+			settings := ResolveKotlinSettings(s.Kotlin)
+			settings.FriendPaths = slices.Clone(s.FriendPaths)
+			out = append(out, SourceSetKotlinSettings{Project: p.Path, SourceSet: s.Name, Settings: settings})
 		}
 	}
 	return out

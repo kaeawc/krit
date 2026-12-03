@@ -134,6 +134,13 @@ krit_test(
   target, list the libraries they use in `deps`. krit reads the classpath
   from a generated model in the [Gradle model](configuration.md) format
   (`--gradle-model`).
+- **Associates.** A rules_kotlin target with `associates` uses its
+  associates' `internal` declarations. As in its `KotlinCompile` action,
+  each associate's class jar (`JavaInfo.java_outputs[].class_jar`) takes
+  the place of its compile jar on the classpath and is passed to krit-fir
+  as a friend path (`-Xfriend-paths`), so the target's files compile even
+  when the toolchain's ABI jars strip internal declarations
+  (`experimental_treat_internal_as_private_in_abi_jars`).
 - **Kotlin settings.** For rules_kotlin targets, what their `KotlinCompile`
   action uses: the Kotlin toolchain's `language_version`, `api_version` and
   `jvm_target`, the target's `kotlinc_opts` (or else the toolchain's

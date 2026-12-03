@@ -98,7 +98,7 @@ func Load(dir string) (*Model, []string, error) {
 				continue
 			}
 			if staleProject(&project) {
-				warnings = append(warnings, fmt.Sprintf("%s: project %s no longer exists in the build: %s has no build script and none of its %d source directories exist; ignoring it (delete the file, kritExportModel does not remove models of projects that left the build)",
+				warnings = append(warnings, fmt.Sprintf("%s: project %s no longer exists in the build: %s has no build script and none of its %d listed source directories or files exist; ignoring it (delete the file, kritExportModel does not remove models of projects that left the build)",
 					path, project.Path, project.Dir, listedSourceDirs(&project)))
 				continue
 			}
@@ -114,7 +114,7 @@ func Load(dir string) (*Model, []string, error) {
 
 // buildScriptNames are the files that make a directory a build target of one of the build systems the model
 // is exported from.
-var buildScriptNames = []string{"build.gradle", "build.gradle.kts", "BUILD", "BUILD.bazel"}
+var buildScriptNames = []string{"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml", "BUILD", "BUILD.bazel", "MODULE.bazel"}
 
 // staleProject reports whether a model file's project has left the build: its directory exists as a plain folder
 // (no build script) and every source directory the model lists for it is gone. kritExportModel writes one file
@@ -158,8 +158,7 @@ func listedSourceDirs(project *Project) int {
 
 // Identity names what Load accepts from the model files directly in dir: each
 // file's current content and, since Load skips a project whose directory is
-// missing or that has left the build,
-// which of its relocated projects it keeps. Keys of cached
+// missing or that has left the build, which of its relocated projects it keeps. Keys of cached
 // output that carries the model's project attribution use it. "" when dir
 // cannot be read; "unreadable" when one of its files cannot.
 func Identity(dir string) string {

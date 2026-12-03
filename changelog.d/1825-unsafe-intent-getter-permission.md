@@ -1,0 +1,2 @@
+### Fixed
+- `UnsafeIntentLaunch` evaluates a `broadcastPermission` read through a same-file property getter (`private val perm get() = context.getString(R.string.perm)`, or a getter block returning one expression) like an initializer, so a getter that yields a call or a blank string no longer counts as protecting the receiver, as in Lint. A getter returning a constant permission still protects (#1825).

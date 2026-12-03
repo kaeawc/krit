@@ -1051,6 +1051,12 @@ func unsafeIntentPermissionProtects(file *scanner.File, arg uint32, depth int) b
 		if init := lintInitializerOf(file, arg, text, true); init != 0 {
 			return unsafeIntentPermissionProtects(file, init, depth+1)
 		}
+		// A property of this file whose value comes from a getter, which Lint evaluates through its body.
+		if lintNameBinderAt(file, arg, text) == 0 {
+			if body := unsafeIntentGetterValue(file, text); body != 0 {
+				return unsafeIntentPermissionProtects(file, body, depth+1)
+			}
+		}
 		// A parameter, including a lambda's implicit `it`, has no value to evaluate; any other name is a field or
 		// property declared elsewhere.
 		return text != "it" && !lintNameIsParameterAt(file, arg, text)
@@ -1069,6 +1075,46 @@ func unsafeIntentPermissionProtects(file *scanner.File, arg uint32, depth int) b
 		return true
 	}
 	return false
+}
+
+// unsafeIntentGetterValue returns the expression a same-file Kotlin property called name yields through its getter
+// (`val perm get() = expr`, or a getter block whose only statement is `return expr`), or 0 when the property has no
+// getter, has an initializer, or the getter holds anything else.
+func unsafeIntentGetterValue(file *scanner.File, name string) uint32 {
+	for _, d := range lintDeclarationsNamed(file)[name] {
+		if file.FlatType(d.decl) != "property_declaration" || d.init != 0 {
+			continue
+		}
+		getter, ok := file.FlatFindChild(d.decl, "getter")
+		if !ok {
+			if next, found := file.FlatNextSibling(d.decl); found && file.FlatType(next) == "getter" {
+				getter = next
+			} else {
+				continue
+			}
+		}
+		body, ok := file.FlatFindChild(getter, "function_body")
+		if !ok {
+			return 0
+		}
+		if strings.HasPrefix(strings.TrimSpace(file.FlatNodeText(body)), "=") {
+			return lintLastNamedChild(file, body)
+		}
+		// `{ return expr }`
+		var value uint32
+		returns := 0
+		file.FlatWalkNodes(body, "jump_expression", func(j uint32) {
+			if strings.HasPrefix(strings.TrimSpace(file.FlatNodeText(j)), "return") {
+				returns++
+				value = lintLastNamedChild(file, j)
+			}
+		})
+		if returns == 1 && value != 0 && file.FlatNamedChildCount(body) == 1 {
+			return value
+		}
+		return 0
+	}
+	return 0
 }
 
 // receiverClassOf returns the project class a registered receiver argument instantiates: a constructor call, or a

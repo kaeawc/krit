@@ -1138,7 +1138,8 @@ func TestUnsafeIntentLaunchRuntimeReceiverProtection(t *testing.T) {
 		"FlagsConst", "ExportedFlag", "CompatExported", "CompatNotExported", "CompatPermission", "PropertyHeld",
 		"LocalBroadcast", "CustomOwner", "BlankPerm", "DirectFieldPerm", "OtherFilePerm", "FlagsOrUnknown", "FlagsOrKnown",
 		"ProtectedFilter", "NullFilter", "MixedFilter", "InlineApplyFilter", "OtherFileActionFilter", "ParamActionFilter",
-		"ApplyParamActionFilter", "ProtectedApplyFilter", "ObjectBlankPerm", "ObjectPerm", "ItPerm"}
+		"ApplyParamActionFilter", "ProtectedApplyFilter", "ObjectBlankPerm", "ObjectPerm", "ItPerm", "GetterResPerm", "GetterConstPerm",
+		"GetterBlankPerm"}
 	var decls strings.Builder
 	decls.WriteString("package com.example\n\nimport android.content.BroadcastReceiver\nimport android.content.Context\nimport android.content.Intent\n\n")
 	for _, name := range receivers {
@@ -1186,6 +1187,9 @@ class Bus {
 
 class Registrar(private val context: Context, private val bus: Bus) {
     private val held = PropertyHeld()
+    private val getterRes get() = context.getString(R.string.perm)
+    private val getterConst: String get() = "com.example.PERM"
+    private val getterBlank: String get() { return "" }
 
     fun register(filter: IntentFilter, extraFlags: Int, action: String) {
         val permission = BuildConfig.PERM
@@ -1222,6 +1226,9 @@ class Registrar(private val context: Context, private val bus: Bus) {
         context.registerReceiver(ObjectBlankPerm(), filter, Perms.EMPTY, null)
         context.registerReceiver(ObjectPerm(), filter, Perms.SIGNED, null)
         listOf(BuildConfig.PERM).forEach { context.registerReceiver(ItPerm(), filter, it, null) }
+        context.registerReceiver(GetterResPerm(), filter, getterRes, null)
+        context.registerReceiver(GetterConstPerm(), filter, getterConst, null)
+        context.registerReceiver(GetterBlankPerm(), filter, getterBlank, null)
     }
 }
 `,
@@ -1279,6 +1286,9 @@ class JavaRegistrar {
 		line("InlineApplyFilter"), line("OtherFileActionFilter"), line("ParamActionFilter"), line("ApplyParamActionFilter"),
 		// A same-file constant evaluates to blank, and a lambda's implicit parameter has no value to evaluate.
 		line("ObjectBlankPerm"), line("ItPerm"),
+		// #1825: a property read through a getter is evaluated through the getter's body, like an initializer: a call
+		// or a blank string does not protect, a constant permission does.
+		line("GetterResPerm"), line("GetterBlankPerm"),
 		"com/example/Outer.kt:8",
 		"com/example/JavaReceivers.java:7",
 		// A String parameter is not a value Lint can evaluate, so it does not protect the receiver.

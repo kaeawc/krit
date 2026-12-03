@@ -1,0 +1,2 @@
+### Fixed
+- The private-member `IntentFilter` walk behind `UnsafeIntentLaunch`, `UnspecifiedRegisterReceiverFlag` and `BroadcastReceiverExportedFlagMissing` resolves a bare `filter` to its own declaration: a local, parameter, lambda or loop variable, or a nested class's member of the same name is another filter, so its `addAction` calls and hand-offs no longer count against the private member. `this.filter.countActions()` and the other members that add no action are no hand-off, as the bare form already was (#2126).

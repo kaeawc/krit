@@ -299,6 +299,7 @@ func receiverFilterVariableUses(file *scanner.File, callable, local, call uint32
 // receiver ends.
 type filterAddAction struct {
 	pos, end, receiverEnd, arg uint32
+	receiver                  uint32 // the receiver node
 }
 
 // filterCallableIndex is what the filter walks read of one callable, gathered once (#1835): the addAction calls by
@@ -332,7 +333,7 @@ func receiverFilterCallableIndex(file *scanner.File, callable uint32) *filterCal
 			if c, ok := lintCallAt(file, n); ok && c.Name == "addAction" && len(c.Args) > 0 && c.ReceiverNode != 0 {
 				receiver := strings.TrimSpace(c.ReceiverText)
 				ix.addActions[receiver] = append(ix.addActions[receiver], filterAddAction{pos: file.FlatStartByte(n),
-					end: file.FlatEndByte(n), receiverEnd: file.FlatEndByte(c.ReceiverNode), arg: c.Args[0]})
+					end: file.FlatEndByte(n), receiverEnd: file.FlatEndByte(c.ReceiverNode), arg: c.Args[0], receiver: c.ReceiverNode})
 			}
 		})
 		return ix
@@ -382,13 +383,22 @@ func receiverPrivateFilterUses(file *scanner.File, call uint32, name string) (in
 		return 0, nil, false, false
 	}
 	ix := receiverFilterCallableIndex(file, body)
-	calls := mergeFilterAddActions(ix.addActions[name], ix.addActions["this."+name])
-	for _, c := range calls {
+	// A bare `name` that a local, a parameter or a nested class's member of that name binds is another filter.
+	var calls []filterAddAction
+	for _, c := range mergeFilterAddActions(ix.addActions[name], ix.addActions["this."+name]) {
+		if c.receiver != 0 && file.FlatType(c.receiver) != "navigation_expression" && file.FlatType(c.receiver) != "field_access" &&
+			receiverNameShadowed(file, c.receiver, name, body, decl) {
+			continue
+		}
+		calls = append(calls, c)
 		actions = append(actions, c.arg)
 	}
 	for _, id := range ix.ids[name] {
 		if flatNodeContains(file, decl, id) && !flatNodeContains(file, init, id) {
 			continue // the declaration's own name
+		}
+		if receiverIsBareName(file, id) && receiverNameShadowed(file, id, name, body, decl) {
+			continue
 		}
 		use := id
 		if p, ok := file.FlatParent(id); ok {
@@ -412,11 +422,128 @@ func receiverPrivateFilterUses(file *scanner.File, call uint32, name string) (in
 		if receiverFilterIsAddActionReceiver(file, calls, use) || receiverFilterIsRegistrationArgument(file, use) {
 			continue
 		}
-		if use != id || receiverFilterOtherUse(file, id) {
+		if use != id {
+			// `this.name`: an IntentFilter member that adds no action leaves the filter's actions as they were, as
+			// it does for a bare name.
+			if receiverFilterThisUseAddsActions(file, use) {
+				return 0, nil, false, true
+			}
+			continue
+		}
+		if receiverFilterOtherUse(file, id) {
 			return 0, nil, false, true
 		}
 	}
 	return init, actions, true, false
+}
+
+// receiverFilterThisUseAddsActions reports whether the `this.name` expression use may add actions krit does not see:
+// anything but a call or read of an IntentFilter member that adds none (`this.filter.countActions()`).
+func receiverFilterThisUseAddsActions(file *scanner.File, use uint32) bool {
+	next := file.FlatNextSib(use)
+	switch file.FlatType(next) {
+	case "navigation_suffix":
+		if member, ok := file.FlatFindChild(next, "simple_identifier"); ok {
+			return !intentFilterMembersWithoutActions[file.FlatNodeText(member)]
+		}
+	case ".":
+		if member := file.FlatNextSib(next); member != 0 && file.FlatType(member) == "identifier" {
+			return !intentFilterMembersWithoutActions[file.FlatNodeText(member)]
+		}
+	}
+	return true
+}
+
+// receiverIsBareName reports whether the identifier id is a plain name use, not the member part of `a.name` or
+// `this.name`.
+func receiverIsBareName(file *scanner.File, id uint32) bool {
+	p, ok := file.FlatParent(id)
+	if !ok {
+		return true
+	}
+	switch file.FlatType(p) {
+	case "navigation_suffix":
+		return false
+	case "field_access":
+		return file.FlatFirstChild(p) == id
+	}
+	return true
+}
+
+// receiverNameShadowed reports whether the bare name used at use does not refer to the private member (declared by
+// member in the class body body) but to something nearer: a parameter, lambda parameter or loop variable of a
+// callable inside the class, a local declared before the use in an enclosing block, or a member of a nested class
+// that declares the name itself. Lint resolves each use to its own declaration.
+func receiverNameShadowed(file *scanner.File, use uint32, name string, body, member uint32) bool {
+	if binder := lintNameBinderAt(file, use, name); binder != 0 && flatNodeContains(file, body, binder) {
+		return true
+	}
+	child := use
+	for p, ok := file.FlatParent(use); ok && p != body; child, p = p, parentOrZero(file, p) {
+		if p == 0 {
+			return false
+		}
+		switch file.FlatType(p) {
+		case "statements", "block":
+			// The statement holding the use counts too: it may be the local's own declaration.
+			for sib := file.FlatFirstChild(p); sib != 0; sib = file.FlatNextSib(sib) {
+				if receiverDeclaresLocal(file, sib, name) {
+					return true
+				}
+				if sib == child {
+					break
+				}
+			}
+		case "for_statement":
+			// The loop variable's own declaration; the iterable after `in` still reads the member.
+			if t := file.FlatType(child); (t == "variable_declaration" || t == "multi_variable_declaration") && lintForDeclares(file, p, name) {
+				return true
+			}
+		case "class_body":
+			for m := file.FlatFirstChild(p); m != 0; m = file.FlatNextSib(m) {
+				if m != member && receiverDeclaresMember(file, m, name) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// receiverDeclaresLocal reports whether a statement declares a local variable called name.
+func receiverDeclaresLocal(file *scanner.File, stmt uint32, name string) bool {
+	switch file.FlatType(stmt) {
+	case "property_declaration":
+		vd, ok := file.FlatFindChild(stmt, "variable_declaration")
+		return ok && lintDeclaredName(file, vd) == name
+	case "local_variable_declaration":
+		for d := file.FlatFirstChild(stmt); d != 0; d = file.FlatNextSib(d) {
+			if file.FlatType(d) == "variable_declarator" {
+				if id, ok := file.FlatFindChild(d, "identifier"); ok && file.FlatNodeText(id) == name {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// receiverDeclaresMember reports whether a class body member declares a property or field called name.
+func receiverDeclaresMember(file *scanner.File, member uint32, name string) bool {
+	switch file.FlatType(member) {
+	case "property_declaration":
+		vd, ok := file.FlatFindChild(member, "variable_declaration")
+		return ok && lintDeclaredName(file, vd) == name
+	case "field_declaration":
+		for d := file.FlatFirstChild(member); d != 0; d = file.FlatNextSib(d) {
+			if file.FlatType(d) == "variable_declarator" {
+				if id, ok := file.FlatFindChild(d, "identifier"); ok && file.FlatNodeText(id) == name {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // receiverPrivateMember finds the member called name of the classes enclosing call, innermost first, and returns it

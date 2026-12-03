@@ -356,7 +356,8 @@ func (a *providerAttribution) consumersOf(libManifest string) providerConsumers 
 				appPath := g.FileToModule(a.modules[app][0].Path)
 				if appPath == "" {
 					// An app of another Gradle build may consume the library through a composite build's
-					// dependency substitution, which this build's graph does not show: undecided (#1827).
+					// dependency substitution, which this build's graph does not show: undecided (#1827). A monorepo of
+					// independent builds reports each library its own build does not consume, as before #1800.
 					c = providerConsumers{}
 					break
 				}

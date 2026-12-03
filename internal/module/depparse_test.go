@@ -360,3 +360,41 @@ func TestParseDepsAccessorResolvesSpelling(t *testing.T) {
 		t.Fatalf("deps = %v, want %s", got, want)
 	}
 }
+
+// A flavor whose name merely contains "test" is not a test configuration, and add() declares a dependency whose
+// configuration is a string argument (#1827).
+func TestParseDepsTestWordsAndAdd(t *testing.T) {
+	content := `
+dependencies {
+    "latestImplementation"(project(":latest-flavor"))
+    "contestApi"(project(":contest"))
+    "releaseTestImplementation"(project(":release-test"))
+    "testFixturesApi"(project(":fixtures"))
+    add("implementation", project(":core:ui"))
+    add('debugApi', project(path = ':debug-lib'))
+    add("testImplementation", project(":added-test"))
+}
+`
+	got := map[string]Dependency{}
+	for _, d := range parseDeps(content, NewModuleGraph("/r"), "") {
+		got[d.ModulePath] = d
+	}
+	want := map[string]struct {
+		config string
+		test   bool
+	}{
+		":latest-flavor": {"latestImplementation", false},
+		":contest":       {"contestApi", false},
+		":release-test":  {"releaseTestImplementation", true},
+		":fixtures":      {"testFixturesApi", true},
+		":core:ui":       {"implementation", false},
+		":debug-lib":     {"debugApi", false},
+		":added-test":    {"testImplementation", true},
+	}
+	for path, w := range want {
+		d, ok := got[path]
+		if !ok || d.Configuration != w.config || d.Test != w.test {
+			t.Errorf("%s: got %+v (found %v), want configuration %s test %v", path, d, ok, w.config, w.test)
+		}
+	}
+}

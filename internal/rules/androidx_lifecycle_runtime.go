@@ -389,11 +389,11 @@ func axlAssignedBetween(file *scanner.File, node, decl uint32, name string, from
 }
 
 // axlAssignmentKeepsSmartCast reports whether the assignment target belongs to leaves its variable non-null: after
-// `x = rhs` Kotlin types x as rhs's type, so a right side that is not provably nullable leaves a smart cast in
-// place (`if (x != null) { x = "a"; live.value = x }`). The `null` literal and a provably nullable right side end
-// it. An assignment whose right side contains node is skipped (it keeps the cast): node is then being asked about
-// as part of that very right side, and `x = x` would otherwise ask whether x is null-checked while answering that
-// question.
+// `x = rhs` Kotlin types x as rhs's type, so a right side that is provably non-null leaves a smart cast in place
+// (`if (x != null) { x = "a"; live.value = x }`). Any other right side ends it: the `null` literal, a nullable
+// value, and every shape this check cannot type (an index, a member call, an elvis, a safe call). An assignment
+// whose right side contains node is skipped (it keeps the cast): node is then being asked about as part of that
+// very right side, and `x = x` would otherwise ask whether x is null-checked while answering that question.
 func axlAssignmentKeepsSmartCast(file *scanner.File, target, node uint32) bool {
 	assignment, ok := file.FlatParent(target)
 	if !ok || file.FlatType(assignment) != "assignment" {
@@ -406,10 +406,49 @@ func axlAssignmentKeepsSmartCast(file *scanner.File, target, node uint32) bool {
 	if flatNodeContains(file, rhs, node) {
 		return true
 	}
-	if axlCompactText(file, rhs) == "null" {
-		return false
+	return axlExprProvablyNonNull(file, rhs)
+}
+
+// axlExprProvablyNonNull reports whether an expression is provably non-null from source: a literal or string
+// template, `e!!`, a name declared with a non-nullable type (or a nullable one a null check still covers there), or a
+// call of a same-file function declared to return a non-nullable type.
+func axlExprProvablyNonNull(file *scanner.File, expr uint32) bool {
+	expr = acrUnwrapParens(file, expr)
+	switch file.FlatType(expr) {
+	case "string_literal", "integer_literal", "real_literal", "boolean_literal", "character_literal", "long_literal",
+		"hex_literal", "bin_literal":
+		return true
+	case "postfix_expression":
+		return strings.HasSuffix(strings.TrimSpace(file.FlatNodeText(expr)), "!!")
+	case "simple_identifier":
+		decl := acrValueDeclaration(file, expr, file.FlatNodeText(expr))
+		if decl == 0 {
+			return false
+		}
+		t := acrDeclaredType(file, decl)
+		if t == 0 {
+			return false
+		}
+		// A nullable name is non-null where a null check still holds.
+		return file.FlatType(t) != "nullable_type" || axlNameNullChecked(file, expr, file.FlatNodeText(expr))
+	case "call_expression":
+		name, _, hasReceiver := acrCallCallee(file, expr)
+		if hasReceiver {
+			return false
+		}
+		fn := acrSingleTopLevelFunction(file, name)
+		if fn == 0 {
+			if decls := acrFunctionDecls(file, name); len(decls) == 1 {
+				fn = decls[0]
+			}
+		}
+		if fn == 0 {
+			return false
+		}
+		rt := acrFunctionReturnType(file, fn)
+		return rt != 0 && file.FlatType(rt) != "nullable_type"
 	}
-	return !axlExprIsNullable(file, rhs)
+	return false
 }
 
 const slotAxlAssignments = "axlAssignments:"
@@ -926,7 +965,7 @@ func axlCalledSameFileFunctions(file *scanner.File, call uint32, name string, ha
 			if inherited == nil {
 				inherited = axlInheritedClassBodies(file, call)
 			}
-			if inherited[container] {
+			if inherited[container] && !acrFunctionHasModifier(file, fn, "private") {
 				out = append(out, fn)
 				continue
 			}

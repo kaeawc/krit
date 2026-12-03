@@ -153,6 +153,42 @@ class Model {
         var x: String? = y
         if (x != null) { x = x; live.value = x }
     }
+
+    fun assignsTemplate(y: String?) {
+        var x: String? = y
+        if (x != null) { x = "v=$y"; live.value = x }
+    }
+
+    fun assignsBangBang(y: String?) {
+        var x: String? = y
+        if (x != null) { x = y!!; live.value = x }
+    }
+
+    fun assignsMapLookup(y: String?, m: Map<String, String>) {
+        var x: String? = y
+        if (x != null) { x = m["k"]; live.value = x }
+    }
+
+    fun assignsElvis(y: String?, z: String?) {
+        var x: String? = y
+        if (x != null) { x = y ?: z; live.value = x }
+    }
+
+    fun assignsSafeCall(y: String?) {
+        var x: String? = y
+        if (x != null) { x = y?.trim(); live.value = x }
+    }
+
+    fun assignsParenthesizedNull(y: String?) {
+        var x: String? = y
+        if (x != null) { x = (null); live.value = x }
+    }
+
+    fun assignsCycle(y: String?) {
+        var x: String? = y
+        var z: String? = y
+        if (x != null) { x = z; z = x; live.value = x }
+    }
 }
 `
 	got := runAxlRule(t, "NullSafeMutableLiveData", "Model.kt", src, librarymodel.ProjectProfile{})
@@ -160,8 +196,9 @@ class Model {
 	for _, f := range got {
 		lines = append(lines, f.Line)
 	}
-	// Only the assignments of a nullable value or of null report; x = x keeps the proof that held before it.
-	want := []int{25, 30, 37}
+	// Only the assignments of a nullable value, of null or of a shape that cannot be typed report; a constant, a
+	// template, `!!` and x = x keep the proof that held before them.
+	want := []int{25, 30, 37, 57, 62, 67, 72, 78}
 	if fmt.Sprint(lines) != fmt.Sprint(want) {
 		t.Fatalf("want findings on lines %v, got %v", want, lines)
 	}
@@ -222,6 +259,38 @@ open class Unrelated {
     suspend fun load() {}
 }
 
+open class Root {
+    suspend fun deep() {}
+
+    private suspend fun hidden() {}
+}
+
+open class Mid : Root()
+
+class Leaf : Mid() {
+    lateinit var label: TextView
+
+    suspend fun transitive() {
+        lifecycle.whenStarted {
+            try {
+                deep()
+            } finally {
+                label.text = "x"
+            }
+        }
+    }
+
+    suspend fun privateSuper() {
+        lifecycle.whenStarted {
+            try {
+                hidden()
+            } finally {
+                label.text = "x"
+            }
+        }
+    }
+}
+
 class Plain : Fragment() {
     lateinit var label: TextView
 
@@ -243,7 +312,7 @@ class Plain : Fragment() {
 	for _, f := range got {
 		lines = append(lines, f.Line)
 	}
-	if want := []int{23, 33, 43}; fmt.Sprint(lines) != fmt.Sprint(want) {
+	if want := []int{23, 33, 43, 69}; fmt.Sprint(lines) != fmt.Sprint(want) {
 		t.Fatalf("want findings on lines %v, got %v", want, lines)
 	}
 }

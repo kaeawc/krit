@@ -2,6 +2,7 @@ package rules
 
 import (
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kaeawc/krit/internal/filefacts"
@@ -335,6 +336,7 @@ func axlOptInCheck(ctx *api.Context, rule BaseRule, warning bool) {
 	if len(m.marked) == 0 {
 		return
 	}
+	pkgFuncs := axlTopLevelFunctionsByPackage(files)
 	for _, file := range files {
 		if isProjectTestFile(ctx, file.Path) || !axlFileMentionsAny(file, m.names) {
 			continue
@@ -353,25 +355,112 @@ func axlOptInCheck(ctx *api.Context, rule BaseRule, warning bool) {
 					return axlCallTarget{fqn: fqn, name: name}
 				})
 				target, nameNode := resolved.fqn, resolved.name
-				for _, marker := range m.marked[target] {
-					mk := m.markers[marker]
-					if mk.warning != warning || (file.Language == scanner.LangKotlin && !mk.java) {
-						continue
-					}
-					if axlOptInAccepted(file, call, mk) {
-						continue
-					}
-					msg := mk.message
-					if msg == "" {
-						msg = "This declaration is opt-in and its usage should be marked with `@" + mk.fqn +
-							"` or `@OptIn(markerClass = " + mk.fqn + ".class)`"
-					}
-					line, col := file.FlatRow(nameNode)+1, file.FlatCol(nameNode)+1
-					ctx.Emit(rule.Finding(file, line, col, msg))
+				if m.marked[target] == nil && kind == "call_expression" {
+					target = axlStarImportedTarget(file, call, resolved.fqn, pkgFuncs, m)
 				}
+				axlEmitOptInUsage(ctx, rule, file, m, target, call, nameNode, warning)
 			})
 		}
+		if file.Language == scanner.LangJava {
+			axlJavaTypeReferences(ctx, rule, file, m, warning)
+		}
 	}
+}
+
+// axlTopLevelFunctionsByPackage maps a package to the names of the top-level Kotlin functions its files declare.
+func axlTopLevelFunctionsByPackage(files []*scanner.File) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, file := range files {
+		if file.Language != scanner.LangKotlin {
+			continue
+		}
+		pkg := filePackageName(file)
+		for c := file.FlatFirstChild(0); c != 0; c = file.FlatNextSib(c) {
+			if file.FlatType(c) != "function_declaration" {
+				continue
+			}
+			if name := extractIdentifierFlat(file, c); name != "" {
+				if out[pkg] == nil {
+					out[pkg] = map[string]bool{}
+				}
+				out[pkg][name] = true
+			}
+		}
+	}
+	return out
+}
+
+// axlStarImportedTarget resolves an unqualified Kotlin call that the file's package, explicit imports and enclosing
+// scopes do not bind to a marked top-level function a star import brings in (`import com.ex.api.*`, then `marked()`).
+// Kotlin binds explicit imports and same-package declarations before star imports, so it keeps target when the call
+// has an explicit import, or another file of the package declares a function of that name. resolved is target as
+// axlOptInCallTarget left it.
+func axlStarImportedTarget(file *scanner.File, call uint32, resolved string, pkgFuncs map[string]map[string]bool, m *axlOptInModel) string {
+	if file.Language != scanner.LangKotlin {
+		return resolved
+	}
+	name, _, hasReceiver := acrCallCallee(file, call)
+	if name == "" || hasReceiver {
+		return resolved
+	}
+	pkg := filePackageName(file)
+	if resolved != axlQualify(pkg, name) || pkgFuncs[pkg][name] {
+		return resolved // an explicit import, an enclosing member or a same-package function binds the name
+	}
+	var stars []string
+	for w := range fileFactsCache().Imports(file).Wildcards {
+		stars = append(stars, w)
+	}
+	sort.Strings(stars)
+	for _, w := range stars {
+		if candidate := strings.TrimSuffix(w, "*") + name; m.marked[candidate] != nil {
+			return candidate
+		}
+	}
+	return resolved
+}
+
+// axlEmitOptInUsage reports a use of target at nameNode for each of its markers of the rule's level that node does
+// not accept.
+func axlEmitOptInUsage(ctx *api.Context, rule BaseRule, file *scanner.File, m *axlOptInModel, target string, node, nameNode uint32, warning bool) {
+	for _, marker := range m.marked[target] {
+		mk := m.markers[marker]
+		if mk.warning != warning || (file.Language == scanner.LangKotlin && !mk.java) {
+			continue
+		}
+		if axlOptInAccepted(file, node, mk) {
+			continue
+		}
+		msg := mk.message
+		if msg == "" {
+			msg = "This declaration is opt-in and its usage should be marked with `@" + mk.fqn +
+				"` or `@OptIn(markerClass = " + mk.fqn + ".class)`"
+		}
+		line, col := file.FlatRow(nameNode)+1, file.FlatCol(nameNode)+1
+		ctx.Emit(rule.Finding(file, line, col, msg))
+	}
+}
+
+// axlJavaTypeReferences reports each Java reference to a marked class by its simple name that is a type: a field, local
+// or parameter type, a type argument, a cast, a supertype. Lint reports each one. An import names the class without
+// using it, and the class of a construction is reported with the construction (#1826).
+func axlJavaTypeReferences(ctx *api.Context, rule BaseRule, file *scanner.File, m *axlOptInModel, warning bool) {
+	file.FlatWalkNodes(0, "type_identifier", func(ref uint32) {
+		name := file.FlatNodeText(ref)
+		if !m.names[name] {
+			return
+		}
+		if parent, ok := file.FlatParent(ref); ok {
+			switch file.FlatType(parent) {
+			case "scoped_type_identifier", "object_creation_expression":
+				return
+			}
+		}
+		if _, inImport := flatEnclosingAncestor(file, ref, "import_declaration"); inImport {
+			return
+		}
+		axlEmitOptInUsage(ctx, rule, file, m, axlResolveProjectName(file, name), ref, ref, warning)
+	})
 }
 
 // axlFileMentionsAny reports whether a file's text contains one of the names.

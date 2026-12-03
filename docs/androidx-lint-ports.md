@@ -103,7 +103,10 @@ Annotation names resolve through imports (aliases and star imports), the file's 
   directly or through its class. A member call's receiver type comes from a same-file declaration (a Kotlin or Java
   local, parameter or field) or a class name. An unqualified Kotlin call that binds to a local function, a lambda or
   function parameter, a local or class property, or an enclosing class's companion object is not the marked top-level
-  function. Lint also reports a Java type reference to a marked class (`MarkedClass field;`); krit does not yet (#1826).
+  function. A Java type reference to a marked class (a field, local or parameter type, a type argument, a cast) is
+  reported too, as Lint does; the class of a construction is reported with the construction, and a qualified type name
+  is not checked. A marked top-level function a Kotlin star import brings in (`import com.ex.api.*`, then `marked()`)
+  is resolved, unless the file's own package declares a function of that name in any file (#1826).
   The use is accepted when an enclosing declaration (or the file, `@file:OptIn`) is
   annotated with the marker itself or opts in with an annotation the marker accepts: androidx markers need
   `androidx.annotation.OptIn` (a `kotlin.OptIn` does not count, as in Lint), Kotlin markers accept either. As in Lint,

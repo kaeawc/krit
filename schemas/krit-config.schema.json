@@ -6583,7 +6583,7 @@
           }
         },
         "JavascriptInterface": {
-          "description": "Missing @JavascriptInterface on methods [precision: type-aware] [noisiness: normal] [capabilities: oracle:call-targets, oracle:supertypes, resolver]",
+          "description": "Missing @JavascriptInterface on methods [precision: type-aware] [noisiness: normal] [capabilities: oracle:call-targets, oracle:supertypes, resolver]\nCaveat: A bridge class from another source file is read from the resolver's index, with its superclass chain; a class krit cannot see (a library class outside android.*, java.* and kotlin.*), or one whose annotation only a star import could name, leaves the call unreported.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

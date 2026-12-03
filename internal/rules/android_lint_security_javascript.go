@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"github.com/kaeawc/krit/internal/typeinfer"
 	"strings"
 
 	"github.com/kaeawc/krit/internal/rules/api"
@@ -52,7 +53,7 @@ func (r *JavascriptInterfaceRule) checkCall(ctx *api.Context) {
 		return
 	}
 	// Lint evaluates the first argument in source order, even when Kotlin names it `name`.
-	bridge, known := javascriptInterfaceBridge(file, call.Args[0], ctx.Idx, 0)
+	bridge, known := javascriptInterfaceBridge(file, ctx.Resolver, call.Args[0], ctx.Idx, 0)
 	if !known || bridge.annotated {
 		return
 	}
@@ -98,7 +99,7 @@ type javascriptInterfaceClass struct {
 // javascriptInterfaceBridge resolves the class of the bridge expression the way Lint's TypeEvaluator does: a
 // constructor call, a string, `this`, an anonymous object, or a local whose initializer is one of those. It reports
 // false when the class cannot be resolved from the file or from well-known platform packages.
-func javascriptInterfaceBridge(file *scanner.File, expr, scope uint32, depth int) (javascriptInterfaceClass, bool) {
+func javascriptInterfaceBridge(file *scanner.File, resolver typeinfer.TypeResolver, expr, scope uint32, depth int) (javascriptInterfaceClass, bool) {
 	expr = lintSkipParensJS(file, expr)
 	if expr == 0 || depth > 6 {
 		return javascriptInterfaceClass{}, false
@@ -114,19 +115,19 @@ func javascriptInterfaceBridge(file *scanner.File, expr, scope uint32, depth int
 		if call.ReceiverNode != 0 && !strings.Contains(call.TypeText, ".") {
 			return javascriptInterfaceClass{}, false
 		}
-		return javascriptInterfaceType(file, call.TypeText, depth+1)
+		return javascriptInterfaceType(file, resolver, call.TypeText, depth+1)
 	case "object_creation_expression":
 		call, ok := lintCallAt(file, expr)
 		if !ok {
 			return javascriptInterfaceClass{}, false
 		}
 		if body, hasBody := file.FlatFindChild(expr, "class_body"); hasBody {
-			return javascriptInterfaceAnonymous(file, body, []string{call.TypeText}, depth)
+			return javascriptInterfaceAnonymous(file, resolver, body, []string{call.TypeText}, depth)
 		}
-		return javascriptInterfaceType(file, call.TypeText, depth+1)
+		return javascriptInterfaceType(file, resolver, call.TypeText, depth+1)
 	case "object_literal":
 		body, _ := file.FlatFindChild(expr, "class_body")
-		return javascriptInterfaceAnonymous(file, body, javascriptInterfaceSuperclassNames(file, expr), depth)
+		return javascriptInterfaceAnonymous(file, resolver, body, javascriptInterfaceSuperclassNames(file, expr), depth)
 	case "this_expression", "this":
 		if strings.TrimSpace(file.FlatNodeText(expr)) != "this" {
 			return javascriptInterfaceClass{}, false
@@ -142,7 +143,7 @@ func javascriptInterfaceBridge(file *scanner.File, expr, scope uint32, depth int
 				}
 				return javascriptInterfaceClass{}, false
 			case "class_declaration", "object_declaration":
-				return javascriptInterfaceDeclared(file, cur, depth+1)
+				return javascriptInterfaceDeclared(file, resolver, cur, depth+1)
 			}
 		}
 	case "simple_identifier", "identifier":
@@ -150,12 +151,12 @@ func javascriptInterfaceBridge(file *scanner.File, expr, scope uint32, depth int
 		if _, inFn := flatEnclosingCallable(file, scope); inFn {
 			if init := lintInitializerOf(file, scope, name, true); init != 0 {
 				if _, initInFn := flatEnclosingCallable(file, init); initInFn {
-					return javascriptInterfaceBridge(file, init, init, depth+1)
+					return javascriptInterfaceBridge(file, resolver, init, init, depth+1)
 				}
 			}
 		}
 		if typ := lintDeclaredTypeText(file, scope, name); typ != "" {
-			return javascriptInterfaceType(file, typ, depth+1)
+			return javascriptInterfaceType(file, resolver, typ, depth+1)
 		}
 	}
 	return javascriptInterfaceClass{}, false
@@ -177,14 +178,14 @@ func lintSkipParensJS(file *scanner.File, idx uint32) uint32 {
 }
 
 // javascriptInterfaceAnonymous describes an anonymous class: its own methods, then its superclass.
-func javascriptInterfaceAnonymous(file *scanner.File, body uint32, supers []string, depth int) (javascriptInterfaceClass, bool) {
+func javascriptInterfaceAnonymous(file *scanner.File, resolver typeinfer.TypeResolver, body uint32, supers []string, depth int) (javascriptInterfaceClass, bool) {
 	out := javascriptInterfaceClass{name: "null"}
 	if body != 0 && javascriptInterfaceHasAnnotatedMember(file, body) {
 		out.annotated = true
 		return out, true
 	}
 	for _, super := range supers {
-		info, ok := javascriptInterfaceType(file, super, depth+1)
+		info, ok := javascriptInterfaceType(file, resolver, super, depth+1)
 		if !ok {
 			return out, false
 		}
@@ -204,7 +205,7 @@ var javascriptInterfaceImplicitTypes = map[string]string{
 }
 
 // javascriptInterfaceType resolves a written type name to the class Lint would evaluate.
-func javascriptInterfaceType(file *scanner.File, typ string, depth int) (javascriptInterfaceClass, bool) {
+func javascriptInterfaceType(file *scanner.File, resolver typeinfer.TypeResolver, typ string, depth int) (javascriptInterfaceClass, bool) {
 	typ = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(typ), "?"))
 	if i := strings.IndexAny(typ, "<("); i >= 0 {
 		typ = typ[:i]
@@ -215,12 +216,14 @@ func javascriptInterfaceType(file *scanner.File, typ string, depth int) (javascr
 	simple := typ[strings.LastIndex(typ, ".")+1:]
 	if !strings.Contains(typ, ".") {
 		if decl := lintSameFileClassOrObjectJS(file, simple); decl != 0 {
-			return javascriptInterfaceDeclared(file, decl, depth+1)
+			return javascriptInterfaceDeclared(file, resolver, decl, depth+1)
 		}
 		if full, ok := lintImportsOf(file).bySimple[simple]; ok {
 			typ = full
 		} else if name, ok := javascriptInterfaceImplicitTypes[simple]; ok {
 			return javascriptInterfaceClass{name: name}, true
+		} else if fqn := javascriptInterfaceUnimportedClass(file, resolver, simple); fqn != "" {
+			typ = fqn
 		} else {
 			return javascriptInterfaceClass{}, false
 		}
@@ -229,12 +232,99 @@ func javascriptInterfaceType(file *scanner.File, typ string, depth int) (javascr
 	case "kotlin.Any", "java.lang.Object":
 		return javascriptInterfaceClass{name: "Object"}, true
 	}
-	for _, pkg := range javascriptInterfacePlatformPackages {
-		if strings.HasPrefix(typ, pkg) {
-			return javascriptInterfaceClass{name: typ[strings.LastIndex(typ, ".")+1:]}, true
+	return javascriptInterfaceFQNClass(resolver, typ, depth)
+}
+
+// javascriptInterfaceUnimportedClass resolves a simple type name the file neither declares nor imports by name: a
+// class of the file's package the resolver indexes, or one a star import names that the resolver indexes. "" when
+// none (or more than one star import) does.
+func javascriptInterfaceUnimportedClass(file *scanner.File, resolver typeinfer.TypeResolver, simple string) string {
+	if resolver == nil {
+		return ""
+	}
+	found := ""
+	candidates := []string{}
+	if pkg := filePackageName(file); pkg != "" {
+		candidates = append(candidates, pkg+"."+simple)
+	} else {
+		candidates = append(candidates, simple)
+	}
+	for _, star := range lintImportsOf(file).stars {
+		candidates = append(candidates, star+"."+simple)
+	}
+	for i, fqn := range candidates {
+		if info := resolver.ClassHierarchy(fqn); info != nil && info.FQN == fqn {
+			if i == 0 {
+				return fqn // a class of the file's own package wins over star imports
+			}
+			if found != "" && found != fqn {
+				return "" // two star imports provide it: ambiguous
+			}
+			found = fqn
 		}
 	}
-	return javascriptInterfaceClass{}, false
+	return found
+}
+
+// javascriptInterfaceFQNClass describes the class named by a fully qualified name: a platform class, which never
+// carries @JavascriptInterface, or a source class the resolver indexes, whose annotations and those of its members and
+// superclasses are read from the index (#1620). A class it cannot see is unknown.
+func javascriptInterfaceFQNClass(resolver typeinfer.TypeResolver, fqn string, depth int) (javascriptInterfaceClass, bool) {
+	if depth > 6 {
+		return javascriptInterfaceClass{}, false
+	}
+	for _, pkg := range javascriptInterfacePlatformPackages {
+		if strings.HasPrefix(fqn, pkg) {
+			return javascriptInterfaceClass{name: fqn[strings.LastIndex(fqn, ".")+1:]}, true
+		}
+	}
+	if resolver == nil {
+		return javascriptInterfaceClass{}, false
+	}
+	info := resolver.ClassHierarchy(fqn)
+	if info == nil || info.FQN != fqn {
+		return javascriptInterfaceClass{}, false
+	}
+	out := javascriptInterfaceClass{name: info.Name}
+	if javascriptInterfaceAnnotationListed(info.Annotations, "") || javascriptInterfaceAnnotationListed(info.MemberAnnotations, "", "get", "set") {
+		out.annotated = true
+		return out, true
+	}
+	for _, super := range slackRecordedSupertypes(info) {
+		superFQN := slackSupertypeFQN(resolver, info, super)
+		if superInfo := resolver.ClassHierarchy(superFQN); superInfo != nil && superInfo.FQN == superFQN &&
+			strings.Contains(superInfo.Kind, "interface") {
+			continue // Lint follows the superclass chain only
+		}
+		sup, ok := javascriptInterfaceFQNClass(resolver, superFQN, depth+1)
+		if !ok {
+			return out, false
+		}
+		out.annotated = out.annotated || sup.annotated
+	}
+	return out, true
+}
+
+// javascriptInterfaceAnnotationListed reports whether an annotation list from typeinfer (ClassInfo.Annotations or
+// MemberAnnotations, entries `[target:]name`) holds android.webkit.JavascriptInterface with one of the use-site
+// targets ("" for none). A name only a star import could provide (`?pkg.Name`) counts when it is the platform's
+// package.
+func javascriptInterfaceAnnotationListed(entries []string, targets ...string) bool {
+	for _, entry := range entries {
+		target := ""
+		if i := strings.IndexByte(entry, ':'); i >= 0 {
+			target, entry = entry[:i], entry[i+1:]
+		}
+		if entry != javascriptInterfaceFQN && entry != "?"+javascriptInterfaceFQN {
+			continue
+		}
+		for _, want := range targets {
+			if target == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // lintSameFileClassOrObjectJS returns the class, interface or object declared in the file with the simple name.
@@ -260,7 +350,7 @@ func lintSameFileClassOrObjectJS(file *scanner.File, name string) uint32 {
 
 // javascriptInterfaceDeclared describes a class declared in the file: Lint walks it and its superclasses, looking for
 // the annotation on the class or on any of its methods.
-func javascriptInterfaceDeclared(file *scanner.File, decl uint32, depth int) (javascriptInterfaceClass, bool) {
+func javascriptInterfaceDeclared(file *scanner.File, resolver typeinfer.TypeResolver, decl uint32, depth int) (javascriptInterfaceClass, bool) {
 	name := ""
 	for _, idType := range []string{"type_identifier", "identifier"} {
 		if id, ok := file.FlatFindChild(decl, idType); ok {
@@ -285,7 +375,7 @@ func javascriptInterfaceDeclared(file *scanner.File, decl uint32, depth int) (ja
 		return out, true
 	}
 	for _, super := range javascriptInterfaceSuperclassNames(file, decl) {
-		info, ok := javascriptInterfaceType(file, super, depth+1)
+		info, ok := javascriptInterfaceType(file, resolver, super, depth+1)
 		if !ok {
 			return out, false
 		}

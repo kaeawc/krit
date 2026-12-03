@@ -63,6 +63,12 @@ type ClassInfo struct {
 	Line           int
 	NameScopeStart uint32
 	NameScopeEnd   uint32
+	// Annotations lists the annotations on the declaration, as flatDeclarationAnnotations writes them (#1620).
+	Annotations []string
+	// MemberAnnotations is the sorted union of the annotations on the class's own members (methods, and the
+	// accessors of properties as `get:` / `set:` entries), in the same notation. A Java class records its methods
+	// here only: javafacts keeps no parameters or modifiers to build MemberInfo from.
+	MemberAnnotations []string
 	// Outer is the FQN krit-fir gives the enclosing class or object, so that
 	// Outer.Name is this class's krit-fir FQN. It is empty for a top-level
 	// class and for a local one, which krit-fir does not name by a container.

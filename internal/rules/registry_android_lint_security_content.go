@@ -24,6 +24,9 @@ func registerAndroidLintSecurityContentPorts() {
 			Evidence: []string{"internal/rules/android_lint_security_content_test.go"},
 		}},
 		Confidence: js.Confidence(), Implementation: js, NeedsLibraryFacts: true,
+		// A bridge class declared in another file is read from the resolver (#1620); the per-file cache re-analyzes the
+		// file when that class's annotations change.
+		OptionalResolver: true,
 		Check: func(ctx *api.Context) {
 			if !isProjectTestFile(ctx, ctx.File.Path) {
 				js.check(ctx)

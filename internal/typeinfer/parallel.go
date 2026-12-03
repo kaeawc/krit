@@ -668,7 +668,44 @@ func javaClassInfo(facts *javafacts.JavaFileFacts, class javafacts.JavaClassFact
 	if class.Sealed {
 		info.Kind = "sealed " + info.Kind
 	}
+	info.Annotations = javaAnnotationNames(facts, class.Annotations)
+	info.MemberAnnotations = javaMethodAnnotations(facts, class)
 	return info
+}
+
+// javaAnnotationNames copies a Java declaration's annotations, qualifying a simple name through the file's
+// single-type imports, so swapping only the import changes the class's cross-file facts (#1620).
+func javaAnnotationNames(facts *javafacts.JavaFileFacts, written []string) []string {
+	if len(written) == 0 {
+		return nil
+	}
+	out := make([]string, len(written))
+	for i, name := range written {
+		out[i] = name
+		if !strings.Contains(name, ".") {
+			if fqn := facts.Imports[name]; fqn != "" {
+				out[i] = fqn
+			}
+		}
+	}
+	return out
+}
+
+// javaMethodAnnotations returns the sorted union of the annotations on a Java class's methods. facts.Declared
+// entries carry no methods, so they come from the file's Classes entry, which a nested class of a repeated simple
+// name shares; a mismatched FQN yields none.
+func javaMethodAnnotations(facts *javafacts.JavaFileFacts, class javafacts.JavaClassFact) []string {
+	full, ok := facts.Classes[class.Name]
+	if !ok || full.FQN != class.FQN {
+		return nil
+	}
+	var out []string
+	for _, methods := range full.Methods {
+		for _, method := range methods {
+			out = append(out, javaAnnotationNames(facts, method.Annotations)...)
+		}
+	}
+	return mergeAnnotations(nil, out)
 }
 
 // javaSupertypeNames copies a Java class's written supertypes, qualifying a

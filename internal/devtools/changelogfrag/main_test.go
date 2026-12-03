@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -591,6 +592,107 @@ func TestCheckShallowCloneSaysToUnshallow(t *testing.T) {
 	_, err := check(gitRepo{dir: clone}, "origin/main", "HEAD")
 	if err == nil || !strings.Contains(err.Error(), "git fetch --unshallow") {
 		t.Fatalf("want a git fetch --unshallow hint, got %v", err)
+	}
+}
+
+func (g gitRepo) mustRun(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := g.run(args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A shallow clone is refused only when its history stops before what the check needs: a deep enough one is checked
+// like any other, and the refusal says to unshallow and nothing else (#2060).
+func TestCheckShallowCloneNeedsHistoryOnlyToTheCutover(t *testing.T) {
+	build := func() *fixtureRepo {
+		r := newFixtureRepo(t)
+		r.commit(beforeCutover, "ancient", map[string]string{"ancient.txt": "x\n"})
+		r.commit(beforeCutover, "base", map[string]string{"CHANGELOG.md": baseChangelog})
+		r.commit(cutover, "fragments (#1807)", map[string]string{"changelog.d/README.md": "# Fragments\n"})
+		for i := 0; i < 12; i++ {
+			r.commit(afterCutover, "filler", map[string]string{"filler.txt": strings.Repeat("x\n", i+1)})
+		}
+		r.git("", "checkout", "-q", "-b", "feature")
+		return r
+	}
+	for _, tc := range []struct {
+		name      string
+		depth     string
+		direct    bool
+		wantHint  bool
+		wantFresh bool
+	}{
+		// main holds an ancient commit, base, the README commit and 12 fillers (15 commits): depth 14 cuts only the
+		// ancient commit, so the clone is shallow with the README commit and its parent visible; depth 5 cuts the
+		// README commit itself.
+		{name: "deep enough passes", depth: "14"},
+		{name: "deep enough still catches a direct edit", depth: "14", direct: true, wantFresh: true},
+		{name: "cut before the README commit", depth: "5", wantHint: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := build()
+			if tc.direct {
+				r.commit(afterCutover, "direct", map[string]string{"CHANGELOG.md": withEntry("- Direct (#3).")})
+			} else {
+				r.commit(afterCutover, "fragment", map[string]string{"changelog.d/3-x.md": "### Fixed\n- x\n"})
+			}
+			clone := filepath.Join(t.TempDir(), "clone")
+			r.git("", "clone", "-q", "--depth", tc.depth, "--no-single-branch", "file://"+r.dir, clone)
+			if shallow := strings.TrimSpace(gitRepo{dir: clone}.mustRun(t, "rev-parse", "--is-shallow-repository")); shallow != "true" {
+				t.Fatalf("the fixture clone must be shallow, got %q", shallow)
+			}
+			_, err := check(gitRepo{dir: clone}, "origin/main", "origin/feature")
+			switch {
+			case tc.wantHint:
+				var missing historyMissingError
+				if !errors.As(err, &missing) || !strings.Contains(err.Error(), "git fetch --unshallow") {
+					t.Fatalf("want a history-missing error with the unshallow hint, got %v", err)
+				}
+				if strings.Contains(err.Error(), "changelog.d/ fragment") {
+					t.Errorf("the unshallow refusal must not suggest a fragment: %v", err)
+				}
+			case tc.wantFresh:
+				if err == nil || !strings.Contains(err.Error(), "CHANGELOG.md:6: - Direct (#3).") {
+					t.Fatalf("want the direct edit reported, got %v", err)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("a deep enough shallow clone should pass, got %v", err)
+				}
+			}
+		})
+	}
+}
+
+// A line blame has no branch commit for counts as new, and one authored before the cut-over is exempt (#2060).
+func TestFreshEdits(t *testing.T) {
+	edits := []directEdit{{line: 6, text: "- old"}, {line: 7, text: "- boundary"}, {line: 8, text: "- new"}}
+	authored := map[int]int64{6: 100, 8: 300}
+	got := freshEdits(edits, authored, 200)
+	if want := []directEdit{{line: 7, text: "- boundary"}, {line: 8, text: "- new"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("fresh = %v, want %v", got, want)
+	}
+}
+
+// A user's blame.ignoreRevsFile must not move the credit for a line to another commit: the check blames with
+// --ignore-revs-file "" (#2060).
+func TestCheckBlameIgnoresConfiguredIgnoreRevs(t *testing.T) {
+	r := newCutoverRepo(t)
+	r.commit(afterCutover, "direct", map[string]string{"CHANGELOG.md": withEntry("- Direct (#3).")})
+	rev := strings.TrimSpace(r.git("", "rev-parse", "HEAD"))
+	ignore := filepath.Join(t.TempDir(), "ignore-revs")
+	if err := os.WriteFile(ignore, []byte(rev+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "blame.ignoreRevsFile")
+	t.Setenv("GIT_CONFIG_VALUE_0", ignore)
+	_, err := check(gitRepo{dir: r.dir}, "main", "HEAD")
+	if err == nil || !strings.Contains(err.Error(), "CHANGELOG.md:6: - Direct (#3).") {
+		t.Fatalf("want the direct edit reported despite the ignore-revs config, got %v", err)
 	}
 }
 

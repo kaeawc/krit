@@ -134,3 +134,27 @@ func drainPath(t *testing.T, ch <-chan backendEvent, target string, deadline tim
 		}
 	}
 }
+
+// A root that is a symlink: an edit made through the link is reported under the link's path, which is the spelling
+// the daemon names its tree by (#2082).
+func TestFanotifyBackend_SymlinkedRoot(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "repo")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	b, err := newFanotifyBackend(link)
+	if err != nil {
+		t.Skipf("fanotify backend unavailable: %v", err)
+	}
+	defer b.Close()
+
+	time.Sleep(10 * time.Millisecond)
+	path := filepath.Join(link, "Foo.kt")
+	if err := os.WriteFile(path, []byte("package x\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if got := drainPath(t, b.Events(), path, 2*time.Second); got.Path != path {
+		t.Fatalf("Path: got %q, want %q", got.Path, path)
+	}
+}

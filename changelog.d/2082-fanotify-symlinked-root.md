@@ -1,0 +1,2 @@
+### Fixed
+- The daemon's fanotify watcher (the default backend where the process may use it, such as a root user) reports an edit made through a symlinked repo root: the kernel names event paths through real directories, which the backend dropped as outside the root. It now matches the root's resolved form and hands the watcher the path in the root's own spelling. `TestDaemonOnASymlinkedRepoMatchesColdRun` passed only with the fsnotify backend before (#2082).

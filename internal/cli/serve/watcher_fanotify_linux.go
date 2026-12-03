@@ -49,6 +49,11 @@ type fanotifyBackend struct {
 	// every event. Paths from resolveDFIDName are already cleaned
 	// via filepath.Join, so a HasPrefix is the only check needed.
 	rootPrefix string
+	// realRoot is rootAbs with symlinks resolved, in the form the kernel reports event paths in (they come from
+	// /proc/self/fd links), and realPrefix its separator-terminated form. They equal rootAbs and rootPrefix when
+	// the root holds no symlink. An event under realRoot is handed to the watcher under rootAbs, the spelling the
+	// daemon names the tree by (#2082).
+	realRoot, realPrefix string
 
 	// wakeFd[0] is the read end the goroutine polls; wakeFd[1] is the
 	// write end Close() pings to break out of poll(). Non-blocking on
@@ -74,6 +79,10 @@ func newFanotifyBackend(root string) (watcherBackend, error) {
 		return nil, fmt.Errorf("fanotify: resolve root: %w", err)
 	}
 	rootAbs = filepath.Clean(rootAbs)
+	realRoot := rootAbs
+	if resolved, err := filepath.EvalSymlinks(rootAbs); err == nil {
+		realRoot = filepath.Clean(resolved)
+	}
 
 	initFlags := uint(unix.FAN_CLASS_NOTIF | unix.FAN_REPORT_DFID_NAME | unix.FAN_NONBLOCK | unix.FAN_CLOEXEC)
 	fd, err := unix.FanotifyInit(initFlags, uint(unix.O_RDONLY|unix.O_CLOEXEC|unix.O_LARGEFILE))
@@ -121,6 +130,8 @@ func newFanotifyBackend(root string) (watcherBackend, error) {
 		mountFd:    mountFd,
 		rootAbs:    rootAbs,
 		rootPrefix: rootAbs + string(filepath.Separator),
+		realRoot:   realRoot,
+		realPrefix: realRoot + string(filepath.Separator),
 		wakeFd:     wake,
 		// 64 is sized for burst tolerance: editors like JetBrains
 		// and VS Code can emit ~30 events in a single save dance.
@@ -302,7 +313,8 @@ func (b *fanotifyBackend) handleEvent(mask uint64, info []byte) {
 		if !ok {
 			continue
 		}
-		if !b.underRoot(path) {
+		path, ok = b.underRoot(path)
+		if !ok {
 			b.diag("event outside root: %s", path)
 			continue
 		}
@@ -407,17 +419,27 @@ func readlinkFd(fd int) (string, error) {
 	}
 }
 
-// underRoot reports whether path is inside the watched root. Because
-// FAN_MARK_FILESYSTEM gives us every event on the mount, the backend
-// must filter — otherwise editing an unrelated file on the same
-// volume would invalidate Krit's caches. Paths reaching this
-// function are already cleaned (resolveDFIDName uses filepath.Join /
+// underRoot reports whether path, as the kernel names it, is inside the watched root, and returns it in the root's
+// own spelling. Because FAN_MARK_FILESYSTEM gives us every event on the mount, the backend must filter, otherwise
+// editing an unrelated file on the same volume would invalidate Krit's caches. The kernel names a path through its
+// real directories, so a root that is a symlink is matched by its resolved form and the path handed back under the
+// root as given (#2082). Paths reaching this function are already cleaned (resolveDFIDName uses filepath.Join /
 // filepath.Clean), so the hot path skips a redundant Clean.
-func (b *fanotifyBackend) underRoot(path string) bool {
-	if path == b.rootAbs {
-		return true
+func (b *fanotifyBackend) underRoot(path string) (string, bool) {
+	switch {
+	case path == b.realRoot:
+		return b.rootAbs, true
+	case strings.HasPrefix(path, b.realPrefix):
+		if b.realRoot == b.rootAbs {
+			return path, true
+		}
+		return b.rootPrefix + path[len(b.realPrefix):], true
+	case path == b.rootAbs:
+		return path, true
+	case strings.HasPrefix(path, b.rootPrefix):
+		return path, true
 	}
-	return strings.HasPrefix(path, b.rootPrefix)
+	return path, false
 }
 
 // opFromFanotifyMask translates the FAN_* mask into our backendOp

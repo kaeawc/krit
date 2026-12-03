@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kaeawc/krit/internal/filefacts"
@@ -170,7 +171,8 @@ func (ix *javaOnlyIndex) collect(file *scanner.File) {
 			}
 			ix.methods[name] = append(ix.methods[name], javaOnlyMethod{
 				decl: slackAnnotatedDecl{name: name, owner: owner, pkg: pkg, file: file,
-					arity: slackArityOf(file, fn), overloads: slackOverloadArities(file, fn, name, false)},
+					arity: slackArityOf(file, fn), overloads: slackOverloadArities(file, fn, name, false),
+					paramTypes: returnThisParamTypes(file, fn)},
 				javaOnly: j, kotlinOnly: k, reason: reason,
 			})
 		})
@@ -333,7 +335,7 @@ func (s *javaOnlyScan) checkFunction(fn uint32) {
 		return
 	}
 	name := extractIdentifierFlat(file, fn)
-	if m, owner := s.superMethod(s.classFQN(cls), name, slackArityOf(file, fn).max, map[string]bool{}); m != nil {
+	if m, owner := s.superMethod(s.classFQN(cls), name, slackArityOf(file, fn).max, returnThisParamTypes(file, fn), map[string]bool{}); m != nil {
 		want := "JavaOnly"
 		if m.kotlinOnly {
 			want = "KotlinOnly"
@@ -345,14 +347,16 @@ func (s *javaOnlyScan) checkFunction(fn uint32) {
 
 // superMethod returns the nearest annotated method called name, with params parameters (-1: ending in a vararg), of
 // a project supertype of the class fqn, and the supertype declaring it. An override has its method's parameter list,
-// so a same-named method with another number of parameters is an overload, not the one overridden; same-count
-// overloads are not told apart.
-func (s *javaOnlyScan) superMethod(fqn, name string, params int, seen map[string]bool) (*javaOnlyMethod, *javaOnlyClass) {
+// so a same-named method with another number of parameters is an overload, not the one overridden. When the
+// method has an overload taking as many parameters, the declared parameter types tell them apart (types is the
+// override's list, in returnThisParamTypes's form); where it has none, the count alone decides, so an override that
+// spells a generic parameter with its type argument still matches.
+func (s *javaOnlyScan) superMethod(fqn, name string, params int, types []string, seen map[string]bool) (*javaOnlyMethod, *javaOnlyClass) {
 	supers := slackDirectSupertypes(s.h, fqn)
 	for _, super := range supers {
 		for i := range s.ix.methods[name] {
 			m := &s.ix.methods[name][i]
-			if m.decl.owner == super && (m.javaOnly || m.kotlinOnly) && m.decl.arity.max == params {
+			if m.decl.owner == super && (m.javaOnly || m.kotlinOnly) && m.decl.arity.max == params && javaOnlyOverrideTypesMatch(m, types) {
 				return m, s.ix.classes[super]
 			}
 		}
@@ -362,11 +366,24 @@ func (s *javaOnlyScan) superMethod(fqn, name string, params int, seen map[string
 			continue
 		}
 		seen[super] = true
-		if m, owner := s.superMethod(super, name, params, seen); m != nil {
+		if m, owner := s.superMethod(super, name, params, types, seen); m != nil {
 			return m, owner
 		}
 	}
 	return nil, nil
+}
+
+// javaOnlyOverrideTypesMatch reports whether an override with parameter types types can override the annotated method
+// m: always when no other overload of m takes as many parameters, else only when the declared types are the same.
+func javaOnlyOverrideTypesMatch(m *javaOnlyMethod, types []string) bool {
+	ambiguous := false
+	for _, o := range m.decl.overloads {
+		if o.max == m.decl.arity.max {
+			ambiguous = true
+			break
+		}
+	}
+	return !ambiguous || slices.Equal(m.decl.paramTypes, types)
 }
 
 // checkCall reports a call to a @JavaOnly function or a member of a @JavaOnly class, and a SAM-constructor lambda of

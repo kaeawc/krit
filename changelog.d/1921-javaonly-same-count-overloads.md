@@ -1,0 +1,2 @@
+### Fixed
+- `JavaOnlyDetector` tells two overloads that take the same number of parameters apart by their declared parameter types when matching an override to the `@JavaOnly`/`@KotlinOnly` method it overrides: an override of the unannotated `f(a: String)` is no longer reported for the annotated `f(a: Int)`. Where the annotated method has no same-count overload the count still decides, so generic parameters spelled with their type argument match (#1921).

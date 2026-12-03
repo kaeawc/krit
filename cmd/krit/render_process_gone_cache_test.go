@@ -35,12 +35,21 @@ class Client : BaseClient()
 class Plain : android.webkit.WebViewClient()
 
 class Opaque : com.thirdparty.ClosedClient()
+
+class Tagged : BaseClient(), com.thirdparty.Marker
+
+class FromJava : JBase()
 `)
 	base := func(handler string) string {
 		return "package p\n\nimport android.webkit.WebView\nimport android.webkit.WebViewClient\n\nopen class BaseClient : MidClient()\n\n" +
 			"open class MidClient : WebViewClient() {\n" + handler + "}\n"
 	}
 	const handler = "    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean = true\n"
+	javaBase := func(handler string) string {
+		return "package p;\n\nimport android.webkit.WebView;\nimport android.webkit.WebViewClient;\n\npublic class JBase extends WebViewClient {\n" +
+			handler + "}\n"
+	}
+	const javaHandler = "    @Override\n    public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) { return true; }\n"
 	const wrongArity = "    fun onRenderProcessGone(view: WebView) {}\n"
 	scan := func(extra ...string) string {
 		t.Helper()
@@ -64,23 +73,38 @@ class Opaque : com.thirdparty.ClosedClient()
 		sort.Strings(keys)
 		return strings.Join(keys, "\n")
 	}
-	const reported = "Base.kt:6\nBase.kt:8\nClient.kt:3\nClient.kt:5"
+	// Plain (5) is reported on its own; Opaque (7) extends a class krit cannot see and abstains; Tagged (9) has an
+	// unseen interface beside its project superclass, which cannot hide the chain's missing handler.
+	// FromJava (11) extends a Java class, whose methods the resolver does not record, so it abstains.
+	const reported = "Base.kt:6\nBase.kt:8\nClient.kt:3\nClient.kt:5\nClient.kt:9"
 	const handled = "Client.kt:5"
-	for _, step := range []struct{ name, base, want string }{
-		{"no override anywhere", base(""), reported},
-		{"override added", base(handler), handled},
-		{"override removed", base(""), reported},
-		{"one-parameter lookalike", base(wrongArity), reported},
-		{"override restored", base(handler), handled},
+	for _, step := range []struct{ name, base, java, want string }{
+		{"no override anywhere", base(""), javaBase(""), reported + "\nJBase.java:6"},
+		{"override added", base(handler), javaBase(""), handled + "\nJBase.java:6"},
+		{"override removed", base(""), javaBase(""), reported + "\nJBase.java:6"},
+		{"one-parameter lookalike", base(wrongArity), javaBase(""), reported + "\nJBase.java:6"},
+		{"Java override added", base(handler), javaBase(javaHandler), handled},
+		{"override restored", base(handler), javaBase(""), handled + "\nJBase.java:6"},
 	} {
 		write("src/main/kotlin/p/Base.kt", step.base)
+		write("src/main/java/p/JBase.java", step.java)
 		warm := scan()
 		uncached := scan("--no-cache")
-		if uncached != step.want {
-			t.Fatalf("%s: --no-cache findings:\n%s\nwant:\n%s", step.name, uncached, step.want)
+		wantLines := strings.Split(step.want, "\n")
+		sort.Strings(wantLines)
+		if want := strings.Join(wantLines, "\n"); uncached != want {
+			t.Fatalf("%s: --no-cache findings:\n%s\nwant:\n%s", step.name, uncached, want)
 		}
 		if warm != uncached {
 			t.Fatalf("%s: warm scan after only Base.kt changed differs from --no-cache:\nwarm:     %s\nno-cache: %s", step.name, warm, uncached)
 		}
+	}
+	// Deleting the superclass's file leaves Client.kt's chain unresolved, so it abstains.
+	if err := os.Remove(filepath.Join(dir, "src/main/kotlin/p/Base.kt")); err != nil {
+		t.Fatal(err)
+	}
+	warm, uncached := scan(), scan("--no-cache")
+	if warm != uncached || strings.Contains(uncached, "Client.kt:3") {
+		t.Fatalf("Base.kt deleted: warm %q, --no-cache %q; want equal and Client.kt:3 not reported", warm, uncached)
 	}
 }

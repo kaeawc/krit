@@ -54,7 +54,8 @@ func (r *MissingOnRenderProcessGoneRule) Meta() api.RuleDescriptor {
 			"As in Lint, whose check ships in the androidx.webkit:webkit AAR, it runs only when the project declares " +
 				"that dependency.",
 			"An onRenderProcessGone inherited from a project superclass is found through the classes the resolver " +
-				"indexes; a class whose superclass chain passes through a library class krit cannot see is not reported.",
+				"indexes; a class whose superclass chain passes through a library class krit cannot see, or a Java class (the " +
+				"resolver records no Java methods), is not reported.",
 		}}
 }
 
@@ -241,6 +242,7 @@ func axlHandlesRenderProcessGone(ctx *api.Context, cls uint32, depth int) bool {
 			return false
 		}
 	}
+	state := axlRenderNone
 	for _, ref := range refs {
 		if local := lintSameFileClass(file, ref.simple); local != 0 && !ref.qualified {
 			if axlHandlesRenderProcessGone(ctx, local, depth+1) {
@@ -248,46 +250,53 @@ func axlHandlesRenderProcessGone(ctx *api.Context, cls uint32, depth int) bool {
 			}
 			continue
 		}
-		if axlResolverChainMayHandleRenderProcessGone(ctx.Resolver, axlTypeFQN(ctx, ref.name, ref.simple), map[string]bool{}) {
-			return true
-		}
+		state = max(state, axlRenderChainState(ctx.Resolver, axlTypeFQN(ctx, ref.name, ref.simple), map[string]bool{}))
 	}
-	return false
+	return state == axlRenderHandled || state == axlRenderUnknown
 }
 
-// axlResolverChainMayHandleRenderProcessGone walks the project class fqn and its superclasses through the resolver.
-// It is true when one declares a two-parameter onRenderProcessGone or the chain leaves the classes the resolver
-// indexes without reaching WebViewClient; false when the chain ends at WebViewClient or WebViewClientCompat with no
-// handler, or when fqn is an interface.
-func axlResolverChainMayHandleRenderProcessGone(resolver typeinfer.TypeResolver, fqn string, seen map[string]bool) bool {
+// axlRenderState is what a supertype chain says about onRenderProcessGone, ordered so that the larger of two states
+// wins when a class has several supertypes: a handler beats a chain that provably ends at WebViewClient, which beats an
+// unseen class (the class has one superclass, so an unseen sibling is an interface and cannot supply a handler).
+type axlRenderState int
+
+const (
+	axlRenderNone    axlRenderState = iota // an interface, or a cycle: no WebViewClient behind it
+	axlRenderUnknown                       // passes through a class the resolver cannot see
+	axlRenderReaches                       // ends at WebViewClient or WebViewClientCompat with no handler
+	axlRenderHandled                       // declares a two-parameter onRenderProcessGone
+)
+
+// axlRenderChainState walks the project class fqn and its supertypes through the resolver.
+func axlRenderChainState(resolver typeinfer.TypeResolver, fqn string, seen map[string]bool) axlRenderState {
 	if _, ok := axlWebViewClientClasses[fqn]; ok {
-		return false
+		return axlRenderReaches
 	}
 	if resolver == nil || fqn == "" || len(seen) > 16 {
-		return true
+		return axlRenderUnknown
 	}
 	if seen[fqn] {
-		return false
+		return axlRenderNone
 	}
 	seen[fqn] = true
 	info := resolver.ClassHierarchy(fqn)
 	if info == nil || info.FQN != fqn {
-		return true
+		return axlRenderUnknown
 	}
-	if strings.Contains(info.Kind, "interface") {
-		return false
+	if strings.HasSuffix(info.File, ".java") {
+		// The resolver records no members for a Java class, so its methods are unseen.
+		return axlRenderUnknown
 	}
 	for _, m := range info.Members {
 		if m.Kind == "function" && m.Name == "onRenderProcessGone" && len(m.Params) == 2 {
-			return true
+			return axlRenderHandled
 		}
 	}
+	state := axlRenderNone
 	for _, super := range slackRecordedSupertypes(info) {
-		if axlResolverChainMayHandleRenderProcessGone(resolver, slackSupertypeFQN(resolver, info, super), seen) {
-			return true
-		}
+		state = max(state, axlRenderChainState(resolver, slackSupertypeFQN(resolver, info, super), seen))
 	}
-	return false
+	return state
 }
 
 // axlClassBody returns the class_body of a Kotlin class or object literal, or of a Java class.

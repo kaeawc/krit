@@ -264,7 +264,7 @@ func (s *Server) startFIRPass(uri string, run *firRun) *firPass {
 	}
 	path := uriToPath(uri)
 	// FIR compiles the file on disk; its verdict would not match unsaved edits.
-	if disk, err := os.ReadFile(path); err != nil || !bytes.Equal(disk, content) {
+	if disk, err := os.ReadFile(path); err != nil || !sameSourceText(disk, content) {
 		s.log.Info("FIR check skipped: the buffer has unsaved edits; Go diagnostics stay until it is saved", "uri", uri)
 		return nil
 	}
@@ -364,4 +364,16 @@ func (w *logWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// sameSourceText reports whether the file on disk holds the buffer's text.
+// Editors strip a UTF-8 BOM and some send LF for a CRLF file, so both are
+// normalized before comparing.
+func sameSourceText(disk, buffer []byte) bool {
+	return bytes.Equal(normalizeSourceText(disk), normalizeSourceText(buffer))
+}
+
+func normalizeSourceText(b []byte) []byte {
+	b = bytes.TrimPrefix(b, []byte("\uFEFF"))
+	return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 }

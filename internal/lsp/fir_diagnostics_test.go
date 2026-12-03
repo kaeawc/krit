@@ -178,6 +178,26 @@ func (c *funcChecker) count() int {
 	return c.n
 }
 
+func TestSameSourceTextIgnoresBOMAndLineEndings(t *testing.T) {
+	cases := []struct {
+		name         string
+		disk, buffer string
+		want         bool
+	}{
+		{"identical", "val a = 1\n", "val a = 1\n", true},
+		{"crlf on disk", "val a = 1\r\nval b = 2\r\n", "val a = 1\nval b = 2\n", true},
+		{"bom on disk", "\uFEFFval a = 1\n", "val a = 1\n", true},
+		{"bom and crlf", "\uFEFFval a = 1\r\n", "val a = 1\n", true},
+		{"unsaved edit", "val a = 1\n", "val a = 2\n", false},
+		{"unsaved edit with crlf", "val a = 1\r\n", "val a = 2\n", false},
+	}
+	for _, tc := range cases {
+		if got := sameSourceText([]byte(tc.disk), []byte(tc.buffer)); got != tc.want {
+			t.Errorf("%s: sameSourceText = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestFIRDropsGoFindingAfterSave(t *testing.T) {
 	checker := firchecks.NewFakeFirChecker()
 	ts := newFIRTestServer(t, firModeOn, checker)

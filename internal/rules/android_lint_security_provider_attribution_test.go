@@ -197,6 +197,22 @@ func TestProviderReadPermissionOnlyLibraryManifestAttribution(t *testing.T) {
 		{"ksp", project(appBuild("    ksp(project(\":lib\"))\n"), plainApp, nil), nil},
 		{"annotationProcessor", project(appBuild("    annotationProcessor(project(\":lib\"))\n"), plainApp, nil), nil},
 		{"runtimeOnly merges", project(appBuild("    runtimeOnly(project(\":lib\"))\n"), plainApp, nil), []string{libReport}},
+		// An allowlist of merging configurations (#1827): tooling configurations do not package the module, and a
+		// flavor or variant prefix does not change a merging one.
+		{"kover", project(appBuild("    kover(project(\":lib\"))\n"), plainApp, nil), nil},
+		{"baselineProfile", project(appBuild("    baselineProfile(project(\":lib\"))\n"), plainApp, nil), nil},
+		{"wearApp", project(appBuild("    wearApp(project(\":lib\"))\n"), plainApp, nil), nil},
+		{"compileOnlyApi", project(appBuild("    compileOnlyApi(project(\":lib\"))\n"), plainApp, nil), nil},
+		{"flavor containing test", project(appBuild("    \"latestImplementation\"(project(\":lib\"))\n"), plainApp, nil), []string{libReport}},
+		{"variant api", project(appBuild("    releaseApi(project(\":lib\"))\n"), plainApp, nil), []string{libReport}},
+		{"add() with a string configuration", project(appBuild("    add(\"implementation\", project(\":lib\"))\n"), plainApp, nil), []string{libReport}},
+		{"add() of a test configuration", project(appBuild("    add(\"testImplementation\", project(\":lib\"))\n"), plainApp, nil), nil},
+		// An app of another Gradle build may consume the library through a composite build's dependency
+		// substitution, which the library's build graph does not show, so the library is undecided and reported.
+		{"app in another build", project("", "", map[string]string{
+			"other/settings.gradle.kts":               "include(\":app2\")\n",
+			"other/app2/build.gradle.kts":             appPlugin,
+			"other/app2/src/main/AndroidManifest.xml": plainApp}), []string{libReport}},
 		{"intermediate module through compileOnly", project(appBuild("    implementation(project(\":feature\"))\n"),
 			plainApp, map[string]string{"feature/build.gradle.kts": libPlugin + "\ndependencies {\n    compileOnly(project(\":lib\"))\n}\n"},
 			":feature"), nil},

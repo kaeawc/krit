@@ -79,6 +79,12 @@ func readBuildFile(dir string) (string, error) {
 //	api platform(project(':bom'))
 var projectDepRe = lazyre.New(`(?:\b(\w+)|"(\w+)")\s*(?:\(\s*|[ \t]+)(?:(?:testFixtures|platform|enforcedPlatform)\s*\(\s*)?project\s*\(\s*(?:path\s*[:=]\s*)?["']([^"']+)["'](?:\s*,[^)]*)?\s*\)`)
 
+// addDepRe matches a dependency declared through add(), whose configuration is a string argument:
+//
+//	add("implementation", project(":core:ui"))
+//	add('debugApi', testFixtures(project(':lib')))
+var addDepRe = lazyre.New(`\badd\s*\(\s*["'](\w+)["']\s*,\s*(?:(?:testFixtures|platform|enforcedPlatform)\s*\(\s*)?project\s*\(\s*(?:path\s*[:=]\s*)?["']([^"']+)["']`)
+
 // typesafeDepRe matches typesafe project accessor dependencies:
 //
 //	api(projects.circuitRuntime)
@@ -133,6 +139,10 @@ func parseDeps(content string, graph *Graph, buildPath string) []Dependency {
 		add(config, content[m[6]:m[7]], m[0])
 	}
 
+	for _, m := range addDepRe.FindAllStringSubmatchIndex(content, -1) {
+		add(content[m[2]:m[3]], content[m[4]:m[5]], m[0])
+	}
+
 	for _, m := range typesafeDepRe.FindAllStringSubmatchIndex(content, -1) {
 		accessor := content[m[4]:m[5]]
 		path := typesafeAccessorToPath(accessor)
@@ -148,8 +158,32 @@ func parseDeps(content string, graph *Graph, buildPath string) []Dependency {
 // isTestConfiguration reports a Gradle configuration that only test code
 // compiles or runs against: testImplementation, androidTestApi,
 // testFixturesImplementation, kspTest, commonTestImplementation.
+// A configuration is a test one when one of the words of its camelCase (or snake or kebab) name is Test or Tests, so
+// a flavor called "latest" (latestImplementation) is not.
 func isTestConfiguration(config string) bool {
-	return strings.Contains(strings.ToLower(config), "test")
+	word := make([]byte, 0, len(config))
+	flush := func() bool {
+		w := strings.ToLower(string(word))
+		word = word[:0]
+		return w == "test" || w == "tests"
+	}
+	for i := 0; i < len(config); i++ {
+		c := config[i]
+		switch {
+		case c == '_' || c == '-' || c == '.':
+			if flush() {
+				return true
+			}
+		case c >= 'A' && c <= 'Z':
+			if flush() {
+				return true
+			}
+			word = append(word, c)
+		default:
+			word = append(word, c)
+		}
+	}
+	return flush()
 }
 
 // testBlockHeaderRe matches a block header that names a test source set:

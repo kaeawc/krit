@@ -353,7 +353,15 @@ func (a *providerAttribution) consumersOf(libManifest string) providerConsumers 
 		if libPath := g.FileToModule(libManifest); libPath != "" {
 			c.decided = true
 			for _, app := range a.apps {
-				if appPath := g.FileToModule(a.modules[app][0].Path); appPath != "" && providerReaches(g, appPath, libPath) {
+				appPath := g.FileToModule(a.modules[app][0].Path)
+				if appPath == "" {
+					// An app of another Gradle build may consume the library through a composite build's
+					// dependency substitution, which this build's graph does not show: undecided (#1827). A monorepo of
+					// independent builds reports each library its own build does not consume, as before #1800.
+					c = providerConsumers{}
+					break
+				}
+				if providerReaches(g, appPath, libPath) {
 					c.apps = append(c.apps, app)
 				}
 			}
@@ -435,16 +443,21 @@ func providerReaches(g *module.Graph, from, to string) bool {
 }
 
 // providerMergingConfiguration reports whether a project dependency of this configuration merges the module's
-// manifest into the consumer's: compile-only, lint-check and annotation-processor (kapt, ksp) configurations put the
-// module on a classpath without packaging it.
+// manifest into the consumer's: implementation, api, runtimeOnly and the legacy compile, with an optional variant or
+// flavor prefix (debugImplementation, "playReleaseApi"). Compile-only, lint-check, annotation-processor (kapt, ksp)
+// and tooling configurations (kover, baselineProfile, wearApp) put the module on a classpath, or hand it to another
+// tool, without packaging it, so they are not an allowlist match.
 func providerMergingConfiguration(config string) bool {
 	c := strings.ToLower(config)
-	switch {
-	case strings.Contains(c, "compileonly"), strings.Contains(c, "annotationprocessor"),
-		strings.HasPrefix(c, "lint"), strings.HasPrefix(c, "kapt"), strings.HasPrefix(c, "ksp"):
-		return false
+	if strings.Contains(c, "compileonly") || strings.Contains(c, "annotationprocessor") {
+		return false // compileOnlyApi ends in "api" but only compiles against the module
 	}
-	return true
+	for _, suffix := range []string{"implementation", "api", "runtimeonly", "runtime", "compile"} {
+		if strings.HasSuffix(c, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // suppressedIn reports whether the app module's merged manifest drops the provider or ignores the rule on it: one

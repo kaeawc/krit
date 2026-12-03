@@ -257,17 +257,27 @@ jobs:
           cache-cleanup: on-success
           validate-wrappers: true
       - uses: ./.github/actions/maven-mirror
+      # The jar's own source hash (internal/devjar: LICENSE, the notices, both
+      # tools' Gradle properties and every file under src/main, not only
+      # .kt/.kts), so a change to any of them misses the cache instead of
+      # testing against the previous jar (#2074).
+      - name: krit-fir jar source hash
+        id: fir-jar-hash
+        # Assigned first: bash -e ignores a failed substitution inside echo's
+        # arguments, which would key the cache on the bare prefix.
+        run: |
+          hash=$(go run ./cmd/krit-dev-jar-hash krit-fir)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       # Custom rule jars run inside the krit-fir JVM. Its shadow jar bundles
       # the Kotlin compiler, so cache the output instead of paying the build
       # on every PR. The cache key matches every other krit-fir jar cache in
-      # this workflow (`hashFiles()` is only available in step contexts, so a
-      # workflow-level dedup is not possible).
+      # this workflow: the jar's source hash computed by the step above.
       - name: Cache krit-fir shadow jar
         id: cache-krit-fir
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: tools/krit-fir/build/libs
-          key: krit-fir-jar-${{ hashFiles('tools/krit-fir/**/*.kt', 'tools/krit-fir/**/*.kts', 'tools/krit-rule-api/**/*.kt', 'tools/krit-rule-api/**/*.kts') }}
+          key: krit-fir-jar-${{ steps.fir-jar-hash.outputs.hash }}
       # examples/external-rule/ resolves dev.jasonpearson.krit:krit-rule-api
       # from mavenLocal, so stage a known-version snapshot first.
       - name: Stage krit-rule-api to mavenLocal
@@ -302,13 +312,24 @@ jobs:
           cache-cleanup: on-success
           validate-wrappers: true
       - uses: ./.github/actions/maven-mirror
+      # The jar's own source hash (internal/devjar: LICENSE, the notices, both
+      # tools' Gradle properties and every file under src/main, not only
+      # .kt/.kts), so a change to any of them misses the cache instead of
+      # testing against the previous jar (#2074).
+      - name: krit-fir jar source hash
+        id: fir-jar-hash
+        # Assigned first: bash -e ignores a failed substitution inside echo's
+        # arguments, which would key the cache on the bare prefix.
+        run: |
+          hash=$(go run ./cmd/krit-dev-jar-hash krit-fir)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       # Cache key matches the `external-rule-example` job above.
       - name: Cache krit-fir shadow jar
         id: cache-krit-fir
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: tools/krit-fir/build/libs
-          key: krit-fir-jar-${{ hashFiles('tools/krit-fir/**/*.kt', 'tools/krit-fir/**/*.kts', 'tools/krit-rule-api/**/*.kt', 'tools/krit-rule-api/**/*.kts') }}
+          key: krit-fir-jar-${{ steps.fir-jar-hash.outputs.hash }}
       - name: Build krit-fir shadow jar
         if: steps.cache-krit-fir.outputs.cache-hit != 'true'
         working-directory: tools/krit-fir
@@ -585,12 +606,23 @@ jobs:
       - name: Build krit-fir test classes
         working-directory: tools/krit-fir
         run: ./gradlew --no-daemon testClasses
+      # The jar's own source hash (internal/devjar: LICENSE, the notices, both
+      # tools' Gradle properties and every file under src/main, not only
+      # .kt/.kts), so a change to any of them misses the cache instead of
+      # testing against the previous jar (#2074).
+      - name: krit-fir jar source hash
+        id: fir-jar-hash
+        # Assigned first: bash -e ignores a failed substitution inside echo's
+        # arguments, which would key the cache on the bare prefix.
+        run: |
+          hash=$(go run ./cmd/krit-dev-jar-hash krit-fir)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - name: Cache krit-fir shadow jar
         id: cache-krit-fir
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: tools/krit-fir/build/libs
-          key: krit-fir-jar-${{ hashFiles('tools/krit-fir/**/*.kt', 'tools/krit-fir/**/*.kts', 'tools/krit-rule-api/**/*.kt', 'tools/krit-rule-api/**/*.kts') }}
+          key: krit-fir-jar-${{ steps.fir-jar-hash.outputs.hash }}
       - name: Build krit-fir shadow jar
         if: steps.cache-krit-fir.outputs.cache-hit != 'true'
         working-directory: tools/krit-fir
@@ -742,12 +774,23 @@ jobs:
           cache-cleanup: on-success
           validate-wrappers: true
       - uses: ./.github/actions/maven-mirror
+      # The jar's own source hash (internal/devjar: LICENSE, the notices, both
+      # tools' Gradle properties and every file under src/main, not only
+      # .kt/.kts), so a change to any of them misses the cache instead of
+      # testing against the previous jar (#2074).
+      - name: krit-fir jar source hash
+        id: fir-jar-hash
+        # Assigned first: bash -e ignores a failed substitution inside echo's
+        # arguments, which would key the cache on the bare prefix.
+        run: |
+          hash=$(go run ./cmd/krit-dev-jar-hash krit-fir)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - name: Cache krit-fir shadow jar
         id: cache-krit-fir
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: tools/krit-fir/build/libs
-          key: krit-fir-jar-${{ hashFiles('tools/krit-fir/**/*.kt', 'tools/krit-fir/**/*.kts', 'tools/krit-rule-api/**/*.kt', 'tools/krit-rule-api/**/*.kts') }}
+          key: krit-fir-jar-${{ steps.fir-jar-hash.outputs.hash }}
       - name: Build krit-fir shadow jar
         if: steps.cache-krit-fir.outputs.cache-hit != 'true'
         working-directory: tools/krit-fir
@@ -913,13 +956,24 @@ jobs:
           distribution: zulu
           java-version: "21"
       - uses: ./.github/actions/maven-mirror
+      # The jar's own source hash (internal/devjar: LICENSE, the notices, both
+      # tools' Gradle properties and every file under src/main, not only
+      # .kt/.kts), so a change to any of them misses the cache instead of
+      # testing against the previous jar (#2074).
+      - name: krit-fir jar source hash
+        id: fir-jar-hash
+        # Assigned first: bash -e ignores a failed substitution inside echo's
+        # arguments, which would key the cache on the bare prefix.
+        run: |
+          hash=$(go run ./cmd/krit-dev-jar-hash krit-fir)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       # Cache key matches the `external-rule-example` job above.
       - name: Cache krit-fir shadow jar
         id: cache-krit-fir
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: tools/krit-fir/build/libs
-          key: krit-fir-jar-${{ hashFiles('tools/krit-fir/**/*.kt', 'tools/krit-fir/**/*.kts', 'tools/krit-rule-api/**/*.kt', 'tools/krit-rule-api/**/*.kts') }}
+          key: krit-fir-jar-${{ steps.fir-jar-hash.outputs.hash }}
       - name: Build krit-fir shadow jar
         if: steps.cache-krit-fir.outputs.cache-hit != 'true'
         working-directory: tools/krit-fir

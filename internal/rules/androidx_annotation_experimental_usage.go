@@ -336,7 +336,7 @@ func axlOptInCheck(ctx *api.Context, rule BaseRule, warning bool) {
 	if len(m.marked) == 0 {
 		return
 	}
-	pkgFuncs := axlTopLevelFunctionsByPackage(files)
+	pkgNames := axlTopLevelNamesByPackage(files)
 	for _, file := range files {
 		if isProjectTestFile(ctx, file.Path) || !axlFileMentionsAny(file, m.names) {
 			continue
@@ -356,7 +356,7 @@ func axlOptInCheck(ctx *api.Context, rule BaseRule, warning bool) {
 				})
 				target, nameNode := resolved.fqn, resolved.name
 				if m.marked[target] == nil && kind == "call_expression" {
-					target = axlStarImportedTarget(file, call, resolved.fqn, pkgFuncs, m)
+					target = axlStarImportedTarget(file, call, resolved.fqn, pkgNames, m)
 				}
 				axlEmitOptInUsage(ctx, rule, file, m, target, call, nameNode, warning)
 			})
@@ -367,8 +367,29 @@ func axlOptInCheck(ctx *api.Context, rule BaseRule, warning bool) {
 	}
 }
 
-// axlTopLevelFunctionsByPackage maps a package to the names of the top-level Kotlin functions its files declare.
-func axlTopLevelFunctionsByPackage(files []*scanner.File) map[string]map[string]bool {
+// axlJavaTypeParameterNamed reports whether a class, interface or method enclosing ref (or ref's own declaration)
+// declares a type parameter called name.
+func axlJavaTypeParameterNamed(file *scanner.File, ref uint32, name string) bool {
+	for p, ok := file.FlatParent(ref); ok; p, ok = file.FlatParent(p) {
+		if file.FlatType(p) == "type_parameter" {
+			return true
+		}
+		list, found := file.FlatFindChild(p, "type_parameters")
+		if !found {
+			continue
+		}
+		for tp := file.FlatFirstChild(list); tp != 0; tp = file.FlatNextSib(tp) {
+			if id, ok := file.FlatFindChild(tp, "type_identifier"); ok && file.FlatNodeTextEquals(id, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// axlTopLevelNamesByPackage maps a package to the names its Kotlin files declare at the top level: functions, classes,
+// objects, typealiases and properties. Kotlin binds any of them before a star import of the same name.
+func axlTopLevelNamesByPackage(files []*scanner.File) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
 	for _, file := range files {
 		if file.Language != scanner.LangKotlin {
@@ -376,10 +397,20 @@ func axlTopLevelFunctionsByPackage(files []*scanner.File) map[string]map[string]
 		}
 		pkg := filePackageName(file)
 		for c := file.FlatFirstChild(0); c != 0; c = file.FlatNextSib(c) {
-			if file.FlatType(c) != "function_declaration" {
-				continue
+			var name string
+			switch file.FlatType(c) {
+			case "function_declaration", "class_declaration", "object_declaration":
+				name = extractIdentifierFlat(file, c)
+			case "type_alias":
+				if id, ok := file.FlatFindChild(c, "type_identifier"); ok {
+					name = file.FlatNodeText(id)
+				}
+			case "property_declaration":
+				if vd, ok := file.FlatFindChild(c, "variable_declaration"); ok {
+					name = lintDeclaredName(file, vd)
+				}
 			}
-			if name := extractIdentifierFlat(file, c); name != "" {
+			if name != "" {
 				if out[pkg] == nil {
 					out[pkg] = map[string]bool{}
 				}
@@ -393,9 +424,9 @@ func axlTopLevelFunctionsByPackage(files []*scanner.File) map[string]map[string]
 // axlStarImportedTarget resolves an unqualified Kotlin call that the file's package, explicit imports and enclosing
 // scopes do not bind to a marked top-level function a star import brings in (`import com.ex.api.*`, then `marked()`).
 // Kotlin binds explicit imports and same-package declarations before star imports, so it keeps target when the call
-// has an explicit import, or another file of the package declares a function of that name. resolved is target as
-// axlOptInCallTarget left it.
-func axlStarImportedTarget(file *scanner.File, call uint32, resolved string, pkgFuncs map[string]map[string]bool, m *axlOptInModel) string {
+// has an explicit import, or any file of the package declares a function, class, object, typealias or property of
+// that name. resolved is target as axlOptInCallTarget left it.
+func axlStarImportedTarget(file *scanner.File, call uint32, resolved string, pkgNames map[string]map[string]bool, m *axlOptInModel) string {
 	if file.Language != scanner.LangKotlin {
 		return resolved
 	}
@@ -404,7 +435,7 @@ func axlStarImportedTarget(file *scanner.File, call uint32, resolved string, pkg
 		return resolved
 	}
 	pkg := filePackageName(file)
-	if resolved != axlQualify(pkg, name) || pkgFuncs[pkg][name] {
+	if resolved != axlQualify(pkg, name) || pkgNames[pkg][name] {
 		return resolved // an explicit import, an enclosing member or a same-package function binds the name
 	}
 	var stars []string
@@ -454,9 +485,19 @@ func axlJavaTypeReferences(ctx *api.Context, rule BaseRule, file *scanner.File, 
 			switch file.FlatType(parent) {
 			case "scoped_type_identifier", "object_creation_expression":
 				return
+			case "generic_type":
+				// `new MarkedClass<T>()`: the construction is reported with the call.
+				if grand, ok := file.FlatParent(parent); ok && file.FlatType(grand) == "object_creation_expression" {
+					return
+				}
 			}
 		}
 		if _, inImport := flatEnclosingAncestor(file, ref, "import_declaration"); inImport {
+			return
+		}
+		// A type parameter of the same name (`class Use<MarkedClass>`, `<MarkedClass> void f()`) is not the class, in its
+		// own declaration or anywhere its scope reaches.
+		if axlJavaTypeParameterNamed(file, ref, name) {
 			return
 		}
 		axlEmitOptInUsage(ctx, rule, file, m, axlResolveProjectName(file, name), ref, ref, warning)

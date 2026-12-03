@@ -54,9 +54,10 @@ func (r *NullSafeMutableLiveDataRule) Meta() api.RuleDescriptor {
 				"`?: error()`, requireNotNull/require(x != null), `if (x == null || ...) return`, a when entry " +
 				"`x == null -> return`) that runs whenever its statement completes (not in a lambda, local function, " +
 				"branch or loop body, short-circuited operand or try clause with a catch), for the declaration the value " +
-				"reads, unless that declaration is assigned between the proof and the value. Lint follows the exact " +
-				"smart cast, so a proof outside these shapes is reported; an error() or TODO() declared in another file " +
-				"of the package, or inherited, is still taken for Kotlin's.",
+				"reads, unless that declaration is assigned between the proof and the value (an assignment of a value " +
+				"that is not provably nullable keeps the smart cast). Lint follows the exact smart cast, so a proof " +
+				"outside these shapes is reported; an error() or TODO() declared in another file of the package, " +
+				"star-imported, or inherited, is still taken for Kotlin's.",
 			"Lint's quick fixes are not ported.",
 		}}
 }
@@ -65,8 +66,9 @@ func (r *UnsafeLifecycleWhenUsageRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "UnsafeLifecycleWhenUsage", RuleSet: "android-lint", DefaultActive: true,
 		KnownLimitations: []string{
 			"Suspend calls are calls of same-file suspend functions the call can reach (receiverless calls of " +
-				"functions in an enclosing scope, calls on a value declared as that same-file class, and same-file " +
-				"extensions), of the kotlinx.coroutines top-level suspend " +
+				"functions in an enclosing scope or inherited from a same-file supertype, calls on a value declared as " +
+				"that same-file class, and same-file extensions; a receiverless call inside `with(other) { }` or " +
+				"`other.run { }` is not attributed to `other`), of the kotlinx.coroutines top-level suspend " +
 				"functions, and of suspend members (await, first, collect, send, ...) on a value declared as a " +
 				"kotlinx.coroutines Flow, Channel, Deferred or Job; " +
 				"View access is a call or property on a value declared as an android.view.View subclass. Calls are " +
@@ -376,9 +378,75 @@ func axlAssignedBetween(file *scanner.File, node, decl uint32, name string, from
 	for _, target := range targets {
 		if at := file.FlatStartByte(target); at > from && at < to {
 			if id := flatFirstNamedChild(file, target); decl == 0 || id == 0 || acrValueDeclaration(file, id, name) == decl {
+				if axlAssignmentKeepsSmartCast(file, target, node) {
+					continue
+				}
 				return true
 			}
 		}
+	}
+	return false
+}
+
+// axlAssignmentKeepsSmartCast reports whether the assignment target belongs to leaves its variable non-null: after
+// `x = rhs` Kotlin types x as rhs's type, so a right side that is provably non-null leaves a smart cast in place
+// (`if (x != null) { x = "a"; live.value = x }`). Any other right side ends it: the `null` literal, a nullable
+// value, and every shape this check cannot type (an index, a member call, an elvis, a safe call). An assignment
+// whose right side contains node is skipped (it keeps the cast): node is then being asked about as part of that
+// very right side, and `x = x` would otherwise ask whether x is null-checked while answering that question.
+func axlAssignmentKeepsSmartCast(file *scanner.File, target, node uint32) bool {
+	assignment, ok := file.FlatParent(target)
+	if !ok || file.FlatType(assignment) != "assignment" {
+		return false
+	}
+	rhs := flatLastNamedChild(file, assignment)
+	if rhs == 0 || rhs == target {
+		return false
+	}
+	if flatNodeContains(file, rhs, node) {
+		return true
+	}
+	return axlExprProvablyNonNull(file, rhs)
+}
+
+// axlExprProvablyNonNull reports whether an expression is provably non-null from source: a literal or string
+// template, `e!!`, a name declared with a non-nullable type (or a nullable one a null check still covers there), or a
+// call of a same-file function declared to return a non-nullable type.
+func axlExprProvablyNonNull(file *scanner.File, expr uint32) bool {
+	expr = acrUnwrapParens(file, expr)
+	switch file.FlatType(expr) {
+	case "string_literal", "integer_literal", "real_literal", "boolean_literal", "character_literal", "long_literal",
+		"hex_literal", "bin_literal":
+		return true
+	case "postfix_expression":
+		return strings.HasSuffix(strings.TrimSpace(file.FlatNodeText(expr)), "!!")
+	case "simple_identifier":
+		decl := acrValueDeclaration(file, expr, file.FlatNodeText(expr))
+		if decl == 0 {
+			return false
+		}
+		t := acrDeclaredType(file, decl)
+		if t == 0 {
+			return false
+		}
+		// A nullable name is non-null where a null check still holds.
+		return file.FlatType(t) != "nullable_type" || axlNameNullChecked(file, expr, file.FlatNodeText(expr))
+	case "call_expression":
+		name, _, hasReceiver := acrCallCallee(file, expr)
+		if hasReceiver {
+			return false
+		}
+		fn := acrSingleTopLevelFunction(file, name)
+		if fn == 0 {
+			if decls := acrFunctionDecls(file, name); len(decls) == 1 {
+				fn = decls[0]
+			}
+		}
+		if fn == 0 {
+			return false
+		}
+		rt := acrFunctionReturnType(file, fn)
+		return rt != 0 && file.FlatType(rt) != "nullable_type"
 	}
 	return false
 }
@@ -886,10 +954,21 @@ func axlCalledSameFileFunctions(file *scanner.File, call uint32, name string, ha
 		}
 	}
 	var out []uint32
+	var inherited map[uint32]bool // class bodies of the same-file supertypes of the classes holding the call
 	for _, fn := range all {
 		container, ok := file.FlatParent(fn)
 		if !ok {
 			continue
+		}
+		if !hasReceiver && !axlIsExtensionFunction(file, fn) && !flatNodeContains(file, container, call) {
+			// A member the enclosing class inherits from a same-file superclass or interface (#2125).
+			if inherited == nil {
+				inherited = axlInheritedClassBodies(file, call)
+			}
+			if inherited[container] && !acrFunctionHasModifier(file, fn, "private") {
+				out = append(out, fn)
+				continue
+			}
 		}
 		switch {
 		case axlIsExtensionFunction(file, fn):
@@ -906,6 +985,38 @@ func axlCalledSameFileFunctions(file *scanner.File, call uint32, name string, ha
 		}
 	}
 	return out
+}
+
+// axlInheritedClassBodies returns the class bodies of the same-file supertypes, as far as eight levels up, of every
+// class that holds node: the members a receiverless call inside those classes can reach without declaring them.
+func axlInheritedClassBodies(file *scanner.File, node uint32) map[uint32]bool {
+	bodies := map[uint32]bool{}
+	seen := map[uint32]bool{}
+	var level []uint32
+	for p, ok := file.FlatParent(node); ok; p, ok = file.FlatParent(p) {
+		if t := file.FlatType(p); t == "class_declaration" || t == "object_declaration" {
+			seen[p] = true
+			level = append(level, p)
+		}
+	}
+	for depth := 0; depth < 8 && len(level) > 0; depth++ {
+		var next []uint32
+		for _, cls := range level {
+			for _, st := range returnThisSupertypes(file, cls) {
+				decl := lintSameFileClassOrObjectJS(file, st.simple)
+				if decl == 0 || seen[decl] {
+					continue
+				}
+				seen[decl] = true
+				if body, ok := file.FlatFindChild(decl, "class_body"); ok {
+					bodies[body] = true
+				}
+				next = append(next, decl)
+			}
+		}
+		level = next
+	}
+	return bodies
 }
 
 // axlExtensionReceiverType returns the receiver type an extension function declares, as written.

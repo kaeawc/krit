@@ -121,8 +121,8 @@ func slackIsFrameworkView(fqn string) bool {
 
 var slackJavaImportRe = regexp.MustCompile(`(?m)^\s*import\s+([A-Za-z_][\w.]*)\s*;`)
 
-// slackJavaFileImports returns a Java source file's single-type imports by simple name, memoized for one request
-// under its path, size and modification time, so an edited file is reread.
+// slackJavaFileImports returns a Java source file's single-type imports by simple name, read outside comments (#2153),
+// memoized for one request under its path, size and modification time, so an edited file is reread.
 func slackJavaFileImports(path string) map[string]string {
 	st, err := os.Stat(path)
 	if err != nil {
@@ -132,7 +132,7 @@ func slackJavaFileImports(path string) map[string]string {
 	return filefacts.RequestFact(fileFactsCache(), key, slotSlackJavaImports, func() map[string]string {
 		out := map[string]string{}
 		if data, err := os.ReadFile(path); err == nil {
-			for _, m := range slackJavaImportRe.FindAllStringSubmatch(string(data), -1) {
+			for _, m := range slackJavaImportRe.FindAllStringSubmatch(stripSourceComments(string(data)), -1) {
 				out[m[1][strings.LastIndexByte(m[1], '.')+1:]] = m[1]
 			}
 		}

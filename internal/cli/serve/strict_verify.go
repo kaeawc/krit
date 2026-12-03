@@ -41,6 +41,7 @@ type strictVerifyAnalyzeResponse struct {
 	start       time.Time
 	cold        bool
 	dirtyN      int
+	dirty       []string // drained from the workspace; restored when the run does not complete (#2162)
 	releaseLock func()
 }
 
@@ -48,6 +49,12 @@ var _ daemon.RawResponseWriter = (*strictVerifyAnalyzeResponse)(nil)
 
 func (r *strictVerifyAnalyzeResponse) WriteRawResponse(ctx context.Context, w io.Writer) error {
 	defer r.releaseLock()
+	completed := false
+	defer func() {
+		if !completed {
+			r.state.workspace.RestoreDirty(r.dirty)
+		}
+	}()
 
 	// Phase 1: daemon-state analyze (RunProjectAnalysis to keep raw
 	// pre-fixup findings around for the comparison; we re-format
@@ -82,6 +89,7 @@ func (r *strictVerifyAnalyzeResponse) WriteRawResponse(ctx context.Context, w io
 	if err != nil {
 		return daemon.WriteErrorResponseLine(w, "strict-verify daemon format: "+err.Error())
 	}
+	completed = true
 	r.state.coldDone.Store(true)
 	xfile := r.state.workspace.CrossFileStats()
 

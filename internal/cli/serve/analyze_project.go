@@ -135,6 +135,7 @@ func handleAnalyzeProject(ctx context.Context, state *daemonState, raw json.RawM
 
 	in, err := state.buildProjectInput(args, backend)
 	if err != nil {
+		state.workspace.RestoreDirty(dirty)
 		state.analyzeMu.Unlock()
 		return nil, err
 	}
@@ -158,6 +159,7 @@ func handleAnalyzeProject(ctx context.Context, state *daemonState, raw json.RawM
 			start:       start,
 			cold:        cold,
 			dirtyN:      len(dirty),
+			dirty:       dirty,
 			releaseLock: state.analyzeMu.Unlock,
 		}, nil
 	}
@@ -167,6 +169,7 @@ func handleAnalyzeProject(ctx context.Context, state *daemonState, raw json.RawM
 		start:           start,
 		cold:            cold,
 		dirtyN:          len(dirty),
+		dirty:           dirty,
 		profileDispatch: args.ProfileDispatch,
 		cpuProfilePath:  args.CPUProfilePath,
 		memProfilePath:  args.MemProfilePath,
@@ -260,6 +263,7 @@ type streamingAnalyzeResponse struct {
 	start           time.Time
 	cold            bool
 	dirtyN          int
+	dirty           []string // drained from the workspace; restored when the run does not complete (#2162)
 	profileDispatch bool
 	cpuProfilePath  string
 	memProfilePath  string
@@ -289,6 +293,12 @@ func (r *streamingAnalyzeResponse) addFirStats(stats *daemon.AnalyzeProjectStats
 
 func (r *streamingAnalyzeResponse) WriteRawResponse(ctx context.Context, w io.Writer) error {
 	defer r.releaseLock()
+	completed := false
+	defer func() {
+		if !completed {
+			r.state.workspace.RestoreDirty(r.dirty)
+		}
+	}()
 
 	cpuProfile, profileWarnings := startDaemonCPUProfile(r.cpuProfilePath)
 
@@ -306,6 +316,7 @@ func (r *streamingAnalyzeResponse) WriteRawResponse(ctx context.Context, w io.Wr
 		// caller will close it after seeing the error.
 		return err
 	}
+	completed = true
 	r.state.coldDone.Store(true)
 	xfile := r.state.workspace.CrossFileStats()
 

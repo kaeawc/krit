@@ -745,6 +745,22 @@ func (w *WorkspaceState) DrainDirty() []string {
 	return paths
 }
 
+// RestoreDirty puts paths DrainDirty returned back into the dirty set, for a run that drained them and then failed
+// or was cancelled before it analyzed them (#2162). Paths touched since the drain stay dirty too.
+func (w *WorkspaceState) RestoreDirty(paths []string) {
+	if w == nil || len(paths) == 0 {
+		return
+	}
+	w.mu.Lock()
+	if w.dirty == nil {
+		w.dirty = make(map[string]struct{}, len(paths))
+	}
+	for _, p := range paths {
+		w.dirty[p] = struct{}{}
+	}
+	w.mu.Unlock()
+}
+
 // InvalidateAll drops every cached entry. Used when the workspace
 // itself becomes stale (e.g. a future fsnotify path detects a config
 // change that affects all parses).

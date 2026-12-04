@@ -82,6 +82,8 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 			return firchecks.StartPass(ctx, r.firPassOptions(parsed)), nil
 		}
 	}
+	// Run rejects invalid scope flags before the scan starts.
+	onlyScope, excludeScope, _ := parseScopeFlags(r.f)
 	return pipeline.ProjectInput{
 		Args: pipeline.ProjectArgs{
 			Config:              r.cfg,
@@ -106,6 +108,8 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 			NoTypeOracle:       *r.f.NoTypeOracle,
 			NoCacheOracle:      *r.f.NoCacheOracle,
 			CustomRuleJars:     parseCustomRuleJars(*r.f.CustomRuleJars),
+			OnlyScope:          onlyScope,
+			ExcludeScope:       excludeScope,
 			TargetedResolution: r.depthPreset == DepthThorough,
 			ProfileDispatch:    *r.f.ProfileDispatch,
 			EmitPerFileStats:   true,

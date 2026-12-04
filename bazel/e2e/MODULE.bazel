@@ -58,3 +58,13 @@ maven.install(
     ],
     use_starlark_android_rules = True,
 )
+
+# krit-rule-api, which //custom_rules's Kotlin custom rules compile against.
+# The rule jar has no Krit-SDK-Version manifest attribute, so krit-fir loads
+# it whatever its own krit-rule-api version is.
+maven.install(
+    name = "krit_e2e_maven",
+    artifacts = ["dev.jasonpearson.krit:krit-rule-api:0.5.0"],
+    repositories = ["https://maven-central.storage-download.googleapis.com/maven2"],
+)
+use_repo(maven, "krit_e2e_maven")

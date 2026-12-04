@@ -5,6 +5,7 @@ exports_files([
     "krit_project.bzl",
     "krit_test.bzl",
     "android.bzl",
+    "custom_rules.bzl",
     "kotlin.bzl",
     "model.bzl",
     "toolchain.bzl",

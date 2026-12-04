@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -30,7 +31,7 @@ const (
 )
 
 func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host ProjectHostState, indexResult IndexResult, crossFileResult *CrossFileResult, bundleHit bool) error {
-	if len(args.CustomRuleJars) == 0 || bundleHit {
+	if len(args.CustomRuleJars) == 0 || bundleHit || !hasKtFile(indexResult.KotlinFiles) {
 		return nil
 	}
 	daemon := indexResult.Daemon
@@ -48,7 +49,7 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 	if err := reportPluginDiagnostics(host.Reporter, list.Diagnostics); err != nil {
 		return err
 	}
-	ruleIDs, ruleOptions := selectPluginRules(list.Rules, args.Config)
+	ruleIDs, ruleOptions := selectPluginRules(list.Rules, args.Config, args.OnlyScope, args.ExcludeScope)
 	if len(ruleIDs) == 0 {
 		return nil
 	}
@@ -391,15 +392,30 @@ func buildCrossFilePayload(index *scanner.CodeIndex) *oracle.PluginCrossFileProf
 	return out
 }
 
+// hasKtFile reports whether files holds a `.kt` file. Without one the scan
+// has no Kotlin source root, so the custom-rule daemon is never started.
+func hasKtFile(files []*scanner.File) bool {
+	for _, f := range files {
+		if f != nil && filepath.Ext(f.Path) == ".kt" {
+			return true
+		}
+	}
+	return false
+}
+
 // selectPluginRules picks which jar-loaded rules to dispatch and collects
 // each rule's configured options from `pluginRules:` in krit.yml. A rule
 // is skipped when the user explicitly set `active: false`; the absence of
-// any pluginRules entry preserves the daemon's default activation.
-func selectPluginRules(loaded []oracle.PluginRuleDescriptor, cfg *config.Config) ([]string, map[string]map[string]interface{}) {
+// any pluginRules entry preserves the daemon's default activation, and
+// when its scope (rules.PluginRuleScope) is outside only or in exclude.
+func selectPluginRules(loaded []oracle.PluginRuleDescriptor, cfg *config.Config, only, exclude rules.ScopeSet) ([]string, map[string]map[string]interface{}) {
 	ruleIDs := make([]string, 0, len(loaded))
 	options := map[string]map[string]interface{}{}
 	for _, rule := range loaded {
 		if rule.RuleID == "" {
+			continue
+		}
+		if !rules.ScopeAdmits(only, exclude, rules.PluginRuleScope(rule.Needs)) {
 			continue
 		}
 		if active := cfg.IsPluginRuleActive(rule.RuleID); active != nil && !*active {

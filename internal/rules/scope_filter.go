@@ -121,14 +121,33 @@ func FilterByScope(in []*api.Rule, only, exclude ScopeSet) []*api.Rule {
 	}
 	out := make([]*api.Rule, 0, len(in))
 	for _, r := range in {
-		scope := RuleScope(r)
-		if only != nil && !only[scope] {
-			continue
+		if ScopeAdmits(only, exclude, RuleScope(r)) {
+			out = append(out, r)
 		}
-		if exclude[scope] {
-			continue
-		}
-		out = append(out, r)
 	}
 	return out
+}
+
+// ScopeAdmits reports whether a rule of scope s passes the --only-scope set
+// only (when non-nil) and the --exclude-scope set exclude.
+func ScopeAdmits(only, exclude ScopeSet, s api.Scope) bool {
+	return (only == nil || only[s]) && !exclude[s]
+}
+
+// PluginRuleScope is the dispatcher scope of a Kotlin custom rule (loaded
+// with --custom-rule-jars) from the krit-rule-api capabilities it declares.
+// A rule that reads cross-file or module-index facts depends on other files,
+// so it is project scope like the built-in rules with those needs; every
+// other custom rule reports on one Kotlin file at a time and is file scope.
+func PluginRuleScope(needs []string) api.Scope {
+	scope := api.ScopePerFileNode
+	for _, need := range needs {
+		switch need {
+		case "NEEDS_CROSS_FILE":
+			return api.ScopeCrossFile
+		case "NEEDS_MODULE_INDEX":
+			scope = api.ScopeModuleIndex
+		}
+	}
+	return scope
 }

@@ -22,7 +22,7 @@ import (
 
 func TestRunKotlinPluginRulesRequiresDaemonWhenJarsConfigured(t *testing.T) {
 	args := ProjectArgs{CustomRuleJars: []string{"/tmp/does-not-exist.jar"}}
-	indexResult := IndexResult{}
+	indexResult := IndexResult{KotlinFiles: []*scanner.File{{Path: "src/A.kt"}}}
 	crossFile := &CrossFileResult{}
 
 	err := runKotlinPluginRulesAndMerge(context.Background(), args, ProjectHostState{}, indexResult, crossFile, false)
@@ -44,6 +44,22 @@ func TestRunKotlinPluginRulesRequiresDaemonWhenJarsConfigured(t *testing.T) {
 func TestRunKotlinPluginRulesNoOpWhenNoJars(t *testing.T) {
 	if err := runKotlinPluginRulesAndMerge(context.Background(), ProjectArgs{}, ProjectHostState{}, IndexResult{}, &CrossFileResult{}, false); err != nil {
 		t.Fatalf("unexpected error with empty jars: %v", err)
+	}
+}
+
+// A scan with no .kt file (Java only, resources only, or only .kts) skips
+// custom rules, so it needs no krit-fir daemon and keeps its findings.
+func TestRunKotlinPluginRulesNoOpWithoutKtFiles(t *testing.T) {
+	args := ProjectArgs{CustomRuleJars: []string{"/tmp/does-not-exist.jar"}}
+	for name, files := range map[string][]*scanner.File{
+		"none":     nil,
+		"kts only": {{Path: "build.gradle.kts"}, nil},
+	} {
+		crossFile := &CrossFileResult{}
+		indexResult := IndexResult{KotlinFiles: files}
+		if err := runKotlinPluginRulesAndMerge(context.Background(), args, ProjectHostState{}, indexResult, crossFile, false); err != nil {
+			t.Errorf("%s: unexpected error without a daemon: %v", name, err)
+		}
 	}
 }
 
@@ -245,7 +261,7 @@ func TestSelectPluginRulesSkipsDisabledAndCollectsOptions(t *testing.T) {
 		},
 	})
 
-	ids, opts := selectPluginRules(loaded, cfg)
+	ids, opts := selectPluginRules(loaded, cfg, nil, nil)
 
 	wantIDs := []string{"acme.NoFixme", "acme.OptInOnly"}
 	if !reflect.DeepEqual(ids, wantIDs) {
@@ -264,12 +280,45 @@ func TestSelectPluginRulesNilConfigKeepsEveryRuleWithoutOptions(t *testing.T) {
 		{RuleID: "acme.A"},
 		{RuleID: "acme.B"},
 	}
-	ids, opts := selectPluginRules(loaded, nil)
+	ids, opts := selectPluginRules(loaded, nil, nil, nil)
 	if !reflect.DeepEqual(ids, []string{"acme.A", "acme.B"}) {
 		t.Fatalf("ruleIDs = %v, want passthrough", ids)
 	}
 	if len(opts) != 0 {
 		t.Fatalf("ruleOptions = %v, want empty", opts)
+	}
+}
+
+// --only-scope splits custom rules the way it splits built-in ones: rules
+// needing cross-file or module-index facts are project scope, the rest file
+// scope, so a file shard and a project shard together run each rule once.
+func TestSelectPluginRulesHonoursScopeFilter(t *testing.T) {
+	loaded := []oracle.PluginRuleDescriptor{
+		{RuleID: "acme.NoTodo"},
+		{RuleID: "acme.Typed", Needs: []string{"NEEDS_RESOLVER", "NEEDS_FIR"}},
+		{RuleID: "acme.Unused", Needs: []string{"NEEDS_CROSS_FILE"}},
+		{RuleID: "acme.Modules", Needs: []string{"NEEDS_GRADLE", "NEEDS_MODULE_INDEX"}},
+	}
+	file, _ := rules.ParseScopeSet(rules.ScopeGroupFile)
+	project, _ := rules.ParseScopeSet(rules.ScopeGroupProject)
+	crossFile, _ := rules.ParseScopeSet("cross-file")
+	for _, tc := range []struct {
+		name          string
+		only, exclude rules.ScopeSet
+		want          []string
+	}{
+		{"no filter", nil, nil, []string{"acme.NoTodo", "acme.Typed", "acme.Unused", "acme.Modules"}},
+		{"only file", file, nil, []string{"acme.NoTodo", "acme.Typed"}},
+		{"only project", project, nil, []string{"acme.Unused", "acme.Modules"}},
+		{"exclude project", nil, project, []string{"acme.NoTodo", "acme.Typed"}},
+		{"only cross-file", crossFile, nil, []string{"acme.Unused"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids, _ := selectPluginRules(loaded, nil, tc.only, tc.exclude)
+			if !reflect.DeepEqual(ids, tc.want) {
+				t.Fatalf("ruleIDs = %v, want %v", ids, tc.want)
+			}
+		})
 	}
 }
 

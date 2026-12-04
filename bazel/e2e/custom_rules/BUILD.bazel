@@ -1,0 +1,126 @@
+load("@krit//:defs.bzl", "krit_project_report", "krit_test")
+load("@rules_java//java:java_library.bzl", "java_library")
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load(":custom_rules_report_test.bzl", "custom_rules_report_test", "with_custom_rules")
+
+# Two Kotlin custom rules built against krit-rule-api from Maven Central:
+# e2e.NoFixme (file scope) and e2e.UnusedMarker (NEEDS_CROSS_FILE, project
+# scope). The META-INF/services file is written by hand. krit-fir provides
+# krit-rule-api and the Kotlin stdlib at run time, so only this jar loads.
+kt_jvm_library(
+    name = "rules",
+    srcs = glob(["rules/*.kt"]),
+    resource_strip_prefix = "custom_rules/rules",
+    resources = ["rules/META-INF/services/dev.jasonpearson.krit.api.KritRule"],
+    tags = ["no-krit"],
+    deps = ["@krit_e2e_maven//:dev_jasonpearson_krit_krit_rule_api"],
+)
+
+kt_jvm_library(
+    name = "lib",
+    srcs = ["lib/Markers.kt"],
+)
+
+kt_jvm_library(
+    name = "app",
+    srcs = ["app/App.kt"],
+    deps = [":lib"],
+)
+
+# krit_aspect with --@krit//:custom_rules: //custom_rules:app's report has the
+# file-scope rule's finding; //custom_rules:lib's has neither rule's, since
+# the cross-file rule is left to krit_project_report.
+custom_rules_report_test(
+    name = "app_aspect_report_test",
+    custom_rules = ":rules",
+    expect = ["e2e.NoFixme"],
+    reject = ["e2e.UnusedMarker"],
+    target = ":app",
+)
+
+custom_rules_report_test(
+    name = "lib_aspect_report_test",
+    custom_rules = ":rules",
+    reject = [
+        "e2e.NoFixme",
+        "e2e.UnusedMarker",
+    ],
+    target = ":lib",
+)
+
+# A target with no .kt file skips custom rules and still gets a report, with
+# and without FIR.
+java_library(
+    name = "java_only",
+    srcs = ["java/Plain.java"],
+)
+
+custom_rules_report_test(
+    name = "java_only_aspect_report_test",
+    custom_rules = ":rules",
+    reject = ["e2e.NoFixme"],
+    target = ":java_only",
+)
+
+custom_rules_report_test(
+    name = "java_only_no_fir_aspect_report_test",
+    custom_rules = ":rules",
+    fir = False,
+    reject = ["e2e.NoFixme"],
+    target = ":java_only",
+)
+
+# Has the file-scope rule's finding, so it fails; run only through
+# custom_rules_krit_test_test, which expects that.
+krit_test(
+    name = "app_krit_test",
+    custom_rules = [":rules"],
+    tags = ["manual"],
+    targets = [":app"],
+)
+
+sh_test(
+    name = "custom_rules_krit_test_test",
+    srcs = ["custom_rules_krit_test_test.sh"],
+    args = ["$(rootpath :app_krit_test)"],
+    data = [":app_krit_test"],
+)
+
+# The cross-file rule over the whole build: LonelyMarker is used nowhere,
+# UsedMarker by //custom_rules:app.
+krit_project_report(
+    name = "project_report",
+    custom_rules = [":rules"],
+    fail_on_findings = "false",
+    deps = [":app"],
+)
+
+sh_test(
+    name = "custom_rules_project_report_test",
+    srcs = ["custom_rules_project_report_test.sh"],
+    args = ["$(rootpaths :project_report)"],
+    data = [":project_report"],
+)
+
+# The same report with no custom_rules attribute: it takes the rules, the
+# krit-fir jar and the JDK from --@krit//:custom_rules.
+krit_project_report(
+    name = "flag_project_report",
+    fail_on_findings = "false",
+    tags = ["manual"],
+    deps = [":app"],
+)
+
+with_custom_rules(
+    name = "flag_project_report_files",
+    custom_rules = ":rules",
+    target = ":flag_project_report",
+)
+
+sh_test(
+    name = "custom_rules_flag_project_report_test",
+    srcs = ["custom_rules_project_report_test.sh"],
+    args = ["$(rootpaths :flag_project_report_files)"],
+    data = [":flag_project_report_files"],
+)

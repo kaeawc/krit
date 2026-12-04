@@ -235,7 +235,8 @@ common --tool_java_runtime_version=remotejdk_21
 | `--@krit//:baseline=//:krit-baseline.xml` | Baseline of known findings (`--baseline`). |
 | `--@krit//:fail_on_findings` | Adds a [validation action](https://bazel.build/extending/rules#validation_actions) per target that fails the build when the target has findings, printing them. It runs with Bazel's default `--run_validations`. |
 | `--@krit//:scope=all` | Run every rule per target, not only the file-scope ones (see below). |
-| `--@krit//:fir=false` | Go-only analysis, without the JDK or krit-fir. |
+| `--@krit//:custom_rules=//tools/krit:rules` | Kotlin custom rules to load (`--custom-rule-jars`); see [Kotlin custom rules](#kotlin-custom-rules-in-bazel). |
+| `--@krit//:fir=false` | Go-only analysis, without the JDK or krit-fir (custom rules still run in krit-fir). |
 | `--@krit//:worker=false` | No persistent worker: each Krit action starts its own krit-fir JVM. |
 | `--@krit//:large_target_sources=400` | Actions that scan at least this many files run in the `krit_large` exec group (see below). |
 | `--@krit//:min_sdk_version=N`, `--@krit//:target_sdk_version=N` | The Android `minSdk` / `targetSdk` of sources whose own manifest declares none (`krit --min-sdk` / `--target-sdk`). Bazel builds often set them only on the `android_binary`; an `android_binary`'s own action uses its `manifest_values` when they are numbers. `krit_project_report` reads them too, and `krit_test` takes the krit flags in `args`. |
@@ -274,7 +275,7 @@ which suits a build with one target per module and no cross-target rules.
 A Krit action's key includes its sources and `.srcjar`s, its deps' compile
 jars, its Kotlin settings and compiler plugin jars, `android.jar`, the R
 jars and its manifest and resources, krit, the krit-fir jar, the Java
-runtime, `krit.yml`, the baseline, the `--@krit//` flags that shape its
+runtime, `krit.yml`, the baseline, the custom rule jars, the `--@krit//` flags that shape its
 command line, and, with remote execution, the execution platform's
 properties. Every path in its command line and in the model it reads is
 relative to the execution root, and the reports name workspace-relative
@@ -339,9 +340,10 @@ krit_project_report(
 
 It collects the main repository's `srcs`, `manifest` and `resource_files` of
 `deps` and of everything they depend on (`deps`, `exports`, `runtime_deps`,
-`associates`) and runs one Go-only krit action (no JVM) that writes
+`associates`) and runs one krit action that writes
 `krit_project.krit.sarif` and `.krit.txt`. Bazel caches it until one of those
-files, or the config, changes. `config` defaults to `--@krit//:config`;
+files, or the config, changes. The action is Go-only (no JVM) unless it
+loads custom rules (see below). `config` defaults to `--@krit//:config`;
 `fail_on_findings` (`auto`, `true`, `false`) adds a validation action, `auto`
 following `--@krit//:fail_on_findings`. `srcs` adds files outside the graph.
 Together with `krit_aspect` it reports what one whole-repository krit run
@@ -354,6 +356,66 @@ file scan paths krit discovers it from the nearest directory above the
 execution root. A file in no such build has no module graph. This action's
 files sit below the execution root, which holds no BUILD files in a sandbox,
 so the graph is empty here and those rules find nothing yet (#1694).
+
+### Kotlin custom rules in Bazel
+
+[Kotlin custom rules](external-rules.md) load in every krit action:
+
+```starlark
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+
+kt_jvm_library(
+    name = "rules",
+    srcs = glob(["src/*.kt"]),
+    resource_strip_prefix = "tools/krit/res",
+    resources = ["res/META-INF/services/dev.jasonpearson.krit.api.KritRule"],
+    tags = ["no-krit"],
+    deps = ["@maven//:dev_jasonpearson_krit_krit_rule_api"],
+)
+```
+
+- `krit_aspect`: `--@krit//:custom_rules=//tools/krit:rules`.
+- `krit_test(..., custom_rules = ["//tools/krit:rules"])`: the test fails on
+  a custom rule's finding like on any other. It runs every custom rule.
+- `krit_project_report(..., custom_rules = [...])`, which defaults to
+  `--@krit//:custom_rules`.
+
+A `kt_jvm_library` or `java_library` gives its own jar, a `.jar` file or a
+filegroup its `.jar` files. krit-fir loads each jar in a class loader of its
+own whose parent provides krit-rule-api, the Kotlin stdlib and the Kotlin
+compiler, so a rule's other dependencies must be inside its jar (a
+`_deploy.jar`, say). Write the `META-INF/services` file yourself for now;
+Bazel adds no `Krit-SDK-Version` manifest attribute, which krit reports as a
+warning and still loads the jar.
+
+The rule jars are inputs of every Krit action, so editing a rule re-runs
+them all and an unchanged one stays a cache hit. Custom rules run in
+krit-fir, so the actions need its jar and the Java runtime even with
+`--@krit//:fir=false`, and a `krit_project_report` with custom rules is no
+longer Go-only. Each krit request starts its own krit-fir host for the
+rules, so a persistent worker never runs a rule jar it loaded for an
+earlier action.
+
+The scopes split like the built-in rules' (`--only-scope`): a custom rule
+declaring `NEEDS_CROSS_FILE` or `NEEDS_MODULE_INDEX` is project scope and
+runs in `krit_project_report`; every other one is file scope and runs in
+`krit_aspect`'s per-target actions. The krit-fir host compiles only the
+action's own `.kt` files, never their undeclared neighbours, its deps'
+sources or the build's Java files, and a `NEEDS_RESOLVER` rule's `resolver`
+comes from that compile. Only a `krit_aspect` action with FIR on (the
+default) gives the compile a classpath, its target's deps' jars. In
+`krit_project_report` and in `krit_aspect` with `--@krit//:fir=false` it has
+none, so the resolver knows only the declarations of those `.kt` files:
+a call into a Java class or a library type resolves to null. An action with
+no `.kt` file (a Java-only or resource-only target, or only `.kts` files)
+skips custom rules and reports the built-in rules' findings.
+
+With `--@krit//:custom_rules` and no `custom_rules` attribute,
+`krit_project_report` takes its JDK from a target shared by every report,
+which picks its execution platform without the report's
+`exec_compatible_with`. A report that sets `exec_compatible_with` can then
+run on a platform whose JDK it was not given; set its `custom_rules`
+attribute instead, whose JDK follows the report's own execution platform.
 
 ### Exporting a model for krit, the LSP and MCP
 

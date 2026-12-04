@@ -125,6 +125,11 @@ type ProjectArgs struct {
 	// CustomRuleJars are Kotlin custom-rule plugin jars loaded by the
 	// krit-fir daemon and merged into the standard finding stream.
 	CustomRuleJars []string
+	// OnlyScope and ExcludeScope mirror --only-scope and --exclude-scope for
+	// the custom rules (rules.PluginRuleScope); ActiveRules is already
+	// filtered by them. Nil sets filter nothing.
+	OnlyScope    rules.ScopeSet
+	ExcludeScope rules.ScopeSet
 	// InputTypesPath mirrors --input-types: an explicit oracle JSON
 	// path that bypasses the krit-fir JVM (one-shot or daemon) and
 	// loads the prebuilt facts directly. When non-empty the daemon

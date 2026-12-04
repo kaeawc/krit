@@ -176,6 +176,31 @@ func TestGroupShardsFit(t *testing.T) {
 	}
 }
 
+// A warm rerun analyzes only its stale units, on a layout sized from them: with four threads per JVM
+// on 64 GB, the full plan of one 6000-file unit and seven 100-file units fits two JVMs of 13107 MB, but
+// the 6000-file unit stale alone runs on one JVM of 5120 MB, so the run must take the default flow.
+func TestGroupStaleUnitsFit(t *testing.T) {
+	t.Setenv("KRIT_WORKER_THREADS", "4")
+	withMemoryMB(t, 64<<10)
+	plan := []Unit{{Spec: firchecks.ModuleSpec{ID: ":c0:group"}, Files: 6000}}
+	for i := 1; i < 8; i++ {
+		plan = append(plan, Unit{Spec: firchecks.ModuleSpec{ID: fmt.Sprintf(":c%d:group", i)}, Files: 100})
+	}
+	in := Input{Workers: 8, Groups: true}
+	if fits, why := groupShardsFit(in.Workers, plan, nil); !fits {
+		t.Fatalf("full plan: %s", why)
+	}
+	if why := groupStaleFit(in, plan[:1], nil); !strings.Contains(why, "more than its 5120 MB heap (largest: :c0:group)") {
+		t.Fatalf("large unit stale alone: reason = %q; want the memory gate to refuse", why)
+	}
+	if why := groupStaleFit(in, plan[1:], nil); why != "" {
+		t.Fatalf("small units stale: %s", why)
+	}
+	if why := groupStaleFit(Input{Workers: 8}, plan[:1], nil); why != "" {
+		t.Fatalf("default flow: %s; want no stale gate", why)
+	}
+}
+
 // A groups run covers the files no planned source set owns with residual units
 // compiled with the merged session's settings, as the merged compile covers
 // them: a root the model does not export takes its project's module as the
@@ -213,6 +238,25 @@ func TestGroupResidualsUseTheMergedSettings(t *testing.T) {
 	// The default modes keep leaving a file outside every project uncovered.
 	if n := ResidualUnits(model, planned, []string{stray}); len(n) != 0 {
 		t.Fatalf("ResidualUnits = %+v; want none outside every project", n)
+	}
+}
+
+// A file outside every project takes the merged-settings unit as its template and keeps that unit's
+// own sources as context, so it still sees a class that has no built output (#2130).
+func TestGroupResidualsKeepTheFallbackSources(t *testing.T) {
+	model := &gradlemodel.Model{Projects: []gradlemodel.Project{{Path: ":core", Dir: "/r/core"}}}
+	merged := Unit{Spec: firchecks.ModuleSpec{ID: mergedUnitID, Kind: "main", SourceRoots: []string{"/r/core/src/main/kotlin"},
+		GeneratedSourceRoots: []string{"/r/core/build/gen"}, ContextSourceRoots: []string{"/r/lib/src/main/kotlin"}}}
+	got := groupResiduals(model, nil, []Unit{merged}, []string{"/r/tools/src/main/kotlin/T.kt"}, mergedCheck())
+	if len(got) != 1 {
+		t.Fatalf("residuals = %+v; want one outside every project", got)
+	}
+	want := []string{"/r/lib/src/main/kotlin", "/r/core/src/main/kotlin", "/r/core/build/gen"}
+	if !slices.Equal(got[0].Spec.ContextSourceRoots, want) {
+		t.Fatalf("context = %v; want %v", got[0].Spec.ContextSourceRoots, want)
+	}
+	if !slices.Equal(merged.Spec.ContextSourceRoots, []string{"/r/lib/src/main/kotlin"}) {
+		t.Fatalf("template context changed to %v", merged.Spec.ContextSourceRoots)
 	}
 }
 

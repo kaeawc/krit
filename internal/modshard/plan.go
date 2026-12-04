@@ -278,7 +278,7 @@ func ResidualUnits(model *gradlemodel.Model, units []Unit, files []string) []Uni
 
 // residualUnits is ResidualUnits; with fallback set (Groups runs), files outside every project, or in
 // a project with no unit, are analyzed like fallback instead of staying uncovered, and a residual root
-// in a project also sees that project's module sources as context, as the merged compile does.
+// also sees its template's sources as context, as the merged compile does.
 func residualUnits(model *gradlemodel.Model, units []Unit, files []string, fallback *Unit) []Unit {
 	templateOf := map[string]*Unit{}
 	for i := range units {
@@ -314,7 +314,7 @@ func residualUnits(model *gradlemodel.Model, units []Unit, files []string, fallb
 		}
 		spec.GeneratedSourceRoots = []string{}
 		spec.Fragments = nil
-		if fallback != nil && template != fallback {
+		if fallback != nil {
 			spec.ContextSourceRoots = slices.Concat(template.Spec.ContextSourceRoots, template.Spec.SourceRoots, template.Spec.GeneratedSourceRoots)
 		}
 		out = append(out, Unit{Spec: spec, Files: len(fs), ContextFiles: template.ContextFiles})

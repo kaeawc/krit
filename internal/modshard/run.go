@@ -142,6 +142,9 @@ func Run(ctx context.Context, in Input) (Result, error) {
 	res.CachedUnits = len(units) - len(stale)
 	lap("cache keys")
 	logf("verbose: module oracle: %d modules (%d cached, %d to analyze), %d dependency projects without a built jar\n", len(units), res.CachedUnits, len(stale), missing)
+	if res.Reason = groupStaleFit(in, stale, logf); res.Reason != "" {
+		return res, nil
+	}
 	if len(stale) > 0 {
 		failed, workers, _, err := analyze(ctx, in, stale, keyOf)
 		if err != nil {

@@ -402,3 +402,41 @@ func TestFirGroupShardsResidualsUseTheRequestClasspath(t *testing.T) {
 		t.Fatalf("groups findings differ from the default flow's\ndefault:\n%s\ngroups:\n%s", strings.Join(want, "\n"), strings.Join(got, "\n"))
 	}
 }
+
+// A file outside every project resolves against the merged-settings unit's own
+// sources in groups mode, as in the merged compile: here it calls label(), a
+// function of :core:main, which has no built output (#2130).
+func TestFirGroupShardsOutsideFilesSeeTheFallbackSources(t *testing.T) {
+	root := repoRoot(t)
+	jar := firchecks.FindFirJar([]string{root})
+	if jar == "" || !isExecutableJar(jar) {
+		t.Skip("krit-fir executable jar not found; run `cd tools/krit-fir && ./gradlew shadowJar`")
+	}
+	bin := buildVerdictKrit(t, root)
+	name := "tools/src/main/kotlin/tools/Label.kt"
+	project := writeGroupShardsProjectWith(t, map[string]string{
+		"core/src/main/kotlin/core/Api.kt": residualGroupShardsFiles["core/src/main/kotlin/core/Api.kt"],
+		name:                               "package tools\n\nimport core.label\n\nfun labelLen(): Int = label()!!.length\n",
+	})
+	gated := "verbose: FIR gated: " + filepath.Join(project, filepath.FromSlash(name))
+
+	want, def := runGroupShardsKrit(t, bin, jar, project, "")
+	if strings.Contains(def, gated) {
+		t.Fatalf("default flow gated %s; stderr:\n%s", name, def)
+	}
+	got, groups := runGroupShardsKrit(t, bin, jar, project, "groups")
+	if !strings.Contains(groups, "verbose: fir check: reusing the settings-group shards' check of ") {
+		t.Fatalf("groups: the check did not ride on the group units; stderr:\n%s", groups)
+	}
+	if strings.Contains(groups, gated) {
+		t.Fatalf("groups gated %s; want it resolved against the merged-settings unit's sources; stderr:\n%s", name, groups)
+	}
+	if !slices.ContainsFunc(got, func(l string) bool {
+		return strings.HasPrefix(l, name+":5:") && strings.Contains(l, " UnnecessaryNotNullOperator ")
+	}) {
+		t.Fatalf("groups: no UnnecessaryNotNullOperator at %s:5, which needs oracle facts:\n%s", name, strings.Join(got, "\n"))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("groups findings differ from the default flow's\ndefault:\n%s\ngroups:\n%s", strings.Join(want, "\n"), strings.Join(got, "\n"))
+	}
+}

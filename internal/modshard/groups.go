@@ -78,6 +78,19 @@ func groupShardPlan(in Input, units []Unit, model *gradlemodel.Model, check *che
 	return out, own, ""
 }
 
+// groupStaleFit is the memory gate for the units a Groups run analyzes, or "" when they fit or the run
+// is not a Groups run. A warm rerun compiles only its stale units, on a worker layout analyze sizes from
+// them, so a large stale unit can get a smaller heap than the full plan gave it.
+func groupStaleFit(in Input, stale []Unit, logf func(string, ...any)) string {
+	if !in.Groups || len(stale) == 0 {
+		return ""
+	}
+	if fits, why := groupShardsFit(in.Workers, stale, logf); !fits {
+		return fmt.Sprintf("%d stale units: %s", len(stale), why)
+	}
+	return ""
+}
+
 // unitMBPerFile estimates the heap one source file takes in a compile: the whole-repository compile
 // of a project of about 28,000 files peaked at about 26 GB.
 const unitMBPerFile = 1

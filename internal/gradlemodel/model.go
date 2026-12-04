@@ -103,7 +103,7 @@ func Load(dir string) (*Model, []string, error) {
 				continue
 			}
 			if staleProject(&project) {
-				warnings = append(warnings, fmt.Sprintf("%s: project %s no longer exists in the build: %s has no build script and none of its %d listed source directories or files exist; ignoring it (rerun kritExportModel, which removes it, or delete the file)",
+				warnings = append(warnings, fmt.Sprintf("%s: project %s no longer exists in the build: %s has no build script and none of its %d listed source directories or files exist; ignoring it (delete the file, or rerun kritExportModel --rerun-tasks: a plain rerun can be up to date and skip the cleanup)",
 					path, project.Path, project.Dir, listedSourceDirs(&project)))
 				continue
 			}

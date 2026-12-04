@@ -1109,8 +1109,10 @@ class KritPlugin : Plugin<Project> {
         ) {
             // Runs once per build, so a failure is reported once.
             buildModelFiles.onFailure {
-                Logging.getLogger(KritPlugin::class.java).warn("krit: cannot list the projects of this build ($it); kritExportModel will not " +
-                    "remove the model files of projects that left the build")
+                Logging.getLogger(KritPlugin::class.java).warn(
+                    "krit: cannot list the projects of this build ($it); kritExportModel will not " +
+                        "remove the model files of projects that left the build",
+                )
             }
             parameters.modelFiles.set(buildModelFiles.getOrDefault(emptySet()))
         }

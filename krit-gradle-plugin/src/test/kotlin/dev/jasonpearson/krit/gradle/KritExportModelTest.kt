@@ -1326,6 +1326,18 @@ class KritExportModelTest {
         assertTrue(other.isFile && unknown.isFile && broken.isFile)
     }
 
+    // On a case-insensitive file system a project renamed only in case (`:a` to `:A`) rewrites `a.json` in place, so
+    // the listing shows a name that is not the live `A.json`. A file that describes a live project stays, whatever
+    // its name (a distinct name here, so the test means the same on every file system).
+    @Test
+    fun `export keeps a file under another name that describes a project still in the build`() {
+        val root = prunedFixture("renamed")
+        run(root, "kritExportModel")
+        val alias = File(root, ".krit/gradle-model/a-renamed.json").apply { writeText(model(root, "a").readText()) }
+        run(root, "kritExportModel", "--rerun-tasks")
+        assertTrue(alias.isFile, "a model of the live project :a stays whatever its file name")
+    }
+
     @Test
     fun `a subset export leaves the other projects' models`() {
         val root = prunedFixture("subset")

@@ -19,8 +19,12 @@ import java.io.File
 
 internal fun modelPath(file: File): String = file.absoluteFile.normalize().path.replace('\\', '/')
 
-/** The model file name, without `.json`, of the project at [path]: `_root`, or `feature__login` for `:feature:login`. */
-internal fun modelFileName(path: String): String = if (path == ":") "_root" else path.removePrefix(":").replace(":", "__")
+/**
+ * The model file name, without `.json`, of the project at [path]: `_root`, or `feature__login` for
+ * `:feature:login`.
+ */
+internal fun modelFileName(path: String): String =
+    if (path == ":") "_root" else path.removePrefix(":").replace(":", "__")
 
 /** Prefix of the `generatedBy` field of every model file [KritExportModelTask] writes. */
 internal const val MODEL_GENERATOR = "krit-gradle-plugin"
@@ -153,17 +157,28 @@ abstract class KritExportModelTask : DefaultTask() {
     /**
      * Deletes the model files in [dir] that this plugin wrote for this build (same `rootDir`) and whose project is
      * no longer in it (#2165). Each project's export does it, so a subset run prunes too; a file another build or
-     * tool wrote, or one that cannot be read, stays.
+     * tool wrote, or one that cannot be read, stays. A file is kept when the project it describes is still in the
+     * build, whatever its name: on a case-insensitive file system a project renamed only in case (`:a` to `:A`)
+     * rewrites `a.json` in place, and that listing name is not in [live].
      */
     private fun removeModelsOfProjectsThatLeftTheBuild(dir: File) {
         if (!buildProjectsFingerprint.isPresent) return
         val live = buildProjects.orNull?.parameters?.modelFiles?.orNull?.takeIf { it.isNotEmpty() } ?: return
         val root = rootDir.get()
-        dir.listFiles { file -> file.isFile && file.name.endsWith(".json") && file.name !in live }?.forEach { file ->
+        val own = outputFile.get().asFile
+        val candidates = dir.listFiles { file -> file.isFile && file.name.endsWith(".json") && file.name !in live }
+        candidates?.forEach { file ->
+            if (runCatching { java.nio.file.Files.isSameFile(file.toPath(), own.toPath()) }.getOrDefault(false)) {
+                return@forEach
+            }
             val model = runCatching { JsonSlurper().parse(file) as? Map<*, *> }.getOrNull() ?: return@forEach
             val generator = model["generatedBy"] as? String ?: return@forEach
             if (!generator.startsWith("$MODEL_GENERATOR ") || model["rootDir"] != root) return@forEach
-            if (file.delete()) logger.lifecycle("krit: removed ${file.name}, the model of a project that left the build")
+            val paths = (model["projects"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.get("path") as? String }
+            if (paths.isNullOrEmpty() || paths.any { "${modelFileName(it)}.json" in live }) return@forEach
+            if (file.delete()) {
+                logger.lifecycle("krit: removed ${file.name}, the model of a project that left the build")
+            }
         }
     }
 }

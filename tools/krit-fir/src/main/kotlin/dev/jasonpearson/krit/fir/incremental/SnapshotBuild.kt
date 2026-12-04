@@ -16,6 +16,7 @@ import org.jetbrains.kotlin.compiler.plugin.getCompilerExtensions
 import org.jetbrains.kotlin.config.AnalysisFlags
 import org.jetbrains.kotlin.config.languageVersionSettings
 import org.jetbrains.kotlin.fir.backend.Fir2IrComponents
+import org.jetbrains.kotlin.fir.declarations.FirFile
 import org.jetbrains.kotlin.fir.backend.Fir2IrConfiguration
 import org.jetbrains.kotlin.fir.backend.jvm.FirDirectJavaActualDeclarationExtractor
 import org.jetbrains.kotlin.fir.backend.jvm.FirJvmVisibilityConverter
@@ -23,6 +24,8 @@ import org.jetbrains.kotlin.fir.backend.jvm.JvmFir2IrExtensions
 import org.jetbrains.kotlin.fir.pipeline.convertToIrAndActualize
 import org.jetbrains.kotlin.ir.backend.jvm.serialization.JvmIrMangler
 import org.jetbrains.kotlin.util.FileAnalysisException
+import org.jetbrains.kotlin.util.SourceCodeAnalysisException
+import org.jetbrains.kotlin.KtSourceElement
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
 import org.jetbrains.kotlin.cli.common.diagnosticsCollector
@@ -138,20 +141,26 @@ private fun convertToIr(input: JvmFrontendPipelineArtifact, partial: Boolean): J
     )
 }
 
+private fun count(files: Int) = "$files file${if (files == 1) "" else "s"}"
+
 /** At most this many backend runs leave out one more file each after a crash in a file (#2152). */
 internal const val MAX_BACKEND_RETRIES = 3
 
 // The two messages of FileAnalysisException, which has no getter for its path: with and without a position.
 private val ANALYSING = Regex("""^(?:While analysing (.+?):\d+:\d+|Somewhere in file (.+?)): """)
 
-/** The source file a backend crash names (canonical path), from the first exception in [t]'s causes that names one. */
-internal fun crashedFile(t: Throwable): String? {
+/**
+ * The source file a backend crash names (canonical path), from the first exception in [t]'s causes that names one.
+ * A `SourceCodeAnalysisException` names only a source element, which [fileOf] maps to its file.
+ */
+internal fun crashedFile(t: Throwable, fileOf: (KtSourceElement) -> String? = { null }): String? {
     val seen = HashSet<Throwable>()
     var cause: Throwable? = t
     while (cause != null && seen.add(cause)) {
         val path = when (cause) {
             is CompilationException -> cause.path
             is FileAnalysisException -> cause.message?.let { m -> ANALYSING.find(m)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() } }
+            is SourceCodeAnalysisException -> fileOf(cause.source)
             else -> null
         }
         if (!path.isNullOrEmpty()) return canonicalPath(path)
@@ -167,10 +176,17 @@ internal fun crashedFile(t: Throwable): String? {
  * the message collector [backendMessages] wraps around the compile's, so the frontend's errors in those files
  * neither reach its output nor stop it.
  *
+ * A compiled file with an error type in a declaration ([errorTypedFiles]) is left out before the first run: its
+ * metadata cannot be serialized (#2205).
+ *
  * In a run that left files out, a crash that names one of the compiled files leaves that file out too and runs
  * again, at most [MAX_BACKEND_RETRIES] times and while the files left out stay within [maxLeftOut]; [onLeftOut] hears
- * each new set. Past that, or for a crash that names no file, the crash ends the compile as before. A crash in a run
- * of the whole module is not retried: its fir2ir freed the FIR bodies it converted, so they cannot be converted
+ * each new set. A crash that names no file, such as a compiler plugin's IR generation extension that cannot find a
+ * declaration it generated for a class in a left-out file, leaves out once every compiled file that refers to a
+ * left-out file, by the frontend's [lookups] and by class supertypes and annotation class arguments
+ * ([referenceClosure]). The IR extensions keep running: they can write metadata that slices read. Past that, the
+ * crash ends the compile as before, and [isolation] says what was left out and why the retries stopped. A crash in
+ * a run of the whole module is not retried: its fir2ir freed the FIR bodies it converted, so they cannot be converted
  * again. Bodies are stripped ([StripBodiesPhase]) whenever a file is left out.
  *
  * Codegen errors that are diagnostics, not crashes (a JVM signature clash), end the pipeline as the stock backend
@@ -181,19 +197,27 @@ private class BackendPhase(
     private val onDone: (CompilerConfiguration) -> Set<String>?,
     private val backendMessages: (MessageCollector) -> MessageCollector,
     private val maxLeftOut: Int,
+    private val lookups: Map<String, Set<Sym>>?,
     private val onLeftOut: (Set<String>) -> Unit,
     private val onBackendErrors: () -> Unit,
 ) : PipelinePhase<JvmFrontendPipelineArtifact, JvmBackendPipelineArtifact>(name = "KritBackend") {
     @Volatile var emitting = 0
         private set
 
+    /**
+     * What the files left out were and why the last run's crash ended the retries, when it did in a run that left
+     * files out; null otherwise. The snapshot's failure reason starts with it.
+     */
+    @Volatile var isolation: String? = null
+        private set
+
     // A backend crash is not a closed set of types; isIsolatable rethrows what must not be caught.
     @Suppress("TooGenericExceptionCaught")
     override fun executePhase(input: JvmFrontendPipelineArtifact): JvmBackendPipelineArtifact? {
-        var leftOut = onDone(input.configuration) ?: return null
-        val compiled = input.frontendOutput.outputs.flatMap { it.fir }
-            .mapNotNullTo(HashSet()) { file -> file.sourceFile?.path?.let(::canonicalPath) }
-        var retries = 0
+        val files = input.frontendOutput.outputs.flatMap { it.fir }
+        val errored = onDone(input.configuration) ?: return null
+        var leftOut = withErrorTyped(files, errored)
+        val retry = Retry(files, errored.size, leftOut.size - errored.size)
         while (true) {
             val artifact = without(input, leftOut)
             val partial = leftOut.isNotEmpty()
@@ -201,13 +225,59 @@ private class BackendPhase(
                 return backend(convertToIr(artifact, partial), partial)
             } catch (t: Throwable) {
                 if (!isIsolatable(t) || !partial) throw t
-                val file = crashedFile(t)?.takeIf { it in compiled && it !in leftOut }
-                if (file == null || retries >= MAX_BACKEND_RETRIES || leftOut.size >= maxLeftOut) throw t
-                retries++
-                leftOut = leftOut + file
+                leftOut = retry.next(t, leftOut)
                 onLeftOut(leftOut)
             }
         }
+    }
+
+    /** The files a run after a crash leaves out, or the crash rethrown once [isolation] says why it is not retried. */
+    private inner class Retry(private val firFiles: List<FirFile>, private val errored: Int, private val typed: Int) {
+        private val compiled = firFiles.mapNotNullTo(HashSet()) { file -> file.sourceFile?.path?.let(::canonicalPath) }
+        private val fileOf = sourceFileResolver(firFiles)
+        private var retries = 0
+        private var named = 0
+        private var closure: String? = null
+
+        private fun giveUp(t: Throwable, why: String): Nothing {
+            val done = "left out ${count(errored)} with errors, $typed with error types and $named after crashes"
+            isolation = listOfNotNull(done, closure, why).joinToString("; ")
+            throw t
+        }
+
+        fun next(t: Throwable, leftOut: Set<String>): Set<String> {
+            if (retries >= MAX_BACKEND_RETRIES) giveUp(t, "$retries retries, the most a snapshot runs")
+            retries++
+            val file = crashedFile(t, fileOf)?.takeIf { it in compiled && it !in leftOut }
+            if (file != null) {
+                if (leftOut.size + 1 > maxLeftOut) {
+                    giveUp(t, "leaving out the crashed file would exceed maxLeftOut=$maxLeftOut")
+                }
+                named++
+                return leftOut + file
+            }
+            if (closure != null) giveUp(t, "the closure retry crashed again")
+            val all = referenceClosure(firFiles, leftOut, lookups.orEmpty())
+            val more = all.size - leftOut.size
+            if (more == 0) giveUp(t, "closure retry not run: no compiled file refers to a left-out file")
+            if (all.size > maxLeftOut) {
+                giveUp(t, "closure retry not run: ${count(more)} more would exceed maxLeftOut=$maxLeftOut")
+            }
+            closure = "closure retry left out ${count(more)} more"
+            return all
+        }
+    }
+
+    /** [leftOut] plus the [errorTypedFiles] of [files]; past [maxLeftOut] the backend does not run. */
+    private fun withErrorTyped(files: List<FirFile>, leftOut: Set<String>): Set<String> {
+        val errorTyped = errorTypedFiles(files, leftOut)
+        if (errorTyped.isEmpty()) return leftOut
+        val all = leftOut + errorTyped
+        check(all.size <= maxLeftOut) {
+            "${errorTyped.size} files have an error type in a declaration; ${all.size} files would be left out"
+        }
+        onLeftOut(all)
+        return all
     }
 
     /** The stock backend phase on [ir], with its pre-check and its post-action; null when either finds errors. */
@@ -508,7 +578,7 @@ internal class SnapshotBuild(
             lookups?.freeze()
             IncrementalTestHook.onStage?.invoke(IncrementalStage.SNAPSHOT_BACKEND)
             leftOut
-        }, backendMessages = backendMessages, maxLeftOut = maxLeftOut, onLeftOut = onLeftOut,
+        }, backendMessages = backendMessages, maxLeftOut = maxLeftOut, lookups = lookups?.byFile, onLeftOut = onLeftOut,
             onBackendErrors = { backendErrors = true })
         val pipeline = SnapshotJvmPipeline(backend)
         val exit = try {
@@ -530,6 +600,12 @@ internal class SnapshotBuild(
             if (leftOut.isEmpty()) exit != ExitCode.OK else exit == ExitCode.INTERNAL_ERROR
         if (failure == null && backendFailed) {
             failure = IllegalStateException("snapshot backend exited with $exit${backendError?.let { ": $it" }.orEmpty()}")
+        }
+        // A partial snapshot dropped after a crash says what isolation did, ahead of the crash itself.
+        val isolation = backend.isolation
+        failure?.takeIf { isolation != null }?.let { crash ->
+            val first = crash.message?.lineSequence()?.firstOrNull().orEmpty()
+            failure = IllegalStateException("$isolation: ${crash.javaClass.simpleName}: $first", crash)
         }
         if (failure == null) {
             try {

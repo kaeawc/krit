@@ -3,6 +3,7 @@ package dev.jasonpearson.krit.fir.incremental
 import dev.jasonpearson.krit.fir.checkers.protocol.ThrowingProbe
 import dev.jasonpearson.krit.fir.runner.AnalysisSession
 import dev.jasonpearson.krit.fir.runner.BatchResult
+import dev.jasonpearson.krit.fir.runner.CompilerPlugins
 import dev.jasonpearson.krit.fir.runner.FileRef
 import org.jetbrains.kotlin.util.FileAnalysisException
 import org.junit.jupiter.api.AfterEach
@@ -11,6 +12,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -329,6 +332,9 @@ class SliceCompileTest {
         assertNull(session.incrementalState.snapshot)
         val reason = session.sliceFallbackDescription().orEmpty()
         assertTrue(reason.startsWith("NO_SNAPSHOT: building it failed: ") && "injected crash" in reason, reason)
+        val isolation = "left out 1 file with errors, 0 with error types and 0 after crashes; " +
+            "closure retry not run: no compiled file refers to a left-out file"
+        assertTrue(isolation in reason, reason)
         session.dispose()
     }
 
@@ -346,6 +352,193 @@ class SliceCompileTest {
         full(session)
         assertNull(session.incrementalState.snapshot)
         assertEquals(MAX_BACKEND_RETRIES + 1, runs.get())
+        val reason = session.sliceFallbackDescription().orEmpty()
+        assertTrue("and $MAX_BACKEND_RETRIES after crashes; $MAX_BACKEND_RETRIES retries, the most a snapshot runs" in reason, reason)
+        session.dispose()
+    }
+
+    // ---- error types and compiler plugins in a partial snapshot (#2205) ---------------------------------------------
+
+    // A clean file's inferred type comes from a left-out file's unresolved type: the frontend reports nothing there,
+    // but its metadata cannot be serialized. The file is left out up front, and the snapshot keeps the others.
+    @Test fun aCleanFileWhoseInferredTypeIsAnErrorTypeIsLeftOut() {
+        baseline()
+        write("Holder.kt", "package p\n\nclass Holder { val binding: MissingBinding get() = TODO() }\n")
+        write("Bind.kt", "package q\n\nimport p.Holder\n\nfun bind(h: Holder) = h.binding\n")
+        // More such files than the backend's retries could leave out one by one: only the up-front check keeps them.
+        for (i in 1..MAX_BACKEND_RETRIES + 1) write("Bind$i.kt", "package q\n\nimport p.Holder\n\nfun bind$i(h: Holder) = h.binding\n")
+        val bound = (1..MAX_BACKEND_RETRIES + 1).map { path("Bind$it.kt") }
+        val reference = full(plainSession(src))
+        assertEquals(setOf(path("Holder.kt")), reference.errorFiles.keys.map { canon(it) }.toSet(), reference.toString())
+        val runs = AtomicInteger()
+        IncrementalTestHook.onBackendFiles = { runs.incrementAndGet() }
+        val session = recording()
+        session.plannerLimits = PlannerLimits(staleFraction = 0.0, staleMinFiles = 20)
+        val on = full(session)
+        IncrementalTestHook.onBackendFiles = null
+        assertEquals(reference.findings, on.findings)
+        assertEquals(reference.errorFiles, on.errorFiles)
+        assertEquals(reference.firstCompilerError, on.firstCompilerError)
+        val snapshot = assertNotNull(session.incrementalState.snapshot, session.sliceFallbackDescription())
+        assertTrue(filesUnder(snapshot.dir).any { it.endsWith("UseKt.class") }, filesUnder(snapshot.dir).toString())
+        assertEquals(setOf(path("Holder.kt"), path("Bind.kt")) + bound, session.incrementalState.binaryStale())
+        assertEquals(1, runs.get(), "the error-typed files are left out before the first run")
+
+        write("Use.kt", "package q\n\nimport p.Box\n\nfun use(b: Box) = b.size() + 1\n")
+        val sliced = slice(session, "Use.kt")
+        val after = full(plainSession(src))
+        for (rel in listOf("Use.kt", "Bind.kt")) assertEquals(after.verdictOf(path(rel)), sliced.verdictOf(path(rel)), rel)
+        session.dispose()
+    }
+
+    // The up-front check reads no local declaration. Metadata serialization then fails on a SourceCodeAnalysisException,
+    // which names a source element and no path; that element's file alone is left out and the backend runs again.
+    @Test fun aMetadataCrashInALocalDeclarationLeavesItsFileOut() {
+        baseline()
+        write("Holder.kt", "package p\n\nclass Holder { val binding: MissingBinding get() = TODO() }\n")
+        write("Local.kt", "package q\n\nimport p.Holder\n\nfun local(h: Holder): Any = object { val b = h.binding }\n")
+        // Refers to Holder too, but only the crashing file is left out.
+        write("Ref.kt", "package q\n\nimport p.Holder\n\nfun ref(h: Holder?): Int = 1\n")
+        val reference = full(plainSession(src))
+        assertEquals(setOf(path("Holder.kt")), reference.errorFiles.keys.map { canon(it) }.toSet(), reference.toString())
+        val runs = AtomicInteger()
+        IncrementalTestHook.onBackendFiles = { runs.incrementAndGet() }
+        val session = recording()
+        val on = full(session)
+        assertEquals(reference.findings, on.findings)
+        assertEquals(reference.errorFiles, on.errorFiles)
+        assertNotNull(session.incrementalState.snapshot, session.sliceFallbackDescription())
+        assertEquals(setOf(path("Holder.kt"), path("Local.kt")), session.incrementalState.binaryStale())
+        assertEquals(2, runs.get())
+        session.dispose()
+    }
+
+    // ---- a compiler plugin's IR phase in a partial snapshot (#2205) -------------------------------------------------
+
+    /** A jar that only names [NestedFactoryTestRegistrar]; the plugin loader finds it on the test classpath. */
+    private fun nestedFactoryPlugin(): CompilerPlugins {
+        val jar = tmp.resolve("nested-factory-plugin.jar").toFile()
+        if (!jar.isFile) ZipOutputStream(jar.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("META-INF/services/org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar"))
+            zip.write("${NestedFactoryTestRegistrar::class.java.name}\n".toByteArray())
+            zip.closeEntry()
+        }
+        return CompilerPlugins.of(listOf(jar.path), emptyList())
+    }
+
+    private fun pluginSession(recording: Boolean) = AnalysisSession(
+        listOf(src.path), listOf(testStdlib), incrementalRecording = recording, incrementalPlanning = false,
+        compilerPlugins = nestedFactoryPlugin(),
+    ).also { if (recording) it.snapshotRootOverride = snaps }
+
+    private fun factories(leftOut: Boolean, wireNeedsTarget: Boolean = true) {
+        baseline()
+        write("Gen.kt", "package gen\n\nannotation class Gen\nannotation class Collect\n")
+        write("Kept.kt", "package p\n\nimport gen.Gen\n\n@Gen class Kept\n")
+        val broken = if (leftOut) "\nfun target() { missingFunction() }\n" else ""
+        write("Target.kt", "package p\n\nimport gen.Gen\n\n@Gen class Target\n$broken")
+        write("Wire.kt", wireText("", wireNeedsTarget))
+        write("Registry.kt", registryText(""))
+    }
+
+    private fun wireText(extra: String, needsTarget: Boolean = true) =
+        "package q\n\nimport p.Kept\nimport p.Target\n\n" +
+            "fun wire(): Int = ${if (needsTarget) "Target.Factory().create() + " else ""}Kept.Factory().create()$extra\n"
+
+    // `hasKept` and `hasTarget` are generated from the `@Gen` classes; in a slice, Kept comes from the snapshot.
+    private fun registryText(extra: String) =
+        "package r\n\nimport gen.Collect\n\n@Collect object Registry { fun total(): Int = hasKept() + hasTarget()$extra }\n"
+
+    // In a slice of Registry.kt, Kept is read from the snapshot, and only the hint the plugin's IR phase wrote names
+    // it: a snapshot built without the IR extensions would leave `hasKept` unresolved.
+    private fun assertRegistrySliceMatchesAFullCheck(session: AnalysisSession) {
+        write("Registry.kt", registryText(" + 0"))
+        val sliced = slice(session, "Registry.kt")
+        val after = full(pluginSession(recording = false))
+        assertEquals(after.verdictOf(path("Registry.kt")), sliced.verdictOf(path("Registry.kt")))
+        assertEquals(after.errorFiles.keys.map { canon(it) }.toSet(), sliced.errorFiles.keys.map { canon(it) }.toSet())
+        assertFalse(sliced.errorFiles.keys.any { canon(it) == path("Registry.kt") }, sliced.errorFiles.toString())
+    }
+
+    // A compiled file needs the generated factory of a class in a left-out file; the plugin's IR phase cannot find
+    // it and throws, naming the class and no file. The backend then also leaves out every file that refers to a
+    // left-out file, and the IR extensions run again on the rest, hints included.
+    @Test fun aPluginIrPhaseThatNeedsALeftOutFileLeavesOutTheFilesThatReferToIt() {
+        factories(leftOut = true)
+        val reference = full(pluginSession(recording = false))
+        val errored = reference.errorFiles.keys.map { canon(it) }.toSet()
+        assertEquals(setOf(path("Target.kt")), errored, reference.toString())
+        NestedFactoryTestRegistrar.irRuns.set(0)
+        val session = pluginSession(recording = true)
+        val on = full(session)
+        assertEquals(reference.findings, on.findings)
+        assertEquals(reference.errorFiles, on.errorFiles)
+        assertEquals(reference.firstCompilerError, on.firstCompilerError)
+        assertEquals(reference.succeeded, on.succeeded)
+        val snapshot = assertNotNull(session.incrementalState.snapshot, session.sliceFallbackDescription())
+        val classes = filesUnder(snapshot.dir)
+        assertTrue("p/Kept\$Factory.class" in classes && "genhints/KeptGenHintKt.class" in classes, classes.toString())
+        assertFalse("p/Target\$Factory.class" in classes || "q/WireKt.class" in classes, classes.toString())
+        assertEquals(setOf(path("Target.kt"), path("Wire.kt")), session.incrementalState.binaryStale())
+        assertEquals(2, NestedFactoryTestRegistrar.irRuns.get(), "the retry runs the IR extensions again")
+
+        // Kept.Factory comes from the snapshot's class files, Target.Factory from Target.kt's source.
+        write("Wire.kt", wireText(" + 1"))
+        val sliced = slice(session, "Wire.kt")
+        val after = full(pluginSession(recording = false))
+        assertEquals(after.verdictOf(path("Wire.kt")), sliced.verdictOf(path("Wire.kt")))
+        assertFalse(sliced.errorFiles.keys.any { canon(it) == path("Wire.kt") }, sliced.errorFiles.toString())
+        assertRegistrySliceMatchesAFullCheck(session)
+        session.dispose()
+    }
+
+    // The plugin adds a left-out file's interface to a graph as a generated supertype, found by predicate, so the
+    // graph's file records no lookup of it. The closure follows the supertype and leaves the graph's file out too.
+    @Test fun aGeneratedSupertypeFromALeftOutFileLeavesOutTheFileThatGetsIt() {
+        baseline()
+        write("Gen.kt", "package gen\n\nannotation class Contributes\nannotation class Graph\n")
+        write("Api.kt", "package p\n\nimport gen.Contributes\n\n@Contributes interface Api\n\nfun api() { missingFunction() }\n")
+        write("AppGraph.kt", "package r\n\nimport gen.Graph\n\n@Graph interface AppGraph\n")
+        val reference = full(pluginSession(recording = false))
+        assertEquals(setOf(path("Api.kt")), reference.errorFiles.keys.map { canon(it) }.toSet(), reference.toString())
+        NestedFactoryTestRegistrar.irRuns.set(0)
+        val session = pluginSession(recording = true)
+        val on = full(session)
+        assertEquals(reference.findings, on.findings)
+        assertEquals(reference.errorFiles, on.errorFiles)
+        assertNotNull(session.incrementalState.snapshot, session.sliceFallbackDescription())
+        assertEquals(setOf(path("Api.kt"), path("AppGraph.kt")), session.incrementalState.binaryStale())
+        assertEquals(2, NestedFactoryTestRegistrar.irRuns.get(), "the closure retry runs the IR extensions again")
+        session.dispose()
+    }
+
+    // A partial snapshot whose IR phase succeeds keeps the metadata it writes, as before #2205.
+    @Test fun aPartialSnapshotKeepsTheMetadataThePluginIrPhaseWrites() {
+        factories(leftOut = true, wireNeedsTarget = false)
+        NestedFactoryTestRegistrar.irRuns.set(0)
+        val session = pluginSession(recording = true)
+        full(session)
+        val snapshot = assertNotNull(session.incrementalState.snapshot, session.sliceFallbackDescription())
+        assertTrue("genhints/KeptGenHintKt.class" in filesUnder(snapshot.dir), filesUnder(snapshot.dir).toString())
+        assertEquals(setOf(path("Target.kt")), session.incrementalState.binaryStale())
+        assertEquals(1, NestedFactoryTestRegistrar.irRuns.get())
+        assertRegistrySliceMatchesAFullCheck(session)
+        session.dispose()
+    }
+
+    // A whole module keeps the IR extensions: they fill the generated bodies as in a real compile.
+    @Test fun aWholeModuleSnapshotStillRunsThePluginIrPhase() {
+        factories(leftOut = false)
+        NestedFactoryTestRegistrar.irRuns.set(0)
+        val session = pluginSession(recording = true)
+        val on = full(session)
+        assertTrue(on.errorFiles.isEmpty(), on.errorFiles.toString())
+        val snapshot = assertNotNull(session.incrementalState.snapshot, session.sliceFallbackDescription())
+        val classes = filesUnder(snapshot.dir)
+        assertTrue("p/Target\$Factory.class" in classes && "p/Kept\$Factory.class" in classes, classes.toString())
+        assertTrue("genhints/TargetGenHintKt.class" in classes, classes.toString())
+        assertEquals(1, NestedFactoryTestRegistrar.irRuns.get())
+        assertEquals(emptySet(), session.incrementalState.binaryStale())
         session.dispose()
     }
 

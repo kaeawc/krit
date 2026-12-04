@@ -214,25 +214,8 @@ func StartPass(ctx context.Context, opts PassOptions) *PendingPass {
 		result, err := opts.Checker.Check(requested, sourceDirs, classpath, ruleNames, configs, facts)
 		duration := time.Since(checkStart)
 		var split splitOutcome
-		if err == nil && result != nil && opts.SettingsSplitter != nil {
-			split = splitSettings(p.ctx, opts, requested, sourceDirs, classpath, ruleNames, configs, facts, result, early)
-			if split.ran {
-				order := "serial"
-				if split.concurrent {
-					order = "concurrent"
-				}
-				perf.AddEntryDetails(sub, "firSettingsSplit", split.duration, map[string]int64{
-					"rechecked":          int64(split.rechecked),
-					"replaced":           int64(split.replaced),
-					"newlyAuthoritative": int64(split.newlyAuthoritative),
-					"newlyGated":         int64(split.newlyGated),
-					"targetGated":        int64(split.targetGated),
-					"kept":               int64(split.kept),
-					// How long the pass waited for the sessions after the
-					// merged check; the rest of duration overlapped it.
-					"waitMs": split.wait.Milliseconds(),
-				}, map[string]string{"order": order})
-			}
+		if err == nil && result != nil {
+			split = p.settingsSplit(sub, requested, sourceDirs, classpath, ruleNames, configs, facts, result, early)
 		} else {
 			early.stop()
 		}
@@ -283,6 +266,44 @@ func StartPass(ctx context.Context, opts PassOptions) *PendingPass {
 		p.done <- checkOutcome{result: result, err: err, duration: duration, incrementalDiagnostic: incrementalDiagnostic, isolation: isolation, split: split}
 	}()
 	return p
+}
+
+// settingsSplit runs the settings-group recheck of the merged check's result
+// and records it under sub. A result the settings-group shards answered needs
+// none (#2130); early, the split started alongside the check, is stopped then.
+func (p *PendingPass) settingsSplit(sub perf.Tracker, requested, sourceDirs, classpath, rules []string, configs RuleConfigs, facts FileFacts, result *Result, early *earlySplit) splitOutcome {
+	opts := p.opts
+	if result.settingsGroups {
+		early.stop()
+		if opts.Verbose && opts.VerboseOut != nil {
+			fmt.Fprintf(opts.VerboseOut, "verbose: FIR settings: no recheck: the settings-group shards checked every file with its own group's settings\n")
+		}
+		perf.AddEntryDetails(sub, "firSettingsSplit", 0, map[string]int64{"rechecked": 0, "replaced": 0}, map[string]string{"order": "groupShards"})
+		return splitOutcome{}
+	}
+	if opts.SettingsSplitter == nil {
+		early.stop()
+		return splitOutcome{}
+	}
+	split := splitSettings(p.ctx, opts, requested, sourceDirs, classpath, rules, configs, facts, result, early)
+	if split.ran {
+		order := "serial"
+		if split.concurrent {
+			order = "concurrent"
+		}
+		perf.AddEntryDetails(sub, "firSettingsSplit", split.duration, map[string]int64{
+			"rechecked":          int64(split.rechecked),
+			"replaced":           int64(split.replaced),
+			"newlyAuthoritative": int64(split.newlyAuthoritative),
+			"newlyGated":         int64(split.newlyGated),
+			"targetGated":        int64(split.targetGated),
+			"kept":               int64(split.kept),
+			// How long the pass waited for the sessions after the
+			// merged check; the rest of duration overlapped it.
+			"waitMs": split.wait.Milliseconds(),
+		}, map[string]string{"order": order})
+	}
+	return split
 }
 
 // earlySplit returns the settings split running alongside the merged check:

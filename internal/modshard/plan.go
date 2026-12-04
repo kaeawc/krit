@@ -273,6 +273,60 @@ func (u Unit) work() int { return u.Files + u.ContextFiles + 3 }
 // under the nearest enclosing project, and each group is analyzed like that project's main module,
 // with its sources replaced by the group's root. Files outside every project stay uncovered.
 func ResidualUnits(model *gradlemodel.Model, units []Unit, files []string) []Unit {
+	return residualUnits(model, units, files, nil)
+}
+
+// residualUnits is ResidualUnits; with fallback set (Groups runs), files outside every project, or in
+// a project with no unit, are analyzed like fallback instead of staying uncovered, and a residual root
+// in a project also sees that project's module sources as context, as the merged compile does.
+func residualUnits(model *gradlemodel.Model, units []Unit, files []string, fallback *Unit) []Unit {
+	templateOf := map[string]*Unit{}
+	for i := range units {
+		u := &units[i]
+		project := projectOf(u.Spec.ID)
+		if cur, ok := templateOf[project]; !ok || (u.Spec.Kind == "main" && cur.Spec.Kind != "main") {
+			templateOf[project] = u
+		}
+	}
+	groups := residualRoots(model, files, fallback != nil)
+	var out []Unit
+	for key, fs := range groups {
+		projectPath, root, _ := strings.Cut(key, "\x00")
+		template := templateOf[projectPath]
+		if template == nil && fallback != nil {
+			template = fallback
+		}
+		if template == nil {
+			continue
+		}
+		spec := template.Spec
+		spec.ID = projectPath + ":residual:" + filepath.ToSlash(root)
+		if projectPath == "" {
+			spec.ID = ":krit-residual:" + filepath.ToSlash(root)
+		}
+		spec.SourceRoots = []string{root}
+		spec.SourceFiles = nil
+		if len(template.Spec.SourceFiles) > 0 || fallback != nil {
+			// Exact files: the root may be a directory other targets share, or hold another
+			// residual root (x/kotlin and x/kotlin/sub), whose files are not this group's to
+			// compile as sources. Each file stays in the unit of its deepest root only.
+			spec.SourceFiles = sortedCopy(fs)
+		}
+		spec.GeneratedSourceRoots = []string{}
+		spec.Fragments = nil
+		if fallback != nil && template != fallback {
+			spec.ContextSourceRoots = slices.Concat(template.Spec.ContextSourceRoots, template.Spec.SourceRoots, template.Spec.GeneratedSourceRoots)
+		}
+		out = append(out, Unit{Spec: spec, Files: len(fs), ContextFiles: template.ContextFiles})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Spec.ID < out[j].Spec.ID })
+	return out
+}
+
+// residualRoots groups files by the nearest enclosing model project's path and their source root,
+// keyed project path + "\x00" + root. A file outside every project is keyed under the path "" when
+// outside is set, and left out otherwise.
+func residualRoots(model *gradlemodel.Model, files []string, outside bool) map[string][]string {
 	type project struct {
 		path, dir string
 	}
@@ -283,46 +337,21 @@ func ResidualUnits(model *gradlemodel.Model, units []Unit, files []string) []Uni
 		}
 	}
 	sort.Slice(projects, func(i, j int) bool { return len(projects[i].dir) > len(projects[j].dir) })
-	templateOf := map[string]*Unit{}
-	for i := range units {
-		u := &units[i]
-		project := projectOf(u.Spec.ID)
-		if cur, ok := templateOf[project]; !ok || (u.Spec.Kind == "main" && cur.Spec.Kind != "main") {
-			templateOf[project] = u
-		}
-	}
-	groups := map[string][]string{} // project path + "\x00" + root -> files
+	groups := map[string][]string{}
 	for _, f := range files {
+		owner, found := "", false
 		for _, p := range projects {
 			if f == p.dir || strings.HasPrefix(f, p.dir+string(filepath.Separator)) {
-				root := sourceRootOf(f)
-				groups[p.path+"\x00"+root] = append(groups[p.path+"\x00"+root], f)
+				owner, found = p.path, true
 				break
 			}
 		}
-	}
-	var out []Unit
-	for key, fs := range groups {
-		projectPath, root, _ := strings.Cut(key, "\x00")
-		template := templateOf[projectPath]
-		if template == nil {
-			continue
+		if found || outside {
+			key := owner + "\x00" + sourceRootOf(f)
+			groups[key] = append(groups[key], f)
 		}
-		spec := template.Spec
-		spec.ID = projectPath + ":residual:" + filepath.ToSlash(root)
-		spec.SourceRoots = []string{root}
-		spec.SourceFiles = nil
-		if len(template.Spec.SourceFiles) > 0 {
-			// Exact files: the root may be a directory other targets share, whose files are
-			// not this group's to compile as sources.
-			spec.SourceFiles = sortedCopy(fs)
-		}
-		spec.GeneratedSourceRoots = []string{}
-		spec.Fragments = nil
-		out = append(out, Unit{Spec: spec, Files: len(fs), ContextFiles: template.ContextFiles})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Spec.ID < out[j].Spec.ID })
-	return out
+	return groups
 }
 
 // sourceRootOf is the "src/<set>/kotlin" or "src/<set>/java" directory holding file, or its own

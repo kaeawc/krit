@@ -23,6 +23,15 @@ type CheckRider struct {
 	// when the oracle launches its one-shot compile, so a run the oracle
 	// cache answers pays nothing; a nil request rides nothing.
 	Prepare func() (request []byte, deliver func(response []byte))
+	// PrepareGroups, when set, is Prepare for compiles that each check their
+	// files with their own settings group's compiler settings
+	// (KRIT_MODULE_SHARDS=groups, #2130). The rider's owner then starts no
+	// settings-group recheck while they run, and a delivered response answers
+	// every file without one. Optional.
+	PrepareGroups func() (request []byte, deliver func(response []byte))
+	// Uncached, when set, reports whether the check would compile anything:
+	// false when its own cache answers every file. Optional.
+	Uncached func() bool
 	// Sent, when set, is called once the request is about to go on the wire
 	// (after the daemon is free), so a waiter's deadline for the compile can
 	// start there. Optional.

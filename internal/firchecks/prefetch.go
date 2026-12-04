@@ -42,6 +42,9 @@ type Prefetch struct {
 	// was asked.
 	split        *earlySplit
 	splitDecided bool
+	// groups reports that resp came from the settings-group shards, whose
+	// compiles checked every file with its own group's settings (#2130).
+	groups bool
 }
 
 // NewPrefetch returns a prefetch for the pass opts describes: the pass the
@@ -67,7 +70,40 @@ func (p *Prefetch) Rider(jarPath string, sourceDirs, classpath []string, target 
 	if jarPath != c.JarPath || !sameCompileTarget(target, c.CompileTarget()) || !oracle.SamePaths(sourceDirs, c.SourceDirs) || !oracle.SamePaths(classpath, c.Classpath) {
 		return nil
 	}
-	return &oracle.CheckRider{Prepare: p.prepare}
+	return &oracle.CheckRider{Prepare: p.prepare, PrepareGroups: p.prepareGroups, Uncached: p.hasUncachedFiles}
+}
+
+// prepareGroups is prepare for the settings-group shards (#2130): it starts
+// no settings split, and a delivered response covers the groups, so the pass
+// neither starts one nor rechecks after the check.
+func (p *Prefetch) prepareGroups() ([]byte, func([]byte)) {
+	request, deliver := p.prepareWith(false)
+	if deliver == nil {
+		return request, nil
+	}
+	return request, func(data []byte) {
+		deliver(data)
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.resp != nil {
+			p.groups, p.splitDecided = true, true
+		}
+	}
+}
+
+// groupsResponse is response for a check the settings-group shards answered
+// in full: the response and true only then.
+func (p *Prefetch) groupsResponse(jarPath string, target CompileTarget, files, sourceDirs, classpath, rules []string, ruleConfigs RuleConfigs, facts FileFacts) (*CheckResponse, bool) {
+	if p == nil {
+		return nil, false
+	}
+	p.mu.Lock()
+	groups := p.groups
+	p.mu.Unlock()
+	if !groups {
+		return nil, false
+	}
+	return p.response(jarPath, target, files, sourceDirs, classpath, rules, ruleConfigs, facts)
 }
 
 // hasResponse reports whether a usable check response is held.
@@ -102,7 +138,11 @@ func (p *Prefetch) hasUncachedFiles() bool {
 
 // prepare plans the pass and returns its check request, recording what the
 // compile will see so the pass can tell whether the response still applies.
-func (p *Prefetch) prepare() ([]byte, func([]byte)) {
+func (p *Prefetch) prepare() ([]byte, func([]byte)) { return p.prepareWith(true) }
+
+// prepareWith is prepare; split starts the settings-group recheck alongside
+// the compile when the gate allows it.
+func (p *Prefetch) prepareWith(split bool) ([]byte, func([]byte)) {
 	plan, ok := planPass(p.opts)
 	if !ok || len(plan.requested) == 0 {
 		return nil, nil
@@ -123,10 +163,12 @@ func (p *Prefetch) prepare() ([]byte, func([]byte)) {
 	sourceStats := captureSourceStats(checkCompilationSources(c.SourceDirs, plan.requested))
 	compilation := checkCompilation(c.SourceDirs, plan.requested, c.Classpath, c.JarPath)
 	p.mu.Lock()
-	p.plan, p.files, p.configs, p.compilation, p.resp = plan, files, configsKey(plan.configs), compilation, nil
+	p.plan, p.files, p.configs, p.compilation, p.resp, p.groups = plan, files, configsKey(plan.configs), compilation, nil, false
 	p.sourceStats = sourceStats
 	p.mu.Unlock()
-	p.startSplit(plan, sourceStats, compilation)
+	if split {
+		p.startSplit(plan, sourceStats, compilation)
+	}
 	return request, func(data []byte) {
 		resp, err := decodeCheckResponse(data, prefetchRequestID, spelling)
 		if err != nil || missingKnownFIRRules(plan.rules, resp) {

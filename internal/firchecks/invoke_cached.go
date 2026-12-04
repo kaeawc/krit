@@ -46,6 +46,10 @@ type Result struct {
 	Incremental           *IncrementalPlan
 	responseApplied       bool
 	incrementalErrorFiles int
+	// settingsGroups reports that every verdict came from a compile with the
+	// file's own settings group's settings (KRIT_MODULE_SHARDS=groups), so no
+	// settings-group recheck applies (#2130).
+	settingsGroups bool
 }
 
 func newResult() *Result {

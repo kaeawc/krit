@@ -82,3 +82,20 @@ func TestFilterByScopeOnlyAndExclude(t *testing.T) {
 		t.Errorf("--only-scope=file --exclude-scope=line-pass = %v, want [Node]", ruleIDs(got))
 	}
 }
+
+func TestPluginRuleScope(t *testing.T) {
+	for _, tc := range []struct {
+		needs []string
+		want  api.Scope
+	}{
+		{nil, api.ScopePerFileNode},
+		{[]string{"NEEDS_RESOLVER", "NEEDS_FIR", "NEEDS_GRADLE"}, api.ScopePerFileNode},
+		{[]string{"NEEDS_CROSS_FILE"}, api.ScopeCrossFile},
+		{[]string{"NEEDS_MODULE_INDEX"}, api.ScopeModuleIndex},
+		{[]string{"NEEDS_MODULE_INDEX", "NEEDS_CROSS_FILE"}, api.ScopeCrossFile},
+	} {
+		if got := PluginRuleScope(tc.needs); got != tc.want {
+			t.Errorf("PluginRuleScope(%v) = %s, want %s", tc.needs, got, tc.want)
+		}
+	}
+}

@@ -11,6 +11,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_java//java/common:java_common.bzl", "java_common")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 load(":android.bzl", "android_inputs", "krit_android_sdk_aspect", "resource_dirs_build_file", "sdk_level_args")
+load(":custom_rules.bzl", "custom_rule_jars", "custom_rule_jars_arg")
 load(":kotlin.bzl", "KT_TOOLCHAIN")
 load(":model.bzl", "krit_model_json", "label_name", "target_source_set")
 load(":toolchain.bzl", "KRIT_TOOLCHAIN_TYPE")
@@ -171,15 +172,27 @@ def _krit_aspect_impl(target, ctx):
         "--report",
         "plain=" + plain.path,
     ]
+    # Kotlin custom rules run in krit-fir, so they need its jar and a JDK
+    # even with --@krit//:fir=false. krit runs only the file-scope ones here
+    # (--only-scope applies to them too); krit_project_report runs the
+    # cross-file and module-index ones. Each request starts its own krit-fir
+    # host for them, so a persistent worker never serves a rule jar it
+    # loaded for an earlier request.
+    rule_jars = custom_rule_jars([ctx.attr._custom_rules], ctx.label)
+    jvm = _flag(ctx, "_fir") or bool(rule_jars)
+    if rule_jars:
+        krit_args += custom_rule_jars_arg(rule_jars)
+        inputs += rule_jars
+    if jvm:
+        env["KRIT_FIR_JAR"] = ctx.file._krit_fir_jar.path
+        inputs.append(ctx.file._krit_fir_jar)
     if _flag(ctx, "_fir"):
-        fir_jar = ctx.file._krit_fir_jar
         model_set = target_source_set(ctx, target, path = _exec_path, srcjars = srcjars)
         model = ctx.actions.declare_file(name + ".krit-model/model.json")
         ctx.actions.write(
             output = model,
             content = krit_model_json(label = target.label, source_sets = [model_set.source_set]),
         )
-        env["KRIT_FIR_JAR"] = fir_jar.path
 
         # No --no-fir-daemon: `krit bazel-worker` adds it unless it runs as
         # a persistent worker, whose krit-fir daemon serves every request.
@@ -188,7 +201,7 @@ def _krit_aspect_impl(target, ctx):
             "--gradle-model",
             model.dirname,
         ]
-        inputs += [model, fir_jar]
+        inputs.append(model)
         transitive.append(model_set.inputs)
     else:
         krit_args += ["--no-fir", "--no-type-oracle"]
@@ -224,7 +237,7 @@ def _krit_aspect_impl(target, ctx):
 
     # The krit binary for the platform that runs this action's exec group.
     toolchains = ctx.exec_groups[exec_group].toolchains if exec_group else ctx.toolchains
-    if _flag(ctx, "_fir"):
+    if jvm:
         # The JDK krit-fir runs on, selected for the same platform: each
         # runtime attribute is built in the exec configuration of its group,
         # so --tool_java_runtime_version applies and a JDK for another
@@ -238,7 +251,7 @@ def _krit_aspect_impl(target, ctx):
         arguments = ["bazel-worker", args],
         execution_requirements = _WORKER_REQUIREMENTS if _flag(ctx, "_worker") else {},
         exec_group = exec_group,
-        resource_set = _RESOURCES[(_flag(ctx, "_fir"), size)],
+        resource_set = _RESOURCES[(jvm, size)],
         inputs = depset(inputs, transitive = transitive),
         outputs = [sarif, plain, status],
         mnemonic = "Krit",
@@ -281,8 +294,8 @@ below re-runs only the targets whose classpath changed. `.srcjar` files in
 `srcs` are compiled as generated-source context and not reported on.
 
 The action's inputs are the sources, the classpath, krit, the krit-fir jar,
-Bazel's Java runtime (the one of its exec group's platform) and the
-configured krit.yml and baseline; it needs no network, `$HOME` or daemon, so
+Bazel's Java runtime (the one of its exec group's platform), the
+configured krit.yml and baseline and the custom rule jars; it needs no network, `$HOME` or daemon, so
 Bazel caches it locally or remotely and can execute it remotely. A FIR pass that cannot run fails the action
 (`--fail-on-degraded`).
 
@@ -295,7 +308,14 @@ Flags:
   target has findings (with the default `--run_validations`).
 - `--@krit//:scope=all`: also run krit's project-scope rules in each
   target's action (the default `file` leaves them to krit_project_report).
-- `--@krit//:fir=false`: Go-only analysis, without the JDK or krit-fir.
+- `--@krit//:custom_rules=//tools/krit:rules`: Kotlin custom rules
+  (krit-rule-api) to load with `--custom-rule-jars`; a `kt_jvm_library` or
+  `java_library` gives its own jar, a filegroup its `.jar` files. The jars
+  are action inputs, so editing a rule re-runs every Krit action. The
+  per-target actions run the file-scope custom rules; those declaring
+  `NEEDS_CROSS_FILE` or `NEEDS_MODULE_INDEX` run in krit_project_report.
+- `--@krit//:fir=false`: Go-only analysis, without the JDK or krit-fir
+  (custom rules still run in krit-fir).
 - `--@krit//:worker=false`: no persistent worker; every action starts its
   own krit-fir JVM (as with `--strategy=Krit=sandboxed` or remote execution).
   With workers, `--worker_max_instances=Krit=N` bounds the JVMs (one per
@@ -328,6 +348,10 @@ Flags:
         ),
         "_baseline": attr.label(
             default = Label("//:baseline"),
+            allow_files = True,
+        ),
+        "_custom_rules": attr.label(
+            default = Label("//:custom_rules"),
             allow_files = True,
         ),
         "_fail_on_findings": attr.label(

@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -30,7 +31,7 @@ const (
 )
 
 func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host ProjectHostState, indexResult IndexResult, crossFileResult *CrossFileResult, bundleHit bool) error {
-	if len(args.CustomRuleJars) == 0 || bundleHit {
+	if len(args.CustomRuleJars) == 0 || bundleHit || !hasKtFile(indexResult.KotlinFiles) {
 		return nil
 	}
 	daemon := indexResult.Daemon
@@ -48,31 +49,12 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 	if err := reportPluginDiagnostics(host.Reporter, list.Diagnostics); err != nil {
 		return err
 	}
-	ruleIDs, ruleOptions := selectPluginRules(list.Rules, args.Config)
+	ruleIDs, ruleOptions := selectPluginRules(list.Rules, args.Config, args.OnlyScope, args.ExcludeScope)
 	if len(ruleIDs) == 0 {
 		return nil
 	}
 
-	var gradlePayload *oracle.PluginGradleProfile
-	if anyRuleNeedsCapability(list.Rules, ruleIDs, capabilityNeedsGradle) && indexResult.LibraryFacts != nil {
-		gradlePayload = buildGradlePayload(&indexResult.LibraryFacts.Profile)
-	}
-	var manifestPayload *oracle.PluginManifestProfile
-	if anyRuleNeedsCapability(list.Rules, ruleIDs, capabilityNeedsManifest) {
-		manifestPayload = buildManifestPayload(indexResult.AndroidProject)
-	}
-	var resourcesPayload *oracle.PluginResourcesProfile
-	if anyRuleNeedsCapability(list.Rules, ruleIDs, capabilityNeedsResources) {
-		resourcesPayload = buildResourcesPayload(indexResult.AndroidProject)
-	}
-	var modulesPayload *oracle.PluginModulesProfile
-	if anyRuleNeedsCapability(list.Rules, ruleIDs, capabilityNeedsModuleIndex) {
-		modulesPayload = buildModulesPayload(indexResult.Graph)
-	}
-	var crossFilePayload *oracle.PluginCrossFileProfile
-	if anyRuleNeedsCapability(list.Rules, ruleIDs, capabilityNeedsCrossFile) {
-		crossFilePayload = buildCrossFilePayload(indexResult.CodeIndex)
-	}
+	payloads := buildPluginPayloads(list.Rules, ruleIDs, indexResult)
 
 	// Replace, don't append: on the delta / affected-set replay paths the prior
 	// findings bundle is carried forward (ApplyDelta) and already holds the last
@@ -95,7 +77,7 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 			return ctx.Err()
 		default:
 		}
-		result, err := daemon.AnalyzePluginFile(args.CustomRuleJars, file.Path, file.Content, ruleIDs, ruleOptions, gradlePayload, manifestPayload, resourcesPayload, modulesPayload, crossFilePayload)
+		result, err := daemon.AnalyzePluginFile(args.CustomRuleJars, file.Path, file.Content, ruleIDs, ruleOptions, payloads.gradle, payloads.manifest, payloads.resources, payloads.modules, payloads.crossFile)
 		if err != nil {
 			return fmt.Errorf("run Kotlin custom rules on %s: %w", file.Path, err)
 		}
@@ -108,6 +90,38 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 	}
 	crossFileResult.Findings = *collector.Columns()
 	return nil
+}
+
+// pluginPayloads holds the project facts sent with each custom-rule request.
+// A payload is nil when no selected rule declared its capability.
+type pluginPayloads struct {
+	gradle    *oracle.PluginGradleProfile
+	manifest  *oracle.PluginManifestProfile
+	resources *oracle.PluginResourcesProfile
+	modules   *oracle.PluginModulesProfile
+	crossFile *oracle.PluginCrossFileProfile
+}
+
+// buildPluginPayloads builds only the payloads the selected rules declared a
+// capability for.
+func buildPluginPayloads(loaded []oracle.PluginRuleDescriptor, selected []string, indexResult IndexResult) pluginPayloads {
+	var out pluginPayloads
+	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsGradle) && indexResult.LibraryFacts != nil {
+		out.gradle = buildGradlePayload(&indexResult.LibraryFacts.Profile)
+	}
+	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsManifest) {
+		out.manifest = buildManifestPayload(indexResult.AndroidProject)
+	}
+	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsResources) {
+		out.resources = buildResourcesPayload(indexResult.AndroidProject)
+	}
+	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsModuleIndex) {
+		out.modules = buildModulesPayload(indexResult.Graph)
+	}
+	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsCrossFile) {
+		out.crossFile = buildCrossFilePayload(indexResult.CodeIndex)
+	}
+	return out
 }
 
 // anyRuleNeedsCapability reports whether any of the selected rules
@@ -391,15 +405,30 @@ func buildCrossFilePayload(index *scanner.CodeIndex) *oracle.PluginCrossFileProf
 	return out
 }
 
+// hasKtFile reports whether files holds a `.kt` file. Without one the scan
+// has no Kotlin source root, so the custom-rule daemon is never started.
+func hasKtFile(files []*scanner.File) bool {
+	for _, f := range files {
+		if f != nil && filepath.Ext(f.Path) == ".kt" {
+			return true
+		}
+	}
+	return false
+}
+
 // selectPluginRules picks which jar-loaded rules to dispatch and collects
 // each rule's configured options from `pluginRules:` in krit.yml. A rule
 // is skipped when the user explicitly set `active: false`; the absence of
-// any pluginRules entry preserves the daemon's default activation.
-func selectPluginRules(loaded []oracle.PluginRuleDescriptor, cfg *config.Config) ([]string, map[string]map[string]interface{}) {
+// any pluginRules entry preserves the daemon's default activation, and
+// when its scope (rules.PluginRuleScope) is outside only or in exclude.
+func selectPluginRules(loaded []oracle.PluginRuleDescriptor, cfg *config.Config, only, exclude rules.ScopeSet) ([]string, map[string]map[string]interface{}) {
 	ruleIDs := make([]string, 0, len(loaded))
 	options := map[string]map[string]interface{}{}
 	for _, rule := range loaded {
 		if rule.RuleID == "" {
+			continue
+		}
+		if !rules.ScopeAdmits(only, exclude, rules.PluginRuleScope(rule.Needs)) {
 			continue
 		}
 		if active := cfg.IsPluginRuleActive(rule.RuleID); active != nil && !*active {

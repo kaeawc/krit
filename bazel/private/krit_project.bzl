@@ -17,12 +17,15 @@ targets and their dependencies in the main repository:
         deps = ["//app:binary"],
     )
 
-The action is Go-only (no JVM) and cacheable: Bazel re-runs it when one of
-the collected sources, manifests, resources or the config changes.
+The action is Go-only (no JVM) unless it loads Kotlin custom rules, and
+cacheable: Bazel re-runs it when one of the collected sources, manifests,
+resources, the config or a custom rule jar changes.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@rules_java//java/common:java_common.bzl", "java_common")
 load(":android.bzl", "resource_dirs_build_file", "sdk_level_args")
+load(":custom_rules.bzl", "custom_rule_jars", "custom_rule_jars_arg")
 load(":toolchain.bzl", "KRIT_TOOLCHAIN_TYPE")
 
 _SOURCE_EXTENSIONS = ["kt", "kts", "java"]
@@ -136,17 +139,39 @@ def _krit_project_report_impl(ctx):
         ctx.attr._min_sdk[BuildSettingInfo].value,
         ctx.attr._target_sdk[BuildSettingInfo].value,
     ))
+
+    # Kotlin custom rules: the attribute's, else _custom_rules, which is
+    # --@krit//:custom_rules unless the macro was given custom_rules = [].
+    # With --only-scope project krit runs only those declaring
+    # NEEDS_CROSS_FILE or NEEDS_MODULE_INDEX; krit_aspect runs the others.
+    # They run in krit-fir, so the action then needs its jar and a JDK.
+    env = {"LC_ALL": "C.UTF-8"}
+    transitive = []
+    rule_jars = custom_rule_jars(ctx.attr.custom_rules or [ctx.attr._custom_rules], ctx.label)
+    if rule_jars:
+        args.add_all(custom_rule_jars_arg(rule_jars))
+        inputs += rule_jars
+        fir_jars = ctx.files._krit_fir_jar
+        runtime = ctx.attr._java_runtime
+        if len(fir_jars) != 1 or java_common.JavaRuntimeInfo not in runtime:
+            fail("krit_project_report %s: custom rules need the krit-fir jar and a Java runtime" % ctx.label)
+        fir_jar = fir_jars[0]
+        runtime = runtime[java_common.JavaRuntimeInfo]
+        env["KRIT_FIR_JAR"] = fir_jar.path
+        env["JAVA_HOME"] = runtime.java_home
+        inputs.append(fir_jar)
+        transitive.append(runtime.files)
     args.add("--")
     args.add_all(scan)
 
     ctx.actions.run(
         executable = ctx.toolchains[KRIT_TOOLCHAIN_TYPE].krit,
         arguments = ["bazel-worker", args],
-        inputs = inputs,
+        inputs = depset(inputs, transitive = transitive),
         outputs = [sarif, plain, status],
         mnemonic = "KritProject",
         progress_message = "Running krit's project rules for %{label}",
-        env = {"LC_ALL": "C.UTF-8"},
+        env = env,
     )
 
     groups = {}
@@ -169,54 +194,132 @@ def _krit_project_report_impl(ctx):
         OutputGroupInfo(krit = depset([sarif, plain]), **groups),
     ]
 
-krit_project_report = rule(
+_ATTRS = {
+    "deps": attr.label_list(
+        aspects = [_project_sources_aspect],
+        doc = "Top-level targets (binaries, tests, libraries) whose transitive main-repository sources form the project.",
+    ),
+    "srcs": attr.label_list(
+        allow_files = True,
+        doc = "Extra files to scan, e.g. Gradle files or other sources outside the deps' graph.",
+    ),
+    "config": attr.label(
+        allow_single_file = True,
+        doc = "krit.yml (--config); defaults to --@krit//:config.",
+    ),
+    "baseline": attr.label(
+        allow_single_file = True,
+        doc = "Baseline file of known findings to suppress (--baseline).",
+    ),
+    "fail_on_findings": attr.string(
+        default = "auto",
+        values = ["auto", "true", "false"],
+        doc = "Fail the build through a validation action when krit reports findings; auto follows --@krit//:fail_on_findings.",
+    ),
+    "custom_rules": attr.label_list(
+        allow_files = [".jar"],
+        doc = "Kotlin custom rules (krit-rule-api) to load (--custom-rule-jars); defaults to --@krit//:custom_rules.",
+    ),
+    "_config": attr.label(
+        default = Label("//:config"),
+        allow_files = True,
+    ),
+    "_custom_rules": attr.label(
+        default = Label("//:custom_rules"),
+        allow_files = True,
+    ),
+    "_fail_on_findings": attr.label(
+        default = Label("//:fail_on_findings"),
+        providers = [BuildSettingInfo],
+    ),
+    "_min_sdk": attr.label(
+        default = Label("//:min_sdk_version"),
+        providers = [BuildSettingInfo],
+    ),
+    "_target_sdk": attr.label(
+        default = Label("//:target_sdk_version"),
+        providers = [BuildSettingInfo],
+    ),
+}
+
+# The krit-fir jar and JDK custom rules run on. The plain variant takes them
+# only when --@krit//:custom_rules is set, so a Go-only report fetches
+# neither; the macro picks the other variant for a custom_rules attribute.
+_krit_project_report = rule(
     implementation = _krit_project_report_impl,
     toolchains = [KRIT_TOOLCHAIN_TYPE],
-    doc = """Runs krit's project-scope rules over the sources of `deps` and their dependencies.
-
-Writes `<name>.krit.sarif` and `<name>.krit.txt`. The sources are the
-main repository's `srcs` (`.kt`, `.kts`, `.java`), `manifest` and
-`resource_files` of `deps` and of everything they depend on through
-`deps`, `exports`, `runtime_deps` and `associates`. Use it next to
-krit_aspect, whose per-target actions run the file-scope rules.
-""",
-    attrs = {
-        "deps": attr.label_list(
-            aspects = [_project_sources_aspect],
-            doc = "Top-level targets (binaries, tests, libraries) whose transitive main-repository sources form the project.",
-        ),
-        "srcs": attr.label_list(
-            allow_files = True,
-            doc = "Extra files to scan, e.g. Gradle files or other sources outside the deps' graph.",
-        ),
-        "config": attr.label(
-            allow_single_file = True,
-            doc = "krit.yml (--config); defaults to --@krit//:config.",
-        ),
-        "baseline": attr.label(
-            allow_single_file = True,
-            doc = "Baseline file of known findings to suppress (--baseline).",
-        ),
-        "fail_on_findings": attr.string(
-            default = "auto",
-            values = ["auto", "true", "false"],
-            doc = "Fail the build through a validation action when krit reports findings; auto follows --@krit//:fail_on_findings.",
-        ),
-        "_config": attr.label(
-            default = Label("//:config"),
+    attrs = _ATTRS | {
+        "_krit_fir_jar": attr.label(
+            default = Label("//:custom_rules_fir_jar"),
             allow_files = True,
         ),
-        "_fail_on_findings": attr.label(
-            default = Label("//:fail_on_findings"),
-            providers = [BuildSettingInfo],
-        ),
-        "_min_sdk": attr.label(
-            default = Label("//:min_sdk_version"),
-            providers = [BuildSettingInfo],
-        ),
-        "_target_sdk": attr.label(
-            default = Label("//:target_sdk_version"),
-            providers = [BuildSettingInfo],
+        # Target configuration, so the alias reads --@krit//:custom_rules
+        # where it was set; the alias gives the exec platform's JDK.
+        "_java_runtime": attr.label(
+            default = Label("//:custom_rules_java_runtime"),
         ),
     },
 )
+
+_krit_project_report_custom_rules = rule(
+    implementation = _krit_project_report_impl,
+    toolchains = [KRIT_TOOLCHAIN_TYPE],
+    attrs = _ATTRS | {
+        "_krit_fir_jar": attr.label(
+            default = Label("//:krit_fir_jar"),
+            allow_single_file = [".jar"],
+        ),
+        "_java_runtime": attr.label(
+            default = Label("@bazel_tools//tools/jdk:current_java_runtime"),
+            cfg = "exec",
+            providers = [java_common.JavaRuntimeInfo],
+        ),
+    },
+)
+
+# custom_rules = []: loads no custom rules, whatever --@krit//:custom_rules is.
+_krit_project_report_no_custom_rules = rule(
+    implementation = _krit_project_report_impl,
+    toolchains = [KRIT_TOOLCHAIN_TYPE],
+    attrs = _ATTRS | {
+        "_custom_rules": attr.label(
+            default = Label("//:no_file"),
+            allow_files = True,
+        ),
+        "_krit_fir_jar": attr.label(
+            default = Label("//:no_file"),
+            allow_files = True,
+        ),
+        "_java_runtime": attr.label(
+            default = Label("//:no_file"),
+        ),
+    },
+)
+
+def krit_project_report(name, custom_rules = None, **kwargs):
+    """Runs krit's project-scope rules over the sources of `deps` and their dependencies.
+
+    Writes `<name>.krit.sarif` and `<name>.krit.txt`. The sources are the
+    main repository's `srcs` (`.kt`, `.kts`, `.java`), `manifest` and
+    `resource_files` of `deps` and of everything they depend on through
+    `deps`, `exports`, `runtime_deps` and `associates`. Use it next to
+    krit_aspect, whose per-target actions run the file-scope rules.
+
+    `custom_rules` (or `--@krit//:custom_rules` when it is omitted) loads
+    Kotlin custom rules; this action runs those declaring `NEEDS_CROSS_FILE`
+    or `NEEDS_MODULE_INDEX`, with the krit-fir jar and Bazel's Java runtime.
+    `custom_rules = []` loads none, even with `--@krit//:custom_rules` set.
+
+    Args:
+      name: target name.
+      custom_rules: Kotlin custom rule libraries or jars to load; None
+        inherits `--@krit//:custom_rules`, and `[]` loads none.
+      **kwargs: deps, srcs, config, baseline, fail_on_findings and the
+        common attributes.
+    """
+    if custom_rules == None:
+        _krit_project_report(name = name, **kwargs)
+    elif custom_rules == []:
+        _krit_project_report_no_custom_rules(name = name, **kwargs)
+    else:
+        _krit_project_report_custom_rules(name = name, custom_rules = custom_rules, **kwargs)

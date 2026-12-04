@@ -1,5 +1,6 @@
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "int_flag", "string_flag")
 load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
+load("//private:custom_rules.bzl", "exec_java_runtime")
 
 # `bazel run @krit//:krit -- <args>` runs the release binary for the target
 # platform (the host, by default). krit_aspect and krit_project_report run
@@ -63,6 +64,50 @@ bool_flag(
 filegroup(
     name = "no_file",
     srcs = [],
+    visibility = ["//visibility:public"],
+)
+
+# Kotlin custom rules (krit-rule-api) for krit_aspect's actions and, unless
+# it sets custom_rules, krit_project_report's, e.g.
+#   --@krit//:custom_rules=//tools/krit:rules
+# A kt_jvm_library or java_library gives its own jar; a filegroup gives its
+# .jar files (several rule libraries, a deploy jar).
+label_flag(
+    name = "custom_rules",
+    build_setting_default = ":no_file",
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "no_custom_rules",
+    flag_values = {":custom_rules": ":no_file"},
+)
+
+# krit-fir hosts the custom rules, so krit_project_report needs it and a JDK
+# only with --@krit//:custom_rules: Go-only builds fetch neither.
+alias(
+    name = "custom_rules_fir_jar",
+    actual = select({
+        ":no_custom_rules": ":no_file",
+        "//conditions:default": ":krit_fir_jar",
+    }),
+    visibility = ["//visibility:public"],
+)
+
+# Selected in the target configuration; :exec_java_runtime then gives the
+# execution platform's JDK.
+alias(
+    name = "custom_rules_java_runtime",
+    actual = select({
+        ":no_custom_rules": ":no_file",
+        "//conditions:default": ":exec_java_runtime",
+    }),
+    visibility = ["//visibility:public"],
+)
+
+exec_java_runtime(
+    name = "exec_java_runtime",
+    visibility = ["//visibility:private"],
 )
 
 # `bazel run @krit//:export_model -- //...` writes .krit/bazel-model/ for

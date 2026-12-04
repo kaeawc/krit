@@ -4,6 +4,7 @@ load("@bazel_skylib//lib:shell.bzl", "shell")
 load("@rules_java//java/common:java_common.bzl", "java_common")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 load(":android.bzl", "krit_android_sdk_aspect", "resource_dirs_build_file")
+load(":custom_rules.bzl", "custom_rule_jars", "custom_rule_jars_arg")
 load(":kotlin.bzl", "KT_TOOLCHAIN")
 load(":model.bzl", "compile_classpath", "krit_model_json", "krit_source_set", "target_source_set")
 
@@ -93,10 +94,12 @@ export JAVA_HOME="$scratch/no-jdk"
 mkdir -p "$JAVA_HOME"
 """
 
-# Type-aware: the JDK of Bazel's Java runtime toolchain (in runfiles, or an
-# absolute path for a java_runtime with an absolute java_home) and the pinned
-# krit-fir jar from runfiles; the model names the compile classpath.
-_TYPE_AWARE_SETUP = """\
+# Type-aware or with custom rules: the JDK of Bazel's Java runtime toolchain
+# (in runfiles, or an absolute path for a java_runtime with an absolute
+# java_home) and the pinned krit-fir jar from runfiles, which hosts the FIR
+# checker, the type oracle and the custom rules; the model names the compile
+# classpath.
+_JVM_SETUP = """\
 java_home={java_home}
 case "$java_home" in
   /*) export JAVA_HOME="$java_home" ;;
@@ -125,9 +128,23 @@ def _krit_test_impl(ctx):
         flags += ["--baseline", ctx.file.baseline.short_path]
         inputs.append(ctx.file.baseline)
 
-    if ctx.attr.type_aware:
+    rule_jars = custom_rule_jars(getattr(ctx.attr, "custom_rules", []), ctx.label)
+    if rule_jars:
+        flags += custom_rule_jars_arg(rule_jars, path = _short_path)
+        inputs += rule_jars
+    if ctx.attr.type_aware or rule_jars:
         runtime = ctx.attr._java_runtime[java_common.JavaRuntimeInfo]
         fir_jar = ctx.file._krit_fir_jar
+        inputs.append(fir_jar)
+        transitive_inputs.append(runtime.files)
+        setup = _JVM_SETUP.format(
+            java_home = shell.quote(runtime.java_home_runfiles_path),
+            fir_jar = shell.quote(fir_jar.short_path),
+        )
+    else:
+        setup = _GO_ONLY_SETUP
+
+    if ctx.attr.type_aware:
         source_sets = [i.source_set for i in infos]
         model_inputs = [i.model_inputs for i in infos]
         if ctx.attr.deps:
@@ -152,15 +169,10 @@ def _krit_test_impl(ctx):
             "--gradle-model",
             _dirname(model.short_path),
         ]
-        inputs += [model, fir_jar]
-        transitive_inputs += model_inputs + [runtime.files]
-        setup = _TYPE_AWARE_SETUP.format(
-            java_home = shell.quote(runtime.java_home_runfiles_path),
-            fir_jar = shell.quote(fir_jar.short_path),
-        )
+        inputs.append(model)
+        transitive_inputs += model_inputs
     else:
         flags += ["--no-fir", "--no-type-oracle"]
-        setup = _GO_ONLY_SETUP
 
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     ctx.actions.write(
@@ -225,6 +237,10 @@ _TYPE_AWARE_ATTRS = _ATTRS | {
         doc = "Extra libraries whose compile jars (and theirs, transitively) are on the classpath; for `srcs` that belong to no target in `targets`.",
     ),
     "type_aware": attr.bool(default = True),
+    "custom_rules": attr.label_list(
+        allow_files = [".jar"],
+        doc = "Kotlin custom rules (krit-rule-api) to load (--custom-rule-jars).",
+    ),
     "_krit_fir_jar": attr.label(
         default = Label("//:krit_fir_jar"),
         allow_single_file = [".jar"],
@@ -247,7 +263,7 @@ _krit_type_aware_test = rule(
     attrs = _TYPE_AWARE_ATTRS,
 )
 
-def krit_test(name, type_aware = False, deps = None, **kwargs):
+def krit_test(name, type_aware = False, deps = None, custom_rules = None, **kwargs):
     """Runs krit over Kotlin and Java sources; the test fails when krit reports findings.
 
         load("@krit//:defs.bzl", "krit_test")
@@ -277,6 +293,13 @@ def krit_test(name, type_aware = False, deps = None, **kwargs):
     FIR pass that cannot run fails the test (`--fail-on-degraded`). Each run
     starts a cold JVM: expect a few seconds more per test.
 
+    `custom_rules` loads Kotlin custom rules (krit-rule-api) with
+    `--custom-rule-jars`: a `kt_jvm_library` or `java_library` gives its own
+    jar (a rule's other dependencies must be inside it), a `.jar` file or
+    filegroup its jars. They run in krit-fir, so the test needs the JDK and
+    the krit-fir jar as with `type_aware`, and every custom rule runs,
+    whatever its scope.
+
     Args:
       name: target name.
       type_aware: also run krit's FIR checker and type oracle with the
@@ -285,11 +308,23 @@ def krit_test(name, type_aware = False, deps = None, **kwargs):
       deps: with type_aware, extra libraries whose compile jars (and
         theirs, transitively) are on the classpath; for `srcs` that belong
         to no target in `targets`.
+      custom_rules: Kotlin custom rule libraries or jars to load.
       **kwargs: srcs, targets, config, baseline, format, data, and the
         common test attributes (args, tags, size, ...).
     """
-    if type_aware:
-        _krit_type_aware_test(name = name, deps = deps or [], **kwargs)
+    if type_aware or custom_rules:
+        if deps and not type_aware:
+            fail("krit_test %s: deps is only used with type_aware = True" % name)
+
+        # The type-aware rule carries the JDK and krit-fir jar the custom
+        # rules run on; type_aware = False still skips the FIR pass.
+        _krit_type_aware_test(
+            name = name,
+            deps = deps or [],
+            type_aware = type_aware,
+            custom_rules = custom_rules or [],
+            **kwargs
+        )
     else:
         if deps:
             fail("krit_test %s: deps is only used with type_aware = True" % name)

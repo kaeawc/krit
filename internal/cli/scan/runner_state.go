@@ -742,10 +742,10 @@ func (r *runner) runOracleIndex() (int, error) {
 	if res.Daemon != nil {
 		r.sess.OracleDaemon = res.Daemon
 	}
-	if len(parseCustomRuleJars(*r.f.CustomRuleJars)) > 0 && r.sess.OracleDaemon == nil {
+	if r.sess.OracleDaemon == nil && customRuleDaemonNeeded(parseCustomRuleJars(*r.f.CustomRuleJars), r.files) {
 		var daemonErr error
 		r.tracker.TrackVoid("customRuleDaemonStart", func() {
-			r.sess.OracleDaemon, daemonErr = oracle.InvokeDaemonWithClasspath(r.paths, effectiveOracleClasspath(r.f.modelClasspath, r.cfg), *r.f.Verbose, oracle.WithKotlinSettings(r.f.modelKotlin))
+			r.sess.OracleDaemon, daemonErr = oracle.InvokeDaemonWithClasspath(r.paths, effectiveOracleClasspath(r.f.modelClasspath, r.cfg), *r.f.Verbose, oracle.WithKotlinSettings(r.f.modelKotlin), oracle.WithExtraSourceDirs(customRuleSourceDirs(r.f.modelSourceDirs, r.paths)))
 		})
 		if daemonErr != nil {
 			fmt.Fprintf(os.Stderr, "error: custom-rule daemon: %v\n", daemonErr)
@@ -761,6 +761,47 @@ func (r *runner) runOracleIndex() (int, error) {
 		}
 	}
 	return 0, nil
+}
+
+// customRuleDaemonNeeded reports whether custom rule jars are set and the
+// scan has a `.kt` file. A scan without one (Java only, resources only, or
+// only `.kts`) skips custom rules, since the daemon has no source root.
+func customRuleDaemonNeeded(jars, files []string) bool {
+	if len(jars) == 0 {
+		return false
+	}
+	for _, f := range files {
+		if filepath.Ext(f) == ".kt" {
+			return true
+		}
+	}
+	return false
+}
+
+// customRuleSourceDirs is the project model's source roots plus each `.kt`
+// file named as a scan path. A scan of files only (a Bazel action names
+// every source) has no conventional source root, and the custom-rule daemon
+// needs at least one. krit-fir walks a file root as that file alone, so the
+// compile sees only declared inputs, never their undeclared siblings.
+func customRuleSourceDirs(modelDirs, paths []string) []string {
+	dirs := append([]string(nil), modelDirs...)
+	seen := make(map[string]bool, len(dirs))
+	for _, d := range dirs {
+		seen[oracle.SourceDirKey(d)] = true
+	}
+	for _, p := range paths {
+		if filepath.Ext(p) != ".kt" {
+			continue
+		}
+		if info, err := os.Stat(p); err != nil || info.IsDir() {
+			continue
+		}
+		if key := oracle.SourceDirKey(p); !seen[key] {
+			seen[key] = true
+			dirs = append(dirs, p)
+		}
+	}
+	return dirs
 }
 
 // printVerboseBanner emits the "verbose: Found N Kotlin files…" / "Type

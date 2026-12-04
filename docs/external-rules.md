@@ -275,6 +275,17 @@ krit --custom-rule-jars my-rules/build/libs/my-rules-0.1.0-krit-rules.jar src/
 daemon-eligibility gate routes around it); the rule jar is hosted by the
 `krit-fir` helper jar.
 
+With `--only-scope` / `--exclude-scope`, a custom rule declaring
+`NEEDS_CROSS_FILE` is `cross-file` scope, one declaring
+`NEEDS_MODULE_INDEX` is `module-index` scope (both in the `project`
+group), and every other one is file scope (`per-file-node`).
+`NEEDS_CROSS_FILE` takes precedence: a rule declaring both capabilities
+is `cross-file` scope, so `--only-scope=module-index` does not run it.
+
+In a Bazel build, `--@krit//:custom_rules`, and the `custom_rules`
+attribute of `krit_test` and `krit_project_report`, load rule jars; see
+[Kotlin custom rules in Bazel](integrations.md#kotlin-custom-rules-in-bazel).
+
 ## Per-rule configuration (`pluginRules`)
 
 The consumer's `krit.yml` controls plugin rules through a dedicated

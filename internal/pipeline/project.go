@@ -125,6 +125,11 @@ type ProjectArgs struct {
 	// CustomRuleJars are Kotlin custom-rule plugin jars loaded by the
 	// krit-fir daemon and merged into the standard finding stream.
 	CustomRuleJars []string
+	// OnlyScope and ExcludeScope mirror --only-scope and --exclude-scope for
+	// the custom rules (rules.PluginRuleScope); ActiveRules is already
+	// filtered by them. Nil sets filter nothing.
+	OnlyScope    rules.ScopeSet
+	ExcludeScope rules.ScopeSet
 	// InputTypesPath mirrors --input-types: an explicit oracle JSON
 	// path that bypasses the krit-fir JVM (one-shot or daemon) and
 	// loads the prebuilt facts directly. When non-empty the daemon
@@ -1085,6 +1090,14 @@ func awaitAnalysisCacheFuture(host ProjectHostState) ProjectHostState {
 	return host
 }
 
+// customRulesMayNeedCodeIndex reports whether a Kotlin custom rule could read
+// the code index. The rules' capabilities are known only after the index
+// phase, so any custom rule jar counts when the scope filter admits
+// cross-file rules (rules.PluginRuleScope).
+func customRulesMayNeedCodeIndex(args ProjectArgs) bool {
+	return len(args.CustomRuleJars) > 0 && rules.ScopeAdmits(args.OnlyScope, args.ExcludeScope, api.ScopeCrossFile)
+}
+
 func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHostState, warm warmAnalysisCachePlan, parseResult ParseResult) (IndexResult, error) {
 	hasIndexBackedCrossFileRule, hasParsedFilesRule, hasModuleAwareRule := ClassifyCrossFileNeeds(args.ActiveRules)
 	// IndexPhase's runCodeIndexBuild and runModuleIndexBuild treat a
@@ -1130,10 +1143,8 @@ func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHos
 	// avoids ~300-400 ms of crossFileAnalysis time on kotlin-corpus
 	// warm+ABI.
 	buildModuleIndex := hasModuleAwareRule && warm.cross == nil
-	buildCodeIndex := hasIndexBackedCrossFileRule && warm.cross == nil
-	if moduleNeeds.NeedsIndex && warm.cross == nil {
-		buildCodeIndex = true
-	}
+	buildCodeIndex := warm.cross == nil &&
+		(hasIndexBackedCrossFileRule || moduleNeeds.NeedsIndex || customRulesMayNeedCodeIndex(args))
 	indexInput := IndexInput{
 		CustomRuleJars:           len(args.CustomRuleJars) > 0,
 		ParseResult:              parseResult,

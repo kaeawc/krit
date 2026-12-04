@@ -4,7 +4,25 @@
 package dev.jasonpearson.krit.fir.incremental
 
 import dev.jasonpearson.krit.fir.isIsolatable
+import org.jetbrains.kotlin.backend.common.CompilationException
+import org.jetbrains.kotlin.backend.common.actualizer.IrExtraActualDeclarationExtractor
+import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
 import org.jetbrains.kotlin.backend.common.phaser.then
+import org.jetbrains.kotlin.backend.jvm.JvmIrSpecialAnnotationSymbolProvider
+import org.jetbrains.kotlin.backend.jvm.JvmIrTypeSystemContext
+import org.jetbrains.kotlin.builtins.DefaultBuiltIns
+import org.jetbrains.kotlin.cli.pipeline.jvm.JvmBackendPipelineArtifact
+import org.jetbrains.kotlin.compiler.plugin.getCompilerExtensions
+import org.jetbrains.kotlin.config.AnalysisFlags
+import org.jetbrains.kotlin.config.languageVersionSettings
+import org.jetbrains.kotlin.fir.backend.Fir2IrComponents
+import org.jetbrains.kotlin.fir.backend.Fir2IrConfiguration
+import org.jetbrains.kotlin.fir.backend.jvm.FirDirectJavaActualDeclarationExtractor
+import org.jetbrains.kotlin.fir.backend.jvm.FirJvmVisibilityConverter
+import org.jetbrains.kotlin.fir.backend.jvm.JvmFir2IrExtensions
+import org.jetbrains.kotlin.fir.pipeline.convertToIrAndActualize
+import org.jetbrains.kotlin.ir.backend.jvm.serialization.JvmIrMangler
+import org.jetbrains.kotlin.util.FileAnalysisException
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
 import org.jetbrains.kotlin.cli.common.diagnosticsCollector
@@ -64,7 +82,7 @@ import org.jetbrains.kotlin.util.PerformanceManagerImpl
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
- * The stock JVM frontend without its error check: the compile goes on to [FrontendDonePhase] even when the frontend
+ * The stock JVM frontend without its error check: the compile goes on to [BackendPhase] even when the frontend
  * reported compiler errors, which decides whether the backend runs.
  */
 private object ToleratingFrontendPhase :
@@ -74,19 +92,115 @@ private object ToleratingFrontendPhase :
 }
 
 /**
- * Passes the frontend's output on to the backend, or ends the pipeline: [onDone] gets the compilation's
+ * The stock JVM fir2ir ([JvmFir2IrPipelinePhase]), with the Fir2Ir configuration the Analysis API uses
+ * ([Fir2IrConfiguration.forAnalysisApi]) when [partial] says files were left out, else the JVM compile's.
+ *
+ * The two differ in `allowNonCachedDeclarations`, and in `skipBodies`, which only the JVM one reads from
+ * `SKIP_BODIES`; nothing sets that key. A snapshot that leaves files out of the backend still has the rest of the
+ * module refer to their source declarations, which the JVM configuration does not expect: a clean file that calls
+ * `hashCode`, `equals` or `toString` of a data class, data object or value class declared in a left-out file fails
+ * its check that only `componentN` and `copy` are cached that way (#2152). With the flag, fir2ir binds those
+ * references (`fillUnboundSymbols`) and keeps the FIR bodies it converted (no `FirDeclarationsContentCleaner`), so a
+ * retry can convert the same FIR again. A whole module takes the JVM configuration, whose cleaner frees each FIR body
+ * once it is converted, so the FIR does not stay in memory through the backend.
+ */
+private fun convertToIr(input: JvmFrontendPipelineArtifact, partial: Boolean): JvmFir2IrPipelineArtifact {
+    val configuration = input.configuration
+    val fir2IrConfiguration = if (partial) {
+        Fir2IrConfiguration.forAnalysisApi(configuration, configuration.languageVersionSettings, configuration.diagnosticsCollector)
+    } else {
+        Fir2IrConfiguration.forJvmCompilation(configuration, configuration.diagnosticsCollector)
+    }
+    IncrementalTestHook.onFir2Ir?.invoke(fir2IrConfiguration.allowNonCachedDeclarations)
+    val stdlib = configuration.languageVersionSettings.getFlag(AnalysisFlags.stdlibCompilation)
+    val extractors: (Fir2IrComponents) -> List<IrExtraActualDeclarationExtractor> =
+        if (stdlib) { _ -> emptyList() } else { components -> listOfNotNull(FirDirectJavaActualDeclarationExtractor.initializeIfNeeded(components)) }
+    val result = input.frontendOutput.convertToIrAndActualize(
+        JvmFir2IrExtensions(),
+        fir2IrConfiguration,
+        configuration.getCompilerExtensions(IrGenerationExtension),
+        JvmIrMangler,
+        FirJvmVisibilityConverter,
+        DefaultBuiltIns.Instance,
+        ::JvmIrTypeSystemContext,
+        JvmIrSpecialAnnotationSymbolProvider,
+        extractors,
+    )
+    // The main class only names a jar's entry point; a snapshot is a directory.
+    return JvmFir2IrPipelineArtifact(result, configuration, input.environment, input.sourceFiles, mainClassFqName = null)
+}
+
+/** At most this many backend runs leave out one more file each after a crash in a file (#2152). */
+internal const val MAX_BACKEND_RETRIES = 3
+
+// The two messages of FileAnalysisException, which has no getter for its path: with and without a position.
+private val ANALYSING = Regex("""^(?:While analysing (.+?):\d+:\d+|Somewhere in file (.+?)): """)
+
+/** The source file a backend crash names (canonical path), from the first exception in [t]'s causes that names one. */
+internal fun crashedFile(t: Throwable): String? {
+    val seen = HashSet<Throwable>()
+    var cause: Throwable? = t
+    while (cause != null && seen.add(cause)) {
+        val path = when (cause) {
+            is CompilationException -> cause.path
+            is FileAnalysisException -> cause.message?.let { m -> ANALYSING.find(m)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() } }
+            else -> null
+        }
+        if (!path.isNullOrEmpty()) return canonicalPath(path)
+        cause = cause.cause
+    }
+    return null
+}
+
+/**
+ * Runs fir2ir and the backend on the frontend's output, or ends the pipeline: [onDone] gets the compilation's
  * configuration and returns the files to leave out of the backend (canonical paths), or null when the backend must
  * not run. Files left out lose their FIR for the backend, and the backend gets a fresh diagnostics collector and
  * the message collector [backendMessages] wraps around the compile's, so the frontend's errors in those files
  * neither reach its output nor stop it.
+ *
+ * In a run that left files out, a crash that names one of the compiled files leaves that file out too and runs
+ * again, at most [MAX_BACKEND_RETRIES] times and while the files left out stay within [maxLeftOut]; [onLeftOut] hears
+ * each new set. Past that, or for a crash that names no file, the crash ends the compile as before. A crash in a run
+ * of the whole module is not retried: its fir2ir freed the FIR bodies it converted, so they cannot be converted
+ * again. Bodies are stripped ([StripBodiesPhase]) whenever a file is left out.
  */
-private class FrontendDonePhase(
+private class BackendPhase(
     private val onDone: (CompilerConfiguration) -> Set<String>?,
     private val backendMessages: (MessageCollector) -> MessageCollector,
-) :
-    PipelinePhase<JvmFrontendPipelineArtifact, JvmFrontendPipelineArtifact>(name = "KritFrontendDone") {
-    override fun executePhase(input: JvmFrontendPipelineArtifact): JvmFrontendPipelineArtifact? {
-        val leftOut = onDone(input.configuration) ?: return null
+    private val maxLeftOut: Int,
+    private val onLeftOut: (Set<String>) -> Unit,
+) : PipelinePhase<JvmFrontendPipelineArtifact, JvmBackendPipelineArtifact>(name = "KritBackend") {
+    override fun executePhase(input: JvmFrontendPipelineArtifact): JvmBackendPipelineArtifact? {
+        var leftOut = onDone(input.configuration) ?: return null
+        val compiled = input.frontendOutput.outputs.flatMap { it.fir }
+            .mapNotNullTo(HashSet()) { file -> file.sourceFile?.path?.let(::canonicalPath) }
+        var retries = 0
+        while (true) {
+            val artifact = without(input, leftOut)
+            val partial = leftOut.isNotEmpty()
+            try {
+                val ir = convertToIr(artifact, partial)
+                IncrementalTestHook.onBackendFiles?.invoke(ir.result.irModuleFragment.files.map { it.fileEntry.name })
+                // The check the stock backend phase runs before it starts.
+                val configuration = ir.configuration
+                if (configuration.diagnosticsCollector.hasErrors || configuration.messageCollector.hasErrors()) {
+                    FirDiagnosticsCompilerResultsReporter.reportToMessageCollector(configuration.diagnosticsCollector, configuration)
+                    return null
+                }
+                return JvmBackendPipelinePhase.executePhase(StripBodiesPhase { leftOut.isNotEmpty() }.executePhase(ir))
+            } catch (t: Throwable) {
+                if (!isIsolatable(t) || !partial) throw t
+                val file = crashedFile(t)?.takeIf { it in compiled && it !in leftOut }
+                if (file == null || retries >= MAX_BACKEND_RETRIES || leftOut.size >= maxLeftOut) throw t
+                retries++
+                leftOut = leftOut + file
+                onLeftOut(leftOut)
+            }
+        }
+    }
+
+    private fun without(input: JvmFrontendPipelineArtifact, leftOut: Set<String>): JvmFrontendPipelineArtifact {
         if (leftOut.isEmpty()) return input
         val configuration = input.configuration.copy()
         configuration.diagnosticsCollector = DiagnosticsCollectorImpl()
@@ -215,7 +329,8 @@ private class StripBodiesPhase(private val enabled: () -> Boolean) :
 }
 
 /**
- * The stock K2 JVM phases (configuration, frontend, fir2ir, backend, output), with a marker after the frontend.
+ * The stock K2 JVM phases (configuration, frontend, fir2ir, backend, output), with a marker after the frontend
+ * ([BackendPhase], which also runs fir2ir and the backend).
  * The frontend is the same phase [dev.jasonpearson.krit.fir.runner.FrontendOnlyJvmPipeline] runs, so everything up
  * to the marker reports exactly what a frontend-only check reports.
  *
@@ -224,19 +339,14 @@ private class StripBodiesPhase(private val enabled: () -> Boolean) :
  * pipeline that is today's check does not run it either. `JvmSerializeCommonMetadataPipelinePhase` writes common
  * metadata for multiplatform compilations, which never get a snapshot (`expect`/`actual` falls back).
  */
-private class SnapshotJvmPipeline(
-    private val backendMessages: (MessageCollector) -> MessageCollector,
-    private val stripBodies: () -> Boolean,
-    private val frontendDone: (CompilerConfiguration) -> Set<String>?,
-) : AbstractCliPipeline<K2JVMCompilerArguments>() {
+private class SnapshotJvmPipeline(private val backend: BackendPhase) : AbstractCliPipeline<K2JVMCompilerArguments>() {
     override val defaultPerformanceManager: PerformanceManager =
         PerformanceManagerImpl(JvmPlatforms.defaultJvmPlatform, "Kotlin to JVM Compiler (snapshot)")
 
     override fun createCompoundPhase(
         arguments: K2JVMCompilerArguments,
     ): CompilerPhase<PipelineContext, ArgumentsPipelineArtifact<K2JVMCompilerArguments>, *> =
-        JvmConfigurationPipelinePhase then ToleratingFrontendPhase then FrontendDonePhase(frontendDone, backendMessages) then
-            JvmFir2IrPipelinePhase then StripBodiesPhase(stripBodies) then JvmBackendPipelinePhase then JvmWriteOutputsPhase
+        JvmConfigurationPipelinePhase then ToleratingFrontendPhase then backend then JvmWriteOutputsPhase
 }
 
 /**
@@ -250,7 +360,9 @@ private class SnapshotJvmPipeline(
  * failure after the frontend only costs the snapshot.
  *
  * A module whose compiler errors all sit in files (#971) still gets a snapshot, of its other files: the files with
- * an error ([leftOut]) are left out of the backend, so they have no binary and every slice compiles them from source.
+ * an error are left out of the backend ([leftOut]), so they have no binary and every slice compiles them from source.
+ * When the backend of such a run crashes in a compiled file, that file is left out too and the backend runs again
+ * (#2152); it has no compiler error, only no binary.
  * The backend only writes the class files a slice reads for their metadata; a clean file that refers to a left-out
  * file's declaration compiles to a reference by name, which is all a slice needs. No snapshot is built when more than
  * [maxLeftOut] files have an error (slices that carry that many files cost what a full check costs), or when the
@@ -277,7 +389,10 @@ internal class SnapshotBuild(
     @Volatile var declined: String? = null
         private set
 
-    /** The files with a compiler error that the backend left out, canonical paths: they have no binary in [snapshot]. */
+    /**
+     * The files the backend left out, canonical paths: the files with a compiler error, plus any a backend crash
+     * named in a retry. They have no binary in [snapshot].
+     */
     @Volatile var leftOut: Set<String> = emptySet()
         private set
 
@@ -320,7 +435,13 @@ internal class SnapshotBuild(
                 }
             }
         }
-        val pipeline = SnapshotJvmPipeline(backendMessages, { leftOut.isNotEmpty() }) pipeline@{ configuration ->
+        val onLeftOut = { files: Set<String> ->
+            // A run that crashed left nothing: the next run's errors are its own.
+            leftOut = files
+            backendErrors = false
+            backendError = null
+        }
+        val backend = BackendPhase(onDone = pipeline@{ configuration ->
             // The frontend's errors: in files, which the backend can leave out, or not tied to one, which it cannot.
             val diagnostics = configuration.diagnosticsCollector
             val byFile = diagnostics.diagnosticsByFile.entries.filter { (_, list) -> list.any { it.severity == Severity.ERROR } }
@@ -354,7 +475,8 @@ internal class SnapshotBuild(
             lookups?.freeze()
             IncrementalTestHook.onStage?.invoke(IncrementalStage.SNAPSHOT_BACKEND)
             leftOut
-        }
+        }, backendMessages = backendMessages, maxLeftOut = maxLeftOut, onLeftOut = onLeftOut)
+        val pipeline = SnapshotJvmPipeline(backend)
         val exit = try {
             pipeline.execute(args, services, gate)
         } catch (t: Throwable) {
@@ -384,6 +506,7 @@ internal class SnapshotBuild(
             }
         }
         // As far as the check goes the compile ended with the frontend: an error there is the compile's.
-        return if (leftOut.isNotEmpty()) ExitCode.COMPILATION_ERROR else ExitCode.OK
+        // A file left out only for a backend crash has no frontend error: the compile is clean.
+        return if (frontendErrors) ExitCode.COMPILATION_ERROR else ExitCode.OK
     }
 }

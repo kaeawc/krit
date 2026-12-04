@@ -163,7 +163,8 @@ func TestExpandedSourceSets(t *testing.T) {
 	}
 }
 
-// kritExportModel never removes the model file of a project that left the build, so Load skips a project whose
+// A model file of a project that left the build can linger (written by a plugin before #2165, or restored from a
+// cache), so Load skips a project whose
 // directory is a plain folder (no build script) with every listed source directory gone, once, with a warning that
 // names the file, and its classpath stays out of the model (#2129).
 func TestLoadSkipsProjectsThatLeftTheBuild(t *testing.T) {

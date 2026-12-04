@@ -1,0 +1,2 @@
+### Fixed
+- `kritExportModel` deletes the `.krit/gradle-model` file of a project that left the build (removed from settings or renamed), so rerunning the export clears the stale classpath krit used to warn about. Every project's export prunes, so a subset run (`:a:kritExportModel`) does too, and it works with the configuration cache, Isolated Projects and an init script that applies the plugin. Only files the plugin wrote for the same build root are deleted (#2165, the plugin side of #2129).

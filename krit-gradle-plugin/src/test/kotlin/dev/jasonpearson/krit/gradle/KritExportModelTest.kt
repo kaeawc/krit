@@ -1275,4 +1275,168 @@ class KritExportModelTest {
         assertTrue(check.output.contains(":processDebugResources SKIPPED"), check.output)
         assertTrue(check.output.contains(":processDebugAndroidTestResources SKIPPED"), check.output)
     }
+
+    // #2165: a project that left the build (removed from settings, its directory kept or deleted) loses its
+    // model file on the next export, even a subset one. Files another build or tool wrote stay.
+    private fun prunedFixture(name: String, vararg extra: String): File {
+        val root = File(directory, name).also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText(settings(name, "a", "b", *extra))
+        File(root, "build.gradle.kts").writeText("")
+        listOf("a", "b", *extra).forEach { project ->
+            File(root, project).mkdirs()
+            File(root, "$project/build.gradle.kts").writeText("plugins { `java-library`; id(\"dev.jasonpearson.krit\") }\n")
+        }
+        return root
+    }
+
+    private fun settings(name: String, vararg projects: String) =
+        "rootProject.name = \"$name\"\n" + projects.joinToString("") { "include(\"$it\")\n" }
+
+    private fun model(root: File, name: String) = File(root, ".krit/gradle-model/$name.json")
+
+    @Test
+    fun `export removes the model of a project that left the build and keeps files it did not write`() {
+        val root = prunedFixture("pruned", "kept", "deleted")
+        run(root, "kritExportModel")
+        listOf("a", "b", "kept", "deleted").forEach { assertTrue(model(root, it).isFile, it) }
+        val dir = File(root, ".krit/gradle-model")
+        val other = File(dir, "included__lib.json").apply {
+            writeText(model(root, "a").readText().replace(Regex("\"rootDir\": \"[^\"]*\""), "\"rootDir\": \"/elsewhere/included\""))
+        }
+        val unknown = File(dir, "notes.json").apply { writeText("{\"hello\": \"world\"}\n") }
+        val broken = File(dir, "broken.json").apply { writeText("not json\n") }
+
+        // Removed from settings, directory kept.
+        File(root, "settings.gradle.kts").writeText(settings("pruned", "a", "b", "deleted"))
+        run(root, "kritExportModel")
+        assertFalse(model(root, "kept").exists(), "the removed project's model is gone")
+        listOf("a", "b", "deleted").forEach { assertTrue(model(root, it).isFile, it) }
+        assertTrue(other.isFile, "another build's model stays")
+        assertTrue(unknown.isFile, "a file krit did not write stays")
+        assertTrue(broken.isFile, "an unreadable file stays")
+
+        // Removed from settings and its directory deleted; a subset export prunes it and keeps the rest.
+        File(root, "settings.gradle.kts").writeText(settings("pruned", "a", "b"))
+        File(root, "deleted").deleteRecursively()
+        val subset = run(root, ":a:kritExportModel")
+        assertEquals(null, subset.task(":b:kritExportModel"), subset.output)
+        assertFalse(model(root, "deleted").exists(), "the deleted project's model is gone")
+        assertTrue(model(root, "a").isFile)
+        assertTrue(model(root, "b").isFile, "a subset export keeps the other projects' models")
+        assertTrue(other.isFile && unknown.isFile && broken.isFile)
+    }
+
+    @Test
+    fun `a subset export leaves the other projects' models`() {
+        val root = prunedFixture("subset")
+        run(root, "kritExportModel")
+        val before = model(root, "b").readBytes()
+        val subset = run(root, ":a:kritExportModel", "--rerun-tasks")
+        assertEquals(TaskOutcome.SUCCESS, subset.task(":a:kritExportModel")?.outcome, subset.output)
+        assertTrue(before.contentEquals(model(root, "b").readBytes()))
+    }
+
+    // File system watching can miss a settings rewrite made right after a build, so the next run reused a stale
+    // configuration cache entry; reading the files each build makes the settings change invalidate it.
+    private fun runIsolated(root: File, vararg args: String) = run(root, *args,
+        "--configuration-cache", "-Dorg.gradle.isolated-projects=true", "--no-watch-fs").also { result ->
+        assertTrue(result.output.contains("Isolated Projects is an incubating feature."), result.output)
+        assertNoConfigurationCacheProblems(result.output)
+    }
+
+    // Gradle's configuration cache report line: "1 problem was found ..." / "2 problems were found ...".
+    private fun assertNoConfigurationCacheProblems(output: String) {
+        assertFalse(Regex("""\d+ problems? (was|were) found""").containsMatchIn(output), output)
+        assertFalse(output.contains("Configuration cache problems"), output)
+    }
+
+    @Test
+    fun `pruning works with the configuration cache and isolated projects`() {
+        val root = prunedFixture("pruned-isolated", "gone")
+        runIsolated(root, "kritExportModel")
+        assertTrue(model(root, "gone").isFile)
+        assertTrue(runIsolated(root, "kritExportModel").output.contains("Reusing configuration cache."))
+        File(root, "settings.gradle.kts").writeText(settings("pruned-isolated", "a", "b"))
+        runIsolated(root, "kritExportModel")
+        assertFalse(model(root, "gone").exists())
+        assertTrue(model(root, "a").isFile && model(root, "b").isFile)
+    }
+
+    // The plugin applied to every project from an init script, with no settings plugin.
+    @Test
+    fun `pruning works when an init script applies the plugin`() {
+        val root = File(directory, "pruned-init").also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText(settings("pruned-init", "a", "b", "gone"))
+        File(root, "build.gradle.kts").writeText("")
+        listOf("a", "b", "gone").forEach { project ->
+            File(root, project).mkdirs()
+            File(root, "$project/build.gradle.kts").writeText("plugins { `java-library` }\n")
+        }
+        val metadata = java.util.Properties().apply {
+            checkNotNull(KritExportModelTest::class.java.classLoader.getResourceAsStream("plugin-under-test-metadata.properties")).use { load(it) }
+        }
+        val classpath = metadata.getProperty("implementation-classpath").split(File.pathSeparator)
+            .joinToString(", ") { "\"" + it.replace("\\", "/") + "\"" }
+        val init = File(directory, "krit.init.gradle.kts").apply {
+            writeText("""
+                initscript { dependencies { classpath(files($classpath)) } }
+                gradle.lifecycle.beforeProject { pluginManager.apply(dev.jasonpearson.krit.gradle.KritPlugin::class.java) }
+            """.trimIndent() + "\n")
+        }
+        val initArgs = arrayOf("--init-script", init.path, "--configuration-cache", "-Dorg.gradle.isolated-projects=true",
+            "--no-watch-fs")
+        val first = run(root, "kritExportModel", *initArgs)
+        assertNoConfigurationCacheProblems(first.output)
+        listOf("a", "b", "gone").forEach { assertTrue(model(root, it).isFile, it) }
+        File(root, "settings.gradle.kts").writeText(settings("pruned-init", "a", "b"))
+        val second = run(root, "kritExportModel", *initArgs)
+        assertNoConfigurationCacheProblems(second.output)
+        assertFalse(model(root, "gone").exists(), second.output)
+        assertTrue(model(root, "a").isFile && model(root, "b").isFile)
+    }
+
+    // Each export takes a fixed-size fingerprint of the project set, not the set itself, so the configuration cache
+    // and the task fingerprints do not grow with the square of the project count. A join or a leave still reruns it.
+    @Test
+    fun `the export input is a fingerprint of the project set that a join or leave changes`() {
+        val root = prunedFixture("fingerprint")
+        File(root, "a/build.gradle.kts").appendText("""
+            tasks.withType<dev.jasonpearson.krit.gradle.KritExportModelTask>().configureEach {
+                val fingerprint = buildProjectsFingerprint
+                doFirst { println("krit-fingerprint=" + fingerprint.get()) }
+            }
+        """.trimIndent() + "\n")
+        val fingerprintOf = { output: String ->
+            Regex("krit-fingerprint=(\\S+)").find(output)?.groupValues?.get(1)
+        }
+        val first = run(root, "kritExportModel")
+        val two = checkNotNull(fingerprintOf(first.output)) { first.output }
+        assertTrue(Regex("3:[0-9a-f]{64}").matches(two), first.output)
+        assertEquals(TaskOutcome.UP_TO_DATE, run(root, "kritExportModel").task(":a:kritExportModel")?.outcome)
+
+        // A new project reruns the other exports and writes its model.
+        File(root, "c").mkdirs()
+        File(root, "c/build.gradle.kts").writeText("plugins { `java-library`; id(\"dev.jasonpearson.krit\") }\n")
+        File(root, "settings.gradle.kts").writeText(settings("fingerprint", "a", "b", "c"))
+        val joined = run(root, "kritExportModel")
+        assertEquals(TaskOutcome.SUCCESS, joined.task(":a:kritExportModel")?.outcome, joined.output)
+        val three = checkNotNull(fingerprintOf(joined.output)) { joined.output }
+        assertTrue(three != two && three.length == two.length, joined.output)
+        assertTrue(model(root, "c").isFile)
+
+        // The project leaving reruns them again and prunes its model.
+        File(root, "settings.gradle.kts").writeText(settings("fingerprint", "a", "b"))
+        val left = run(root, "kritExportModel")
+        assertEquals(TaskOutcome.SUCCESS, left.task(":b:kritExportModel")?.outcome, left.output)
+        assertEquals(two, fingerprintOf(left.output))
+        assertFalse(model(root, "c").exists())
+    }
+
+    @Test
+    fun `the project set fingerprint has a fixed size`() {
+        val small = KritBuildProjects.fingerprint(setOf("_root.json", "a.json"))
+        val large = KritBuildProjects.fingerprint((1..2000).map { "p$it.json" }.toSet())
+        assertEquals(KritBuildProjects.fingerprint(setOf("a.json", "_root.json")), small, "order does not matter")
+        assertTrue(large.length <= small.length + 3, large)
+    }
 }

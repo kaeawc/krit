@@ -76,6 +76,12 @@ internal object IncrementalTestHook {
 
     /** Makes the snapshot marker believe the compiler's message buffer is not available. */
     @Volatile var hideMessageBuffer = false
+
+    /** Hears the paths of the files each snapshot backend run converted to IR; it may throw to crash that run. */
+    @Volatile var onBackendFiles: ((List<String>) -> Unit)? = null
+
+    /** Hears each snapshot fir2ir run's `allowNonCachedDeclarations`: true for the Analysis API configuration. */
+    @Volatile var onFir2Ir: ((Boolean) -> Unit)? = null
 }
 
 /**

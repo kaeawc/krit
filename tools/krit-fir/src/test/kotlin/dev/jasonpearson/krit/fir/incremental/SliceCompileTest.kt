@@ -4,11 +4,13 @@ import dev.jasonpearson.krit.fir.checkers.protocol.ThrowingProbe
 import dev.jasonpearson.krit.fir.runner.AnalysisSession
 import dev.jasonpearson.krit.fir.runner.BatchResult
 import dev.jasonpearson.krit.fir.runner.FileRef
+import org.jetbrains.kotlin.util.FileAnalysisException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -28,6 +30,8 @@ class SliceCompileTest {
     @AfterEach fun clearHook() {
         IncrementalTestHook.onStage = null
         IncrementalTestHook.hideMessageBuffer = false
+        IncrementalTestHook.onBackendFiles = null
+        IncrementalTestHook.onFir2Ir = null
     }
 
     private fun write(rel: String, text: String) = src.writeSource(rel, text)
@@ -147,6 +151,10 @@ class SliceCompileTest {
         "call" to ("fun helper(): Int = 1" to "fun k() = helper()"),
         "interface" to ("interface Api { fun x(): Int }" to "class Impl : Api { override fun x() = 1 }"),
         "dataclass" to ("data class D(val a: Int)" to "fun k(d: D) = d.copy(a = 2).component1()"),
+        "dataMembers" to ("data class D(val a: Int)" to "fun k(d: D, e: D) = d.hashCode() + d.toString().length + (if (d == e) 1 else 0)"),
+        "dataObject" to ("data object Empty" to "fun k() = Empty.hashCode() + Empty.toString().length"),
+        "dataAbstractHash" to ("interface Keyed { override fun hashCode(): Int }\nabstract class Keyable { abstract override fun hashCode(): Int }\ndata class D(val a: Int) : Keyable(), Keyed" to "fun k(d: D, k: Keyed) = d.hashCode() + k.hashCode() + d.toString().length"),
+        "valueMembers" to ("@JvmInline value class Id(val v: Int)" to "fun k(id: Id) = id.hashCode() + id.toString().length"),
         "objectRef" to ("object Obj { val v = 1 }" to "fun k() = Obj.v"),
         "property" to ("val top: Int get() = 1" to "fun k() = top"),
         "enum" to ("enum class E { A, B }" to "fun k(e: E) = when (e) { E.A -> 1; E.B -> 2 }"),
@@ -215,6 +223,157 @@ class SliceCompileTest {
         assertEquals("COMPILE_ERRORS: compile errors in 2 files, more than the 1 a snapshot leaves out", session.sliceFallbackDescription())
         session.dispose()
     }
+
+    private val brokenText = "package p\n\nfun broken() { missingFunction() }\n"
+
+    // The Analysis API's Fir2Ir configuration keeps every FIR body through the backend, so only a snapshot that
+    // leaves files out takes it (#2152); a whole module keeps the JVM compile's, which frees them.
+    @Test fun onlyASnapshotThatLeavesFilesOutUsesTheAnalysisApiFir2IrConfiguration() {
+        val seen = mutableListOf<Boolean>()
+        IncrementalTestHook.onFir2Ir = { seen += it }
+        baseline()
+        val clean = recording()
+        full(clean)
+        assertNotNull(clean.incrementalState.snapshot, clean.sliceFallbackDescription())
+        assertEquals(listOf(false), seen, "a whole module")
+        clean.dispose()
+
+        seen.clear()
+        write("Broken.kt", brokenText)
+        val partial = recording()
+        full(partial)
+        assertNotNull(partial.incrementalState.snapshot, partial.sliceFallbackDescription())
+        assertEquals(listOf(true), seen, "a module with a file left out")
+        partial.dispose()
+    }
+
+    // In a run that left files out, a backend crash that names a file leaves that file out too and runs the backend
+    // again (#2152): the snapshot holds the other files, and the crashed one has no binary, so every slice compiles
+    // it from source.
+    @Test fun aBackendCrashInOneFileLeavesThatFileOutOfTheSnapshot() {
+        baseline()
+        write("Broken.kt", brokenText)
+        val crashing = path("Mid.kt")
+        val seen = mutableListOf<Boolean>()
+        IncrementalTestHook.onFir2Ir = { seen += it }
+        IncrementalTestHook.onBackendFiles = { files ->
+            files.firstOrNull { canon(it) == crashing }?.let { throw FileAnalysisException(it, IllegalArgumentException("injected crash")) }
+        }
+        val session = recording()
+        val on = full(session)
+        IncrementalTestHook.onFir2Ir = null
+        IncrementalTestHook.onBackendFiles = null
+        val reference = full(plainSession(src))
+        assertEquals(reference.findings, on.findings)
+        assertEquals(reference.errorFiles, on.errorFiles)
+        assertEquals(reference.firstCompilerError, on.firstCompilerError)
+        assertEquals(reference.succeeded, on.succeeded)
+        assertEquals(listOf(true, true), seen, "the retry converts the same FIR with the same configuration")
+        val snapshot = assertNotNull(session.incrementalState.snapshot, session.sliceFallbackDescription())
+        val classes = filesUnder(snapshot.dir)
+        assertTrue(classes.any { it.endsWith("LibKt.class") } && classes.any { it.endsWith("Box.class") }, classes.toString())
+        assertFalse(classes.any { it.endsWith("MidKt.class") }, "the crashed file has no binary: $classes")
+        assertEquals(setOf(path("Broken.kt"), crashing), session.incrementalState.binaryStale())
+
+        write("Mid.kt", "package p\n\nfun mid() = base() + 1\n")
+        val sliced = slice(session, "Mid.kt")
+        assertEquals(full(plainSession(src)).verdictOf(crashing), sliced.verdictOf(crashing))
+        session.dispose()
+    }
+
+    // A whole-module run's fir2ir freed the FIR bodies it converted, so a crash there is not retried: the compile
+    // keeps its verdicts and exit code and has no snapshot, as before #2152.
+    @Test fun aBackendCrashInAWholeModuleIsNotRetried() {
+        baseline()
+        val crashing = path("Mid.kt")
+        val runs = AtomicInteger()
+        IncrementalTestHook.onBackendFiles = { files ->
+            runs.incrementAndGet()
+            files.firstOrNull { canon(it) == crashing }?.let { throw FileAnalysisException(it, IllegalArgumentException("injected crash")) }
+        }
+        val session = recording()
+        val on = full(session)
+        IncrementalTestHook.onBackendFiles = null
+        val reference = full(plainSession(src))
+        assertEquals(reference.findings, on.findings)
+        assertEquals(reference.errorFiles, on.errorFiles)
+        assertEquals(reference.firstCompilerError, on.firstCompilerError)
+        assertEquals(reference.succeeded, on.succeeded)
+        assertEquals(1, runs.get())
+        assertNull(session.incrementalState.snapshot)
+        val reason = session.sliceFallbackDescription().orEmpty()
+        assertTrue(reason.startsWith("NO_SNAPSHOT: building it failed: ") && "injected crash" in reason, reason)
+        session.dispose()
+    }
+
+    @Test fun aBackendCrashNamesItsFileInEitherMessageForm() {
+        val file = File(src, "Named.kt").apply { parentFile.mkdirs(); writeText("") }.path
+        val positioned = FileAnalysisException(file, IllegalArgumentException("x"), 3 to 21)
+        assertEquals(canon(file), crashedFile(RuntimeException("wrapped", positioned)))
+        assertEquals(canon(file), crashedFile(FileAnalysisException(file, IllegalArgumentException("x"))))
+        assertNull(crashedFile(IllegalStateException("no file")))
+    }
+
+    // A crash that names no compiled file cannot be isolated: the compile keeps its verdicts and has no snapshot.
+    @Test fun aBackendCrashThatNamesNoFileStillCostsTheSnapshot() {
+        baseline()
+        write("Broken.kt", brokenText)
+        IncrementalTestHook.onBackendFiles = { throw IllegalArgumentException("injected crash") }
+        val session = recording()
+        val on = full(session)
+        IncrementalTestHook.onBackendFiles = null
+        val reference = full(plainSession(src))
+        assertEquals(reference.findings, on.findings)
+        assertEquals(reference.errorFiles, on.errorFiles)
+        assertEquals(reference.firstCompilerError, on.firstCompilerError)
+        assertNull(session.incrementalState.snapshot)
+        val reason = session.sliceFallbackDescription().orEmpty()
+        assertTrue(reason.startsWith("NO_SNAPSHOT: building it failed: ") && "injected crash" in reason, reason)
+        session.dispose()
+    }
+
+    // Isolation is bounded: a backend that crashes in every file it is given stops after MAX_BACKEND_RETRIES.
+    @Test fun aBackendThatKeepsCrashingStopsRetrying() {
+        baseline()
+        write("Broken.kt", brokenText)
+        val runs = AtomicInteger()
+        IncrementalTestHook.onBackendFiles = { files ->
+            runs.incrementAndGet()
+            files.sorted().firstOrNull()?.let { throw FileAnalysisException(it, IllegalArgumentException("injected crash")) }
+        }
+        val session = recording()
+        session.plannerLimits = PlannerLimits(staleFraction = 0.0, staleMinFiles = 10)
+        full(session)
+        assertNull(session.incrementalState.snapshot)
+        assertEquals(MAX_BACKEND_RETRIES + 1, runs.get())
+        session.dispose()
+    }
+
+    // Codegen reports a JVM signature clash as a diagnostic, not a crash; the output writer then writes nothing, so
+    // the snapshot must record a backend failure instead of being built without binaries.
+    private val clashText = "package p\n\nclass Clash {\n    val size: Int get() = 1\n    fun getSize(): Int = 2\n}\n"
+
+    private fun assertAClashCostsTheSnapshot(partial: Boolean) {
+        baseline()
+        write("Clash.kt", clashText)
+        if (partial) write("Broken.kt", brokenText)
+        val reference = full(plainSession(src))
+        assertFalse(reference.errorFiles.keys.any { canon(it) == path("Clash.kt") }, "the clash is the backend's: $reference")
+        val session = recording()
+        val on = full(session)
+        assertEquals(reference.findings, on.findings)
+        assertEquals(reference.errorFiles, on.errorFiles)
+        assertEquals(reference.firstCompilerError, on.firstCompilerError)
+        assertEquals(reference.succeeded, on.succeeded)
+        assertNull(session.incrementalState.snapshot, "built without binaries")
+        val reason = session.sliceFallbackDescription().orEmpty()
+        assertTrue(reason.startsWith("NO_SNAPSHOT: building it failed: "), reason)
+        session.dispose()
+    }
+
+    @Test fun aSignatureClashInAWholeModuleCostsTheSnapshot() = assertAClashCostsTheSnapshot(partial = false)
+
+    @Test fun aSignatureClashInAModuleWithFilesLeftOutCostsTheSnapshot() = assertAClashCostsTheSnapshot(partial = true)
 
     @Test fun aSnapshotThatCannotBeCreatedChangesNothingButTheSnapshot() {
         baseline()

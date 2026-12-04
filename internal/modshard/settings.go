@@ -396,20 +396,7 @@ func planSettingsSessions(in Input, model *gradlemodel.Model, repoRoot string, c
 	// settings merge every source set of the model. Shared sources are found
 	// across every group, including those the merged session already compiles
 	// exactly, so a file one of those also owns keeps its merged verdict.
-	merged := appliedKey(check.kotlinArgs, check.pluginClasspath, check.pluginOptions)
-	var own []*settingsGroup
-	var targetOnly []string
-	for _, g := range withoutSharedSources(groups, logf) {
-		switch {
-		case appliedKey(g.args, g.plugins, g.options) != merged:
-			own = append(own, g)
-		case !jvmTargetDiffers(g.jvmTarget, check.jvmTarget):
-		case splitJVMTargets():
-			own = append(own, g)
-		default:
-			targetOnly = append(targetOnly, g.label())
-		}
-	}
+	own, _, targetOnly := classifyGroups(groups, check, logf)
 	if len(targetOnly) > 0 {
 		mergedTarget := check.jvmTarget
 		if mergedTarget == "" {
@@ -436,6 +423,35 @@ func planSettingsSessions(in Input, model *gradlemodel.Model, repoRoot string, c
 		logf("verbose: FIR settings: session %d: %s\n", i+2, label)
 	}
 	return units, split
+}
+
+// classifyGroups splits groups into those that need a session of their own
+// and those the merged session compiles as it is: groups whose settings it
+// applies, groups that differ from it only in JVM target (also listed by
+// label in targetOnly, unless KRIT_FIR_SPLIT_JVM_TARGET=1 gives them their
+// own), and groups that share a source file with another group.
+func classifyGroups(groups []*settingsGroup, check *checkContext, logf func(string, ...any)) (own, merged []*settingsGroup, targetOnly []string) {
+	mergedKey := appliedKey(check.kotlinArgs, check.pluginClasspath, check.pluginOptions)
+	ownSet := map[*settingsGroup]bool{}
+	for _, g := range withoutSharedSources(groups, logf) {
+		switch {
+		case appliedKey(g.args, g.plugins, g.options) != mergedKey:
+			ownSet[g] = true
+		case !jvmTargetDiffers(g.jvmTarget, check.jvmTarget):
+		case splitJVMTargets():
+			ownSet[g] = true
+		default:
+			targetOnly = append(targetOnly, g.label())
+		}
+	}
+	for _, g := range groups {
+		if ownSet[g] {
+			own = append(own, g)
+		} else {
+			merged = append(merged, g)
+		}
+	}
+	return own, merged, targetOnly
 }
 
 // withoutSharedSources drops the groups that share a source file with another

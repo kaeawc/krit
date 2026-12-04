@@ -33,8 +33,7 @@ import (
 // Input describes one sharded oracle run.
 type Input struct {
 	ScanPaths []string
-	// ModelDir, when set, is the Gradle model directory to read instead of discovering one (only
-	// CheckIsolated reads it).
+	// ModelDir, when set, is the Gradle model directory to read instead of discovering one.
 	ModelDir string
 	// ProjectOutputs are the built outputs of Gradle project dependencies (--gradle-project-outputs,
 	// gradlemodel.LoadProjectOutputs). A project listed here goes on a unit's classpath as these jars
@@ -62,6 +61,13 @@ type Input struct {
 	// merges (redeclarations between them), and only when every unit has its full dependency context.
 	// Otherwise the run does not apply and the caller keeps the whole-repository compile.
 	Isolate bool
+	// Groups compiles one unit per settings group instead of one per source set
+	// (KRIT_MODULE_SHARDS=groups, #2130): each group whose compiler settings differ from
+	// the merged session's (CheckRequest's) as the settings split plans it, and one unit
+	// with the merged session's settings for every other scanned source set. It needs
+	// CheckRequest; the run does not apply when no group differs, a source set is
+	// multiplatform or lost dependency context, or the workers do not fit in memory.
+	Groups bool
 	// Only, when set, limits the run to the units that hold one of these files (PR mode, #1660): a
 	// --diff scan reports findings in the changed files alone, which need only their own modules
 	// compiled, with dependencies as built jars or source context. The run does not apply when such
@@ -81,6 +87,9 @@ type Result struct {
 	MissingJars        int
 	Covered, Uncovered int
 	Workers            int
+	// GroupUnits counts the settings groups a Groups run compiled with their own settings; the
+	// merged-settings unit, when there is one, is the rest of Units.
+	GroupUnits int
 	// Check is the merged FIR check response, when Input.CheckRequest was set and the run applied.
 	Check []byte
 }
@@ -102,7 +111,7 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		res.Reason = "incomplete input"
 		return res, nil
 	}
-	model, repoRoot, reason := loadModel(in.ScanPaths)
+	model, repoRoot, reason := isolationModel(in)
 	if model == nil {
 		res.Reason = reason
 		return res, nil
@@ -119,27 +128,23 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		res.Reason = "no modules under the scan paths"
 		return res, nil
 	}
-	if in.Only != nil {
-		var reason string
-		if units, reason = onlyUnits(units, in.Only); reason != "" {
-			res.Reason = reason
-			return res, nil
-		}
-		res.Units = len(units)
-	}
-	if reason := isolationDeclined(in, units); reason != "" {
-		res.Reason = reason
+	check := parseCheckContext(in.CheckRequest)
+	planned := units
+	if units, res.GroupUnits, res.Reason = runUnits(in, units, model, check, logf); res.Reason != "" {
 		return res, nil
 	}
+	res.Units = len(units)
 	if err := os.MkdirAll(in.CacheDir, 0o755); err != nil {
 		return res, err
 	}
 	ident := newIdentities()
-	check := parseCheckContext(in.CheckRequest)
 	keys, stale, keyOf, requested := keyUnits(in, units, ident, check)
 	res.CachedUnits = len(units) - len(stale)
 	lap("cache keys")
 	logf("verbose: module oracle: %d modules (%d cached, %d to analyze), %d dependency projects without a built jar\n", len(units), res.CachedUnits, len(stale), missing)
+	if res.Reason = groupStaleFit(in, stale, logf); res.Reason != "" {
+		return res, nil
+	}
 	if len(stale) > 0 {
 		failed, workers, _, err := analyze(ctx, in, stale, keyOf)
 		if err != nil {
@@ -154,7 +159,13 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		return res, err
 	}
 	lap("merge")
-	state := &residualState{units: units, keys: keys, requested: requested, covered: covered}
+	state := &residualState{units: units, keys: keys, requested: requested, covered: covered, templates: units}
+	if in.Groups {
+		// Group unit IDs name no model project, so residual roots take the per-source-set units as
+		// templates, or a group unit outside every project, and the merged session's settings: the
+		// default flow's merged compile covers every such file with them.
+		state.templates, state.settings = planned, check
+	}
 	if err := state.cover(ctx, in, model, required, ident, logf, &res); err != nil {
 		return res, err
 	}
@@ -176,6 +187,24 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		}
 	}
 	return res, nil
+}
+
+// runUnits narrows or regroups the planned units for the run in asks for: an Only run's units that
+// hold the changed files, an Isolate run's units when it applies, or a Groups run's settings groups
+// (groupUnits of them with their own settings). reason says why the run does not apply.
+func runUnits(in Input, units []Unit, model *gradlemodel.Model, check *checkContext, logf func(string, ...any)) (out []Unit, groupUnits int, reason string) {
+	if in.Only != nil {
+		if units, reason = onlyUnits(units, in.Only); reason != "" {
+			return nil, 0, reason
+		}
+	}
+	if reason := isolationDeclined(in, units); reason != "" {
+		return nil, 0, reason
+	}
+	if in.Groups {
+		return groupShardPlan(in, units, model, check, logf)
+	}
+	return units, 0, ""
 }
 
 // projectsHolding returns the model projects with a source root that holds one of files: their
@@ -254,6 +283,10 @@ type residualState struct {
 	keys      []string
 	requested map[string][]string
 	covered   map[string]bool
+	// templates are the units ResidualUnits takes a project's module spec from.
+	templates []Unit
+	// settings, when set, replaces each residual unit's compiler settings with these (Groups runs).
+	settings *checkContext
 }
 
 // cover analyzes residual source roots for required files no unit covered, and merges again.
@@ -262,7 +295,7 @@ func (st *residualState) cover(ctx context.Context, in Input, model *gradlemodel
 	if len(missingFiles) == 0 {
 		return nil
 	}
-	units, keys, extra, extraRequested, err := addResidualUnits(ctx, in, model, st.units, st.keys, missingFiles, ident, logf, res)
+	units, keys, extra, extraRequested, err := addResidualUnits(ctx, in, model, st, missingFiles, ident, logf, res)
 	if err != nil {
 		return err
 	}
@@ -368,8 +401,14 @@ func uncoveredFiles(required, covered map[string]bool) []string {
 }
 
 // addResidualUnits analyzes the source roots no exported source set owns, for the uncovered files.
-func addResidualUnits(ctx context.Context, in Input, model *gradlemodel.Model, units []Unit, keys, uncovered []string, ident *identities, logf func(string, ...any), res *Result) ([]Unit, []string, []Unit, map[string][]string, error) {
-	residual := ResidualUnits(model, units, uncovered)
+func addResidualUnits(ctx context.Context, in Input, model *gradlemodel.Model, st *residualState, uncovered []string, ident *identities, logf func(string, ...any), res *Result) ([]Unit, []string, []Unit, map[string][]string, error) {
+	units, keys := st.units, st.keys
+	var residual []Unit
+	if st.settings != nil {
+		residual = groupResiduals(model, st.templates, st.units, uncovered, st.settings)
+	} else {
+		residual = ResidualUnits(model, st.templates, uncovered)
+	}
 	if len(residual) == 0 {
 		return units, keys, nil, nil, nil
 	}

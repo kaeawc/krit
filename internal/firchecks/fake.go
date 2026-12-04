@@ -127,6 +127,18 @@ func (p *ProductionFirChecker) Check(files []string, sourceDirs, classpath, rule
 	if p.NoCache {
 		repoDir = ""
 	}
+	if resp, ok := p.Prefetch.groupsResponse(p.JarPath, p.CompileTarget(), files, sd, cl, rules, ruleConfigs, facts); ok {
+		// Per-group verdicts, never cached as the whole compile's; the
+		// group compiles have their own cache.
+		if p.Verbose {
+			reporter().Verbosef("verbose: fir check: reusing the settings-group shards' check of %d files\n", len(files))
+		}
+		p.Broker.Consumed()
+		result := newResult()
+		result.addResponse(resp.forFiles(files))
+		result.settingsGroups = true
+		return result, nil
+	}
 	run := runMissesForCache
 	if p.Prefetch != nil {
 		// Decided when a compile is due, not before: a check the cache

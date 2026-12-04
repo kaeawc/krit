@@ -222,6 +222,8 @@ type IndexInput struct {
 	// krit-fir oracle's one-shot compilation of jarPath over sourceDirs and
 	// classpath for target, or nil (#739).
 	FIRCheckRider func(jarPath string, sourceDirs, classpath []string, target firchecks.CompileTarget) *oracle.CheckRider
+	// SettingsGroups is what KRIT_MODULE_SHARDS=groups plans its units from (#2130).
+	SettingsGroups SettingsGroupsInput
 	// FIRCheckBroker, when non-nil, lets the resident oracle daemon answer the
 	// --fir pass's check from its own compilation (#810). IndexPhase resolves
 	// it on every path: when the oracle will not run, when it has run, and
@@ -1671,6 +1673,11 @@ func (p IndexPhase) runAutoDetectOracle(in IndexInput, oracleRules []*api.Rule, 
 		perf.AddEntryDetails(oracleTracker, "freshnessGateFresh", 0, map[string]int64{
 			"path": 1,
 		}, nil)
+		if in.InputTypesPath == "" && os.Getenv(modshard.ShardsEnv) == modshard.GroupsSetting {
+			jvmTracker := oracleTracker.Serial("jvmAnalyze")
+			p.refreshGroupShards(in, scanPaths, oraclePath, jvmTracker)
+			jvmTracker.End()
+		}
 	}
 
 	if oraclePath == "" {
@@ -2010,73 +2017,75 @@ func recordOracleRuleNeedProfile(activeRules []*api.Rule, tracker perf.Tracker) 
 	}, nil)
 }
 
+// SettingsGroupsInput is the scan's Gradle model context for KRIT_MODULE_SHARDS=groups: the model and
+// built outputs the FIR pass's settings split reads (--gradle-model, --no-gradle-model,
+// --gradle-project-outputs), so both plan the same settings groups, and --no-cache.
+type SettingsGroupsInput struct {
+	ModelDir       string
+	NoModel        bool
+	ProjectOutputs map[string][]string
+	NoCache        bool
+}
+
 // runModuleShards produces the oracle by analyzing modules independently on worker JVMs, when the
-// KRIT_MODULE_SHARDS environment variable asks for it (its value is the worker count, "auto", or
-// "isolate", which also needs several scanned source sets in one project and complete context) and
-// the repository has the Gradle build outputs that needs. It returns the oracle path, or "" to let
-// the caller run the whole-repository compile, as unset, "0" and "merged" always do.
+// KRIT_MODULE_SHARDS environment variable asks for it (its value is the worker count, "auto",
+// "isolate", which also needs several scanned source sets in one project and complete context, or
+// "groups", one compile per settings group that also answers the FIR check) and the repository has
+// the Gradle build outputs that needs. It returns the oracle path, or "" to let the caller run the
+// whole-repository compile, as unset, "0" and "merged" always do.
 func (p IndexPhase) runModuleShards(in IndexInput, scanPaths, sourceDirs []string, jarPath, outputPath string, tracker perf.Tracker) string {
 	setting := os.Getenv(modshard.ShardsEnv)
 	if setting == "" || setting == "0" || setting == "merged" {
 		return ""
 	}
 	workers, _ := strconv.Atoi(setting)
-	isolate := setting == "isolate"
+	groups := setting == modshard.GroupsSetting
+	notGroups := func(reason string) string {
+		groupShardsDeclined(in, tracker, groups, reason)
+		return ""
+	}
+	if groups && in.SettingsGroups.NoModel && in.SettingsGroups.ModelDir == "" {
+		return notGroups("--no-gradle-model")
+	}
 	javaPath, err := oracle.JavaPath()
 	if err != nil {
-		return ""
+		return notGroups(err.Error())
 	}
 	repoDir := oracle.FindRepoDir(scanPaths)
 	if repoDir == "" {
-		return ""
+		return notGroups("no project root above the scan paths")
 	}
-	// Each unit's facts are cached under the project state, keyed by
-	// everything they depend on. --no-cache-oracle (and --no-cache) analyze
-	// every unit afresh in a directory of their own.
-	cacheDir := filepath.Join(fsutil.ProjectStateDir(repoDir), "module-facts")
-	if in.NoCacheOracle {
-		tmp, err := os.MkdirTemp("", "krit-module-facts-")
-		if err != nil {
-			return ""
-		}
-		defer os.RemoveAll(tmp)
-		cacheDir = tmp
+	cacheDir, cleanup, err := moduleFactsDir(in, repoDir, groups)
+	if err != nil {
+		return notGroups(err.Error())
 	}
-	// The FIR check rides on the module analyses the way it rides on the whole-repo compile.
-	var checkRequest []byte
-	var deliverCheck func([]byte)
-	if in.FIRCheckRider != nil {
-		if rider := in.FIRCheckRider(jarPath, sourceDirs, in.OracleClasspath, in.compileTarget()); rider != nil && rider.Prepare != nil {
-			checkRequest, deliverCheck = rider.Prepare()
-		}
+	defer cleanup()
+	checkRequest, deliverCheck := p.moduleShardsCheck(in, jarPath, sourceDirs, groups)
+	if groups && checkRequest == nil {
+		return notGroups("no FIR check rides on the oracle (groups needs --fir)")
 	}
 	var result modshard.Result
 	var runErr error
 	tracker.TrackVoid("moduleShards", func() {
-		// The scan already collected its Kotlin files; walking the tree again only repeats that.
-		required := underSourceDirs(in.KotlinFilePaths, sourceDirs)
-		if len(required) == 0 {
-			required, _ = oracle.CollectKtFiles(sourceDirs)
-		}
-		result, runErr = modshard.Run(context.Background(), modshard.Input{
+		shard := modshard.Input{
 			ScanPaths:    scanPaths,
 			JarPath:      jarPath,
 			JavaPath:     javaPath,
 			Workers:      workers,
-			Isolate:      isolate,
+			Isolate:      setting == "isolate",
+			Groups:       groups,
 			CacheDir:     cacheDir,
 			OutputPath:   outputPath,
-			Required:     required,
+			Required:     moduleShardsRequired(in, sourceDirs),
 			CheckRequest: checkRequest,
 			Logf:         in.logf,
-		})
+		}
+		if groups {
+			shard.ModelDir, shard.ProjectOutputs = in.SettingsGroups.ModelDir, in.SettingsGroups.ProjectOutputs
+		}
+		result, runErr = modshard.Run(context.Background(), shard)
 	})
-	switch {
-	case runErr != nil:
-		in.logf("verbose: module oracle failed (%v); using the whole-repository compile\n", runErr)
-		return ""
-	case !result.Applied:
-		in.logf("verbose: module oracle not used (%s); using the whole-repository compile\n", result.Reason)
+	if !moduleShardsApplied(in, tracker, groups, result, runErr) {
 		return ""
 	}
 	if deliverCheck != nil && len(result.Check) > 0 {
@@ -2084,7 +2093,178 @@ func (p IndexPhase) runModuleShards(in IndexInput, scanPaths, sourceDirs []strin
 	}
 	in.logf("verbose: module oracle: %d modules, %d analyzed on %d workers, %d cached, %d failed, %d files covered (%d without facts)\n",
 		result.Units, result.AnalyzedUnits, result.Workers, result.CachedUnits, result.FailedUnits, result.Covered, result.Uncovered)
+	if groups {
+		recordGroupShards(tracker, result)
+	}
 	return outputPath
+}
+
+// moduleShardsApplied reports whether a module-sharding run serves the oracle, and logs why not. A
+// groups run that does not apply, a worker or cache error included, also records it for --perf.
+func moduleShardsApplied(in IndexInput, tracker perf.Tracker, groups bool, result modshard.Result, runErr error) bool {
+	switch {
+	case runErr != nil && groups:
+		groupShardsDeclined(in, tracker, true, runErr.Error())
+	case runErr != nil:
+		in.logf("verbose: module oracle failed (%v); using the whole-repository compile\n", runErr)
+	case !result.Applied && groups:
+		groupShardsDeclined(in, tracker, true, result.Reason)
+	case !result.Applied:
+		in.logf("verbose: module oracle not used (%s); using the whole-repository compile\n", result.Reason)
+	default:
+		return true
+	}
+	return false
+}
+
+// refreshGroupShards runs KRIT_MODULE_SHARDS=groups over a fresh cached types.json when the FIR cache
+// misses, so the check rides on the group units again: their cached facts and verdicts answer it,
+// where the pass would otherwise run the merged FIR compile. The rebuilt oracle replaces cached only
+// when the run applies; otherwise cached stays as it is.
+func (p IndexPhase) refreshGroupShards(in IndexInput, scanPaths []string, cached string, tracker perf.Tracker) {
+	if in.FIRCheckRider == nil {
+		return
+	}
+	sourceDirs := oracle.FilterFIRSourceDirs(oracle.UnionSourceDirs(oracle.FindSourceDirs(scanPaths), in.OracleSourceDirs))
+	if len(sourceDirs) == 0 {
+		return
+	}
+	backend := in.OracleBackend
+	if backend == "" {
+		backend = oracle.DefaultBackend
+	}
+	jarPath, _, _, _ := oracle.ResolveOracleJar(context.Background(), backend, scanPaths, false)
+	if jarPath == "" {
+		return
+	}
+	rider := in.FIRCheckRider(jarPath, sourceDirs, in.OracleClasspath, in.compileTarget())
+	if rider == nil || (rider.Uncached != nil && !rider.Uncached()) {
+		return // the FIR cache answers the check
+	}
+	tmp := cached + ".groups.tmp"
+	seedGroupShardsOutput(cached, tmp)
+	defer removeGroupShardsOutput(tmp)
+	if p.runModuleShards(in, scanPaths, sourceDirs, jarPath, tmp, tracker) == "" {
+		return
+	}
+	if err := adoptGroupShardsOutput(tmp, cached); err != nil {
+		in.logf("verbose: module oracle: keeping the cached oracle (%v)\n", err)
+	}
+}
+
+// mergeMarkerSuffixes name the files beside a module-sharding output that let an unchanged run skip
+// the merge (modshard's mergeCached).
+var mergeMarkerSuffixes = []string{".covered", ".merged"}
+
+// seedGroupShardsOutput links cached and its merge marker to tmp, so a refresh over unchanged units
+// finds its merge already done instead of rewriting the oracle. The merge replaces tmp by rename, so
+// it never writes through the link into cached. Any failure leaves tmp absent: a merge then runs.
+func seedGroupShardsOutput(cached, tmp string) {
+	removeGroupShardsOutput(tmp)
+	for _, name := range append([]string{""}, mergeMarkerSuffixes...) {
+		if os.Link(cached+name, tmp+name) != nil {
+			removeGroupShardsOutput(tmp)
+			return
+		}
+	}
+}
+
+// adoptGroupShardsOutput replaces cached with tmp, moving the merge marker along so the next run's
+// merge into cached is skipped too. A marker that does not move is removed, since it describes
+// another output.
+func adoptGroupShardsOutput(tmp, cached string) error {
+	if err := os.Rename(tmp, cached); err != nil {
+		return err
+	}
+	for _, suffix := range mergeMarkerSuffixes {
+		if os.Rename(tmp+suffix, cached+suffix) != nil {
+			_ = os.Remove(cached + ".merged")
+		}
+	}
+	return nil
+}
+
+// removeGroupShardsOutput removes a refresh's output, its merge marker and the merge's own temp file.
+func removeGroupShardsOutput(tmp string) {
+	for _, name := range append([]string{"", ".tmp"}, mergeMarkerSuffixes...) {
+		_ = os.Remove(tmp + name)
+	}
+}
+
+// moduleShardsRequired lists the Kotlin files module sharding must cover. The scan already collected
+// them; walking the tree again only repeats that.
+func moduleShardsRequired(in IndexInput, sourceDirs []string) []string {
+	if required := underSourceDirs(in.KotlinFilePaths, sourceDirs); len(required) > 0 {
+		return required
+	}
+	required, _ := oracle.CollectKtFiles(sourceDirs)
+	return required
+}
+
+// moduleFactsDir is where module sharding caches each unit's facts: under the project state, keyed by
+// everything they depend on. Settings-group units share the settings split's cache, since a group's
+// key is the same in both. --no-cache-oracle (and, for groups, --no-cache) analyze every unit afresh in
+// a directory of their own, which cleanup removes.
+func moduleFactsDir(in IndexInput, repoDir string, groups bool) (dir string, cleanup func(), err error) {
+	dir = filepath.Join(fsutil.ProjectStateDir(repoDir), "module-facts")
+	if groups {
+		dir = filepath.Join(dir, "settings-groups")
+	}
+	if !in.NoCacheOracle && (!groups || !in.SettingsGroups.NoCache) {
+		return dir, func() {}, nil
+	}
+	tmp, err := os.MkdirTemp("", "krit-module-facts-")
+	if err != nil {
+		return "", nil, err
+	}
+	return tmp, func() { os.RemoveAll(tmp) }, nil
+}
+
+// moduleShardsCheck prepares the FIR check that rides on the module analyses the way it rides on the
+// whole-repository compile. Settings-group units check each file with its own group's settings, so
+// with groups the pass then needs no settings-group recheck (oracle.CheckRider.PrepareGroups).
+func (p IndexPhase) moduleShardsCheck(in IndexInput, jarPath string, sourceDirs []string, groups bool) ([]byte, func([]byte)) {
+	if in.FIRCheckRider == nil {
+		return nil, nil
+	}
+	rider := in.FIRCheckRider(jarPath, sourceDirs, in.OracleClasspath, in.compileTarget())
+	if rider == nil {
+		return nil, nil
+	}
+	prepare := rider.Prepare
+	if groups {
+		prepare = rider.PrepareGroups
+	}
+	if prepare == nil {
+		return nil, nil
+	}
+	return prepare()
+}
+
+// groupShardsDeclined logs why KRIT_MODULE_SHARDS=groups did not apply and records it for --perf;
+// a no-op for the other module-sharding modes.
+func groupShardsDeclined(in IndexInput, tracker perf.Tracker, groups bool, reason string) {
+	if !groups {
+		return
+	}
+	in.logf("verbose: module oracle: settings-group shards not used (%s); using the whole-repository compile\n", reason)
+	perf.AddEntryDetails(tracker, "moduleShardsGroups", 0, nil, map[string]string{"applied": "false", "reason": reason})
+}
+
+// recordGroupShards records an applied settings-group run for --perf: no whole-repository oracle JVM
+// runs in this mode, so the entry shows the units instead.
+func recordGroupShards(tracker perf.Tracker, result modshard.Result) {
+	perf.AddEntryDetails(tracker, "moduleShardsGroups", 0, map[string]int64{
+		"units":             int64(result.Units),
+		"groupUnits":        int64(result.GroupUnits),
+		"analyzedUnits":     int64(result.AnalyzedUnits),
+		"cachedUnits":       int64(result.CachedUnits),
+		"failedUnits":       int64(result.FailedUnits),
+		"workers":           int64(result.Workers),
+		"covered":           int64(result.Covered),
+		"uncovered":         int64(result.Uncovered),
+		"oracleJvmLaunched": 0,
+	}, map[string]string{"applied": "true"})
 }
 
 // runPRModules is PR mode's oracle (#1660): with in.PRFiles set, it compiles only the modules that

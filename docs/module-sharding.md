@@ -33,6 +33,7 @@ Sharding applies only when all of these hold. Otherwise krit logs the reason
 | `KRIT_MODULE_SHARDS=0` or unset | Whole-repository compile (default). With `--fir`, the source sets holding a file the compile gates on a duplicate declaration between source sets are rechecked one source set at a time (see [Kotlin compiler settings](kotlin-compiler-settings.md#known-limits)). |
 | `KRIT_MODULE_SHARDS=merged` | Whole-repository compile with no source-set recheck and no settings-group sessions (see [Kotlin compiler settings](kotlin-compiler-settings.md#settings-group-sessions---fir)). |
 | `KRIT_MODULE_SHARDS=isolate` | Compile every scanned source set on its own (see [Kotlin compiler settings](kotlin-compiler-settings.md#known-limits)). |
+| `KRIT_MODULE_SHARDS=groups` | With `--fir`, compile one unit per settings group, with no whole-repository compile (see [Kotlin compiler settings](kotlin-compiler-settings.md#settings-group-shards-krit_module_shardsgroups)). |
 | `KRIT_WORKER_AOT=0` | Do not use a JDK 25+ ahead-of-time cache for the workers. |
 | `KRIT_WORKER_JAVA` | Path to the `java` the workers use. By default a JDK 25+ is preferred when one is installed. |
 | `KRIT_WORKER_THREADS=<n>` | Modules one worker JVM compiles at a time (default 4). `1` starts a JVM per concurrent module. |

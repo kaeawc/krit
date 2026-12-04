@@ -178,6 +178,71 @@ pass waited for them after the merged check returned, so the rest of the
 duration overlapped it. The editor (LSP) and `krit serve` keep the serial
 order.
 
+### Settings-group shards (`KRIT_MODULE_SHARDS=groups`)
+
+On a large build almost every source set differs from the merged session, so
+the default flow compiles nearly every file twice: once in the merged
+whole-repository compile, which serves the type oracle and the FIR check, and
+again in its settings group's session (#2130). `KRIT_MODULE_SHARDS=groups`
+is an opt-in `krit --fir` mode that compiles each file once. Its units are the
+settings groups the split compiles on its own, plus one unit, compiled with the
+merged session's settings, for every other scanned source set: groups whose
+settings the merged session applies, groups that differ from it only in JVM
+target, and groups that share a source file with another group. The units run
+on the module worker JVMs ([module sharding](module-sharding.md)). Their
+merged facts are the type oracle, and the FIR check rides on the same
+compiles, so no whole-repository compile runs and the split does not recheck
+the groups. The duplicate-declaration recheck (see [Known limits](#known-limits))
+still runs for the files it gates. Units are cached by content under
+`.krit/module-facts/settings-groups`, where the split caches the same groups, so
+an edit recompiles only its unit and a run in either mode reuses the other's
+groups. An unchanged rerun takes every unit from that cache, so nothing
+compiles, and the FIR check rides on the cached units again. When the cached
+`types.json` is fresh and the FIR cache answers every file (after a
+default-flow `--fir` run, say), the mode does not run and the pass takes its
+verdicts from the FIR cache; when the FIR cache misses, the mode runs over its
+cached units instead of the merged FIR compile. Files the model's source sets
+do not own (a source root it does not export, or a directory outside every
+Gradle project) compile in residual units with the merged session's settings
+and the request's classpath, as the whole-repository compile covers them; one
+under a project also sees that project's module sources. Each such file is in
+the unit of its deepest source root only.
+
+Verdicts differ from the default flow in one case: a file whose group session
+gates it for a reason other than a missing opt-in or its own JVM target stays
+gated, since there is no merged answer to keep for it (the `kept` count of the
+split's log line). The type oracle also sees other groups as dependencies
+rather than as sources of one module, with the differences
+[module sharding](module-sharding.md#how-results-differ-from-the-whole-compile)
+lists.
+
+The scan runs the default flow, and `-v` logs one line with the reason, when
+the mode cannot apply: no `--fir` check rides on the oracle, no settings group
+differs from the merged session, a scanned source set is multiplatform or lost
+its dependency context (more unbuilt dependency sources than the limit), more
+than 0.5% of the files have no facts, the workers' heaps do not fit in three
+quarters of the memory, the files of the largest units one worker compiles at
+once (one per thread, at about 1 MB each) do not fit in that worker's heap, or
+a worker or cache error (`-v` also logs the largest unit's file count and
+estimate, to check the gate on a real project):
+
+```
+verbose: module oracle: settings-group shards not used (no settings group differs from the merged session (2 groups)); using the whole-repository compile
+```
+
+When it applies, `-v` logs the units and the pass's reuse of their check:
+
+```
+verbose: module oracle: settings groups: 3 units, 2 with their own settings and 1 with the merged session's (5 source sets)
+verbose: fir check: reusing the settings-group shards' check of 5 files
+verbose: FIR settings: no recheck: the settings-group shards checked every file with its own group's settings
+```
+
+In `--perf`, `moduleShardsGroups` records `units`, `groupUnits`,
+`analyzedUnits`, `cachedUnits`, `workers`, `covered`, `uncovered` and
+`oracleJvmLaunched: 0` (or `applied: false` and the reason), and
+`firSettingsSplit` has `rechecked: 0` and `order: groupShards`.
+
 For per-module `analyzeModules` requests, `ModuleSpecsFromModel` builds one
 `ModuleSpec` per source set whose `compilerArgs` hold that source set's own
 settings, and `krit-fir` compiles each module under only its own arguments.
@@ -476,6 +541,7 @@ uses a temporary directory instead.
 | `merged` | Scanned source sets together, with no recheck. |
 | `isolate` | Every scanned source set on its own, when a project has several scanned sets and every set has its full dependency context; otherwise the default. |
 | a number or `auto` | Module sharding (see [module sharding](module-sharding.md)). |
+| `groups` | One unit per settings group, with `--fir` (see [settings-group shards](#settings-group-shards-krit_module_shardsgroups)); otherwise the default. |
 
 Compiling every set on its own is not the default because it costs much more
 than the merged compile. In cold `--fir` scans of a small public multi-module

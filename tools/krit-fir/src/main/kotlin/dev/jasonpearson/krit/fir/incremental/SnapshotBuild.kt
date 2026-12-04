@@ -34,6 +34,7 @@ import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation
 import org.jetbrains.kotlin.cli.common.messages.GroupingMessageCollector
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.pipeline.AbstractCliPipeline
+import org.jetbrains.kotlin.cli.pipeline.CheckCompilationErrors
 import org.jetbrains.kotlin.cli.pipeline.ArgumentsPipelineArtifact
 import org.jetbrains.kotlin.cli.pipeline.ConfigurationPipelineArtifact
 import org.jetbrains.kotlin.cli.pipeline.PipelineContext
@@ -107,14 +108,19 @@ private object ToleratingFrontendPhase :
 private fun convertToIr(input: JvmFrontendPipelineArtifact, partial: Boolean): JvmFir2IrPipelineArtifact {
     val configuration = input.configuration
     val fir2IrConfiguration = if (partial) {
-        Fir2IrConfiguration.forAnalysisApi(configuration, configuration.languageVersionSettings, configuration.diagnosticsCollector)
+        Fir2IrConfiguration.forAnalysisApi(
+            configuration, configuration.languageVersionSettings, configuration.diagnosticsCollector,
+        )
     } else {
         Fir2IrConfiguration.forJvmCompilation(configuration, configuration.diagnosticsCollector)
     }
     IncrementalTestHook.onFir2Ir?.invoke(fir2IrConfiguration.allowNonCachedDeclarations)
     val stdlib = configuration.languageVersionSettings.getFlag(AnalysisFlags.stdlibCompilation)
-    val extractors: (Fir2IrComponents) -> List<IrExtraActualDeclarationExtractor> =
-        if (stdlib) { _ -> emptyList() } else { components -> listOfNotNull(FirDirectJavaActualDeclarationExtractor.initializeIfNeeded(components)) }
+    val extractors: (Fir2IrComponents) -> List<IrExtraActualDeclarationExtractor> = if (stdlib) {
+        { _ -> emptyList() }
+    } else {
+        { components -> listOfNotNull(FirDirectJavaActualDeclarationExtractor.initializeIfNeeded(components)) }
+    }
     val result = input.frontendOutput.convertToIrAndActualize(
         JvmFir2IrExtensions(),
         fir2IrConfiguration,
@@ -127,7 +133,9 @@ private fun convertToIr(input: JvmFrontendPipelineArtifact, partial: Boolean): J
         extractors,
     )
     // The main class only names a jar's entry point; a snapshot is a directory.
-    return JvmFir2IrPipelineArtifact(result, configuration, input.environment, input.sourceFiles, mainClassFqName = null)
+    return JvmFir2IrPipelineArtifact(
+        result, configuration, input.environment, input.sourceFiles, mainClassFqName = null,
+    )
 }
 
 /** At most this many backend runs leave out one more file each after a crash in a file (#2152). */
@@ -164,13 +172,23 @@ internal fun crashedFile(t: Throwable): String? {
  * each new set. Past that, or for a crash that names no file, the crash ends the compile as before. A crash in a run
  * of the whole module is not retried: its fir2ir freed the FIR bodies it converted, so they cannot be converted
  * again. Bodies are stripped ([StripBodiesPhase]) whenever a file is left out.
+ *
+ * Codegen errors that are diagnostics, not crashes (a JVM signature clash), end the pipeline as the stock backend
+ * phase's post-action does: [onBackendErrors] hears them, after they reach the run's message collector.
+ * [emitting] counts the files of the last backend run that declare something, which must each write a class file.
  */
 private class BackendPhase(
     private val onDone: (CompilerConfiguration) -> Set<String>?,
     private val backendMessages: (MessageCollector) -> MessageCollector,
     private val maxLeftOut: Int,
     private val onLeftOut: (Set<String>) -> Unit,
+    private val onBackendErrors: () -> Unit,
 ) : PipelinePhase<JvmFrontendPipelineArtifact, JvmBackendPipelineArtifact>(name = "KritBackend") {
+    @Volatile var emitting = 0
+        private set
+
+    // A backend crash is not a closed set of types; isIsolatable rethrows what must not be caught.
+    @Suppress("TooGenericExceptionCaught")
     override fun executePhase(input: JvmFrontendPipelineArtifact): JvmBackendPipelineArtifact? {
         var leftOut = onDone(input.configuration) ?: return null
         val compiled = input.frontendOutput.outputs.flatMap { it.fir }
@@ -180,15 +198,7 @@ private class BackendPhase(
             val artifact = without(input, leftOut)
             val partial = leftOut.isNotEmpty()
             try {
-                val ir = convertToIr(artifact, partial)
-                IncrementalTestHook.onBackendFiles?.invoke(ir.result.irModuleFragment.files.map { it.fileEntry.name })
-                // The check the stock backend phase runs before it starts.
-                val configuration = ir.configuration
-                if (configuration.diagnosticsCollector.hasErrors || configuration.messageCollector.hasErrors()) {
-                    FirDiagnosticsCompilerResultsReporter.reportToMessageCollector(configuration.diagnosticsCollector, configuration)
-                    return null
-                }
-                return JvmBackendPipelinePhase.executePhase(StripBodiesPhase { leftOut.isNotEmpty() }.executePhase(ir))
+                return backend(convertToIr(artifact, partial), partial)
             } catch (t: Throwable) {
                 if (!isIsolatable(t) || !partial) throw t
                 val file = crashedFile(t)?.takeIf { it in compiled && it !in leftOut }
@@ -198,6 +208,29 @@ private class BackendPhase(
                 onLeftOut(leftOut)
             }
         }
+    }
+
+    /** The stock backend phase on [ir], with its pre-check and its post-action; null when either finds errors. */
+    private fun backend(ir: JvmFir2IrPipelineArtifact, partial: Boolean): JvmBackendPipelineArtifact? {
+        val files = ir.result.irModuleFragment.files
+        IncrementalTestHook.onBackendFiles?.invoke(files.map { it.fileEntry.name })
+        // The check the stock backend phase runs before it starts.
+        val configuration = ir.configuration
+        if (configuration.diagnosticsCollector.hasErrors || configuration.messageCollector.hasErrors()) {
+            FirDiagnosticsCompilerResultsReporter.reportToMessageCollector(
+                configuration.diagnosticsCollector, configuration,
+            )
+            return null
+        }
+        emitting = files.count { file ->
+            file.declarations.any { it is IrClass || it is IrFunction || it is IrProperty }
+        }
+        val output = JvmBackendPipelinePhase.executePhase(StripBodiesPhase { partial }.executePhase(ir))
+        // The stock phase's post-action, which a direct call skips: codegen's diagnostics end the pipeline.
+        val check = CheckCompilationErrors.CheckDiagnosticCollector
+        if (!check.checkHasErrorsAndReportToMessageCollector(output.configuration)) return output
+        onBackendErrors()
+        return null
     }
 
     private fun without(input: JvmFrontendPipelineArtifact, leftOut: Set<String>): JvmFrontendPipelineArtifact {
@@ -475,7 +508,8 @@ internal class SnapshotBuild(
             lookups?.freeze()
             IncrementalTestHook.onStage?.invoke(IncrementalStage.SNAPSHOT_BACKEND)
             leftOut
-        }, backendMessages = backendMessages, maxLeftOut = maxLeftOut, onLeftOut = onLeftOut)
+        }, backendMessages = backendMessages, maxLeftOut = maxLeftOut, onLeftOut = onLeftOut,
+            onBackendErrors = { backendErrors = true })
         val pipeline = SnapshotJvmPipeline(backend)
         val exit = try {
             pipeline.execute(args, services, gate)
@@ -492,14 +526,23 @@ internal class SnapshotBuild(
             return if (failure != null) ExitCode.OK else exit
         }
         // With files left out the compile ends in COMPILATION_ERROR for the frontend's errors; only the backend's count.
-        val backendFailed = if (leftOut.isEmpty()) exit != ExitCode.OK else exit == ExitCode.INTERNAL_ERROR || backendErrors
+        val backendFailed = backendErrors ||
+            if (leftOut.isEmpty()) exit != ExitCode.OK else exit == ExitCode.INTERNAL_ERROR
         if (failure == null && backendFailed) {
             failure = IllegalStateException("snapshot backend exited with $exit${backendError?.let { ": $it" }.orEmpty()}")
         }
         if (failure == null) {
             try {
-                snapshot.adopt(Snapshot.parseOutputs(outputMessages))
-                built = true
+                val outputs = Snapshot.parseOutputs(outputMessages)
+                // The output writer writes nothing after an error: a snapshot without its binaries is no snapshot.
+                if (outputs.isEmpty() && backend.emitting > 0) {
+                    failure = IllegalStateException(
+                        "snapshot backend wrote no class files for ${backend.emitting} files",
+                    )
+                } else {
+                    snapshot.adopt(outputs)
+                    built = true
+                }
             } catch (t: Throwable) {
                 if (!isIsolatable(t)) throw t
                 failure = t

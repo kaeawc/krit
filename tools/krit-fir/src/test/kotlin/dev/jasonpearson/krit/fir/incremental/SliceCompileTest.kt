@@ -349,6 +349,32 @@ class SliceCompileTest {
         session.dispose()
     }
 
+    // Codegen reports a JVM signature clash as a diagnostic, not a crash; the output writer then writes nothing, so
+    // the snapshot must record a backend failure instead of being built without binaries.
+    private val clashText = "package p\n\nclass Clash {\n    val size: Int get() = 1\n    fun getSize(): Int = 2\n}\n"
+
+    private fun assertAClashCostsTheSnapshot(partial: Boolean) {
+        baseline()
+        write("Clash.kt", clashText)
+        if (partial) write("Broken.kt", brokenText)
+        val reference = full(plainSession(src))
+        assertFalse(reference.errorFiles.keys.any { canon(it) == path("Clash.kt") }, "the clash is the backend's: $reference")
+        val session = recording()
+        val on = full(session)
+        assertEquals(reference.findings, on.findings)
+        assertEquals(reference.errorFiles, on.errorFiles)
+        assertEquals(reference.firstCompilerError, on.firstCompilerError)
+        assertEquals(reference.succeeded, on.succeeded)
+        assertNull(session.incrementalState.snapshot, "built without binaries")
+        val reason = session.sliceFallbackDescription().orEmpty()
+        assertTrue(reason.startsWith("NO_SNAPSHOT: building it failed: "), reason)
+        session.dispose()
+    }
+
+    @Test fun aSignatureClashInAWholeModuleCostsTheSnapshot() = assertAClashCostsTheSnapshot(partial = false)
+
+    @Test fun aSignatureClashInAModuleWithFilesLeftOutCostsTheSnapshot() = assertAClashCostsTheSnapshot(partial = true)
+
     @Test fun aSnapshotThatCannotBeCreatedChangesNothingButTheSnapshot() {
         baseline()
         val plain = full(plainSession(src))

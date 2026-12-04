@@ -378,7 +378,8 @@ kt_jvm_library(
 - `krit_test(..., custom_rules = ["//tools/krit:rules"])`: the test fails on
   a custom rule's finding like on any other. It runs every custom rule.
 - `krit_project_report(..., custom_rules = [...])`, which defaults to
-  `--@krit//:custom_rules`.
+  `--@krit//:custom_rules` when the attribute is omitted; `custom_rules = []`
+  loads none.
 
 A `kt_jvm_library` or `java_library` gives its own jar, a `.jar` file or a
 filegroup its `.jar` files. krit-fir loads each jar in a class loader of its

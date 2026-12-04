@@ -124,3 +124,25 @@ sh_test(
     args = ["$(rootpaths :flag_project_report_files)"],
     data = [":flag_project_report_files"],
 )
+
+# custom_rules = [] overrides --@krit//:custom_rules: no custom rule runs.
+krit_project_report(
+    name = "empty_project_report",
+    custom_rules = [],
+    fail_on_findings = "false",
+    tags = ["manual"],
+    deps = [":app"],
+)
+
+with_custom_rules(
+    name = "empty_project_report_files",
+    custom_rules = ":rules",
+    target = ":empty_project_report",
+)
+
+sh_test(
+    name = "custom_rules_empty_project_report_test",
+    srcs = ["custom_rules_empty_project_report_test.sh"],
+    args = ["$(rootpaths :empty_project_report_files)"],
+    data = [":empty_project_report_files"],
+)

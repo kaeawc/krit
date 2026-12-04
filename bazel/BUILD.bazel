@@ -64,6 +64,7 @@ bool_flag(
 filegroup(
     name = "no_file",
     srcs = [],
+    visibility = ["//visibility:public"],
 )
 
 # Kotlin custom rules (krit-rule-api) for krit_aspect's actions and, unless

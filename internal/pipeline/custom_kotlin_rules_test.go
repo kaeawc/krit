@@ -780,3 +780,53 @@ func TestBuildCrossFilePayloadReturnsNilForEmptyIndex(t *testing.T) {
 		t.Errorf("empty index must yield nil payload, got %+v", got)
 	}
 }
+
+// A NEEDS_CROSS_FILE custom rule reads the code index, but its capabilities
+// are known only after the index phase. With custom rule jars and a scope
+// filter that admits cross-file rules, the index is built even when no
+// built-in rule needs it; otherwise index demand is unchanged.
+func TestCustomRuleJarsBuildCodeIndexWhenCrossFileScopeAdmitted(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "A.kt"), []byte("package p\n\nclass A\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fileOnly, err := rules.ParseScopeSet(rules.ScopeGroupFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crossFile, err := rules.ParseScopeSet(api.ScopeCrossFile.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	perFile := api.FakeRule("PerFileRule", api.WithCheck(func(*api.Context) {}))
+	for name, tc := range map[string]struct {
+		jars          []string
+		only, exclude rules.ScopeSet
+		want          bool
+	}{
+		"jars, no scope filter":    {jars: []string{"/tmp/does-not-exist.jar"}, want: true},
+		"jars, only file scope":    {jars: []string{"/tmp/does-not-exist.jar"}, only: fileOnly},
+		"jars, cross-file exclude": {jars: []string{"/tmp/does-not-exist.jar"}, exclude: crossFile},
+		"no jars":                  {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var seen []IndexInput
+			testHookIndexInput = func(in IndexInput) { seen = append(seen, in) }
+			t.Cleanup(func() { testHookIndexInput = nil })
+			// The missing jar and daemon fail the run after the index phase.
+			_, _ = RunProject(context.Background(), ProjectInput{
+				Args: ProjectArgs{
+					Config: config.NewConfig(), Paths: []string{dir}, ActiveRules: []*api.Rule{perFile},
+					CustomRuleJars: tc.jars, OnlyScope: tc.only, ExcludeScope: tc.exclude,
+					Format: "json", Version: "test",
+				},
+			})
+			if len(seen) != 1 {
+				t.Fatalf("saw %d IndexInputs, want 1", len(seen))
+			}
+			if seen[0].BuildCodeIndex != tc.want {
+				t.Fatalf("BuildCodeIndex = %v, want %v", seen[0].BuildCodeIndex, tc.want)
+			}
+		})
+	}
+}

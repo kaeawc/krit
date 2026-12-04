@@ -140,7 +140,8 @@ def _krit_project_report_impl(ctx):
         ctx.attr._target_sdk[BuildSettingInfo].value,
     ))
 
-    # Kotlin custom rules: the attribute's, else --@krit//:custom_rules.
+    # Kotlin custom rules: the attribute's, else _custom_rules, which is
+    # --@krit//:custom_rules unless the macro was given custom_rules = [].
     # With --only-scope project krit runs only those declaring
     # NEEDS_CROSS_FILE or NEEDS_MODULE_INDEX; krit_aspect runs the others.
     # They run in krit-fir, so the action then needs its jar and a JDK.
@@ -276,6 +277,25 @@ _krit_project_report_custom_rules = rule(
     },
 )
 
+# custom_rules = []: loads no custom rules, whatever --@krit//:custom_rules is.
+_krit_project_report_no_custom_rules = rule(
+    implementation = _krit_project_report_impl,
+    toolchains = [KRIT_TOOLCHAIN_TYPE],
+    attrs = _ATTRS | {
+        "_custom_rules": attr.label(
+            default = Label("//:no_file"),
+            allow_files = True,
+        ),
+        "_krit_fir_jar": attr.label(
+            default = Label("//:no_file"),
+            allow_files = True,
+        ),
+        "_java_runtime": attr.label(
+            default = Label("//:no_file"),
+        ),
+    },
+)
+
 def krit_project_report(name, custom_rules = None, **kwargs):
     """Runs krit's project-scope rules over the sources of `deps` and their dependencies.
 
@@ -285,17 +305,21 @@ def krit_project_report(name, custom_rules = None, **kwargs):
     `deps`, `exports`, `runtime_deps` and `associates`. Use it next to
     krit_aspect, whose per-target actions run the file-scope rules.
 
-    `custom_rules` (or `--@krit//:custom_rules` when it is not set) loads
+    `custom_rules` (or `--@krit//:custom_rules` when it is omitted) loads
     Kotlin custom rules; this action runs those declaring `NEEDS_CROSS_FILE`
     or `NEEDS_MODULE_INDEX`, with the krit-fir jar and Bazel's Java runtime.
+    `custom_rules = []` loads none, even with `--@krit//:custom_rules` set.
 
     Args:
       name: target name.
-      custom_rules: Kotlin custom rule libraries or jars to load.
+      custom_rules: Kotlin custom rule libraries or jars to load; None
+        inherits `--@krit//:custom_rules`, and `[]` loads none.
       **kwargs: deps, srcs, config, baseline, fail_on_findings and the
         common attributes.
     """
-    if custom_rules:
-        _krit_project_report_custom_rules(name = name, custom_rules = custom_rules, **kwargs)
-    else:
+    if custom_rules == None:
         _krit_project_report(name = name, **kwargs)
+    elif custom_rules == []:
+        _krit_project_report_no_custom_rules(name = name, **kwargs)
+    else:
+        _krit_project_report_custom_rules(name = name, custom_rules = custom_rules, **kwargs)

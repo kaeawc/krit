@@ -1090,6 +1090,14 @@ func awaitAnalysisCacheFuture(host ProjectHostState) ProjectHostState {
 	return host
 }
 
+// customRulesMayNeedCodeIndex reports whether a Kotlin custom rule could read
+// the code index. The rules' capabilities are known only after the index
+// phase, so any custom rule jar counts when the scope filter admits
+// cross-file rules (rules.PluginRuleScope).
+func customRulesMayNeedCodeIndex(args ProjectArgs) bool {
+	return len(args.CustomRuleJars) > 0 && rules.ScopeAdmits(args.OnlyScope, args.ExcludeScope, api.ScopeCrossFile)
+}
+
 func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHostState, warm warmAnalysisCachePlan, parseResult ParseResult) (IndexResult, error) {
 	hasIndexBackedCrossFileRule, hasParsedFilesRule, hasModuleAwareRule := ClassifyCrossFileNeeds(args.ActiveRules)
 	// IndexPhase's runCodeIndexBuild and runModuleIndexBuild treat a
@@ -1135,10 +1143,8 @@ func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHos
 	// avoids ~300-400 ms of crossFileAnalysis time on kotlin-corpus
 	// warm+ABI.
 	buildModuleIndex := hasModuleAwareRule && warm.cross == nil
-	buildCodeIndex := hasIndexBackedCrossFileRule && warm.cross == nil
-	if moduleNeeds.NeedsIndex && warm.cross == nil {
-		buildCodeIndex = true
-	}
+	buildCodeIndex := warm.cross == nil &&
+		(hasIndexBackedCrossFileRule || moduleNeeds.NeedsIndex || customRulesMayNeedCodeIndex(args))
 	indexInput := IndexInput{
 		CustomRuleJars:           len(args.CustomRuleJars) > 0,
 		ParseResult:              parseResult,

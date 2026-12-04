@@ -54,26 +54,7 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 		return nil
 	}
 
-	var gradlePayload *oracle.PluginGradleProfile
-	if anyRuleNeedsCapability(list.Rules, ruleIDs, capabilityNeedsGradle) && indexResult.LibraryFacts != nil {
-		gradlePayload = buildGradlePayload(&indexResult.LibraryFacts.Profile)
-	}
-	var manifestPayload *oracle.PluginManifestProfile
-	if anyRuleNeedsCapability(list.Rules, ruleIDs, capabilityNeedsManifest) {
-		manifestPayload = buildManifestPayload(indexResult.AndroidProject)
-	}
-	var resourcesPayload *oracle.PluginResourcesProfile
-	if anyRuleNeedsCapability(list.Rules, ruleIDs, capabilityNeedsResources) {
-		resourcesPayload = buildResourcesPayload(indexResult.AndroidProject)
-	}
-	var modulesPayload *oracle.PluginModulesProfile
-	if anyRuleNeedsCapability(list.Rules, ruleIDs, capabilityNeedsModuleIndex) {
-		modulesPayload = buildModulesPayload(indexResult.Graph)
-	}
-	var crossFilePayload *oracle.PluginCrossFileProfile
-	if anyRuleNeedsCapability(list.Rules, ruleIDs, capabilityNeedsCrossFile) {
-		crossFilePayload = buildCrossFilePayload(indexResult.CodeIndex)
-	}
+	payloads := buildPluginPayloads(list.Rules, ruleIDs, indexResult)
 
 	// Replace, don't append: on the delta / affected-set replay paths the prior
 	// findings bundle is carried forward (ApplyDelta) and already holds the last
@@ -96,7 +77,7 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 			return ctx.Err()
 		default:
 		}
-		result, err := daemon.AnalyzePluginFile(args.CustomRuleJars, file.Path, file.Content, ruleIDs, ruleOptions, gradlePayload, manifestPayload, resourcesPayload, modulesPayload, crossFilePayload)
+		result, err := daemon.AnalyzePluginFile(args.CustomRuleJars, file.Path, file.Content, ruleIDs, ruleOptions, payloads.gradle, payloads.manifest, payloads.resources, payloads.modules, payloads.crossFile)
 		if err != nil {
 			return fmt.Errorf("run Kotlin custom rules on %s: %w", file.Path, err)
 		}
@@ -109,6 +90,38 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 	}
 	crossFileResult.Findings = *collector.Columns()
 	return nil
+}
+
+// pluginPayloads holds the project facts sent with each custom-rule request.
+// A payload is nil when no selected rule declared its capability.
+type pluginPayloads struct {
+	gradle    *oracle.PluginGradleProfile
+	manifest  *oracle.PluginManifestProfile
+	resources *oracle.PluginResourcesProfile
+	modules   *oracle.PluginModulesProfile
+	crossFile *oracle.PluginCrossFileProfile
+}
+
+// buildPluginPayloads builds only the payloads the selected rules declared a
+// capability for.
+func buildPluginPayloads(loaded []oracle.PluginRuleDescriptor, selected []string, indexResult IndexResult) pluginPayloads {
+	var out pluginPayloads
+	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsGradle) && indexResult.LibraryFacts != nil {
+		out.gradle = buildGradlePayload(&indexResult.LibraryFacts.Profile)
+	}
+	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsManifest) {
+		out.manifest = buildManifestPayload(indexResult.AndroidProject)
+	}
+	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsResources) {
+		out.resources = buildResourcesPayload(indexResult.AndroidProject)
+	}
+	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsModuleIndex) {
+		out.modules = buildModulesPayload(indexResult.Graph)
+	}
+	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsCrossFile) {
+		out.crossFile = buildCrossFilePayload(indexResult.CodeIndex)
+	}
+	return out
 }
 
 // anyRuleNeedsCapability reports whether any of the selected rules

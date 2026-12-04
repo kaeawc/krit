@@ -103,7 +103,7 @@ func Load(dir string) (*Model, []string, error) {
 				continue
 			}
 			if staleProject(&project) {
-				warnings = append(warnings, fmt.Sprintf("%s: project %s no longer exists in the build: %s has no build script and none of its %d listed source directories or files exist; ignoring it (delete the file, kritExportModel does not remove models of projects that left the build)",
+				warnings = append(warnings, fmt.Sprintf("%s: project %s no longer exists in the build: %s has no build script and none of its %d listed source directories or files exist; ignoring it (delete the file, or rerun kritExportModel --rerun-tasks: a plain rerun can be up to date and skip the cleanup)",
 					path, project.Path, project.Dir, listedSourceDirs(&project)))
 				continue
 			}
@@ -122,9 +122,9 @@ func Load(dir string) (*Model, []string, error) {
 var buildScriptNames = []string{"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml", "BUILD", "BUILD.bazel", "MODULE.bazel"}
 
 // staleProject reports whether a model file's project has left the build: its directory exists as a plain folder
-// (no build script) and every source directory the model lists for it is gone. kritExportModel writes one file
-// per project and never removes the file of a project that was deleted or renamed, so the file lingers, with
-// classpath entries nothing refreshes. A project that lists no source directory is kept, as is one with a build
+// (no build script) and every source directory the model lists for it is gone. Plugin versions before #2165
+// never removed the file of a project that was deleted or renamed, and a model restored from a cache can still
+// carry one, with classpath entries nothing refreshes. A project that lists no source directory is kept, as is one with a build
 // script.
 func staleProject(project *Project) bool {
 	if listedSourceDirs(project) == 0 {

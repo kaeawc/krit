@@ -1,6 +1,7 @@
 package dev.jasonpearson.krit.gradle
 
 import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import org.gradle.api.DefaultTask
 import org.gradle.work.DisableCachingByDefault
 import org.gradle.api.file.ConfigurableFileCollection
@@ -9,12 +10,24 @@ import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Nested
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 import java.io.File
 
 internal fun modelPath(file: File): String = file.absoluteFile.normalize().path.replace('\\', '/')
+
+/**
+ * The model file name, without `.json`, of the project at [path]: `_root`, or `feature__login` for
+ * `:feature:login`.
+ */
+internal fun modelFileName(path: String): String =
+    if (path == ":") "_root" else path.removePrefix(":").replace(":", "__")
+
+/** Prefix of the `generatedBy` field of every model file [KritExportModelTask] writes. */
+internal const val MODEL_GENERATOR = "krit-gradle-plugin"
 
 internal fun pickAndroidVariant(available: List<String>, requested: String): String? =
     available.firstOrNull { it == requested } ?: available.sorted().firstOrNull()
@@ -75,6 +88,16 @@ abstract class KritExportModelTask : DefaultTask() {
     @get:Input abstract val rootDir: Property<String>
     /** Where the dependency jars the model lists live; krit rebases them when a restored model's is gone. */
     @get:Input abstract val gradleUserHome: Property<String>
+    /**
+     * Fingerprint of the set of projects in this build, which [buildProjects] holds. A change reruns the export.
+     * Absent: the set could not be read, and nothing is deleted.
+     */
+    @get:Input @get:Optional abstract val buildProjectsFingerprint: Property<String>
+    /**
+     * The model file names of every project in this build. A file of this build that is not listed belongs to a
+     * project that left the build, and the export deletes it.
+     */
+    @get:Internal abstract val buildProjects: Property<KritBuildProjects>
     @get:OutputFile abstract val outputFile: RegularFileProperty
 
     @TaskAction
@@ -128,5 +151,34 @@ abstract class KritExportModelTask : DefaultTask() {
             "gradleUserHome" to gradleUserHome.get(),
             "projects" to listOf(entry),
         ))
+        removeModelsOfProjectsThatLeftTheBuild(output.parentFile)
+    }
+
+    /**
+     * Deletes the model files in [dir] that this plugin wrote for this build (same `rootDir`) and whose project is
+     * no longer in it (#2165). Each project's export does it, so a subset run prunes too; a file another build or
+     * tool wrote, or one that cannot be read, stays. A file is kept when the project it describes is still in the
+     * build, whatever its name: on a case-insensitive file system a project renamed only in case (`:a` to `:A`)
+     * rewrites `a.json` in place, and that listing name is not in [live].
+     */
+    private fun removeModelsOfProjectsThatLeftTheBuild(dir: File) {
+        if (!buildProjectsFingerprint.isPresent) return
+        val live = buildProjects.orNull?.parameters?.modelFiles?.orNull?.takeIf { it.isNotEmpty() } ?: return
+        val root = rootDir.get()
+        val own = outputFile.get().asFile
+        val candidates = dir.listFiles { file -> file.isFile && file.name.endsWith(".json") && file.name !in live }
+        candidates?.forEach { file ->
+            if (runCatching { java.nio.file.Files.isSameFile(file.toPath(), own.toPath()) }.getOrDefault(false)) {
+                return@forEach
+            }
+            val model = runCatching { JsonSlurper().parse(file) as? Map<*, *> }.getOrNull() ?: return@forEach
+            val generator = model["generatedBy"] as? String ?: return@forEach
+            if (!generator.startsWith("$MODEL_GENERATOR ") || model["rootDir"] != root) return@forEach
+            val paths = (model["projects"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.get("path") as? String }
+            if (paths.isNullOrEmpty() || paths.any { "${modelFileName(it)}.json" in live }) return@forEach
+            if (file.delete()) {
+                logger.lifecycle("krit: removed ${file.name}, the model of a project that left the build")
+            }
+        }
     }
 }

@@ -9,6 +9,7 @@ import org.gradle.api.artifacts.component.ComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition
+import org.gradle.api.logging.Logging
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.provider.Provider
@@ -1095,8 +1096,26 @@ class KritPlugin : Plugin<Project> {
         project: Project, extension: KritExtension, specs: List<ModelSpec>, variantSources: AndroidVariantSources,
     ) {
         val path = project.path
-        val fileName = if (path == ":") "_root" else path.removePrefix(":").replace(":", "__")
+        val fileName = modelFileName(path)
         val rootPath = modelPath(project.rootDir)
+        // Every project of this build, read from the project tree that settings define. Only paths are read, which
+        // isolated projects allows; an included build has its own root and so its own service. The set lives once
+        // in the service; each task takes only its fingerprint, so a project joining or leaving reruns every export.
+        val buildModelFiles = runCatching {
+            project.rootProject.allprojects.map { modelFileName(it.path) + ".json" }.toSet()
+        }
+        val buildProjects = project.gradle.sharedServices.registerIfAbsent(
+            KritBuildProjects.serviceName(rootPath), KritBuildProjects::class.java,
+        ) {
+            // Runs once per build, so a failure is reported once.
+            buildModelFiles.onFailure {
+                Logging.getLogger(KritPlugin::class.java).warn(
+                    "krit: cannot list the projects of this build ($it); kritExportModel will not " +
+                        "remove the model files of projects that left the build",
+                )
+            }
+            parameters.modelFiles.set(buildModelFiles.getOrDefault(emptySet()))
+        }
         val androidSpecs = specs.filter { it.platform == "android" }
         val components = project.extensions.findByName("androidComponents")
         val major = if (androidSpecs.isNotEmpty()) runCatching {
@@ -1193,7 +1212,10 @@ class KritPlugin : Plugin<Project> {
             buildDir.set(modelPath(project.layout.buildDirectory.get().asFile))
             projectPath.set(path)
             projectDir.set(modelPath(project.projectDir))
-            generatedBy.set("krit-gradle-plugin ${KritVersion.VERSION}")
+            generatedBy.set("$MODEL_GENERATOR ${KritVersion.VERSION}")
+            buildModelFiles.onSuccess { buildProjectsFingerprint.set(KritBuildProjects.fingerprint(it)) }
+            this.buildProjects.set(buildProjects)
+            usesService(buildProjects)
             rootDir.set(rootPath)
             gradleUserHome.set(modelPath(project.gradle.gradleUserHomeDir))
             outputFile.set(File(rootPath, ".krit/gradle-model/${fileName}.json"))

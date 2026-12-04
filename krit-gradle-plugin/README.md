@@ -144,7 +144,10 @@ registers one `kritExportModel` task and writes one file under the build root's
 `.krit/gradle-model/` directory. The root project's file is `_root.json`;
 `:feature:login` writes `feature__login.json`. Running `gradle kritExportModel`
 selects the task in every project where it exists through ordinary Gradle task-name
-selection. No separate aggregate step is needed. Each file contains that project's
+selection. No separate aggregate step is needed. Each export also deletes the file of a
+project that left the build (removed from settings or renamed), so rerunning
+`kritExportModel`, or one project's export alone, clears it. Only files this plugin wrote
+for the same build root are deleted; other files in the directory stay. Each file contains that project's
 entry, with external artifacts and project dependencies recorded separately. Schema 2
 contains a `sourceSets` list (schema 1, written by older plugin versions, is the same
 without each source set's `kotlin` object). JVM exports `main`, `test`, and (when enabled)

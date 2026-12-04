@@ -278,6 +278,22 @@ class CompilerPluginsTest {
         assertEquals("incremental", clean.checkAll(dir).plan?.path)
     }
 
+    // A partial snapshot runs the plugin's IR phase (#2205), and the next check reads its declarations from it.
+    @Test fun aPartialSnapshotWithARealPluginServesTheNextCheckIncrementally() {
+        val broken = "package p\n\nfun broken() { missingFunction() }\n"
+        val dir = sourceDir("Model.kt" to SERIALIZABLE, "Use.kt" to USES_SERIALIZER, "Broken.kt" to broken)
+        val s = session(dir, serialization(), planning = true)
+        val cold = assertNotNull(s.checkAll(dir).plan)
+        assertEquals("built without 1 file with compiler errors", cold.snapshot)
+        File(dir, "Use.kt").writeText(USES_SERIALIZER + "\nfun more() = 1\n")
+        val warm = s.checkAll(dir)
+        assertEquals("incremental", warm.plan?.path)
+        assertEquals(setOf("Broken.kt"), warm.errorFiles.keys.map { File(it).name }.toSet(), warm.errorFiles.toString())
+        val reference = session(dir, serialization(), planning = false).checkAll(dir)
+        assertEquals(reference.findings, warm.findings)
+        assertEquals(reference.errorFiles, warm.errorFiles)
+    }
+
     private companion object {
         const val SERIALIZABLE = "package p\n\nimport kotlinx.serialization.Serializable\n\n@Serializable\ndata class Foo(val x: Int)\n"
         const val USES_SERIALIZER = "package p\n\nimport kotlinx.serialization.KSerializer\n\nfun fooSerializer(): KSerializer<Foo> = Foo.serializer()\n"

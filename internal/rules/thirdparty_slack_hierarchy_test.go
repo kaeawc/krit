@@ -51,6 +51,13 @@ fun clear(badge: BadgeView, fake: FakeView) {
 // runRuleOnSourcesWithResolver indexes every source with the resolver and runs rule on the file named target.
 func runRuleOnSourcesWithResolver(t *testing.T, ruleID string, sources map[string]string, target string) []scanner.Finding {
 	t.Helper()
+	return runRuleOnSourcesWithResolverSetup(t, ruleID, sources, target, nil)
+}
+
+// runRuleOnSourcesWithResolverSetup is runRuleOnSourcesWithResolver with setup, when set, called on the dispatcher
+// with the directory the sources were written to.
+func runRuleOnSourcesWithResolverSetup(t *testing.T, ruleID string, sources map[string]string, target string, setup func(dir string, d *rules.Dispatcher)) []scanner.Finding {
+	t.Helper()
 	dir := t.TempDir()
 	var files []*scanner.File
 	var targetFile *scanner.File
@@ -80,7 +87,11 @@ func runRuleOnSourcesWithResolver(t *testing.T, ruleID string, sources map[strin
 	resolver.IndexFilesParallel(files, 1)
 	for _, r := range api.Registry {
 		if r.ID == ruleID {
-			cols := rules.NewDispatcher([]*api.Rule{r}, resolver).Run(targetFile)
+			d := rules.NewDispatcher([]*api.Rule{r}, resolver)
+			if setup != nil {
+				setup(dir, d)
+			}
+			cols := d.Run(targetFile)
 			return cols.Findings()
 		}
 	}

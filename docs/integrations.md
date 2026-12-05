@@ -361,10 +361,16 @@ only exports others keeps the edges through it. It passes the file with
 deps re-runs the action. Two targets in one package are two modules, as they
 are two Kotlin compilation units, so a declaration one of them uses from the
 other is not reported as could-be-internal. A file several targets compile
-belongs to one of them, and a use through any of those targets counts. A file
-no target lists, such as one only the rule's `srcs` names, belongs to no
-module. Gradle build files beside a target are not read: the deps are the
-model's. `ModuleDependencyCycle` stays off
+belongs to one of them, and a use through any of those targets counts, except
+a use from a target that compiles the declaring file itself: that target uses
+its own copy, so a call between two files both targets compile still leaves a
+could-be-internal finding. A file no target lists, such as one only the rule's
+`srcs` names, belongs to no module: `ModuleDeadCode` reports nothing in it,
+and its calls still count as uses. Gradle build files beside a target are not
+read: the deps are the model's. `krit --delta` gives its base-ref scan this
+checkout's model, not the base revision's, and, with a module-aware rule
+active, warns: when the change removes a file or a deps edge, a module
+finding it causes is in the base scan too and is not reported as new. `ModuleDependencyCycle` stays off
 for Bazel graphs (#1067): Bazel rejects target cycles itself.
 
 Outside this action, for file scan paths krit discovers the module graph from

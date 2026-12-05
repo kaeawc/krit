@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
@@ -85,8 +86,14 @@ func (r *ModuleDeadCodeRule) check(ctx *api.Context) {
 		return
 	}
 	filesByPath := deadCodeModuleFilesByPath(pmi.ModuleFiles)
+	targetGraph := pmi.Graph.ListsFiles()
 
 	for modPath, idx := range pmi.ModuleIndex {
+		// Under a target graph the root bucket holds files no target
+		// compiles, so their declarations belong to no module (#2217).
+		if targetGraph && modPath == module.RootBucket {
+			continue
+		}
 		mod := pmi.Graph.Modules[modPath]
 		// Skip published modules: their public API is intended for external consumers
 		if mod != nil && mod.IsPublished {
@@ -94,6 +101,10 @@ func (r *ModuleDeadCodeRule) check(ctx *api.Context) {
 		}
 
 		consumers := pmi.Graph.ModuleUsers(modPath)
+		if targetGraph {
+			// Calls from those files still keep a declaration alive.
+			consumers = append(slices.Clone(consumers), module.RootBucket)
+		}
 
 		for _, sym := range idx.Symbols {
 			if isGradleBuildScript(sym.File) {
@@ -151,21 +162,29 @@ func classifySymbol(
 	consumers []string,
 	pmi *module.PerModuleIndex,
 ) string {
-	// Check if any consumer module references the symbol
-	usedByConsumer := false
+	// A user that compiles the symbol's file itself resolves its references
+	// to its own copy: a use, but not by another module (#2217).
+	compilers := pmi.Graph.FileModules(sym.File)
+	usedByConsumer, usedByOwnCopy := false, false
 	for _, consumerPath := range consumers {
 		consumerIdx := pmi.ModuleIndex[consumerPath]
-		if consumerIdx == nil {
+		if consumerIdx == nil || consumerIdx.SymbolReferenceCount(sym) == 0 {
 			continue
 		}
-		if consumerIdx.SymbolReferenceCount(sym) > 0 {
-			usedByConsumer = true
-			break
+		if slices.Contains(compilers, consumerPath) {
+			// Its index holds the declaration's own name too, so apply the
+			// owner's own-module test.
+			if consumerIdx.IsSymbolReferencedOutsideFile(sym, false) || consumerIdx.SymbolReferenceCount(sym) > 1 {
+				usedByOwnCopy = true
+			}
+			continue
 		}
+		usedByConsumer = true
+		break
 	}
 
 	// Check if the symbol is used within its own module (in a different file)
-	usedInOwnModule := modIndex.IsSymbolReferencedOutsideFile(sym, false) || modIndex.SymbolReferenceCount(sym) > 1
+	usedInOwnModule := usedByOwnCopy || modIndex.IsSymbolReferencedOutsideFile(sym, false) || modIndex.SymbolReferenceCount(sym) > 1
 
 	switch {
 	case usedByConsumer:

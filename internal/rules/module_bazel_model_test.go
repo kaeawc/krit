@@ -152,3 +152,116 @@ func TestModuleDeadCodeSharedFileReferenceCountsInEveryTarget(t *testing.T) {
 		}
 	}
 }
+
+// Under a target graph a file no target lists, such as one only the report
+// rule's srcs names, is in no module: ModuleDeadCode does not report its
+// declarations, and its calls still count as uses (#2217).
+func TestModuleDeadCodeSkipsUnlistedFilesUnderTargetGraph(t *testing.T) {
+	root := t.TempDir()
+	libDir, appDir, extraDir := filepath.Join(root, "lib"), filepath.Join(root, "app"), filepath.Join(root, "extra")
+	lib := writeAndParse(t, libDir, "Lib.kt", "package lib\n\nfun libApi(): Int = 1\n\nfun extraOnly(): Int = 2\n\nfun libUnused(): Int = 3\n")
+	app := writeAndParse(t, appDir, "App.kt", "package app\n\nimport lib.libApi\nimport extra.extraApi\n\nprivate fun app(): Int = libApi() + extraApi()\n")
+	extra := writeAndParse(t, extraDir, "Extra.kt", "package extra\n\nimport lib.extraOnly\n\nfun extraApi(): Int = extraOnly()\n\nfun extraUnused(): Int = 4\n")
+
+	graph := loadModelGraph(t, root, `{"schema": 2, "projects": [
+  {"path": "//app:app", "dir": "`+appDir+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+app.Path+`"], "projectDeps": ["//lib:lib"]}]},
+  {"path": "//lib:lib", "dir": "`+libDir+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+lib.Path+`"], "projectDeps": []}]}
+]}`)
+	pmi := module.BuildPerModuleIndex(graph, []*scanner.File{lib, app, extra}, 1)
+
+	messages := moduleDeadCodeMessages(pmi, "libApi", "extraOnly", "libUnused", "extraApi", "extraUnused")
+	for _, name := range []string{"extraApi", "extraUnused"} {
+		if msg, ok := messages[name]; ok {
+			t.Errorf("%s is in a file no target lists, got %q", name, msg)
+		}
+	}
+	if msg, ok := messages["extraOnly"]; ok {
+		t.Errorf("extraOnly is called from a file no target lists, got %q", msg)
+	}
+	if _, ok := messages["libUnused"]; !ok {
+		t.Error("libUnused is used nowhere and is not reported")
+	}
+}
+
+// A directory graph keeps checking the root bucket: a file outside every
+// module is still reported there.
+func TestModuleDeadCodeChecksRootBucketUnderDirectoryGraph(t *testing.T) {
+	root := t.TempDir()
+	libDir := filepath.Join(root, "lib")
+	lib := writeAndParse(t, filepath.Join(libDir, "src", "main", "kotlin"), "Lib.kt", "package lib\n\nfun libApi(): Int = 1\n")
+	loose := writeAndParse(t, filepath.Join(root, "scripts"), "Loose.kt", "package scripts\n\nfun looseUnused(): Int = 2\n")
+
+	graph := buildGraph(root, map[string]*module.Module{":lib": {Path: ":lib", Dir: libDir}})
+	pmi := module.BuildPerModuleIndex(graph, []*scanner.File{lib, loose}, 1)
+
+	if msg := moduleDeadCodeMessages(pmi, "looseUnused")["looseUnused"]; !strings.Contains(msg, "in module root") {
+		t.Errorf("looseUnused: %q, want a finding in the root bucket", msg)
+	}
+}
+
+// //p:a and //p:b both compile Shared.kt and SharedUse.kt. The call between
+// them resolves to each target's own copy, so it is no use by another
+// module: helper() is still reported as could-be-internal. Without
+// SharedUse.kt, or for sharedUnused(), which nothing calls, the only
+// reference is the declaration itself, so it is truly dead (#2217).
+func TestModuleDeadCodeCallBetweenSharedFilesKeepsCouldBeInternal(t *testing.T) {
+	for _, withUse := range []bool{true, false} {
+		root := t.TempDir()
+		pDir := filepath.Join(root, "p")
+		shared := writeAndParse(t, pDir, "Shared.kt", "package p\n\nfun helper(): Int = 1\n\nfun sharedUnused(): Int = 2\n")
+		files := []*scanner.File{shared}
+		if withUse {
+			files = append(files, writeAndParse(t, pDir, "SharedUse.kt", "package p\n\nprivate fun useIt(): Int = helper()\n"))
+		}
+		var srcs []string
+		for _, f := range files {
+			srcs = append(srcs, `"`+f.Path+`"`)
+		}
+		list := strings.Join(srcs, ", ")
+
+		graph := loadModelGraph(t, root, `{"schema": 2, "projects": [
+  {"path": "//p:a", "dir": "`+pDir+`", "sourceSets": [{"kind": "main", "sourceFiles": [`+list+`]}]},
+  {"path": "//p:b", "dir": "`+pDir+`", "sourceSets": [{"kind": "main", "sourceFiles": [`+list+`]}]}
+]}`)
+		pmi := module.BuildPerModuleIndex(graph, files, 1)
+
+		messages := moduleDeadCodeMessages(pmi, "helper", "sharedUnused")
+		wantHelper := "is not used by any module"
+		if withUse {
+			wantHelper = "in module //p:a is used only within the module"
+		}
+		if msg := messages["helper"]; !strings.Contains(msg, wantHelper) {
+			t.Errorf("withUse=%v: helper: %q, want %q", withUse, msg, wantHelper)
+		}
+		if msg := messages["sharedUnused"]; !strings.Contains(msg, "is not used by any module") {
+			t.Errorf("withUse=%v: sharedUnused: %q, want a truly-dead finding", withUse, msg)
+		}
+	}
+}
+
+// //p:b compiles Shared.kt with //p:a but not Api.kt, and depends on //p:a:
+// Shared.kt's call to api() in //p:b crosses into //p:a, so api() must stay
+// public. sharedApi(), declared in Shared.kt, is called from //p:b's own
+// BOnly.kt, which resolves to //p:b's copy, so it is used but not across
+// modules.
+func TestModuleDeadCodeSharedFileUseOfOwnerOnlyFile(t *testing.T) {
+	root := t.TempDir()
+	pDir := filepath.Join(root, "p")
+	apiFile := writeAndParse(t, pDir, "Api.kt", "package p\n\nfun api(): Int = 1\n")
+	shared := writeAndParse(t, pDir, "Shared.kt", "package p\n\nprivate fun shared(): Int = api()\n\nfun sharedApi(): Int = 2\n")
+	bOnly := writeAndParse(t, pDir, "BOnly.kt", "package p\n\nprivate fun b(): Int = sharedApi()\n")
+
+	graph := loadModelGraph(t, root, `{"schema": 2, "projects": [
+  {"path": "//p:a", "dir": "`+pDir+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+apiFile.Path+`", "`+shared.Path+`"]}]},
+  {"path": "//p:b", "dir": "`+pDir+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared.Path+`", "`+bOnly.Path+`"], "projectDeps": ["//p:a"]}]}
+]}`)
+	pmi := module.BuildPerModuleIndex(graph, []*scanner.File{apiFile, shared, bOnly}, 1)
+
+	messages := moduleDeadCodeMessages(pmi, "api", "sharedApi")
+	if msg, ok := messages["api"]; ok {
+		t.Errorf("api is used by //p:b through Shared.kt, got %q", msg)
+	}
+	if msg := messages["sharedApi"]; !strings.Contains(msg, "is used only within the module") {
+		t.Errorf("sharedApi: %q, want could-be-internal, never not used", msg)
+	}
+}

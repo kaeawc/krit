@@ -6,12 +6,15 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 # --module-graph-model instead. ModuleDeadCode reads it: each target is one
 # module, so //modules/a:base's siblingOnly, used by //modules/a:top, is not
 # reported, and ownOnly, used only inside :base, is. //modules/c:impl's
-# implApi is used through //modules/c:api's exports. ModuleDependencyCycle
+# implApi is used through //modules/c:api's exports. Extra.kt, which only
+# srcs lists, is in no module and not reported, and its call keeps
+# //modules/a:base's extraOnly alive (#2217). ModuleDependencyCycle
 # skips Bazel graphs (#1067).
 krit_project_report(
     name = "modules_report",
     config = "krit.yml",
     fail_on_findings = "false",
+    srcs = ["Extra.kt"],
     deps = ["//modules/a:top"],
 )
 

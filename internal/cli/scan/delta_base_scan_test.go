@@ -372,11 +372,62 @@ func TestDeltaFailsWhenTheModuleGraphModelCannotBeRewritten(t *testing.T) {
 
 	f := freshScanFlags(t)
 	*f.ModuleGraphModel = model
-	_, err = deltaBaseFindingIDsForFlags("HEAD", f, []string{repo}, nil, nil)
+	_, err = deltaBaseFindingIDsForFlags("HEAD", f, []string{repo}, nil, nil, true)
 	if err == nil || !strings.Contains(err.Error(), "module-graph-model") {
 		t.Errorf("err = %v, want the model rewrite error", err)
 	}
 	if _, statErr := os.Stat(ran); statErr == nil {
 		t.Error("the base scan ran without a module graph")
+	}
+}
+
+// The base scan reads the head's --module-graph-model, so a finding the
+// change causes by removing a file or a deps edge is in the base scan too and
+// is subtracted: --delta warns once, and only when it forwards a model and a
+// module-aware rule is active (#2217).
+func TestDeltaWarnsThatTheBaseScanUsesTheHeadModuleGraph(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "repo")
+	gitRepo(t, repo, map[string]string{"a/A.kt": "package a\n"})
+	model := filepath.Join(root, "out", "module-graph.json")
+	writeFile(t, model, `{"schema": 2, "projects": [
+  {"path": "//a:a", "dir": "a", "sourceSets": [{"kind": "main", "sourceFiles": ["a/A.kt"]}]}
+]}`)
+	fake := filepath.Join(root, "krit")
+	writeFile(t, fake, "#!/bin/sh\necho '{\"findings\":[]}'\n")
+	if err := os.Chmod(fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldExe := deltaBaseExecutable
+	t.Cleanup(func() { deltaBaseExecutable = oldExe })
+	deltaBaseExecutable = func() (string, error) { return fake, nil }
+	t.Chdir(repo)
+
+	const warning = "base-ref scan reads this checkout's --module-graph-model"
+	for _, tc := range []struct {
+		withModel, moduleAware bool
+		want                   int
+	}{
+		{false, true, 0},
+		{true, false, 0},
+		{true, true, 1},
+	} {
+		f := freshScanFlags(t)
+		if tc.withModel {
+			*f.ModuleGraphModel = model
+		}
+		var runErr error
+		stderr := captureStderr(t, func() {
+			_, runErr = deltaBaseFindingIDsForFlags("HEAD", f, []string{repo}, nil, nil, tc.moduleAware)
+		})
+		if runErr != nil {
+			t.Fatalf("%+v: %v", tc, runErr)
+		}
+		if got := strings.Count(stderr, warning); got != tc.want {
+			t.Errorf("%+v: %d warnings in %q", tc, got, stderr)
+		}
 	}
 }

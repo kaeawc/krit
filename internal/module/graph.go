@@ -55,6 +55,15 @@ type Graph struct {
 	depsFromModel bool
 }
 
+// RootBucket is the module path of the files no module owns
+// (GroupFilesByModule).
+const RootBucket = "root"
+
+// ListsFiles reports whether modules own the files they list rather than
+// directories, as the Bazel targets of a --module-graph-model do. Under such
+// a graph a file in RootBucket is one no target compiles.
+func (g *Graph) ListsFiles() bool { return g.files != nil }
+
 // ModuleUsers is the modules that can use path's declarations: its
 // consumers, plus each module that compiles one of path's files and that
 // module's consumers. Sorted, without path.

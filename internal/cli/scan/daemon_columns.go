@@ -104,7 +104,8 @@ func runDaemonDelta(f *scanFlags, paths []string, rawColumns json.RawMessage) in
 		basePath, _ = filepath.Abs(paths[0])
 	}
 	beforeCount := cols.Len()
-	baseIDs, err := deltaBaseFindingIDsForFlags(*f.Delta, f, paths, nil, nil)
+	_, _, moduleAware := classifyCrossFileNeeds(activeRulesForDaemonEmit(f))
+	baseIDs, err := deltaBaseFindingIDsForFlags(*f.Delta, f, paths, nil, nil, moduleAware)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: --delta %s: %v\n", *f.Delta, err)
 		return 2

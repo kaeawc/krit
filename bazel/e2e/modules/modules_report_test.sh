@@ -19,6 +19,14 @@ for used in baseApi siblingOnly implApi; do
     exit 1
   fi
 done
+if grep -q "'extraOnly'" "$plain"; then
+  echo "the project report calls extraOnly dead although Extra.kt calls it: Extra.kt was not scanned" >&2
+  exit 1
+fi
+if grep -q "'extraUnused'" "$plain"; then
+  echo "the project report checks Extra.kt, which no target lists and so belongs to no module" >&2
+  exit 1
+fi
 if grep -q "ModuleDependencyCycle" "$plain"; then
   echo "ModuleDependencyCycle reported on a Bazel graph; it skips Bazel graphs (#1067)" >&2
   exit 1

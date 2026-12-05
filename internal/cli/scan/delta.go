@@ -23,11 +23,31 @@ import (
 )
 
 func (r *runner) filterColumnsByDelta(ref string) (scanner.FindingColumns, error) {
-	baseIDs, err := deltaBaseFindingIDsForFlags(ref, r.f, r.paths, r.prFiles, r.untrackedInRepo)
+	_, _, moduleAware := classifyCrossFileNeeds(r.activeRules)
+	baseIDs, err := deltaBaseFindingIDsForFlags(ref, r.f, r.paths, r.prFiles, r.untrackedInRepo, moduleAware)
 	if err != nil {
 		return scanner.FindingColumns{}, err
 	}
 	return filterColumnsNewSince(r.allColumns, baseIDs, r.basePath), nil
+}
+
+// deltaBaseModuleGraphModel writes the base scan's copy of
+// --module-graph-model into listDir and returns its path, or "" without one.
+// Without it the base scan has no module graph, and every module-aware
+// finding would count as new.
+func deltaBaseModuleGraphModel(f *scanFlags, repoRoot, tmp, listDir string, moduleAware bool) (string, error) {
+	if *f.ModuleGraphModel == "" {
+		return "", nil
+	}
+	path := filepath.Join(listDir, "module-graph.json")
+	if err := moduleGraphModelForBase(*f.ModuleGraphModel, path, repoRoot, tmp); err != nil {
+		return "", fmt.Errorf("--delta: --module-graph-model for the base scan: %w", err)
+	}
+	// The base revision's own graph is not built (#2217).
+	if moduleAware {
+		fmt.Fprintf(os.Stderr, "warning: --delta: the base-ref scan reads this checkout's --module-graph-model, so module findings the change causes by removing a file or a deps edge are in the base scan too and are not reported as new\n")
+	}
+	return path, nil
 }
 
 // deltaBaseFindingIDsForFlags spawns a base-ref worktree and re-execs
@@ -42,8 +62,9 @@ func (r *runner) filterColumnsByDelta(ref string) (scanner.FindingColumns, error
 // too (forwardModelToBase: it is untracked, so the checkout has none), so the
 // base compiles the same modules against this checkout's build outputs.
 // untracked lists the repository's untracked files for the build-change
-// warning; nil lists them with git.
-func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFiles []string, untracked untrackedRepoFiles) (map[string]bool, error) {
+// warning; nil lists them with git. moduleAware says a module-aware rule is
+// active, so the base scan's head module graph can hide findings.
+func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFiles []string, untracked untrackedRepoFiles, moduleAware bool) (map[string]bool, error) {
 	repoRoot, err := gitRepoRoot()
 	if err != nil {
 		return nil, err
@@ -88,13 +109,8 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 	if model.Forwarded {
 		warnBuildChangesUnderForwardedModel(ref, repoRoot, untracked)
 	}
-	if *f.ModuleGraphModel != "" {
-		// Without it the base scan has no module graph, and every
-		// module-aware finding would count as new.
-		base.ModuleGraphModel = filepath.Join(listDir, "module-graph.json")
-		if err := moduleGraphModelForBase(*f.ModuleGraphModel, base.ModuleGraphModel, repoRoot, tmp); err != nil {
-			return nil, fmt.Errorf("--delta: --module-graph-model for the base scan: %w", err)
-		}
+	if base.ModuleGraphModel, err = deltaBaseModuleGraphModel(f, repoRoot, tmp, listDir, moduleAware); err != nil {
+		return nil, err
 	}
 	if prFiles != nil {
 		base.PRFileList = filepath.Join(listDir, "pr-files.txt")

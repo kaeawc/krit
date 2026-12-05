@@ -655,7 +655,10 @@ func (p IndexPhase) discoverModuleGraph(ctx context.Context, in IndexInput, reso
 		// model's, not one discovered from build files.
 		graph, err := module.LoadBazelModuleGraph(in.ModuleGraphModel)
 		if err != nil {
-			in.warnf("warning: module discovery failed, module-aware rules are skipped: %v\n", err)
+			// Without module-aware rules nothing is skipped (#2217).
+			if in.ModuleHasAwareRule {
+				in.warnf("warning: module discovery failed, module-aware rules are skipped: %v\n", err)
+			}
 			return nil
 		}
 		return graph

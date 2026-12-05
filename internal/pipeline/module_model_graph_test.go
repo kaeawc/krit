@@ -1,12 +1,15 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kaeawc/krit/internal/config"
+	"github.com/kaeawc/krit/internal/diag"
 	"github.com/kaeawc/krit/internal/module"
 	api "github.com/kaeawc/krit/internal/rules/api"
 )
@@ -205,5 +208,22 @@ func TestModelModuleGraphFingerprintFollowsWorkingDir(t *testing.T) {
 	t.Chdir(root)
 	if again := modelModuleGraphFingerprint(args); again != first {
 		t.Errorf("fingerprint %q from the first directory again, was %q", again, first)
+	}
+}
+
+// A broken --module-graph-model warns that module-aware rules are skipped
+// only when one is active; without one nothing is skipped (#2217).
+func TestDiscoverModuleGraphWarnsOnlyWithModuleAwareRule(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "module-graph.json")
+	writeFile(t, model, `{"schema": 2, "projects": [`)
+	for _, aware := range []bool{false, true} {
+		var warn bytes.Buffer
+		in := IndexInput{ModuleGraphModel: model, ModuleHasAwareRule: aware, Reporter: &diag.Reporter{Warning: &warn}}
+		if graph := (IndexPhase{}).discoverModuleGraph(context.Background(), in, nil); graph != nil {
+			t.Errorf("aware=%v: graph = %+v from a broken model", aware, graph.Modules)
+		}
+		if got := strings.Contains(warn.String(), "module-aware rules are skipped"); got != aware {
+			t.Errorf("aware=%v: warning output = %q", aware, warn.String())
+		}
 	}
 }

@@ -23,7 +23,7 @@ func GroupFilesByModule(graph *Graph, allFiles []*scanner.File) map[string][]*sc
 	for _, f := range allFiles {
 		modPath := graph.FileToModule(f.Path)
 		if modPath == "" {
-			modPath = "root"
+			modPath = RootBucket
 		}
 		moduleFiles[modPath] = append(moduleFiles[modPath], f)
 	}
@@ -75,7 +75,7 @@ func BuildPerModuleIndexWithGlobal(graph *Graph, allFiles []*scanner.File, worke
 		}
 		modPath := graph.FileToModule(path)
 		if modPath == "" {
-			modPath = "root"
+			modPath = RootBucket
 		}
 		fileToModule[path] = modPath
 		return modPath

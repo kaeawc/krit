@@ -384,17 +384,27 @@ has no module graph.
 [Kotlin custom rules](external-rules.md) load in every krit action:
 
 ```starlark
-load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("@krit//:defs.bzl", "krit_rules_library")
 
-kt_jvm_library(
+krit_rules_library(
     name = "rules",
     srcs = glob(["src/*.kt"]),
-    resource_strip_prefix = "tools/krit/res",
-    resources = ["res/META-INF/services/dev.jasonpearson.krit.api.KritRule"],
-    tags = ["no-krit"],
+    rules = ["acme.rules.NoTodoRule"],  # one fully-qualified KritRule class each
+    vendor_id = "acme",
+    sdk_version = "0.5.0",  # the krit-rule-api version in deps
     deps = ["@maven//:dev_jasonpearson_krit_krit_rule_api"],
 )
 ```
+
+`krit_rules_library` compiles the sources and builds the jar like the Gradle
+plugin's `kritRuleJar`: the `META-INF/services/dev.jasonpearson.krit.api.KritRule`
+file lists `rules`, and the manifest has `Krit-SDK-Version` (`sdk_version`),
+`Krit-Vendor-Id` (`vendor_id`) and `Krit-Default-Severity`
+(`default_severity`, `"warning"` by default; krit does not read it yet). An
+empty `rules`, `vendor_id` or `sdk_version` fails the build, and krit-fir
+checks `sdk_version` against its own krit-rule-api when it loads the jar.
+Other arguments such as `resources` go to the `kt_jvm_library` that compiles
+`srcs`. Use `//tools/krit:rules` below as `custom_rules`.
 
 - `krit_aspect`: `--@krit//:custom_rules=//tools/krit:rules`.
 - `krit_test(..., custom_rules = ["//tools/krit:rules"])`: the test fails on
@@ -407,9 +417,10 @@ A `kt_jvm_library` or `java_library` gives its own jar, a `.jar` file or a
 filegroup its `.jar` files. krit-fir loads each jar in a class loader of its
 own whose parent provides krit-rule-api, the Kotlin stdlib and the Kotlin
 compiler, so a rule's other dependencies must be inside its jar (a
-`_deploy.jar`, say). Write the `META-INF/services` file yourself for now;
-Bazel adds no `Krit-SDK-Version` manifest attribute, which krit reports as a
-warning and still loads the jar.
+`_deploy.jar`, say). `krit_rules_library` puts only its own sources in the
+jar, so `deps` should be krit-rule-api alone. A jar you build another way
+needs the services file and the `Krit-SDK-Version` manifest attribute by
+hand; without the attribute krit reports a warning and still loads it.
 
 The rule jars are inputs of every Krit action, so editing a rule re-runs
 them all and an unchanged one stays a cache hit. Custom rules run in

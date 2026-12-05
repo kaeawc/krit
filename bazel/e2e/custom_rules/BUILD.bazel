@@ -1,4 +1,4 @@
-load("@krit//:defs.bzl", "krit_project_report", "krit_test")
+load("@krit//:defs.bzl", "krit_project_report", "krit_rules_library", "krit_test")
 load("@rules_java//java:java_library.bzl", "java_library")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
@@ -6,15 +6,28 @@ load(":custom_rules_report_test.bzl", "custom_rules_report_test", "with_custom_r
 
 # Two Kotlin custom rules built against krit-rule-api from Maven Central:
 # e2e.NoFixme (file scope) and e2e.UnusedMarker (NEEDS_CROSS_FILE, project
-# scope). The META-INF/services file is written by hand. krit-fir provides
-# krit-rule-api and the Kotlin stdlib at run time, so only this jar loads.
-kt_jvm_library(
+# scope). krit_rules_library writes the manifest attributes and the
+# META-INF/services file. krit-fir provides krit-rule-api and the Kotlin
+# stdlib at run time, so only this jar loads.
+krit_rules_library(
     name = "rules",
     srcs = glob(["rules/*.kt"]),
-    resource_strip_prefix = "custom_rules/rules",
-    resources = ["rules/META-INF/services/dev.jasonpearson.krit.api.KritRule"],
-    tags = ["no-krit"],
+    default_severity = "error",
+    sdk_version = "0.5.0",
+    rules = [
+        "e2e.rules.NoFixmeRule",
+        "e2e.rules.UnusedMarkerRule",
+    ],
+    vendor_id = "e2e",
     deps = ["@krit_e2e_maven//:dev_jasonpearson_krit_krit_rule_api"],
+)
+
+# The jar's manifest attributes and services file.
+sh_test(
+    name = "rules_jar_test",
+    srcs = ["rules_jar_test.sh"],
+    args = ["$(rootpath :rules)"],
+    data = [":rules"],
 )
 
 kt_jvm_library(

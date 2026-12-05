@@ -1133,6 +1133,7 @@ class KritPlugin : Plugin<Project> {
                 if (resolvedMajor != null) androidRJar(project, variant, kind, resolvedMajor)
                 else project.provider { emptyList<String>() }
             }
+        val plainTwins = KritPlainPluginTwins(project, extension)
         val entries = specs.map { spec ->
             project.objects.newInstance(KritModelSourceSet::class.java).apply {
                 name.set(spec.name)
@@ -1161,6 +1162,9 @@ class KritPlugin : Plugin<Project> {
                 kotlinPluginVersion.set(kotlinOptions.map { it.pluginVersion })
                 kotlinCompilerPluginClasspath.from(compilerPluginClasspath(project, spec.compileTask))
                 kotlinCompilerPluginOptions.set(compilerPluginOptions(project, spec.compileTask))
+                if (project.tasks.names.contains(spec.compileTask)) {
+                    kotlinCompilerPluginClasspathPlain.from(plainTwins.of(compilerPluginClasspath(project, spec.compileTask)))
+                }
                 // Only a KMP test compilation drops this project's own compiled-class directories,
                 // which KGP adds to its classpath as file dependencies (#1752) and the model's source
                 // context covers. Elsewhere, and for a jar under build/, such a file is a real

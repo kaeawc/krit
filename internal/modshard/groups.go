@@ -57,7 +57,7 @@ func groupShardUnits(units []Unit, model *gradlemodel.Model, check *checkContext
 			members = append(members, g.units...)
 		}
 		merged := groupUnit(0, &settingsGroup{units: members, args: check.kotlinArgs, plugins: check.pluginClasspath,
-			options: check.pluginOptions, jvmTarget: check.jvmTarget, platform: members[0].Spec.Platform})
+			options: check.pluginOptions, twins: check.pluginTwins, jvmTarget: check.jvmTarget, platform: members[0].Spec.Platform})
 		merged.Spec.ID = mergedUnitID
 		out = append(out, merged)
 	}
@@ -184,6 +184,7 @@ func withSettings(units []Unit, check *checkContext) {
 		spec.CompilerArgs = append([]string{}, check.kotlinArgs...)
 		spec.CompilerPluginClasspath = slices.Clone(check.pluginClasspath)
 		spec.CompilerPluginOptions = slices.Clone(check.pluginOptions)
+		spec.CompilerPluginClasspathPlain = slices.Clone(check.pluginTwins)
 		spec.JVMTarget = check.jvmTarget
 	}
 }

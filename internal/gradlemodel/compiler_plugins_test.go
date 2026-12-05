@@ -259,3 +259,72 @@ func TestWithCompilerPluginsKeepsModelAndConfiguredValuesOfOneKey(t *testing.T) 
 		t.Fatalf("notes = %v", got.Notes)
 	}
 }
+
+// The model's plain twins of embeddable plugin jars (#1725) parse, pair with
+// their embeddable jar by name, and are appended to it in the identity. Without
+// twins the settings and identity are exactly what they were.
+func TestResolveKotlinSettingsPairsPlainTwins(t *testing.T) {
+	dir := t.TempDir()
+	modelDir := filepath.Join(dir, "model")
+	embeddable := touchJar(t, dir, "kotlin-x-plugin-embeddable-2.4.21.jar")
+	plain := touchJar(t, dir, "kotlin-x-plugin-2.4.21.jar")
+	other := touchJar(t, dir, "kotlin-y-plugin-2.4.21.jar")
+	write(t, filepath.Join(modelDir, "app.json"), fmt.Sprintf(`{"schema":2,"projects":[{"path":":app","dir":%q,"sourceSets":[
+		{"name":"main","kind":"main","kotlin":{"compilerPluginClasspath":[%q],
+			"compilerPluginClasspathPlain":[%q,%q,%q]}}]}]}`, dir, embeddable, plain, other, filepath.Join(dir, "gone-1.0.jar")))
+	model, _, err := Load(modelDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kotlin := model.Projects[0].SourceSets[0].Kotlin
+	if len(kotlin.CompilerPluginClasspathPlain) != 3 {
+		t.Fatalf("plain = %v", kotlin.CompilerPluginClasspathPlain)
+	}
+	with := ResolveKotlinSettings(kotlin)
+	if !reflect.DeepEqual(with.Plugins.PlainTwins, []string{plain}) {
+		t.Fatalf("twins = %v, want only the existing twin of a listed jar", with.Plugins.PlainTwins)
+	}
+	if !reflect.DeepEqual(with.Plugins.Classpath, []string{embeddable}) {
+		t.Fatalf("the embeddable list is unchanged: %v", with.Plugins.Classpath)
+	}
+	withoutOpts := *kotlin
+	withoutOpts.CompilerPluginClasspathPlain = nil
+	without := ResolveKotlinSettings(&withoutOpts)
+	if without.Plugins.PlainTwins != nil {
+		t.Fatalf("no twins: %v", without.Plugins.PlainTwins)
+	}
+	if got, want := without.Identity(), "kotlin-settings-v1|lang=|api=|progressive=false|optin=|flags=|plugins="+ClasspathContentFingerprint([]string{embeddable})+"|pluginOptions="; got != want {
+		t.Fatalf("identity without twins = %q want %q", got, want)
+	}
+	if got, want := with.Identity(), "kotlin-settings-v1|lang=|api=|progressive=false|optin=|flags=|plugins="+ClasspathContentFingerprint([]string{embeddable, plain})+"|pluginOptions="; got != want {
+		t.Fatalf("the twin is appended after the embeddable jar: %q want %q", got, want)
+	}
+	asTwin := KotlinSettings{Plugins: CompilerPlugins{Classpath: []string{plain}}}
+	if with.Identity() == asTwin.Identity() {
+		t.Fatal("the embeddable jar's content stays in the identity")
+	}
+	if with.Identity() == without.Identity() {
+		t.Fatal("a twin changes the identity")
+	}
+}
+
+// Merging keeps each kept embeddable jar's twin, and krit.yml plugins keep the
+// model's twins.
+func TestMergeAndConfiguredPluginsKeepPlainTwins(t *testing.T) {
+	dir := t.TempDir()
+	embeddable := touchJar(t, dir, "kotlin-x-plugin-embeddable-2.4.21.jar")
+	plain := touchJar(t, dir, "kotlin-x-plugin-2.4.21.jar")
+	configured := touchJar(t, dir, "configured-plugin-1.0.jar")
+	sets := []KotlinSettings{
+		{Plugins: CompilerPlugins{Classpath: []string{configured}}},
+		{Plugins: CompilerPlugins{Classpath: []string{embeddable}, PlainTwins: []string{plain}}},
+	}
+	merged := MergeKotlinSettings(sets, []string{":a:main", ":b:main"})
+	if !reflect.DeepEqual(merged.Plugins.PlainTwins, []string{plain}) {
+		t.Fatalf("merged twins = %v", merged.Plugins.PlainTwins)
+	}
+	withYml := sets[1].WithCompilerPlugins([]string{configured}, nil, "krit.yml")
+	if !reflect.DeepEqual(withYml.Plugins.PlainTwins, []string{plain}) || len(withYml.Plugins.Classpath) != 2 {
+		t.Fatalf("with krit.yml = %+v", withYml.Plugins)
+	}
+}

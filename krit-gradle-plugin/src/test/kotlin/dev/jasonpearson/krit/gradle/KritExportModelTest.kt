@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.security.MessageDigest
 import java.util.jar.JarOutputStream
 import java.util.jar.JarEntry
 
@@ -1020,6 +1021,277 @@ class KritExportModelTest {
             "plugin:org.jetbrains.kotlin.allopen:annotation=a.Open",
             "plugin:org.jetbrains.kotlin.allopen:annotation=b.Open",
         ), kotlin["compilerPluginOptions"])
+    }
+
+    /** A project whose fake compile task has the embeddable scripting, serialization and Compose plugins (#1725). */
+    private fun embeddablePluginsFixture(name: String, repositoryBlock: String): File {
+        val root = File(directory, name).also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"$name\"\n")
+        File(root, "build.gradle.kts").writeText(
+            "plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n$repositoryBlock\n",
+        )
+        File(root, "android.jar").writeBytes(byteArrayOf())
+        val plugins = File(root, "plugins").also { it.mkdirs() }
+        for (jar in listOf("kotlin-scripting-compiler-embeddable", "kotlin-serialization-compiler-plugin-embeddable", "kotlin-compose-compiler-plugin-embeddable")) {
+            File(plugins, "$jar-2.4.21.jar").writeBytes(byteArrayOf())
+        }
+        return root
+    }
+
+    /** A file Maven repository under [root] holding `org.jetbrains.kotlin:<artifact>:<version>`. */
+    private fun mavenArtifact(root: File, artifact: String, version: String): File {
+        val dir = File(root, "repo/org/jetbrains/kotlin/$artifact/$version").also { it.mkdirs() }
+        File(dir, "$artifact-$version.pom").writeText("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>org.jetbrains.kotlin</groupId>
+              <artifactId>$artifact</artifactId>
+              <version>$version</version>
+            </project>
+        """.trimIndent())
+        return File(dir, "$artifact-$version.jar").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun mainKotlin(root: File): Map<String, Any> =
+        sourceSets(File(root, ".krit/gradle-model/_root.json")).single { it["kind"] == "main" }["kotlin"] as Map<String, Any>
+
+    // The plain twin of the embeddable Compose plugin resolves from the project's repositories and is exported next
+    // to the unchanged embeddable list. The serialization twin is not in the repository: it is skipped with an info
+    // log, and the scripting support's twin is never asked for (#1725).
+    @Test
+    fun `plain twins of embeddable compiler plugins export from the project repositories`() {
+        val root = embeddablePluginsFixture("plain-twins", "repositories { maven { url = uri(\"repo\") } }")
+        val twin = mavenArtifact(root, "kotlin-compose-compiler-plugin", "2.4.21")
+        val args = arrayOf("kritExportModel", "-PfakeCompilerPlugins=1", "-PfakeComposePlugin=1", "--configuration-cache", "--info")
+        val first = runWithFakeAndroid(root, *args)
+        assertTrue(first.output.contains(
+            "krit: no plain twin of kotlin-serialization-compiler-plugin-embeddable-2.4.21.jar resolved " +
+                "(org.jetbrains.kotlin:kotlin-serialization-compiler-plugin:2.4.21)",
+        ), first.output)
+        assertFalse(first.output.contains("kotlin-scripting-compiler:2.4.21"), first.output)
+        val cached = runWithFakeAndroid(root, *args)
+        assertTrue(cached.output.contains("Reusing configuration cache."), cached.output)
+        val kotlin = mainKotlin(root)
+        assertEquals(listOf(modelPath(twin)), kotlin["compilerPluginClasspathPlain"])
+        assertEquals(listOf(
+            "kotlin-scripting-compiler-embeddable-2.4.21.jar",
+            "kotlin-serialization-compiler-plugin-embeddable-2.4.21.jar",
+            "kotlin-compose-compiler-plugin-embeddable-2.4.21.jar",
+        ), (kotlin["compilerPluginClasspath"] as List<*>).map { File(it.toString()).name })
+    }
+
+    // Offline (every test build runs with --offline) with no twin in reach, the export still succeeds and writes no twin field, so the model is as before.
+    @Test
+    fun `unresolvable plain twins are skipped without failing the export`() {
+        val root = embeddablePluginsFixture("plain-twins-offline", "repositories { mavenCentral() }")
+        val result = runWithFakeAndroid(root, "kritExportModel", "-PfakeCompilerPlugins=1", "-PfakeComposePlugin=1",
+            "--configuration-cache", "--info")
+        assertTrue(result.output.contains(
+            "krit: no plain twin of kotlin-compose-compiler-plugin-embeddable-2.4.21.jar resolved",
+        ), result.output)
+        val kotlin = mainKotlin(root)
+        assertFalse("compilerPluginClasspathPlain" in kotlin, kotlin.toString())
+        assertEquals(3, (kotlin["compilerPluginClasspath"] as List<*>).size)
+    }
+
+    /** `gradle/verification-metadata.xml` verifying every artifact, with [components] as its trusted entries. */
+    private fun verificationMetadata(root: File, components: String = "") {
+        File(root, "gradle").mkdirs()
+        File(root, "gradle/verification-metadata.xml").writeText("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <verification-metadata xmlns="https://schema.gradle.org/dependency-verification" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://schema.gradle.org/dependency-verification https://schema.gradle.org/dependency-verification/dependency-verification-1.3.xsd">
+              <configuration><verify-metadata>true</verify-metadata><verify-signatures>false</verify-signatures></configuration>
+              <components>COMPONENTS</components>
+            </verification-metadata>
+        """.trimIndent().replace("COMPONENTS", components))
+    }
+
+    private fun sha256(file: File): String =
+        MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+
+    /** The verification metadata entry trusting [jar] and its pom by checksum. */
+    private fun trusted(jar: File): String {
+        val pom = File(jar.parentFile, jar.name.removeSuffix(".jar") + ".pom")
+        val (artifact, version) = jar.parentFile.parentFile.name to jar.parentFile.name
+        return """
+            <component group="org.jetbrains.kotlin" name="$artifact" version="$version">
+              <artifact name="${jar.name}"><sha256 value="${sha256(jar)}"/></artifact>
+              <artifact name="${pom.name}"><sha256 value="${sha256(pom)}"/></artifact>
+            </component>
+        """.trimIndent()
+    }
+
+    /**
+     * An [embeddablePluginsFixture] with the unlisted Compose twin in its repository, verification metadata that lists
+     * only `widget-runtime`, and a `resolveLater` task that resolves `widget-runtime` after the export, as a later
+     * compile classpath resolution in the same build would.
+     */
+    private fun verifiedTwinsBuild(name: String): File {
+        val root = embeddablePluginsFixture(name, """
+            repositories { maven { url = uri("repo") } }
+            val later = configurations.create("later") { isTransitive = false }
+            dependencies { add("later", "org.jetbrains.kotlin:widget-runtime:1.0") }
+            tasks.register("resolveLater") {
+                mustRunAfter("kritExportModel")
+                doLast { println("later resolved: " + later.files.map { it.name }) }
+            }
+        """.trimIndent())
+        mavenArtifact(root, "kotlin-compose-compiler-plugin", "2.4.21")
+        verificationMetadata(root, trusted(mavenArtifact(root, "widget-runtime", "1.0")))
+        return root
+    }
+
+    private val strictNotice = "krit: strict dependency verification is on (gradle/verification-metadata.xml), so " +
+        "kritExportModel resolves no plain twins of embeddable compiler plugins; --dependency-verification lenient or " +
+        "off allows them"
+
+    // Under strict verification a rejected twin's failure stays in Gradle's build-tree-wide state and fails a later
+    // resolution, so twins are never resolved there, even opted in; the export and later resolutions pass (#1725).
+    @Test
+    fun `strict dependency verification never resolves plain twins`() {
+        val root = verifiedTwinsBuild("plain-twins-strict")
+        val base = arrayOf("kritExportModel", "resolveLater", "-PfakeCompilerPlugins=1", "-PfakeComposePlugin=1", "--info")
+        for (args in listOf(base, base + "-Pkrit.resolvePlainPluginTwins=true")) {
+            val result = runWithFakeAndroid(root, *args)
+            assertEquals(1, result.output.lines().count { it == strictNotice }, result.output)
+            assertTrue(result.output.contains("later resolved: [widget-runtime-1.0.jar]"), result.output)
+            assertFalse(result.output.contains("krit: plain twin"), result.output)
+            assertFalse(File(root, "build/reports/dependency-verification").exists(), result.output)
+            assertFalse("compilerPluginClasspathPlain" in mainKotlin(root), mainKotlin(root).toString())
+        }
+        val off = runWithFakeAndroid(root, *base, "-Pkrit.resolvePlainPluginTwins=false")
+        assertFalse(off.output.contains("krit: strict dependency verification"), off.output)
+    }
+
+    // Lenient verification reports an unlisted artifact without failing, so twins resolve there once the build opts
+    // in, and a later resolution in the same build still passes; without the opt-in an info line names it (#1725).
+    @Test
+    fun `lenient dependency verification resolves plain twins only when the build opts in`() {
+        val root = verifiedTwinsBuild("plain-twins-lenient")
+        val args = arrayOf("kritExportModel", "resolveLater", "-PfakeCompilerPlugins=1", "-PfakeComposePlugin=1",
+            "--dependency-verification", "lenient", "--info")
+        val skipped = runWithFakeAndroid(root, *args)
+        assertTrue(skipped.output.contains(
+            "krit: dependency verification is on (gradle/verification-metadata.xml), so kritExportModel resolves no plain " +
+                "twins of embeddable compiler plugins; set krit { resolvePlainPluginTwins = true } or " +
+                "-Pkrit.resolvePlainPluginTwins=true to resolve them",
+        ), skipped.output)
+        assertFalse("compilerPluginClasspathPlain" in mainKotlin(root), mainKotlin(root).toString())
+
+        val opted = runWithFakeAndroid(root, *args, "-Pkrit.resolvePlainPluginTwins=true")
+        assertTrue(opted.output.contains("later resolved: [widget-runtime-1.0.jar]"), opted.output)
+        assertFalse(opted.output.contains("krit: strict dependency verification"), opted.output)
+        val twin = File(root, "repo/org/jetbrains/kotlin/kotlin-compose-compiler-plugin/2.4.21/kotlin-compose-compiler-plugin-2.4.21.jar")
+        assertEquals(listOf(modelPath(twin)), mainKotlin(root)["compilerPluginClasspathPlain"], opted.output)
+    }
+
+    // Opted in through the extension under lenient verification, a twin the metadata lists resolves, is exported and
+    // is reported to no one.
+    @Test
+    fun `an opted-in build exports a plain twin its verification metadata lists`() {
+        val root = embeddablePluginsFixture("plain-twins-verified-listed",
+            "repositories { maven { url = uri(\"repo\") } }\nkrit { resolvePlainPluginTwins = true }")
+        val twin = mavenArtifact(root, "kotlin-compose-compiler-plugin", "2.4.21")
+        verificationMetadata(root, trusted(twin))
+        val result = runWithFakeAndroid(root, "kritExportModel", "-PfakeCompilerPlugins=1", "-PfakeComposePlugin=1",
+            "--dependency-verification", "lenient", "--configuration-cache", "--info")
+        assertEquals(listOf(modelPath(twin)), mainKotlin(root)["compilerPluginClasspathPlain"], result.output)
+        assertFalse(File(root, "build/reports/dependency-verification").exists(), result.output)
+    }
+
+    /** A composite build whose root includes [inner], an [embeddablePluginsFixture] with the Compose twin in its repository. */
+    private fun includedTwinsBuild(name: String): Pair<File, File> {
+        val outer = File(directory, name).also { it.mkdirs() }
+        File(outer, "settings.gradle.kts").writeText("rootProject.name = \"$name\"\nincludeBuild(\"inner\")\n")
+        File(outer, "build.gradle.kts").writeText("")
+        val inner = File(outer, "inner")
+        val generated = embeddablePluginsFixture("$name-inner", "repositories { maven { url = uri(\"repo\") } }")
+        check(generated.renameTo(inner))
+        mavenArtifact(inner, "kotlin-compose-compiler-plugin", "2.4.21")
+        return outer to inner
+    }
+
+    // Gradle reads verification metadata only at the build tree root and applies it to included builds, so an
+    // included build with no file of its own still skips twins when the root build has one (#1725).
+    @Test
+    fun `an included build follows the root build's dependency verification for plain twins`() {
+        val (outer, inner) = includedTwinsBuild("plain-twins-included-verified")
+        verificationMetadata(outer)
+        val result = runWithFakeAndroid(outer, ":inner:kritExportModel", "-PfakeCompilerPlugins=1", "-PfakeComposePlugin=1",
+            "--configuration-cache", "--info")
+        assertTrue(result.output.contains(strictNotice), result.output)
+        assertFalse("compilerPluginClasspathPlain" in mainKotlin(inner), mainKotlin(inner).toString())
+    }
+
+    // Finding the build tree root from an included build reads no other project's model, so Isolated Projects reports
+    // no problem, which would fail the build (#1725).
+    @Test
+    fun `an included build finds the build tree root without an isolated projects problem`() {
+        val (outer, inner) = includedTwinsBuild("plain-twins-included-isolated")
+        verificationMetadata(outer)
+        val result = runWithFakeAndroid(outer, ":inner:kritExportModel", "-PfakeCompilerPlugins=1", "-PfakeComposePlugin=1",
+            "--configuration-cache", "-Dorg.gradle.isolated-projects=true", "--info")
+        assertTrue(result.output.contains("Isolated Projects is an incubating feature."), result.output)
+        assertFalse(result.output.contains("problems were found", ignoreCase = true), result.output)
+        assertTrue(result.output.contains(strictNotice), result.output)
+        assertFalse("compilerPluginClasspathPlain" in mainKotlin(inner), mainKotlin(inner).toString())
+    }
+
+    // Started from a subdirectory, Gradle finds the settings by searching upward, and so does the build tree root
+    // lookup, so the root's verification metadata still counts (#1725).
+    @Test
+    fun `a build started from a subdirectory finds verification metadata at the root`() {
+        val root = verifiedTwinsBuild("plain-twins-subdirectory")
+        File(root, "settings.gradle.kts").appendText("include(\"lib\")\n")
+        val lib = File(root, "lib").also { it.mkdirs() }
+        File(lib, "build.gradle.kts").writeText("")
+        val result = runWithFakeAndroid(lib, ":kritExportModel", "-PfakeCompilerPlugins=1",
+            "-PfakeComposePlugin=1", "--info")
+        assertTrue(result.output.contains(strictNotice), result.output)
+        assertFalse("compilerPluginClasspathPlain" in mainKotlin(root), mainKotlin(root).toString())
+    }
+
+    // An included build's own verification metadata is ignored by Gradle, so it does not stop twins (#1725).
+    @Test
+    fun `an included build's own verification metadata does not skip plain twins`() {
+        val (outer, inner) = includedTwinsBuild("plain-twins-included-own-metadata")
+        verificationMetadata(inner)
+        val result = runWithFakeAndroid(outer, ":inner:kritExportModel", "-PfakeCompilerPlugins=1", "-PfakeComposePlugin=1",
+            "--configuration-cache", "--info")
+        assertFalse(result.output.contains("dependency verification is on"), result.output)
+        val twin = File(inner, "repo/org/jetbrains/kotlin/kotlin-compose-compiler-plugin/2.4.21/kotlin-compose-compiler-plugin-2.4.21.jar")
+        assertEquals(listOf(modelPath(twin)), mainKotlin(inner)["compilerPluginClasspathPlain"], result.output)
+    }
+
+    // Strict locking of every configuration does not reach the detached twin configuration: the twin is not written
+    // to the lock state and still resolves once every locked configuration has its state.
+    @Test
+    fun `dependency locking does not stop plain twins`() {
+        val root = embeddablePluginsFixture("plain-twins-locked", "repositories { maven { url = uri(\"repo\") } }\n" +
+            "dependencyLocking { lockAllConfigurations(); lockMode.set(LockMode.STRICT) }")
+        val twin = mavenArtifact(root, "kotlin-compose-compiler-plugin", "2.4.21")
+        val args = arrayOf("kritExportModel", "-PfakeCompilerPlugins=1", "-PfakeComposePlugin=1", "--configuration-cache")
+        runWithFakeAndroid(root, *args, "--write-locks")
+        assertFalse(File(root, "gradle.lockfile").readText().contains("kotlin-compose-compiler-plugin"))
+        val result = runWithFakeAndroid(root, *args, "--rerun", "--info")
+        assertEquals(listOf(modelPath(twin)), mainKotlin(root)["compilerPluginClasspathPlain"], result.output)
+    }
+
+    // Only plugins JetBrains publishes with a plain build map to org.jetbrains.kotlin (#1725).
+    @Test
+    fun `only known JetBrains embeddable plugins have plain twin coordinates`() {
+        assertEquals("org.jetbrains.kotlin:kotlin-compose-compiler-plugin:2.4.21",
+            plainTwinCoordinates("kotlin-compose-compiler-plugin-embeddable-2.4.21.jar"))
+        assertEquals("org.jetbrains.kotlin:kotlinx-js-plain-objects-compiler-plugin:2.4.21",
+            plainTwinCoordinates("kotlinx-js-plain-objects-compiler-plugin-embeddable-2.4.21.jar"))
+        assertEquals("kotlin-noarg-compiler-plugin-2.4.21.jar", plainTwinFileName("kotlin-noarg-compiler-plugin-embeddable-2.4.21.jar"))
+        for (jar in listOf("acme-widget-plugin-embeddable-1.0.jar", "kotlin-dataframe-compiler-plugin-embeddable-2.4.21.jar",
+            "kotlin-scripting-compiler-embeddable-2.4.21.jar", "kotlin-compiler-embeddable-2.4.21.jar",
+            "kotlin-compose-compiler-plugin-2.4.21.jar")) {
+            assertEquals(null, plainTwinCoordinates(jar), jar)
+        }
     }
 
     @Test

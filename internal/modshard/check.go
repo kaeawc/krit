@@ -24,6 +24,8 @@ type checkContext struct {
 	// kotlinArgs, pluginClasspath and pluginOptions are the Kotlin settings the
 	// requesting (merged) session compiles with.
 	kotlinArgs, pluginClasspath, pluginOptions []string
+	// pluginTwins are the plain twins of the session's embeddable plugin jars.
+	pluginTwins []string
 	// jvmTarget is the JVM target the merged session compiles at; "" is
 	// krit-fir's default, the highest target its JDK runs.
 	jvmTarget string
@@ -46,6 +48,7 @@ func parseCheckContext(data []byte) *checkContext {
 		KotlinArgs  []string                   `json:"kotlinArgs"`
 		PluginCP    []string                   `json:"compilerPluginClasspath"`
 		PluginOpts  []string                   `json:"compilerPluginOptions"`
+		PluginPlain []string                   `json:"compilerPluginClasspathPlain"`
 		JvmTarget   string                     `json:"jvmTarget"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil || len(raw.Rules) == 0 || len(raw.Files) == 0 {
@@ -53,7 +56,7 @@ func parseCheckContext(data []byte) *checkContext {
 	}
 	c := &checkContext{ID: raw.ID, rules: append([]string(nil), raw.Rules...), ruleConfigs: raw.RuleConfigs,
 		files: map[string]bool{}, testFiles: map[string]bool{}, scanPaths: raw.ScanPaths, sdkLevels: raw.SDKLevels,
-		classpath: raw.Classpath, kotlinArgs: raw.KotlinArgs, pluginClasspath: raw.PluginCP, pluginOptions: raw.PluginOpts, jvmTarget: raw.JvmTarget}
+		classpath: raw.Classpath, kotlinArgs: raw.KotlinArgs, pluginClasspath: raw.PluginCP, pluginOptions: raw.PluginOpts, pluginTwins: raw.PluginPlain, jvmTarget: raw.JvmTarget}
 	sort.Strings(c.rules)
 	for _, f := range raw.Files {
 		c.files[f.Path] = true

@@ -39,6 +39,11 @@ val testComposePlugin by configurations.creating {
     isCanBeConsumed = false
     isCanBeResolved = true
 }
+// Its plain twin, which the Gradle model exports next to it and which loads into the plain compiler (#1725).
+val testComposePluginPlain by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
 
 // The jars the AnalysisSession tests compile their sources against, handed to the test JVM by path
 // (krit.fir.test.kotlinStdlib, .kotlinTest, .junit4; read by TestJars) so the tests never walk a Gradle cache: with
@@ -89,6 +94,7 @@ dependencies {
     add(testCompilerPlugin.name, "org.jetbrains.kotlin:kotlin-serialization-compiler-plugin-embeddable:$kotlinVersion") { isTransitive = false }
     add(testCompilerPluginRuntime.name, "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.11.0") { isTransitive = false }
     add(testComposePlugin.name, "org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:$kotlinVersion") { isTransitive = false }
+    add(testComposePluginPlain.name, "org.jetbrains.kotlin:kotlin-compose-compiler-plugin:$kotlinVersion") { isTransitive = false }
     add(testAnalysisKotlinStdlib.name, "org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion") { isTransitive = false }
     add(testAnalysisKotlinTest.name, "org.jetbrains.kotlin:kotlin-test:$kotlinVersion") { isTransitive = false }
     add(testAnalysisJunit4.name, "junit:junit:4.13.2") { isTransitive = false }
@@ -292,7 +298,7 @@ tasks.test {
     systemProperty("krit.fir.cache.dir", layout.buildDirectory.dir("test-krit-cache").get().asFile.absolutePath)
     // Fingerprint the jars by content, not by their paths under GRADLE_USER_HOME,
     // so a cached test result is reused from another home or machine.
-    inputs.files(testCompilerPlugin, testCompilerPluginRuntime, testComposePlugin)
+    inputs.files(testCompilerPlugin, testCompilerPluginRuntime, testComposePlugin, testComposePluginPlain)
         .withPropertyName("testCompilerPlugins")
         .withNormalizer(ClasspathNormalizer::class)
     inputs.files(testAnalysisKotlinStdlib, testAnalysisKotlinTest, testAnalysisJunit4)
@@ -301,6 +307,7 @@ tasks.test {
     val pluginJars = files(testCompilerPlugin)
     val pluginRuntime = files(testCompilerPluginRuntime)
     val composeJar = files(testComposePlugin)
+    val composePlainJar = files(testComposePluginPlain)
     val analysisStdlib = files(testAnalysisKotlinStdlib)
     val analysisKotlinTest = files(testAnalysisKotlinTest)
     val analysisJunit4 = files(testAnalysisJunit4)
@@ -309,6 +316,7 @@ tasks.test {
             "-Dkrit.fir.test.serializationPlugin=" + pluginJars.singleFile.absolutePath,
             "-Dkrit.fir.test.serializationRuntime=" + pluginRuntime.singleFile.absolutePath,
             "-Dkrit.fir.test.composePlugin=" + composeJar.singleFile.absolutePath,
+            "-Dkrit.fir.test.composePluginPlain=" + composePlainJar.singleFile.absolutePath,
             "-Dkrit.fir.test.kotlinStdlib=" + analysisStdlib.singleFile.absolutePath,
             "-Dkrit.fir.test.kotlinTest=" + analysisKotlinTest.singleFile.absolutePath,
             "-Dkrit.fir.test.junit4=" + analysisJunit4.singleFile.absolutePath,

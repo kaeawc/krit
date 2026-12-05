@@ -105,6 +105,9 @@ type firDaemonRequest struct {
 	// their own rather than as compiler arguments. Absent keeps the session's.
 	CompilerPluginClasspath []string `json:"compilerPluginClasspath,omitempty"`
 	CompilerPluginOptions   []string `json:"compilerPluginOptions,omitempty"`
+	// CompilerPluginClasspathPlain are the plain twins of embeddable plugin
+	// jars (CompilerPlugins.PlainTwins), tried when one does not load (#1725).
+	CompilerPluginClasspathPlain []string `json:"compilerPluginClasspathPlain,omitempty"`
 	// FriendPaths are the jars whose internal declarations the sources may
 	// use (KotlinSettings.FriendPaths, #1731). Absent keeps the session's.
 	FriendPaths []string `json:"friendPaths,omitempty"`
@@ -720,14 +723,15 @@ func encodeCheckRequest(id int64, files []fileRef, sourceDirs, classpath, rules 
 		JvmTarget:           target.JvmTarget,
 		KotlinArgs:          target.kotlinArgs(),
 		// The daemon's working directory is not the caller's.
-		CompilerPluginClasspath: oracle.AbsolutePaths(target.Kotlin.Plugins.Classpath),
-		CompilerPluginOptions:   target.Kotlin.Plugins.Options,
-		FriendPaths:             oracle.AbsolutePaths(target.Kotlin.FriendPaths),
-		Rules:                   rules,
-		TestFiles:               oracle.AbsolutePaths(facts.TestFiles),
-		ScanPaths:               absoluteKeys(facts.ScanPaths),
-		SDKLevels:               absoluteKeys(facts.SDKLevels),
-		RuleConfigs:             wireRuleConfigs(ruleConfigs),
+		CompilerPluginClasspath:      oracle.AbsolutePaths(target.Kotlin.Plugins.Classpath),
+		CompilerPluginOptions:        target.Kotlin.Plugins.Options,
+		CompilerPluginClasspathPlain: oracle.AbsolutePaths(target.Kotlin.Plugins.PlainTwins),
+		FriendPaths:                  oracle.AbsolutePaths(target.Kotlin.FriendPaths),
+		Rules:                        rules,
+		TestFiles:                    oracle.AbsolutePaths(facts.TestFiles),
+		ScanPaths:                    absoluteKeys(facts.ScanPaths),
+		SDKLevels:                    absoluteKeys(facts.SDKLevels),
+		RuleConfigs:                  wireRuleConfigs(ruleConfigs),
 	}
 	if target.IncrementalDir != "" {
 		// The daemon's working directory is not the caller's.

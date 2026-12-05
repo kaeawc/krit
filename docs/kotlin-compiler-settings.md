@@ -28,6 +28,7 @@ independently, so an older plugin still exports what it has):
 | `pluginVersion` | The Kotlin Gradle plugin version, used only to derive a default. |
 | `compilerPluginClasspath` | The compile task's compiler plugin jars (`pluginClasspath`), in order. |
 | `compilerPluginOptions` | Its plugin options (`pluginOptions`) as `plugin:<id>:<key>=<value>`, in order. |
+| `compilerPluginClasspathPlain` | The plain twins of its `*-embeddable` plugin jars that resolved; absent when none did. |
 
 The exporter never fills in defaults. Krit reads schema 1 and 2 models; a
 schema 1 model (older plugin) has no `kotlin` objects. A source set with no Kotlin
@@ -312,8 +313,50 @@ Gradle exports the embeddable plugin builds (KGP compiles with the embeddable
 compiler); `krit-fir` embeds the plain compiler. The embeddable
 kotlinx.serialization plugin loads into it (`CompilerPluginsTest`), and so did
 Metro in #1598. The embeddable Compose plugin does not, because it references
-relocated IntelliJ classes (`org.jetbrains.kotlin.com.intellij.*`), so it
-alone is left out and files compile as if Compose were not applied.
+relocated IntelliJ classes (`org.jetbrains.kotlin.com.intellij.*`).
+
+So `kritExportModel` also resolves, for each `<name>-embeddable-<v>.jar` on
+the plugin classpath whose plugin JetBrains also publishes as a plain build
+(Compose, kotlinx.serialization, all-open, no-arg, SAM-with-receiver, Lombok,
+power-assert, atomicfu, assignment and JS plain objects), its plain twin
+`org.jetbrains.kotlin:<name>:<v>` from the project's own repositories, and
+exports the ones that resolve as `compilerPluginClasspathPlain`. Other
+`-embeddable` jars get no twin. One detached configuration per project
+resolves the twins of all its compilations, each twin once. A twin that does
+not resolve (offline or not in the repositories) is left out with an info log;
+it never fails the export. Dependency locking does not apply to that
+configuration.
+
+Dependency verification is on when `gradle/verification-metadata.xml` exists
+at the build tree root (the root build's settings directory). Gradle applies
+that one file to every included build and ignores an included build's own. The
+verification mode decides what happens to twins, because the metadata would not
+list artifacts that no other configuration resolves:
+
+- Strict (the default mode): no twin is resolved, even with
+  `krit { resolvePlainPluginTwins = true }`. Gradle keeps a rejected
+  artifact's failure for the whole build tree, so a later resolution elsewhere
+  in the build would fail. An info line says that `--dependency-verification
+  lenient` or `off` allows them.
+- Lenient: twins resolve only with `krit { resolvePlainPluginTwins = true }` or
+  `-Pkrit.resolvePlainPluginTwins=true`. Lenient mode reports an unlisted twin
+  without failing the build. Without the opt-in, an info line names it.
+- Off, or no metadata: twins resolve unless the setting is `false`.
+
+`false` never resolves them.
+
+When an embeddable jar fails its probe, `krit-fir` probes its twin the same
+way and, if it loads, uses it in the jar's place. It tries a twin only when
+the Kotlin version in its name has the embedded compiler's major.minor: the
+probe only checks that the plugin registers, and a twin for another Kotlin
+version can register and then fail in its checkers. Otherwise the twin is
+left out with a warning giving the reason. `krit-fir` never downloads a twin
+(#1725). Without a usable twin the embeddable Compose plugin is left out and
+files compile as if Compose were not applied.
+
+The exported twins are appended to the plugin jars in krit's cache and daemon
+keys, so the embeddable jar's content stays in them, and without twins the
+keys are unchanged.
 
 A module that still compiles with errors (no plugin information, or a plugin
 that could not be loaded) keeps incremental checking as long as the errors are
@@ -416,7 +459,7 @@ likewise not applied. `-progressive=false` turns progressive mode off.
 | FIR checker daemon | `--kotlin-arg` at launch and `kotlinArgs` on each check request; a request whose effective settings differ rebuilds the session. |
 | `krit serve` daemon | `oracle_kotlin` in the analyze-project request. |
 | `analyzeModules` | per module, in `ModuleSpec.compilerArgs`. |
-| Compiler plugins (`krit-fir` only) | `--compiler-plugin JAR` / `--compiler-plugin-option plugin:<id>:<key>=<value>` at launch, `compilerPluginClasspath` / `compilerPluginOptions` on check requests and per `ModuleSpec`. A `krit-fir` jar that predates them gets the other settings and a one-time warning. |
+| Compiler plugins (`krit-fir` only) | `--compiler-plugin JAR` / `--compiler-plugin-option plugin:<id>:<key>=<value>` / `--compiler-plugin-plain JAR` at launch, `compilerPluginClasspath` / `compilerPluginOptions` / `compilerPluginClasspathPlain` on check requests and per `ModuleSpec`. A `krit-fir` jar that predates them gets the other settings and a one-time warning. |
 
 The persistent oracle daemons (the `krit-fir` oracle and `krit serve`'s resident daemon) are keyed on the settings: a daemon is
 launched with `--kotlin-arg`, reused only for identical settings, and a settings

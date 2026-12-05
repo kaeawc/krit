@@ -147,12 +147,14 @@ internal fun extractCliValues(args: Array<String>, flag: String): List<String> =
     args.withIndex().filter { (i, arg) -> arg == flag && i + 1 < args.size }.map { (i, _) -> args[i + 1] }
 
 /**
- * The project's compiler plugins from `--compiler-plugin JAR` (repeatable, or one platform path list) and
- * `--compiler-plugin-option plugin:<id>:<key>=<value>` (repeatable).
+ * The project's compiler plugins from `--compiler-plugin JAR` (repeatable, or one platform path list),
+ * `--compiler-plugin-option plugin:<id>:<key>=<value>` (repeatable) and `--compiler-plugin-plain JAR`, the plain twins
+ * of embeddable plugin jars (repeatable, or one platform path list).
  */
 internal fun cliCompilerPlugins(args: Array<String>): CompilerPlugins = CompilerPlugins.of(
     extractCliValues(args, "--compiler-plugin").flatMap { it.split(java.io.File.pathSeparator) },
     extractCliValues(args, "--compiler-plugin-option"),
+    extractCliValues(args, "--compiler-plugin-plain").flatMap { it.split(java.io.File.pathSeparator) },
 )
 
 internal fun extractCliSources(args: Array<String>): List<String>? =
@@ -654,6 +656,8 @@ data class CheckRequest(
     // CompilerPlugins). A krit-owned field, never a compiler argument. Empty means "keep the session's".
     val compilerPluginClasspath: List<String> = emptyList(),
     val compilerPluginOptions: List<String> = emptyList(),
+    // Plain twins of the embeddable plugin jars (CompilerPlugins.plainTwins), tried when an embeddable jar does not load.
+    val compilerPluginClasspathPlain: List<String> = emptyList(),
     // Jars whose internal declarations the sources may use (-Xfriend-paths, a Bazel target's associates). A
     // krit-owned field, never a compiler argument. Empty means "keep the session's".
     val friendPaths: List<String> = emptyList(),
@@ -693,7 +697,8 @@ data class CheckRequest(
     val sharedCheck: CheckRequest? = null,
 ) {
     /** The request's compiler plugins, validated. */
-    fun compilerPlugins(): CompilerPlugins = CompilerPlugins.of(compilerPluginClasspath, compilerPluginOptions)
+    fun compilerPlugins(): CompilerPlugins =
+        CompilerPlugins.of(compilerPluginClasspath, compilerPluginOptions, compilerPluginClasspathPlain)
 }
 
 /** The key an `analyzeWithCheck` request carries its embedded check request under. */
@@ -814,6 +819,7 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
     val kotlinArgs = extractStringArray(json, "kotlinArgs") ?: emptyList()
     val compilerPluginClasspath = extractStringArray(json, "compilerPluginClasspath") ?: emptyList()
     val compilerPluginOptions = extractStringArray(json, "compilerPluginOptions") ?: emptyList()
+    val compilerPluginClasspathPlain = extractStringArray(json, "compilerPluginClasspathPlain").orEmpty()
     val friendPaths = extractStringArray(json, "friendPaths").orEmpty()
     val incrementalDir = extractString(json, "incrementalDir")?.takeIf { it.isNotBlank() }
     val rules = extractStringArray(json, "rules") ?: emptyList()
@@ -827,8 +833,8 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
         id = id, command = command, files = files, sourceDirs = sourceDirs, generatedSourceDirs = generatedSourceDirs,
         classpath = classpath,
         jvmTarget = jvmTarget, kotlinArgs = kotlinArgs, compilerPluginClasspath = compilerPluginClasspath,
-        compilerPluginOptions = compilerPluginOptions, friendPaths = friendPaths,
-        rules = rules, ruleConfigs = ruleConfigs, testFiles = testFiles,
+        compilerPluginOptions = compilerPluginOptions, compilerPluginClasspathPlain = compilerPluginClasspathPlain,
+        friendPaths = friendPaths, rules = rules, ruleConfigs = ruleConfigs, testFiles = testFiles,
         scanPaths = scanPaths, sdkLevels = sdkLevels, pluginJars = pluginJars, path = path, source = source,
         ruleIds = ruleIds, projectPayloads = payloads, incrementalDir = incrementalDir,
     )

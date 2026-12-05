@@ -40,7 +40,7 @@ internal fun parseModuleRequest(json: String, oneShot: Boolean = false): CheckRe
             m.strings("dependsOn"), m.strings("friends"), m.strings("compilerArgs"),
             m.optionalString("jvmTarget", ""), fragments,
             m.strings("compilerPluginClasspath"), m.strings("compilerPluginOptions"), m.strings("contextSourceRoots"),
-            m.strings("sourceFiles"))
+            m.strings("sourceFiles"), m.strings("compilerPluginClasspathPlain"))
     }
     @Suppress("UNCHECKED_CAST")
     val configs = (payload["ruleConfigs"] as? Map<String, Map<String, Any?>>).orEmpty()
@@ -62,6 +62,7 @@ internal fun parseModuleRequest(json: String, oneShot: Boolean = false): CheckRe
         kotlinArgs = payload.strings("kotlinArgs"),
         compilerPluginClasspath = payload.strings("compilerPluginClasspath"),
         compilerPluginOptions = payload.strings("compilerPluginOptions"),
+        compilerPluginClasspathPlain = payload.strings("compilerPluginClasspathPlain"),
         rules = payload.strings("rules"), ruleConfigs = configs, testFiles = payload.strings("testFiles").toSet(),
         scanPaths = scanPaths, sdkLevels = sdkLevelsOf(payload["sdkLevels"]), modules = modules,
     )

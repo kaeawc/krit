@@ -131,6 +131,10 @@ func appendPluginLaunchArgs(out []string, jarPath string, plugins gradlemodel.Co
 	for _, option := range plugins.Options {
 		out = append(out, "--compiler-plugin-option", option)
 	}
+	// A jar that predates plain twins ignores the flag and analyzes as before.
+	for _, jar := range plugins.PlainTwins {
+		out = append(out, "--compiler-plugin-plain", AbsolutePath(jar))
+	}
 	return out
 }
 

@@ -30,6 +30,7 @@ class CompilerPluginsTest {
     private val serializationPlugin = File(requireNotNull(System.getProperty("krit.fir.test.serializationPlugin"))).absolutePath
     private val serializationRuntime = File(requireNotNull(System.getProperty("krit.fir.test.serializationRuntime"))).absolutePath
     private val composePlugin = File(requireNotNull(System.getProperty("krit.fir.test.composePlugin"))).absolutePath
+    private val composePluginPlain = File(requireNotNull(System.getProperty("krit.fir.test.composePluginPlain"))).absolutePath
     private val sessions = ArrayList<AnalysisSession>()
     private var counter = 0
 
@@ -139,6 +140,95 @@ class CompilerPluginsTest {
         val warning = s.compilerPluginWarnings.single()
         assertTrue(warning.startsWith("krit-fir: compiler plugin ${File(composePlugin).name} not loaded, analyzing without it ("), warning)
         assertTrue("serialization" !in warning, "only Compose is named: $warning")
+    }
+
+    // An embeddable jar that does not load is retried as the plain twin the Gradle model exported (#1725). The twin
+    // here is a copy of the serialization plugin, so Foo.serializer() resolves only when it stands in.
+    @Test fun anEmbeddableJarThatFailsItsProbeLoadsAsItsPlainTwin() {
+        val (embeddable, twin) = embeddableAndTwin(serializationPlugin)
+        val dir = sourceDir("Model.kt" to SERIALIZABLE, "Use.kt" to USES_SERIALIZER)
+        val s = session(dir, CompilerPlugins.of(listOf(embeddable.path), emptyList(), listOf(twin.path)))
+        assertEquals(emptyMap(), s.checkAll(dir).errorFiles, "the twin is applied")
+        assertEquals(listOf(twin.absolutePath), s.effectivePlugins.classpath)
+        assertEquals(emptyList(), s.effectivePlugins.plainTwins)
+        assertEquals(emptyList(), s.compilerPluginWarnings)
+        val direct = session(dir, CompilerPlugins.of(listOf(twin.path), emptyList()))
+        assertEquals(direct.compileKeyNow(), s.compileKeyNow(), "keyed as the compile it runs: with the twin")
+    }
+
+    // The real case (#1725): the embeddable Compose plugin fails its probe and its real plain twin loads. Compose is
+    // then active: a composable called from a plain function is a Compose error, and that file compiles clean without
+    // Compose. A correct composable compiles clean with it.
+    @Test fun theEmbeddableComposePluginLoadsAsItsRealPlainTwin() {
+        val dir = sourceDir("Composable.kt" to COMPOSABLE_ANNOTATION, "Ui.kt" to COMPOSABLE_UI, "Misuse.kt" to COMPOSABLE_MISUSE)
+        val s = session(dir, CompilerPlugins.of(listOf(composePlugin, serializationPlugin), emptyList(), listOf(composePluginPlain)))
+        val errors = s.checkAll(dir).errorFiles.mapKeys { File(it.key).name }
+        assertEquals(setOf("Misuse.kt"), errors.keys, errors.toString())
+        assertTrue("must be marked with the @Composable annotation" in errors.getValue("Misuse.kt"), errors.toString())
+        assertEquals(listOf(composePluginPlain, serializationPlugin), s.effectivePlugins.classpath)
+        assertEquals(emptyList(), s.compilerPluginWarnings)
+
+        val without = session(dir, CompilerPlugins.of(listOf(composePlugin), emptyList()))
+        assertEquals(emptyMap(), without.checkAll(dir).errorFiles, "without Compose the misuse is plain Kotlin")
+    }
+
+    // A twin of another Kotlin major.minor can register and then break in its checkers, so it is not tried (#1725).
+    @Test fun aPlainTwinForAnotherKotlinVersionIsNotTried() {
+        val dir = tmp.resolve("skew").toFile().apply { mkdirs() }
+        val embeddable = File(composePlugin).copyTo(File(dir, "kotlin-compose-compiler-plugin-embeddable-2.2.0.jar"))
+        val twin = File(composePluginPlain).copyTo(File(dir, "kotlin-compose-compiler-plugin-2.2.0.jar"))
+        val src = sourceDir("Composable.kt" to COMPOSABLE_ANNOTATION, "Misuse.kt" to COMPOSABLE_MISUSE)
+        val s = session(src, CompilerPlugins.of(listOf(embeddable.path), emptyList(), listOf(twin.path)))
+        assertEquals(emptyMap(), s.checkAll(src).errorFiles, "Compose is left out")
+        assertTrue(s.effectivePlugins.isEmpty)
+        val warning = s.compilerPluginWarnings.single()
+        assertTrue("its plain twin ${twin.name} was not tried: it is for Kotlin 2.2, and krit-fir embeds Kotlin " in warning, warning)
+
+        assertEquals(null, CompilerPlugins.twinVersionSkew("x-embeddable-2.4.21.jar", "2.4.21"))
+        assertEquals(null, CompilerPlugins.twinVersionSkew("x-embeddable-2.4.0-Beta1.jar", "2.4.21"))
+        assertEquals("it is for Kotlin 2.3, and krit-fir embeds Kotlin 2.4.21",
+            CompilerPlugins.twinVersionSkew("x-embeddable-2.3.20.jar", "2.4.21"))
+        assertEquals("its Kotlin version is not in its name", CompilerPlugins.twinVersionSkew("x-embeddable-dev.jar", "2.4.21"))
+    }
+
+    @Test fun aPlainTwinThatDoesNotLoadIsLeftOutWithTheEmbeddableJar() {
+        val (embeddable, twin) = embeddableAndTwin(brokenPlugin().path)
+        val dir = sourceDir("A.kt" to "package p\n\nfun protocolProbe() {}\nfun a() = protocolProbe()\n")
+        val s = session(dir, CompilerPlugins.of(listOf(embeddable.path, serializationPlugin), emptyList(), listOf(twin.path)))
+        assertEquals(emptyMap(), s.checkAll(dir).errorFiles)
+        assertEquals(listOf(serializationPlugin), s.effectivePlugins.classpath)
+        val warning = s.compilerPluginWarnings.single()
+        assertTrue("compiler plugin ${embeddable.name} not loaded" in warning, warning)
+        assertTrue("its plain twin ${twin.name} did not load either" in warning, warning)
+    }
+
+    @Test fun plainTwinsArePairedByNameAndCountOnlyWhenPresent() {
+        val (embeddable, twin) = embeddableAndTwin(serializationPlugin)
+        val unrelated = File(tmp.toFile(), "other-plugin-1.0.jar").apply { writeText("") }
+        val plugins = CompilerPlugins.of(listOf(embeddable.path), emptyList(),
+            listOf(twin.path, unrelated.path, File(tmp.toFile(), "missing-1.0.jar").path))
+        assertEquals(listOf(twin.absolutePath), plugins.plainTwins, "only an existing twin of a listed embeddable jar")
+        val without = CompilerPlugins.of(listOf(embeddable.path), emptyList())
+        assertEquals("plugins=${embeddable.absolutePath}|options=", without.identity, "no twin: identity as before")
+        assertNotEquals(without.identity, plugins.identity)
+        assertEquals("kotlin-x-plugin-2.4.21.jar", CompilerPlugins.plainTwinName("kotlin-x-plugin-embeddable-2.4.21.jar"))
+        assertEquals(null, CompilerPlugins.plainTwinName("kotlin-x-plugin-2.4.21.jar"))
+
+        val request = parseRequest("""{"id":1,"command":"check","compilerPluginClasspath":["${embeddable.path}"],"compilerPluginClasspathPlain":["${twin.path}"]}""")
+        assertEquals(plugins.identity, request.compilerPlugins().identity)
+        val cli = cliCompilerPlugins(arrayOf("--compiler-plugin", embeddable.path, "--compiler-plugin-plain", twin.path))
+        assertEquals(plugins.identity, cli.identity)
+        val modules = parseModuleRequest("""{"id":1,"command":"analyzeModules",
+            "modules":[{"id":"m","compilerPluginClasspath":["${embeddable.path}"],"compilerPluginClasspathPlain":["${twin.path}"]}]}""")!!
+        assertEquals(listOf(twin.path), modules.modules.single().compilerPluginClasspathPlain)
+    }
+
+    /** A broken embeddable jar and, as its plain twin, a copy of [twinSource]. Invented artifact names. */
+    private fun embeddableAndTwin(twinSource: String): Pair<File, File> {
+        val dir = tmp.resolve("twins-${counter++}").toFile().apply { mkdirs() }
+        val embeddable = brokenPlugin().copyTo(File(dir, "kotlin-x-plugin-embeddable-2.4.21.jar"))
+        val twin = File(twinSource).copyTo(File(dir, "kotlin-x-plugin-2.4.21.jar"))
+        return embeddable to twin
     }
 
     // A plugin left out takes its options with it only in effect: the kept plugins keep theirs, and an option whose
@@ -297,5 +387,15 @@ class CompilerPluginsTest {
     private companion object {
         const val SERIALIZABLE = "package p\n\nimport kotlinx.serialization.Serializable\n\n@Serializable\ndata class Foo(val x: Int)\n"
         const val USES_SERIALIZER = "package p\n\nimport kotlinx.serialization.KSerializer\n\nfun fooSerializer(): KSerializer<Foo> = Foo.serializer()\n"
+
+        // The Compose runtime's annotation, declared in source so no runtime jar is needed: the plugin matches it by name.
+        const val COMPOSABLE_ANNOTATION = "package androidx.compose.runtime\n\n" +
+            "@Retention(AnnotationRetention.BINARY)\n" +
+            "@Target(AnnotationTarget.FUNCTION, AnnotationTarget.TYPE, AnnotationTarget.TYPE_PARAMETER, AnnotationTarget.PROPERTY_GETTER)\n" +
+            "annotation class Composable\n"
+        const val COMPOSABLE_UI = "package p\n\nimport androidx.compose.runtime.Composable\n\n" +
+            "@Composable fun Greeting(name: String) { Label(name) }\n\n@Composable fun Label(text: String) {}\n"
+        const val COMPOSABLE_MISUSE = "package p\n\nimport androidx.compose.runtime.Composable\n\n" +
+            "@Composable fun Badge() {}\n\nfun notComposable() { Badge() }\n"
     }
 }

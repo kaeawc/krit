@@ -283,7 +283,7 @@ group), and every other one is file scope (`per-file-node`).
 is `cross-file` scope, so `--only-scope=module-index` does not run it.
 
 In a Bazel build, `--@krit//:custom_rules`, and the `custom_rules`
-attribute of `krit_test` and `krit_project_report`, load rule jars; see
+attribute of `krit_test` and `krit_project_report`, load rule jars, and `krit_rules_library` builds one; see
 [Kotlin custom rules in Bazel](integrations.md#kotlin-custom-rules-in-bazel).
 
 ## Per-rule configuration (`pluginRules`)

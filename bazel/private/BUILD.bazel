@@ -8,6 +8,7 @@ exports_files([
     "custom_rules.bzl",
     "kotlin.bzl",
     "model.bzl",
+    "rules_library.bzl",
     "toolchain.bzl",
 ])
 

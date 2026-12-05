@@ -206,7 +206,11 @@ abstract class KritExportModelTask : DefaultTask() {
         sourceSet.kotlinCompilerPluginClasspath.files.forEach { jar ->
             val twin = plainTwinFileName(jar.name)
             if (twin != null && twin !in names) {
-                logger.info("krit: no plain twin of {} resolved ({}); krit-fir gets the embeddable jar only", jar.name, plainTwinCoordinates(jar.name))
+                logger.info(
+                    "krit: no plain twin of {} resolved ({}); krit-fir gets the embeddable jar only",
+                    jar.name,
+                    plainTwinCoordinates(jar.name),
+                )
             }
         }
         return twins.map(::modelPath).distinct().takeIf { it.isNotEmpty() }

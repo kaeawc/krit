@@ -328,3 +328,31 @@ func TestMergeAndConfiguredPluginsKeepPlainTwins(t *testing.T) {
 		t.Fatalf("with krit.yml = %+v", withYml.Plugins)
 	}
 }
+
+// A twin pairs with the jar path of its own source set: a dropped jar with the
+// same file name in another directory does not lend its twin to the kept jar.
+func TestMergePlainTwinsPairByJarPath(t *testing.T) {
+	dir := t.TempDir()
+	first := touchJar(t, filepath.Join(dir, "first"), "kotlin-x-plugin-embeddable-2.4.21.jar")
+	second := touchJar(t, filepath.Join(dir, "second"), "kotlin-x-plugin-embeddable-2.4.21.jar")
+	secondTwin := touchJar(t, filepath.Join(dir, "second"), "kotlin-x-plugin-2.4.21.jar")
+	sets := []KotlinSettings{
+		{Plugins: CompilerPlugins{Classpath: []string{first}}},
+		{Plugins: CompilerPlugins{Classpath: []string{second}, PlainTwins: []string{secondTwin}}},
+	}
+	merged := MergeKotlinSettings(sets, []string{":a:main", ":b:main"})
+	if !reflect.DeepEqual(merged.Plugins.Classpath, []string{first}) {
+		t.Fatalf("merged classpath = %v", merged.Plugins.Classpath)
+	}
+	if merged.Plugins.PlainTwins != nil {
+		t.Fatalf("the dropped jar's twin attached to the kept jar: %v", merged.Plugins.PlainTwins)
+	}
+	// Two source sets listing the same path share a twin either one supplies.
+	shared := []KotlinSettings{
+		{Plugins: CompilerPlugins{Classpath: []string{second}}},
+		{Plugins: CompilerPlugins{Classpath: []string{second}, PlainTwins: []string{secondTwin}}},
+	}
+	if got := MergeKotlinSettings(shared, []string{":a:main", ":b:main"}).Plugins.PlainTwins; !reflect.DeepEqual(got, []string{secondTwin}) {
+		t.Fatalf("shared jar twins = %v", got)
+	}
+}

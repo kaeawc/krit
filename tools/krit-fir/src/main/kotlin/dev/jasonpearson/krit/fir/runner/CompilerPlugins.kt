@@ -93,7 +93,11 @@ data class CompilerPlugins(
                 val failure = probeCached(probed.copy(classpath = kept + jar), classpath)
                 val twin = if (failure.isEmpty()) null else plainTwinOf(jar)
                 val skew = twin?.let { twinVersionSkew(File(jar).name, KotlinCompilerVersion.VERSION) }
-                val twinFailure = if (twin == null || skew != null) null else probeCached(probed.copy(classpath = kept + twin), classpath)
+                val twinFailure = if (twin == null || skew != null) {
+                    null
+                } else {
+                    probeCached(probed.copy(classpath = kept + twin), classpath)
+                }
                 when {
                     failure.isEmpty() -> kept += jar
                     twin != null && twinFailure == "" -> kept += twin
@@ -176,36 +180,59 @@ data class CompilerPlugins(
          * dropped with a warning, duplicates are removed, and options without any jar are not applied. [plainTwins]
          * keeps only the existing twins of embeddable jars in the set.
          */
-        fun of(classpath: List<String>, options: List<String>, plainTwins: List<String> = emptyList()): CompilerPlugins {
+        fun of(
+            classpath: List<String>,
+            options: List<String>,
+            plainTwins: List<String> = emptyList(),
+        ): CompilerPlugins {
             val warnings = mutableListOf<String>()
+            val jars = existingJars(classpath, warnings)
+            val applied = validOptions(options, warnings)
+            if (jars.isEmpty() && applied.isNotEmpty()) {
+                warnings += "ignoring ${applied.size} compiler plugin option(s): no compiler plugin jar was supplied"
+                applied.clear()
+            }
+            return CompilerPlugins(jars, applied, warnings, existingTwins(plainTwins, jars))
+        }
+
+        /** The absolute paths of the [classpath] entries that exist, once each; each missing one adds a warning. */
+        private fun existingJars(classpath: List<String>, warnings: MutableList<String>): List<String> {
             val jars = LinkedHashSet<String>()
             for (raw in classpath) {
                 val entry = raw.trim()
                 if (entry.isEmpty()) continue
                 val file = File(entry)
-                if (!file.isFile && !file.isDirectory) {
+                if (file.isFile || file.isDirectory) {
+                    jars += file.absolutePath
+                } else {
                     warnings += "ignoring compiler plugin $entry (not found)"
-                    continue
                 }
-                jars += file.absolutePath
             }
+            return jars.toList()
+        }
+
+        /** The well-formed [options], once each; each malformed one adds a warning. */
+        private fun validOptions(options: List<String>, warnings: MutableList<String>): MutableList<String> {
             val applied = mutableListOf<String>()
             for (raw in options) {
                 val option = raw.trim()
                 if (option.isEmpty()) continue
                 when {
-                    !OPTION.matches(option) -> warnings += "ignoring compiler plugin option $option (expected plugin:<id>:<key>=<value>)"
+                    !OPTION.matches(option) ->
+                        warnings += "ignoring compiler plugin option $option (expected plugin:<id>:<key>=<value>)"
                     option !in applied -> applied += option
                 }
             }
-            if (jars.isEmpty() && applied.isNotEmpty()) {
-                warnings += "ignoring ${applied.size} compiler plugin option(s): no compiler plugin jar was supplied"
-                applied.clear()
-            }
+            return applied
+        }
+
+        /** The existing [plainTwins] whose names pair with an embeddable jar in [jars], as absolute paths. */
+        private fun existingTwins(plainTwins: List<String>, jars: List<String>): List<String> {
             val twinNames = jars.mapNotNullTo(HashSet()) { plainTwinName(File(it).name) }
-            val twins = plainTwins.map { it.trim() }.filter { it.isNotEmpty() && File(it).name in twinNames && File(it).isFile }
-                .map { File(it).absolutePath }.distinct()
-            return CompilerPlugins(jars.toList(), applied, warnings, twins)
+            return plainTwins.map { it.trim() }
+                .filter { it.isNotEmpty() && File(it).name in twinNames && File(it).isFile }
+                .map { File(it).absolutePath }
+                .distinct()
         }
 
         private fun probe(plugins: CompilerPlugins, classpath: List<String>): String {

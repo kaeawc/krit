@@ -656,7 +656,8 @@ data class CheckRequest(
     // CompilerPlugins). A krit-owned field, never a compiler argument. Empty means "keep the session's".
     val compilerPluginClasspath: List<String> = emptyList(),
     val compilerPluginOptions: List<String> = emptyList(),
-    // Plain twins of the embeddable plugin jars (CompilerPlugins.plainTwins), tried when an embeddable jar does not load.
+    // Plain twins of the embeddable plugin jars (CompilerPlugins.plainTwins), tried when an embeddable jar does not
+    // load.
     val compilerPluginClasspathPlain: List<String> = emptyList(),
     // Jars whose internal declarations the sources may use (-Xfriend-paths, a Bazel target's associates). A
     // krit-owned field, never a compiler argument. Empty means "keep the session's".
@@ -1011,12 +1012,31 @@ fun unescapeJsonString(raw: String): String {
 }
 
 fun extractStringArray(json: String, key: String): List<String>? {
-    val arrayPat = Regex(""""$key"\s*:\s*\[([^\]]*)]""")
-    val arrayBody = arrayPat.find(json)?.groupValues?.get(1) ?: return null
+    val open = Regex(""""$key"\s*:\s*\[""").find(json) ?: return null
+    val start = open.range.last + 1
+    val end = closingBracket(json, start)
+    if (end < 0) return null
+    val arrayBody = json.substring(start, end)
     if (arrayBody.isBlank()) return emptyList()
     return Regex(""""([^"\\]*(?:\\.[^"\\]*)*)"""").findAll(arrayBody).map {
         unescapeJsonString(it.groupValues[1])
     }.toList()
+}
+
+/** The index of the first `]` at or after [from] that is outside a string literal, or -1. */
+private fun closingBracket(json: String, from: Int): Int {
+    var inString = false
+    var escaped = false
+    for (i in from until json.length) {
+        val c = json[i]
+        when {
+            escaped -> escaped = false
+            inString && c == '\\' -> escaped = true
+            c == '"' -> inString = !inString
+            !inString && c == ']' -> return i
+        }
+    }
+    return -1
 }
 
 fun extractFileRefs(json: String): List<FileRef> {

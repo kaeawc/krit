@@ -1467,7 +1467,9 @@ class AnalysisSession(
         val context = if (spec.contextSourceRoots.isEmpty()) emptyList() else
             moduleSources(ModuleSpec(id = spec.id, sourceRoots = spec.contextSourceRoots)).filterNot { it in own.toSet() }
         // The same compile the whole-repo oracle runs, over this module's sources and classpath.
-        val plugins = CompilerPlugins.of(spec.compilerPluginClasspath, spec.compilerPluginOptions, spec.compilerPluginClasspathPlain)
+        val plugins = CompilerPlugins.of(
+            spec.compilerPluginClasspath, spec.compilerPluginOptions, spec.compilerPluginClasspathPlain,
+        )
         val session = AnalysisSession(
             spec.roots + spec.contextSourceRoots, spec.classpath, spec.jvmTarget, filterModuleArgs(spec.compilerArgs),
             incrementalRecording = false, incrementalSnapshot = false, incrementalPlanning = false,
@@ -1509,7 +1511,8 @@ class AnalysisSession(
         // The module's own compile context replaces the whole-repo one the request carried.
         return request.copy(
             files = own, sourceDirs = emptyList(), classpath = emptyList(), jvmTarget = "", kotlinArgs = emptyList(),
-            compilerPluginClasspath = emptyList(), compilerPluginOptions = emptyList(), compilerPluginClasspathPlain = emptyList(),
+            compilerPluginClasspath = emptyList(), compilerPluginOptions = emptyList(),
+            compilerPluginClasspathPlain = emptyList(),
             testFiles = ownPaths.filterTo(HashSet()) { it in request.testFiles },
             scanPaths = ownPaths.mapNotNull { p -> request.scanPaths[p]?.let { p to it } }.toMap(),
             sdkLevels = ownPaths.mapNotNull { p -> request.sdkLevels[p]?.let { p to it } }.toMap(),

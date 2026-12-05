@@ -36,7 +36,8 @@ internal class KritPlainPluginTwins(project: Project, extension: KritExtension) 
     private val logger = project.logger
     private val handler = project.dependencies
     private val choice: Provider<Boolean> = extension.resolvePlainPluginTwins.orElse(
-        project.providers.gradleProperty(RESOLVE_PLAIN_PLUGIN_TWINS_PROPERTY).map { it.trim().equals("true", ignoreCase = true) },
+        project.providers.gradleProperty(RESOLVE_PLAIN_PLUGIN_TWINS_PROPERTY)
+            .map { it.trim().equals("true", ignoreCase = true) },
     )
     private val configuration = project.configurations.detachedConfiguration().apply { isTransitive = false }
     private val verification: Verification = dependencyVerification(project)
@@ -58,17 +59,17 @@ internal class KritPlainPluginTwins(project: Project, extension: KritExtension) 
             Verification.NONE -> chosen ?: true
             Verification.LENIENT -> chosen ?: false.also {
                 notice(
-                    "krit: dependency verification is on ($VERIFICATION_METADATA), so kritExportModel resolves no plain " +
-                        "twins of embeddable compiler plugins; set krit { resolvePlainPluginTwins = true } or " +
-                        "-P$RESOLVE_PLAIN_PLUGIN_TWINS_PROPERTY=true to resolve them",
+                    "krit: dependency verification is on ($VERIFICATION_METADATA), so kritExportModel resolves " +
+                        "no plain twins of embeddable compiler plugins; set krit { resolvePlainPluginTwins = true } " +
+                        "or -P$RESOLVE_PLAIN_PLUGIN_TWINS_PROPERTY=true to resolve them",
                 )
             }
             Verification.STRICT -> false.also {
                 if (chosen != false) {
                     notice(
-                        "krit: strict dependency verification is on ($VERIFICATION_METADATA), so kritExportModel " +
-                            "resolves no plain twins of embeddable compiler plugins; --dependency-verification lenient " +
-                            "or off allows them",
+                        "krit: strict dependency verification is on ($VERIFICATION_METADATA), so " +
+                            "kritExportModel resolves no plain twins of embeddable compiler plugins; " +
+                            "--dependency-verification lenient or off allows them",
                     )
                 }
             }
@@ -79,6 +80,8 @@ internal class KritPlainPluginTwins(project: Project, extension: KritExtension) 
         if (noticed.compareAndSet(false, true)) logger.info(message)
     }
 
+    // Any resolution failure only means this twin is not used, so the build must never fail on it.
+    @Suppress("TooGenericExceptionCaught")
     private fun resolve(coordinate: String): Set<File> = resolved.computeIfAbsent(coordinate) {
         val (group, name, version) = coordinate.split(':')
         try {
@@ -91,7 +94,8 @@ internal class KritPlainPluginTwins(project: Project, extension: KritExtension) 
         } catch (e: Exception) {
             // A lenient view absorbs a missing module; strict verification never gets here.
             val cause = generateSequence<Throwable>(e) { it.cause }.last()
-            logger.info("krit: plain twin {} not used: {}", coordinate, (cause.message ?: cause.javaClass.name).lineSequence().first())
+            val reason = (cause.message ?: cause.javaClass.name).lineSequence().first()
+            logger.info("krit: plain twin {} not used: {}", coordinate, reason)
             emptySet()
         }
     }
@@ -109,7 +113,9 @@ internal class KritPlainPluginTwins(project: Project, extension: KritExtension) 
             val mode = project.gradle.startParameter.dependencyVerificationMode
             if (mode == DependencyVerificationMode.OFF) return Verification.NONE
             val root = buildTreeRoot(project) ?: return Verification.STRICT.also {
-                project.logger.info("krit: build tree root not found, so dependency verification counts as strict for plain twins")
+                project.logger.info(
+                    "krit: build tree root not found, so dependency verification counts as strict for plain twins",
+                )
             }
             val metadata = project.objects.fileProperty().fileValue(File(root, VERIFICATION_METADATA))
             return when {
@@ -124,6 +130,8 @@ internal class KritPlainPluginTwins(project: Project, extension: KritExtension) 
          * found. It repeats Gradle's own settings search from the root build's start directory, so it reads no other
          * project's model (Isolated Projects) and needs no API newer than Gradle 8.0.
          */
+        // Any failure, including a missing Gradle API (LinkageError), falls back to strict verification.
+        @Suppress("TooGenericExceptionCaught")
         fun buildTreeRoot(project: Project): File? = try {
             var root = project.gradle
             while (true) root = root.parent ?: break
@@ -133,8 +141,10 @@ internal class KritPlainPluginTwins(project: Project, extension: KritExtension) 
                 File(dir, "settings.gradle.kts").isFile || File(dir, "settings.gradle").isFile
             } ?: start
         } catch (e: Exception) {
+            project.logger.info("krit: build tree root lookup failed", e)
             null
         } catch (e: LinkageError) {
+            project.logger.info("krit: build tree root lookup failed", e)
             null
         }
     }

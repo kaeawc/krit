@@ -63,21 +63,7 @@ func (s *resourceRuleSources) sources() ([]*scanner.File, bool) {
 	s.filesOnce.Do(func() {
 		s.asked = true
 		s.files, s.filesOK = s.parsed, true
-		// A skipped parse leaves the cache hits as stubs without a tree.
-		var parsed []*scanner.File
-		have := make(map[string]bool, len(s.parsed))
-		for _, f := range s.parsed {
-			if f != nil && f.FlatTree != nil {
-				parsed = append(parsed, f)
-				have[f.Path] = true
-			}
-		}
-		var missing []string
-		for _, path := range s.paths {
-			if !have[path] {
-				missing = append(missing, path)
-			}
-		}
+		parsed, missing := s.split()
 		if len(missing) == 0 {
 			return
 		}
@@ -94,6 +80,49 @@ func (s *resourceRuleSources) sources() ([]*scanner.File, bool) {
 		s.files = append(parsed, more...)
 	})
 	return s.files, s.filesOK
+}
+
+// split returns the files the run parsed and the source paths it left out. A skipped parse leaves the cache hits
+// as stubs without a tree.
+func (s *resourceRuleSources) split() (parsed []*scanner.File, missing []string) {
+	have := make(map[string]bool, len(s.parsed))
+	for _, f := range s.parsed {
+		if f != nil && f.FlatTree != nil {
+			parsed = append(parsed, f)
+			have[f.Path] = true
+		}
+	}
+	for _, path := range s.paths {
+		if !have[path] {
+			missing = append(missing, path)
+		}
+	}
+	return parsed, missing
+}
+
+// complete reports whether the run parsed every source file, so sources returns without parsing more.
+func (s *resourceRuleSources) complete() bool {
+	if s == nil {
+		return false
+	}
+	_, missing := s.split()
+	return len(missing) == 0
+}
+
+// unlisted returns the parsed files whose paths SourcePaths does not list, such as the Java files of a run that
+// parsed Java but keeps only Kotlin paths for its warm cache.
+func (s *resourceRuleSources) unlisted() []*scanner.File {
+	listed := make(map[string]bool, len(s.paths))
+	for _, path := range s.paths {
+		listed[path] = true
+	}
+	var out []*scanner.File
+	for _, f := range s.parsed {
+		if f != nil && !listed[f.Path] {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // cacheable reports whether every rule that read the sources this run got a

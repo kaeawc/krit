@@ -107,8 +107,8 @@ func (in AndroidInput) manifestKey(contentHash, scopeFP string) string {
 //   - the files the SDK-level walk reads for the module, when a rule reads it (rules.ReadsManifestSDKLevels);
 //   - the res/xml files of every source set beside the manifest, test ones included, when a rule reads them
 //     (rules.ReadsManifestResXML, #2224);
-//   - shared: inputs every manifest's findings depend on, the parsed sources when ExportedPreferenceActivityManifest
-//     is active.
+//   - shared: inputs every manifest's findings depend on: when ExportedPreferenceActivityManifest is active, the
+//     PreferenceActivity facts it reads from the sources (manifestSourceFacts.keyFingerprint, #2223).
 //
 // The RTL main projects RtlEnabledManifest reads are keyed in RuleHash (withRtlMains).
 type manifestKeyScope struct {

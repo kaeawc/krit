@@ -547,16 +547,75 @@ func (p AndroidPhase) scanResourceIcons(in AndroidInput, resDir string, scanIcon
 	t.iconRulesDur += time.Since(start)
 }
 
-// manifestSourceFacts lazily derives source-backed facts shared by every manifest in a run.
+// manifestSourceFacts lazily derives source-backed facts shared by every manifest in a run. They come from the
+// whole source set the run has: the Kotlin files, and the Java files when the run parsed Java. A warm run that
+// parsed only its cache misses has the rest parsed first (#2223). A run that did not parse Java does not see Java
+// subclasses, as before.
 type manifestSourceFacts struct {
 	needed                bool
+	sources               *resourceRuleSources
 	once                  sync.Once
 	preferenceActivitySet map[string]bool
+	preferenceOK          bool
 }
 
-func (f *manifestSourceFacts) preferenceActivities(files []*scanner.File) map[string]bool {
-	f.once.Do(func() { f.preferenceActivitySet = rules.ComputeActivityPreferenceFactsForRun(files) })
-	return f.preferenceActivitySet
+func newManifestSourceFacts(in AndroidInput) *manifestSourceFacts {
+	return &manifestSourceFacts{
+		needed:  anyRuleNamed(in.ActiveRules, "ExportedPreferenceActivityManifest") && len(in.Project.ManifestPaths) > 0,
+		sources: in.resourceRuleSources(),
+	}
+}
+
+// preferenceActivities returns the facts ExportedPreferenceActivityManifest reads. ok is false when a source file
+// the run left out could not be parsed; findings computed from the rest are then not cached.
+func (f *manifestSourceFacts) preferenceActivities() (map[string]bool, bool) {
+	f.once.Do(func() {
+		files, ok := f.sources.sources()
+		f.preferenceActivitySet, f.preferenceOK = rules.ComputeActivityPreferenceFactsForRun(files), ok
+	})
+	return f.preferenceActivitySet, f.preferenceOK
+}
+
+// keyFingerprint is the part of every manifest key that covers the sources. When the run parsed every source file
+// it is the facts themselves, so an edit that changes no class declaration leaves the keys alone (#2223).
+// Otherwise deriving the facts would parse the files the run skipped, so it is the content of every file the facts
+// read: SourcePaths, and the parsed files SourcePaths does not list (Java on a run that parsed Java).
+func (f *manifestSourceFacts) keyFingerprint() (string, bool) {
+	if f.sources.complete() {
+		facts, ok := f.preferenceActivities()
+		if !ok {
+			return "", false
+		}
+		return "preference-facts\x00" + preferenceFactsFingerprint(facts), true
+	}
+	fp, ok := f.sources.fingerprint()
+	if !ok {
+		return "", false
+	}
+	unlistedFP, ok := resourceSourceSetFingerprint(f.sources.unlisted())
+	if !ok {
+		return "", false
+	}
+	return "sources\x00" + fp + "\x00" + unlistedFP, true
+}
+
+// preferenceFactsFingerprint hashes every (class, extends PreferenceActivity) pair in FQN order. A class absent from
+// the facts falls back to a name match in the rule, so the key covers every class, not only the subclasses.
+func preferenceFactsFingerprint(facts map[string]bool) string {
+	fqns := make([]string, 0, len(facts))
+	for fqn := range facts {
+		fqns = append(fqns, fqn)
+	}
+	sort.Strings(fqns)
+	h := hashutil.Hasher().New()
+	for _, fqn := range fqns {
+		verdict := "0"
+		if facts[fqn] {
+			verdict = "1"
+		}
+		_, _ = h.Write([]byte(fqn + "\x00" + verdict + "\x00"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func anyRuleNamed(active []*api.Rule, id string) bool {
@@ -607,7 +666,7 @@ func (AndroidPhase) manifestBundleFingerprint(paths []string) string {
 // cache outcome counts.
 func (p AndroidPhase) runManifestPhase(in AndroidInput, manifests *parsedManifests, collector *scanner.FindingCollector) (parseDur, ruleDur time.Duration, stats manifestCacheStats) {
 	cacheable := in.CacheDir != "" && in.CacheWriter != nil && in.RuleHash != ""
-	preferenceFacts := &manifestSourceFacts{needed: anyRuleNamed(in.ActiveRules, "ExportedPreferenceActivityManifest") && len(in.Project.ManifestPaths) > 0}
+	preferenceFacts := newManifestSourceFacts(in)
 	var bundleFP string
 	var bundleKey string
 	var bundleCollector *scanner.FindingCollector
@@ -620,9 +679,9 @@ func (p AndroidPhase) runManifestPhase(in AndroidInput, manifests *parsedManifes
 		}
 		var shared string
 		if preferenceFacts.needed {
-			// Source-derived facts feed the manifest findings, so the source set must key the cache.
-			if sourceFP, _, ok := in.warmResourceSourceBundleFingerprint(); ok {
-				shared = sourceFP
+			// Source-derived facts feed the manifest findings, so they must key the cache.
+			if fp, ok := preferenceFacts.keyFingerprint(); ok {
+				shared = fp
 			} else {
 				cacheable = false
 			}
@@ -697,11 +756,12 @@ func (AndroidPhase) runManifestOne(in AndroidInput, path string, manifests *pars
 	if err != nil {
 		return scanner.FindingColumns{}, true, parseDur, 0
 	}
+	factsOK := true
 	if facts != nil && facts.needed {
-		manifest.ActivityExtendsPreferenceActivity = facts.preferenceActivities(in.SourceFiles)
+		manifest.ActivityExtendsPreferenceActivity, factsOK = facts.preferenceActivities()
 	}
 	if in.Dispatcher == nil {
-		return scanner.FindingColumns{}, true, parseDur, 0
+		return scanner.FindingColumns{}, factsOK, parseDur, 0
 	}
 	ruleStart := time.Now()
 	file := &scanner.File{
@@ -712,7 +772,7 @@ func (AndroidPhase) runManifestOne(in AndroidInput, path string, manifests *pars
 	installAndroidSuppression(file, in.Dispatcher.ProjectRoot())
 	raw, cacheable := in.Dispatcher.RunManifest(file, manifest)
 	cols := filterAndroidSuppressedFindings(file, raw)
-	return cols, cacheable, parseDur, time.Since(ruleStart)
+	return cols, cacheable && factsOK, parseDur, time.Since(ruleStart)
 }
 
 // resourceSourceCacheStats counts cache outcomes during the resource-source

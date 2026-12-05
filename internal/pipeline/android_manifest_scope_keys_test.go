@@ -53,6 +53,12 @@ func newScopeProject(t *testing.T) (*manifestSourceProject, *android.Project) {
 // the per-manifest cache. A run whose manifest-bundle key hits reports no misses.
 func runScopeManifestPhase(t *testing.T, project *android.Project, active []*api.Rule, cacheDir string) ([]string, []string) {
 	t.Helper()
+	return runScopeManifestPhaseWith(t, project, active, cacheDir, nil)
+}
+
+// runScopeManifestPhaseWith is runScopeManifestPhase with setup applied to the phase input before it runs.
+func runScopeManifestPhaseWith(t *testing.T, project *android.Project, active []*api.Rule, cacheDir string, setup func(*AndroidInput)) ([]string, []string) {
+	t.Helper()
 	hashutil.ResetDefault()
 	writer := scanner.NewAndroidCacheWriter(2)
 	in := AndroidInput{
@@ -64,6 +70,9 @@ func runScopeManifestPhase(t *testing.T, project *android.Project, active []*api
 	}
 	if cacheDir != "" {
 		in.CacheDir, in.CacheWriter = cacheDir, writer
+	}
+	if setup != nil {
+		setup(&in)
 	}
 	var missed []string
 	collector := scanner.NewFindingCollector(0)

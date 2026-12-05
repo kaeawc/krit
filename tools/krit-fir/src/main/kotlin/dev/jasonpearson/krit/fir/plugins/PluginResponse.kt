@@ -18,6 +18,65 @@ internal object PluginResponse {
     ): String {
         val sb = StringBuilder()
         sb.append("""{"id":""").append(id).append(""","result":{"findings":[""")
+        appendFindings(sb, findings)
+        sb.append(']')
+        if (errors.isNotEmpty()) {
+            sb.append(",\"errors\":{")
+            errors.entries.forEachIndexed { i, (ruleId, msg) ->
+                if (i > 0) sb.append(',')
+                sb.append(jsonString(ruleId)).append(':').append(jsonString(msg))
+            }
+            sb.append('}')
+        }
+        sb.append("}}")
+        return sb.toString()
+    }
+
+    /**
+     * Build the `analyzePluginFiles` response: the batch's findings in request
+     * order, `ruleErrors` (file -> rule ID -> message) for rules that threw on a
+     * file, and `fileErrors` (file -> message) for files that could not be
+     * checked at all. Both maps are omitted when empty.
+     */
+    fun buildAnalyzeFiles(
+        id: Long,
+        findings: List<PluginRuleRunner.PluginFinding>,
+        ruleErrors: Map<String, Map<String, String>>,
+        fileErrors: Map<String, String>,
+    ): String {
+        val sb = StringBuilder()
+        sb.append("""{"id":""").append(id).append(""","result":{"findings":[""")
+        appendFindings(sb, findings)
+        sb.append(']')
+        if (ruleErrors.isNotEmpty()) {
+            sb.append(",\"ruleErrors\":")
+            appendObject(sb, ruleErrors.entries) { byRule ->
+                appendObject(sb, byRule.entries) { sb.append(jsonString(it)) }
+            }
+        }
+        if (fileErrors.isNotEmpty()) {
+            sb.append(",\"fileErrors\":")
+            appendObject(sb, fileErrors.entries) { sb.append(jsonString(it)) }
+        }
+        sb.append("}}")
+        return sb.toString()
+    }
+
+    /** Build the `openPluginSession` response carrying the new session's id. */
+    fun buildOpenSession(id: Long, sessionId: String): String =
+        """{"id":$id,"result":{"sessionId":${jsonString(sessionId)}}}"""
+
+    private fun <V> appendObject(sb: StringBuilder, entries: Collection<Map.Entry<String, V>>, value: (V) -> Unit) {
+        sb.append('{')
+        entries.forEachIndexed { i, (key, v) ->
+            if (i > 0) sb.append(',')
+            sb.append(jsonString(key)).append(':')
+            value(v)
+        }
+        sb.append('}')
+    }
+
+    private fun appendFindings(sb: StringBuilder, findings: List<PluginRuleRunner.PluginFinding>) {
         findings.forEachIndexed { i, f ->
             if (i > 0) sb.append(',')
             sb.append('{')
@@ -41,17 +100,6 @@ internal object PluginResponse {
             }
             sb.append('}')
         }
-        sb.append(']')
-        if (errors.isNotEmpty()) {
-            sb.append(",\"errors\":{")
-            errors.entries.forEachIndexed { i, (ruleId, msg) ->
-                if (i > 0) sb.append(',')
-                sb.append(jsonString(ruleId)).append(':').append(jsonString(msg))
-            }
-            sb.append('}')
-        }
-        sb.append("}}")
-        return sb.toString()
     }
 
     fun buildListPlugins(

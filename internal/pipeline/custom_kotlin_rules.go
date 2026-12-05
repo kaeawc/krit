@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kaeawc/krit/internal/android"
 	"github.com/kaeawc/krit/internal/config"
@@ -55,6 +56,21 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 	}
 
 	payloads := buildPluginPayloads(list.Rules, ruleIDs, indexResult)
+	files := make([]*scanner.File, 0, len(indexResult.KotlinFiles))
+	for _, file := range indexResult.KotlinFiles {
+		if file != nil {
+			files = append(files, file)
+		}
+	}
+	started := time.Now()
+	run, err := runPluginRules(ctx, daemon, host.Reporter, oracle.PluginSessionRequest{
+		Jars: args.CustomRuleJars, RuleIDs: ruleIDs, RuleConfigs: ruleOptions, Payloads: payloads,
+	}, files, defaultPluginBatchSize, pluginBatchThreads())
+	if err != nil {
+		return err
+	}
+	recordPluginPerf(host.Tracker, run, len(files), time.Since(started))
+	reportPluginFileErrors(host.Reporter, run.errors)
 
 	// Replace, don't append: on the delta / affected-set replay paths the prior
 	// findings bundle is carried forward (ApplyDelta) and already holds the last
@@ -68,58 +84,31 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 	base := dropFindingsByRule(crossFileResult.Findings, pluginRuleSet)
 	collector := scanner.NewFindingCollector(base.Len())
 	collector.AppendColumns(&base)
-	for _, file := range indexResult.KotlinFiles {
-		if file == nil {
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-		result, err := daemon.AnalyzePluginFile(args.CustomRuleJars, file.Path, file.Content, ruleIDs, ruleOptions, payloads.gradle, payloads.manifest, payloads.resources, payloads.modules, payloads.crossFile)
-		if err != nil {
-			return fmt.Errorf("run Kotlin custom rules on %s: %w", file.Path, err)
-		}
-		if len(result.Errors) > 0 {
-			return fmt.Errorf("run Kotlin custom rules on %s: %s", file.Path, formatPluginErrors(result.Errors))
-		}
-		cols := pluginFindingsToColumns(result.Findings)
-		cols = applySuppressionColumns(&cols, indexResult.SourceFiles())
-		collector.AppendColumns(&cols)
-	}
+	cols := pluginFindingsToColumns(run.findings)
+	cols = applySuppressionColumns(&cols, indexResult.SourceFiles())
+	collector.AppendColumns(&cols)
 	crossFileResult.Findings = *collector.Columns()
 	return nil
 }
 
-// pluginPayloads holds the project facts sent with each custom-rule request.
-// A payload is nil when no selected rule declared its capability.
-type pluginPayloads struct {
-	gradle    *oracle.PluginGradleProfile
-	manifest  *oracle.PluginManifestProfile
-	resources *oracle.PluginResourcesProfile
-	modules   *oracle.PluginModulesProfile
-	crossFile *oracle.PluginCrossFileProfile
-}
-
 // buildPluginPayloads builds only the payloads the selected rules declared a
 // capability for.
-func buildPluginPayloads(loaded []oracle.PluginRuleDescriptor, selected []string, indexResult IndexResult) pluginPayloads {
-	var out pluginPayloads
+func buildPluginPayloads(loaded []oracle.PluginRuleDescriptor, selected []string, indexResult IndexResult) oracle.PluginPayloads {
+	var out oracle.PluginPayloads
 	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsGradle) && indexResult.LibraryFacts != nil {
-		out.gradle = buildGradlePayload(&indexResult.LibraryFacts.Profile)
+		out.Gradle = buildGradlePayload(&indexResult.LibraryFacts.Profile)
 	}
 	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsManifest) {
-		out.manifest = buildManifestPayload(indexResult.AndroidProject)
+		out.Manifest = buildManifestPayload(indexResult.AndroidProject)
 	}
 	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsResources) {
-		out.resources = buildResourcesPayload(indexResult.AndroidProject)
+		out.Resources = buildResourcesPayload(indexResult.AndroidProject)
 	}
 	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsModuleIndex) {
-		out.modules = buildModulesPayload(indexResult.Graph)
+		out.Modules = buildModulesPayload(indexResult.Graph)
 	}
 	if anyRuleNeedsCapability(loaded, selected, capabilityNeedsCrossFile) {
-		out.crossFile = buildCrossFilePayload(indexResult.CodeIndex)
+		out.CrossFile = buildCrossFilePayload(indexResult.CodeIndex)
 	}
 	return out
 }
@@ -507,13 +496,4 @@ func reportPluginDiagnostics(reporter *diag.Reporter, diagnostics []oracle.Plugi
 		"custom rule jar(s) failed to load; see per-jar message for the fix (rebuild against the daemon's krit-rule-api version, or remove unsupported capability declarations):\n  %s",
 		strings.Join(fatal, "\n  "),
 	)
-}
-
-func formatPluginErrors(errors map[string]string) string {
-	parts := make([]string, 0, len(errors))
-	for ruleID, message := range errors {
-		parts = append(parts, ruleID+": "+message)
-	}
-	sort.Strings(parts)
-	return strings.Join(parts, "; ")
 }

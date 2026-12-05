@@ -414,6 +414,96 @@ func TestRunProject_AffectedSetReplay_PerFilePanicWithAnalysisCache(t *testing.T
 	}
 }
 
+// The manifest key names only the repo and scan paths, so a run under another
+// rule set or config loads the prior run's manifest and bundle. A multi-file
+// edit must not replay that bundle: the rows of every file outside the
+// affected set were computed under the old rules (#2212). With the rules
+// unchanged, the same kind of edit still replays.
+func TestRunProject_AffectedSetReplay_RuleChangeDeclines(t *testing.T) {
+	t.Setenv("KRIT_AFFECTED_SET_REPLAY", "on")
+	dir := t.TempDir()
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("A.kt", "package p\n\nclass Helper\n")
+	write("B.kt", "package p\n\nclass Client {\n  fun make(): Helper = Helper()\n}\n")
+	write("C.kt", "package p\n\nclass Unrelated1\n")
+	write("D.kt", "package p\n\nclass Unrelated2\n")
+	write("E.kt", "package p\n\nclass Unrelated3\n")
+	write("F.kt", "package p\n\nclass Unrelated4\n")
+	write("G.kt", "package p\n\nclass Unrelated5\n")
+
+	classRule := api.FakeRule("ClassDecl",
+		api.WithNodeTypes("class_declaration"),
+		api.WithSeverity(api.SeverityWarning),
+		api.WithCheck(func(ctx *api.Context) {
+			ctx.EmitAt(int(ctx.Node.StartRow)+1, 1, "class declared")
+		}),
+	)
+	run := func(t *testing.T, tracker perf.Tracker, activeRules []*api.Rule, cacheRoot, bundleRoot string) ProjectResult {
+		t.Helper()
+		res, err := RunProject(context.Background(), ProjectInput{
+			Args: ProjectArgs{
+				Config:      config.NewConfig(),
+				Paths:       []string{dir},
+				ActiveRules: activeRules,
+				Format:      "json",
+				Version:     "test",
+			},
+			Host: ProjectHostState{
+				Tracker:                 tracker,
+				CrossFileCacheDir:       scanner.CrossFileCacheDir(cacheRoot),
+				FindingsBundleStore:     scanner.DiskFindingsBundleStore{},
+				FindingsBundleCacheRoot: bundleRoot,
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunProject: %v", err)
+		}
+		return res
+	}
+	replayReason := func(t *testing.T, tracker perf.Tracker) string {
+		t.Helper()
+		entry, found := findTiming(tracker.GetTimings(), "dispatchAffectedSetPath")
+		if !found {
+			t.Fatalf("dispatchAffectedSetPath perf entry missing; the affected-set path was not reached")
+		}
+		return entry.Attributes["reason"]
+	}
+	before := []*api.Rule{crossFileHelperRule()}
+	after := []*api.Rule{crossFileHelperRule(), classRule}
+
+	bundleRoot := t.TempDir()
+	run(t, nil, before, dir, bundleRoot)
+	// Multi-file edit: an ABI change in A.kt and a body change in C.kt.
+	write("A.kt", "package p\n\nclass Helper\n\nfun added(): Int = 1\n")
+	write("C.kt", "package p\n\nclass Unrelated1 {\n  fun f(): Int = 1\n}\n")
+	tracker := perf.New(true)
+	warm := run(t, tracker, after, dir, bundleRoot)
+	if reason := replayReason(t, tracker); reason != replayBailRulesChanged {
+		t.Fatalf("affected-set reason after a rule change = %q, want %q", reason, replayBailRulesChanged)
+	}
+	clean := run(t, nil, after, t.TempDir(), t.TempDir())
+	if warm.FindingsCount != clean.FindingsCount {
+		t.Fatalf("warm run after a rule change = %d findings, clean scan = %d", warm.FindingsCount, clean.FindingsCount)
+	}
+
+	// Pin: the same kind of edit under unchanged rules still replays.
+	write("A.kt", "package p\n\nclass Helper\n\nfun added(): Int = 1\n\nfun added2(): Int = 2\n")
+	write("D.kt", "package p\n\nclass Unrelated2 {\n  fun g(): Int = 2\n}\n")
+	tracker = perf.New(true)
+	warm = run(t, tracker, after, dir, bundleRoot)
+	if reason := replayReason(t, tracker); reason != replayHit {
+		t.Fatalf("affected-set reason with unchanged rules = %q, want %q", reason, replayHit)
+	}
+	clean = run(t, nil, after, t.TempDir(), t.TempDir())
+	if warm.FindingsCount != clean.FindingsCount {
+		t.Fatalf("warm replay = %d findings, clean scan = %d", warm.FindingsCount, clean.FindingsCount)
+	}
+}
+
 // Project-scope rules must never run on a parse that misses a tracked file
 // unless warm cross findings stand in for them. The delta and affected-set
 // paths check before dispatching (#1833).

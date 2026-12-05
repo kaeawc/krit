@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -169,4 +170,72 @@ func TestManifestKeys_CoverSDKLevelWalkOnlyForSDKLevelRules(t *testing.T) {
 		}
 		p.write(outerRel, "android {\n    defaultConfig {\n        minSdk = 15\n    }\n}\n")
 	}
+}
+
+const (
+	resXMLManifest = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.example\">\n    <application android:allowBackup=\"false\" android:networkSecurityConfig=\"@xml/net\" android:localeConfig=\"@xml/locales\" />\n</manifest>\n"
+	resXMLBadNet   = "<network-security-config>\n    <domain-config>\n        <domain>example.com</domain>\n        <pin-set />\n    </domain-config>\n</network-security-config>\n"
+	resXMLGoodNet  = "<network-security-config>\n    <base-config />\n</network-security-config>\n"
+	resXMLLocales  = "<locale-config />\n"
+)
+
+// NetworkSecurityConfig and LocaleConfigMissing read res/xml files of source sets beside the manifest's, test ones
+// included, so a manifest key covers them when one of those rules is active and only then (#2224). A warm run after
+// the edit misses that manifest alone and reports what a cache-free run reports.
+func TestManifestKeys_CoverTestSourceSetResXML(t *testing.T) {
+	const (
+		netRel     = "alpha/src/test/res/xml/net.xml"
+		localesRel = "alpha/src/androidTest/res/xml/locales.xml"
+	)
+	for _, test := range []struct {
+		rule, rel, edit string
+	}{
+		{"NetworkSecurityConfig", netRel, resXMLGoodNet},
+		{"LocaleConfigMissing", localesRel, ""},
+	} {
+		t.Run(test.rule, func(t *testing.T) {
+			p, project := newScopeProject(t)
+			p.write(scopeManifestRel("alpha"), resXMLManifest)
+			p.write(netRel, resXMLBadNet)
+			p.write(localesRel, resXMLLocales)
+			active := []*api.Rule{registeredRule(t, test.rule)}
+			cacheDir := filepath.Join(p.dir, ".krit", "android-findings-cache")
+			cold, _ := runScopeManifestPhase(t, project, active, cacheDir)
+			if test.rule == "NetworkSecurityConfig" && len(cold) == 0 {
+				t.Fatalf("cold findings empty, want the bad config reported")
+			}
+			if test.edit == "" {
+				if err := os.Remove(p.path(test.rel)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				p.write(test.rel, test.edit)
+			}
+			want, _ := runScopeManifestPhase(t, project, active, "")
+			if slices.Equal(want, cold) {
+				t.Fatalf("edit left findings %v unchanged, so it proves nothing", cold)
+			}
+			got, missed := runScopeManifestPhase(t, project, active, cacheDir)
+			if !slices.Equal(missed, []string{"alpha"}) {
+				t.Errorf("missed %v, want [alpha]", missed)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("warm findings %v, cache-free %v", got, want)
+			}
+		})
+	}
+
+	t.Run("other rules leave the key alone", func(t *testing.T) {
+		p, project := newScopeProject(t)
+		p.write(netRel, resXMLBadNet)
+		manifest := project.ManifestPaths[0]
+		in := AndroidInput{Project: project, ActiveRules: []*api.Rule{registeredRule(t, "DataExtractionRules")}}
+		hashutil.ResetDefault()
+		before := in.newManifestKeyScope("").fingerprint(manifest)
+		p.write(netRel, resXMLGoodNet)
+		hashutil.ResetDefault()
+		if after := in.newManifestKeyScope("").fingerprint(manifest); after != before {
+			t.Errorf("editing a test res/xml file moved the key of a project without the res/xml rules")
+		}
+	})
 }

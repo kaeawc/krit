@@ -79,6 +79,7 @@ in-process) and a row here.
 | `--gradle-model`, `--no-gradle-model` | forwarded | `gradle_model`, `no_gradle_model` |
 | `--generated-srcjar` | forwarded | the CLI unpacks the jars into `oracle_source_dirs` and `oracle_generated_source_dirs` |
 | `--gradle-project-outputs` | in-process | the request carries no project outputs |
+| `--module-graph-model` | in-process | the request carries no module graph model |
 | `--custom-rule-jars` | forwarded | `custom_rule_jars` |
 | `--fir`, `--no-fir` | forwarded | `fir`, `no_fir` |
 | `--no-fir-daemon` | forwarded | `no_fir_daemon` |

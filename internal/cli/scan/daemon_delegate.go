@@ -808,9 +808,7 @@ func daemonCompatibleFlags(f *scanFlags) bool {
 	if f.MinFirCoverage != nil && *f.MinFirCoverage > 0 {
 		return false
 	}
-	// The analyze-project wire carries no project outputs; the daemon would compile
-	// the built project dependencies from source again.
-	if *f.GradleProjectOutputs != "" {
+	if unwiredInputFlagsSet(f) {
 		return false
 	}
 	// The analyze-project wire carries no SDK levels, and the default they set
@@ -827,6 +825,15 @@ func daemonCompatibleFlags(f *scanFlags) bool {
 	// `--oracle-backend` is forwarded verbatim by buildDaemonAnalyzeArgs;
 	// the serve handler validates it, so it never forces in-process.
 	return true
+}
+
+// unwiredInputFlagsSet reports whether the scan reads an input file the
+// analyze-project wire does not carry.
+func unwiredInputFlagsSet(f *scanFlags) bool {
+	// Without the project outputs the daemon would compile the built project
+	// dependencies from source again; without the module graph model it
+	// would discover modules from build files instead.
+	return *f.GradleProjectOutputs != "" || *f.ModuleGraphModel != ""
 }
 
 // processStateFlagsSet reports flags that change state a daemon holds once

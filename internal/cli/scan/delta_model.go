@@ -302,3 +302,54 @@ func changedBuildInputs(ref string, repoRoot string, untracked untrackedRepoFile
 	}
 	return changed, nil
 }
+
+// moduleGraphModelForBase writes the --module-graph-model file the base scan
+// reads to dest. Each target's dir and sourceFiles are resolved against this
+// process's directory, as the current scan resolves them
+// (module.LoadBazelModuleGraph), and mapped into the worktree tmp, where the
+// base scan runs. Other fields are kept.
+func moduleGraphModelForBase(src, dest, repoRoot, tmp string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		return fmt.Errorf("%s: %w", src, err)
+	}
+	toBase := func(p string) string {
+		if p == "" {
+			p = "."
+		}
+		return mapPathToWorktree(repoRoot, tmp, p)
+	}
+	projects, _ := doc["projects"].([]any)
+	for _, p := range projects {
+		project, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		dir, _ := project["dir"].(string)
+		project["dir"] = toBase(dir)
+		sets, _ := project["sourceSets"].([]any)
+		for _, s := range sets {
+			set, ok := s.(map[string]any)
+			if !ok {
+				continue
+			}
+			files, _ := set["sourceFiles"].([]any)
+			for i, file := range files {
+				if name, ok := file.(string); ok && name != "" {
+					files[i] = toBase(name)
+				}
+			}
+		}
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dest, out, 0o600)
+}

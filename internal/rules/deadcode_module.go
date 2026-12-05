@@ -93,7 +93,7 @@ func (r *ModuleDeadCodeRule) check(ctx *api.Context) {
 			continue
 		}
 
-		consumers := pmi.Graph.Consumers[modPath]
+		consumers := pmi.Graph.ModuleUsers(modPath)
 
 		for _, sym := range idx.Symbols {
 			if isGradleBuildScript(sym.File) {

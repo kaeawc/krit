@@ -1,0 +1,6 @@
+dead-code:
+  ModuleDeadCode:
+    active: true
+architecture:
+  ModuleDependencyCycle:
+    active: true

@@ -1,0 +1,23 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+
+kt_jvm_library(
+    name = "base",
+    srcs = [
+        "Base.kt",
+        "BaseUse.kt",
+    ],
+    visibility = ["//modules:__subpackages__"],
+)
+
+# A second target in the package: a second Kotlin module, so what it uses from
+# :base cannot be internal to :base.
+kt_jvm_library(
+    name = "top",
+    srcs = ["Top.kt"],
+    visibility = ["//modules:__subpackages__"],
+    deps = [
+        ":base",
+        "//modules/b",
+        "//modules/c:api",
+    ],
+)

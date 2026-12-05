@@ -2,6 +2,7 @@ package module
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -41,6 +42,51 @@ type Graph struct {
 	BuildSystem string
 	// layoutOnly skips SourceRoots during discovery (DiscoverModuleLayout).
 	layoutOnly bool
+	// files maps an absolute source file to the modules that compile it,
+	// owner first, when modules own files rather than directories: Bazel
+	// targets of one package share a directory (LoadBazelModuleGraph).
+	// FileToModule uses only it.
+	files map[string][]string
+	// coOwners maps a module to the other modules that compile one of the
+	// files it owns (LoadBazelModuleGraph).
+	coOwners map[string][]string
+	// depsFromModel is set when the edges come from a model, so no build
+	// file is parsed for them (ParseDependencies).
+	depsFromModel bool
+}
+
+// ModuleUsers is the modules that can use path's declarations: its
+// consumers, plus each module that compiles one of path's files and that
+// module's consumers. Sorted, without path.
+func (g *Graph) ModuleUsers(path string) []string {
+	if len(g.coOwners[path]) == 0 {
+		return g.Consumers[path]
+	}
+	users := slices.Clone(g.Consumers[path])
+	for _, co := range g.coOwners[path] {
+		users = append(users, co)
+		users = append(users, g.Consumers[co]...)
+	}
+	users = slices.DeleteFunc(users, func(u string) bool { return u == path })
+	slices.Sort(users)
+	return slices.Compact(users)
+}
+
+// FileModules is every module that compiles filePath, its owner
+// (FileToModule) first. A file of a directory-owned module has at most that
+// one; a file several Bazel targets compile has each of them.
+func (g *Graph) FileModules(filePath string) []string {
+	if g.files == nil {
+		if mod := g.FileToModule(filePath); mod != "" {
+			return []string{mod}
+		}
+		return nil
+	}
+	abs, err := filepath.Abs(filepath.Clean(filePath))
+	if err != nil {
+		return nil
+	}
+	return g.files[abs]
 }
 
 // NewModuleGraph creates an empty Graph rooted at the given directory.
@@ -140,6 +186,13 @@ var accessorSpellingReplacer = strings.NewReplacer("-", "", "_", "")
 // empty string if no module matches.
 func (g *Graph) FileToModule(filePath string) string {
 	clean := filepath.Clean(filePath)
+	if g.files != nil {
+		// A file no target lists is in no module.
+		if mods := g.FileModules(clean); len(mods) > 0 {
+			return mods[0]
+		}
+		return ""
+	}
 	if !filepath.IsAbs(clean) {
 		// Discovery spells module directories absolute, while a scan of "."
 		// through the daemon hands over paths relative to the caller's

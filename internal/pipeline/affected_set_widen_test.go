@@ -59,6 +59,7 @@ func TestReplayRunInputsBail(t *testing.T) {
 		{"library facts", func(fp *scanner.RunFingerprint) { fp.LibraryFacts = "l2" }, replayBailLibraryChanged},
 		{"compiler settings", func(fp *scanner.RunFingerprint) { fp.CompilerSettings = "k2" }, replayBailCompilerChanged},
 		{"xml inputs", func(fp *scanner.RunFingerprint) { fp.XMLInputs = "m2" }, replayBailXMLChanged},
+		{"module graph", func(fp *scanner.RunFingerprint) { fp.ModuleGraph = "g2" }, replayBailGraphChanged},
 	}
 	for _, tc := range cases {
 		current := base

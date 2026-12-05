@@ -392,6 +392,10 @@ type IndexInput struct {
 	// the scan root unless NoGradleModel is set.
 	GradleModelDir string
 	NoGradleModel  bool
+	// ModuleGraphModel, when non-empty, is the --module-graph-model file:
+	// module-aware rules read the Bazel target graph from it instead of
+	// discovering modules from build files (#1694).
+	ModuleGraphModel string
 }
 
 // logf forwards verbose progress lines to Reporter when set.
@@ -644,6 +648,17 @@ func resolverFingerprint(files []*scanner.File) string {
 func (p IndexPhase) discoverModuleGraph(ctx context.Context, in IndexInput, resolver typeinfer.TypeResolver) *module.Graph {
 	if p.SkipModules || in.BuildModuleIndex {
 		return nil
+	}
+	if in.ModuleGraphModel != "" {
+		// A warm cross-findings hit skips runModuleIndexBuild, and
+		// module-aware rules then run over this graph: it must be the
+		// model's, not one discovered from build files.
+		graph, err := module.LoadBazelModuleGraph(in.ModuleGraphModel)
+		if err != nil {
+			in.warnf("warning: module discovery failed, module-aware rules are skipped: %v\n", err)
+			return nil
+		}
+		return graph
 	}
 	scanRoot := p.ScanRoot
 	if scanRoot == "" {
@@ -1901,6 +1916,12 @@ func (p IndexPhase) runModuleIndexBuild(ctx context.Context, in IndexInput, resu
 		modErr error
 	)
 	moduleTracker.TrackVoid("moduleDiscovery", func() {
+		if in.ModuleGraphModel != "" {
+			// A Bazel action has no BUILD files to discover; the model
+			// names the targets and their deps instead (#1694).
+			graph, modErr = module.LoadBazelModuleGraph(in.ModuleGraphModel)
+			return
+		}
 		graph, modErr = module.DiscoverModules(ctx, scanRoot)
 	})
 	if modErr != nil {

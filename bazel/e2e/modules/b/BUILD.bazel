@@ -1,0 +1,8 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+
+kt_jvm_library(
+    name = "b",
+    srcs = ["Bridge.kt"],
+    visibility = ["//modules:__subpackages__"],
+    deps = ["//modules/a:base"],
+)

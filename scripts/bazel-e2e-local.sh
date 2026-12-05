@@ -9,7 +9,9 @@
 # cache can share them. Then builds krit_aspect's output group over
 # //typed/... the same way (every Krit action of the second build must be a
 # cache hit), checks that per-target actions leave project-scope rules to
-# krit_project_report, and checks that --@krit//:fail_on_findings fails the build
+# krit_project_report, which gives module-aware rules the Bazel target
+# graph (//modules:modules_report_test), and checks that
+# --@krit//:fail_on_findings fails the build
 # through a validation action on a target with findings, and only there,
 # and that the rules_kotlin settings (kotlinc_opts, compiler plugins) reach
 # krit-fir: without them //kotlin_settings's sources do not compile.

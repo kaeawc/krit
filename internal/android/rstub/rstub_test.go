@@ -451,16 +451,42 @@ func TestResDirsFollowSourceSetsAndBuildScript(t *testing.T) {
 		}
 	}
 	writeFile(t, filepath.Join(dir, "build.gradle"), "android {\n  sourceSets {\n    main {\n      res.srcDirs += ['extra-res']\n    }\n  }\n}\n")
-	got := ResDirs(dir, []string{filepath.Join(dir, "src", "debug", "kotlin"), filepath.Join(dir, "src", "main", "java")})
+	got := ResDirs(dir, []string{filepath.Join(dir, "src", "debug", "kotlin"), filepath.Join(dir, "src", "main", "java")}, nil)
 	want := []string{filepath.Join(dir, "src", "main", "res"), filepath.Join(dir, "src", "debug", "res"), filepath.Join(dir, "extra-res")}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("ResDirs = %v, want %v", got, want)
 	}
 }
 
-// A same-size edit that keeps the file's modification time still refreshes the symbols and the
-// fingerprint: the memo is keyed on the XML contents, not only on size and time.
-func TestScanRereadsASameSizeEditWithPreservedMtime(t *testing.T) {
+// countReads makes readFile count the res files it reads, until the test ends.
+func countReads(t *testing.T) *int {
+	t.Helper()
+	reads := 0
+	readFile = func(name string) ([]byte, error) {
+		reads++
+		return os.ReadFile(name)
+	}
+	t.Cleanup(func() { readFile = os.ReadFile })
+	return &reads
+}
+
+// fixNow pins the clock Scan stamps its memo entries with, until the test ends.
+func fixNow(t *testing.T, at time.Time) {
+	t.Helper()
+	now = func() time.Time { return at }
+	t.Cleanup(func() { now = time.Now })
+}
+
+func setMtime(t *testing.T, path string, at time.Time) {
+	t.Helper()
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A same-size edit that keeps the file's modification time, within the second the memo entry was
+// written, still refreshes the symbols and the fingerprint: such a time is not trusted (racy git).
+func TestScanRereadsASameSecondSameSizeEdit(t *testing.T) {
 	for _, rel := range []string{filepath.Join("values", "strings.xml"), filepath.Join("layout", "screen.xml")} {
 		t.Run(filepath.Dir(rel), func(t *testing.T) {
 			res := filepath.Join(t.TempDir(), "res")
@@ -471,27 +497,102 @@ func TestScanRereadsASameSizeEditWithPreservedMtime(t *testing.T) {
 				}
 				return `<FrameLayout android:id="@+id/` + name + `"/>`
 			}
+			second := time.Now().Add(-time.Hour).Truncate(time.Second)
+			stamp := second.Add(200 * time.Millisecond)
+			fixNow(t, second.Add(700*time.Millisecond))
 			writeFile(t, path, body("before"))
-			stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
-			if err := os.Chtimes(path, stamp, stamp); err != nil {
-				t.Fatal(err)
-			}
+			setMtime(t, path, stamp)
 			symbols, before := Scan([]string{res})
 			if got := string(JavaSource("p", symbols)); !strings.Contains(got, "int before;") {
 				t.Fatalf("first scan:\n%s", got)
 			}
 			writeFile(t, path, body("after_"))
-			if err := os.Chtimes(path, stamp, stamp); err != nil {
-				t.Fatal(err)
-			}
+			setMtime(t, path, stamp)
+			fixNow(t, second.Add(10*time.Second))
 			symbols, after := Scan([]string{res})
 			if got := string(JavaSource("p", symbols)); !strings.Contains(got, "int after_;") || strings.Contains(got, "int before;") {
-				t.Fatalf("a same-size edit with a preserved mtime must refresh the symbols:\n%s", got)
+				t.Fatalf("a same-second same-size edit must refresh the symbols:\n%s", got)
 			}
 			if after == before {
-				t.Fatal("a same-size edit with a preserved mtime must change the fingerprint")
+				t.Fatal("a same-second same-size edit must change the fingerprint")
 			}
 		})
+	}
+}
+
+// A warm load re-hashes no res file whose size and mtime are unchanged and older than its memo
+// entry, and re-hashes a file whose size or mtime changed.
+func TestScanTrustsSizeAndMtimeOfOldFiles(t *testing.T) {
+	res := filepath.Join(t.TempDir(), "res")
+	values := filepath.Join(res, "values", "strings.xml")
+	layout := filepath.Join(res, "layout", "screen.xml")
+	writeFile(t, values, `<resources><string name="one">x</string></resources>`)
+	writeFile(t, layout, `<FrameLayout android:id="@+id/frame"/>`)
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	setMtime(t, values, old)
+	setMtime(t, layout, old)
+	reads := countReads(t)
+	symbols, first := Scan([]string{res})
+	if *reads != 2 {
+		t.Fatalf("cold scan read %d files, want 2", *reads)
+	}
+	*reads = 0
+	again, second := Scan([]string{res})
+	if *reads != 0 {
+		t.Fatalf("warm scan of unchanged files read %d files, want 0", *reads)
+	}
+	if second != first || string(JavaSource("p", again)) != string(JavaSource("p", symbols)) {
+		t.Fatal("a warm scan of unchanged files must keep the symbols and the fingerprint")
+	}
+
+	// Same mtime, new size.
+	writeFile(t, values, `<resources><string name="one_more">x</string></resources>`)
+	setMtime(t, values, old)
+	*reads = 0
+	symbols, sized := Scan([]string{res})
+	if *reads != 1 || sized == second || !strings.Contains(string(JavaSource("p", symbols)), "int one_more;") {
+		t.Fatalf("a size change: %d reads, want 1, and the new field:\n%s", *reads, JavaSource("p", symbols))
+	}
+
+	// Same size, new mtime.
+	writeFile(t, layout, `<FrameLayout android:id="@+id/frank"/>`)
+	setMtime(t, layout, old.Add(time.Minute))
+	*reads = 0
+	symbols, timed := Scan([]string{res})
+	if *reads != 1 || timed == sized || !strings.Contains(string(JavaSource("p", symbols)), "int frank;") {
+		t.Fatalf("an mtime change: %d reads, want 1, and the new field:\n%s", *reads, JavaSource("p", symbols))
+	}
+}
+
+// A layout that cannot be read keeps its R.layout field, named after the file; only its ids are lost.
+func TestCollectKeepsTheFieldOfAnUnreadableLayout(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	res := filepath.Join(t.TempDir(), "res")
+	path := filepath.Join(res, "layout", "locked_screen.xml")
+	writeFile(t, path, `<FrameLayout android:id="@+id/locked_root"/>`)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("the file system ignores the mode")
+	}
+	symbols, unreadable := Scan([]string{res})
+	got := string(JavaSource("p", symbols))
+	if !strings.Contains(got, "int locked_screen;") {
+		t.Fatalf("an unreadable layout must keep its R.layout field:\n%s", got)
+	}
+	if strings.Contains(got, "locked_root") {
+		t.Fatalf("an unreadable layout declares no ids:\n%s", got)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symbols, readable := Scan([]string{res})
+	if readable == unreadable || !strings.Contains(string(JavaSource("p", symbols)), "int locked_root;") {
+		t.Fatalf("a layout readable again must add its ids and change the fingerprint:\n%s", JavaSource("p", symbols))
 	}
 }
 
@@ -511,5 +612,68 @@ func TestCollectAddsIDsFromValuesItemText(t *testing.T) {
 	}
 	if strings.Contains(got, "referenced_only") {
 		t.Errorf("@id/ without + declares no id:\n%s", got)
+	}
+}
+
+// A non-XML file in a values directory declares nothing, and a file whose name is not a Java
+// identifier after AGP's mangling declares no field, so the stub stays valid Java.
+func TestCollectSkipsValuesNotesAndInvalidFieldNames(t *testing.T) {
+	res := filepath.Join(t.TempDir(), "res")
+	writeFile(t, filepath.Join(res, "values", "notes.txt"), "not a resource")
+	writeFile(t, filepath.Join(res, "values", "README.md"), "# not a resource")
+	writeFile(t, filepath.Join(res, "drawable", "my icon.png"), "png")
+	writeFile(t, filepath.Join(res, "drawable", "class.png"), "png")
+	writeFile(t, filepath.Join(res, "raw", "9lives.txt"), "raw")
+	writeFile(t, filepath.Join(res, "layout", "bad name.xml"), `<FrameLayout/>`)
+	writeFile(t, filepath.Join(res, "drawable", "good_icon.png"), "png")
+	writeFile(t, filepath.Join(res, "values", "strings.xml"), `<resources><string name="kept">x</string><string name="bad name">x</string></resources>`)
+	got := string(JavaSource("p", Collect([]string{res})))
+	for _, field := range []string{"int good_icon;", "int kept;"} {
+		if !strings.Contains(got, field) {
+			t.Fatalf("stub lost %q:\n%s", field, got)
+		}
+	}
+	for _, bad := range []string{"class values", "notes", "README", "my icon", "int class;", "9lives", "bad name", "bad_name"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("stub declares %q:\n%s", bad, got)
+		}
+	}
+}
+
+// A same-size rewrite whose old mtime is restored still changes the file's ctime, so a platform
+// with ctime reads the file again.
+func TestScanRereadsAFileWhoseOnlyCtimeChanged(t *testing.T) {
+	if !ctimeSupported {
+		t.Skip("no ctime on this platform")
+	}
+	res := filepath.Join(t.TempDir(), "res")
+	path := filepath.Join(res, "values", "strings.xml")
+	writeFile(t, path, `<resources><string name="before">x</string></resources>`)
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	setMtime(t, path, old)
+	first, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, fingerprint := Scan([]string{res}); fingerprint == "" {
+		t.Fatal("empty fingerprint")
+	}
+	writeFile(t, path, `<resources><string name="after_">x</string></resources>`)
+	setMtime(t, path, old)
+	second, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Size() != first.Size() || !second.ModTime().Equal(first.ModTime()) {
+		t.Fatal("the rewrite must keep size and mtime")
+	}
+	if fileCtime(second) == fileCtime(first) {
+		t.Skip("the file system did not change the ctime")
+	}
+	reads := countReads(t)
+	symbols, _ := Scan([]string{res})
+	got := string(JavaSource("p", symbols))
+	if *reads != 1 || !strings.Contains(got, "int after_;") || strings.Contains(got, "int before;") {
+		t.Fatalf("a ctime-only change: %d reads, want 1, and the new field:\n%s", *reads, got)
 	}
 }

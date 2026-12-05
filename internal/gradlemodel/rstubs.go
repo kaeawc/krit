@@ -361,13 +361,25 @@ func storeStub(key string, entry stubEntry) {
 }
 
 // readModuleInfo reads the project's namespace and res directories, reusing
-// the last read while its build scripts, manifests and source roots are
-// unchanged. Which res directories exist is checked on every read.
+// the last read while its build scripts, manifests, source roots and variants
+// are unchanged. Which res directories exist is checked on every read.
+//
+// The res directories are main's, those beside the main source roots, and
+// those of the source sets the main sets' variant is named from (build type,
+// flavors and their combinations). A model that names no variant gets the
+// first two only.
+//
+// The model carries the variant name but not its flavor and build-type names,
+// so those sets come from splitting the name on camelCase words. With flavors
+// free and freeTier, variant freeTierDebug also pulls in src/free/res, which
+// belongs to another variant. Such extra fields can only hide an
+// unresolved-reference finding, never add a false one.
 func readModuleInfo(buildRoot string, p *Project) moduleInfo {
-	var roots []string
+	var roots, sets []string
 	for _, set := range p.SourceSets {
 		if set.Kind == "main" || set.Kind == "" {
 			roots = append(roots, set.SourceDirs...)
+			sets = append(sets, VariantNameComponents(set.Variant, true)...)
 		}
 	}
 	var stamp strings.Builder
@@ -378,6 +390,7 @@ func readModuleInfo(buildRoot string, p *Project) moduleInfo {
 		}
 	}
 	stamp.WriteString(strings.Join(roots, "\x00"))
+	stamp.WriteString("\x00\x00" + strings.Join(sets, "\x00"))
 	key := rstub.ModuleKey(buildRoot, p.Path)
 	stubMu.Lock()
 	cached, ok := stubMemo[key]
@@ -387,7 +400,7 @@ func readModuleInfo(buildRoot string, p *Project) moduleInfo {
 		info.resDirs = rstub.ExistingDirs(info.resCandidates)
 		return info
 	}
-	info := moduleInfo{stamp: stamp.String(), resCandidates: rstub.ResDirCandidates(p.Dir, roots)}
+	info := moduleInfo{stamp: stamp.String(), resCandidates: rstub.ResDirCandidates(p.Dir, roots, sets)}
 	info.resDirs = rstub.ExistingDirs(info.resCandidates)
 	info.namespace, _ = rstub.Namespace(p.Dir)
 	return info

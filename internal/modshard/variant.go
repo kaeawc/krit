@@ -125,7 +125,7 @@ func variantUnit(g *variantGroup, t *Unit, exportedVariant string) (Unit, bool) 
 	spec.GeneratedSourceRoots = []string{}
 	spec.Fragments = nil
 	exported := map[string]bool{}
-	for _, c := range nameComponents(exportedVariant, true) {
+	for _, c := range gradlemodel.VariantNameComponents(exportedVariant, true) {
 		exported[prefixed(base, kind, c)] = true
 	}
 	var context []string
@@ -139,7 +139,7 @@ func variantUnit(g *variantGroup, t *Unit, exportedVariant string) (Unit, bool) 
 	if kind != "main" {
 		combined = strings.TrimPrefix(g.set, base)
 	}
-	for _, c := range nameComponents(combined, false) {
+	for _, c := range gradlemodel.VariantNameComponents(combined, false) {
 		context = append(context, setDirs(g.srcDir, prefixed(base, kind, c))...)
 	}
 	context = append(context, t.Spec.GeneratedSourceRoots...)
@@ -192,34 +192,6 @@ func prefixed(base, kind, component string) string {
 		return component
 	}
 	return base + strings.ToUpper(component[:1]) + component[1:]
-}
-
-// nameComponents returns the source set names a variant or flavor-combination name is built from:
-// every run of consecutive camelCase words, lowercased first (freeStagingRelease gives free, staging,
-// release, freeStaging and stagingRelease). whole also includes the name itself.
-func nameComponents(name string, whole bool) []string {
-	var words []string
-	start := 0
-	for i, r := range name {
-		if i > 0 && unicode.IsUpper(r) {
-			words = append(words, name[start:i])
-			start = i
-		}
-	}
-	if start < len(name) {
-		words = append(words, name[start:])
-	}
-	var out []string
-	for i := range words {
-		for j := i + 1; j <= len(words); j++ {
-			if !whole && i == 0 && j == len(words) {
-				continue
-			}
-			c := strings.Join(words[i:j], "")
-			out = append(out, strings.ToLower(c[:1])+c[1:])
-		}
-	}
-	return out
 }
 
 // setDirs returns the existing kotlin and java directories of a source set.

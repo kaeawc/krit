@@ -20,6 +20,10 @@ const kotlinSettingsClass = "dev/jasonpearson/krit/fir/runner/KotlinCompilerSett
 // `--compiler-plugin` contains.
 const compilerPluginsClass = "dev/jasonpearson/krit/fir/runner/CompilerPlugins.class"
 
+// friendPathsClass is the entry only a krit-fir jar that understands
+// `--friend-path` contains (#2199).
+const friendPathsClass = "dev/jasonpearson/krit/fir/runner/FriendPathsFlag.class"
+
 type jarSupportKey struct {
 	path  string
 	size  int64
@@ -30,6 +34,7 @@ type jarSupportKey struct {
 type jarSupport struct {
 	kotlinSettings  bool
 	compilerPlugins bool
+	friendPaths     bool
 }
 
 var (
@@ -42,7 +47,7 @@ var (
 // inspected (missing, not a zip) is assumed to understand all of them: the
 // launch then fails for its own reason rather than being silently downgraded.
 func inspectJar(jarPath string) jarSupport {
-	all := jarSupport{kotlinSettings: true, compilerPlugins: true}
+	all := jarSupport{kotlinSettings: true, compilerPlugins: true, friendPaths: true}
 	info, err := os.Stat(jarPath)
 	if err != nil {
 		return all
@@ -59,6 +64,7 @@ func inspectJar(jarPath string) jarSupport {
 		for _, f := range zr.File {
 			support.kotlinSettings = support.kotlinSettings || f.Name == kotlinSettingsClass
 			support.compilerPlugins = support.compilerPlugins || f.Name == compilerPluginsClass
+			support.friendPaths = support.friendPaths || f.Name == friendPathsClass
 		}
 		_ = zr.Close()
 	}
@@ -76,17 +82,22 @@ func JarSupportsKotlinSettings(jarPath string) bool { return inspectJar(jarPath)
 // `--compiler-plugin` / `--compiler-plugin-option` (a current krit-fir jar).
 func JarSupportsCompilerPlugins(jarPath string) bool { return inspectJar(jarPath).compilerPlugins }
 
+// JarSupportsFriendPaths reports whether jarPath understands `--friend-path`.
+func JarSupportsFriendPaths(jarPath string) bool { return inspectJar(jarPath).friendPaths }
+
 // KotlinLaunchArgs returns the `--kotlin-arg` flag pairs that launch jarPath
 // under kt, followed by kt's compiler plugins as `--compiler-plugin` /
-// `--compiler-plugin-option` pairs; nil when kt is empty.
+// `--compiler-plugin-option` pairs and its friend jars as `--friend-path`
+// pairs; nil when kt is empty.
 // For a jar that predates the Kotlin settings flags it returns nil and warns
 // once on stderr: the oracle then runs under the embedded compiler's defaults
 // for that jar, which the warning states, rather than the launch failing on an
 // unknown argument. A jar that predates plugin support gets the settings
-// without the plugins, with a warning.
+// without the plugins, with a warning, and one that predates friend paths
+// gets everything else.
 func KotlinLaunchArgs(jarPath string, kt gradlemodel.KotlinSettings) []string {
 	args := kt.CompilerArgs()
-	if len(args) == 0 && kt.Plugins.IsZero() {
+	if len(args) == 0 && kt.Plugins.IsZero() && len(kt.FriendPaths) == 0 {
 		return nil
 	}
 	support := inspectJar(jarPath)
@@ -96,24 +107,47 @@ func KotlinLaunchArgs(jarPath string, kt gradlemodel.KotlinSettings) []string {
 		}
 		return nil
 	}
-	out := make([]string, 0, 2*(len(args)+len(kt.Plugins.Classpath)+len(kt.Plugins.Options)))
+	out := make([]string, 0, 2*(len(args)+len(kt.Plugins.Classpath)+len(kt.Plugins.Options)+len(kt.FriendPaths)))
 	for _, arg := range args {
 		out = append(out, "--kotlin-arg", arg)
 	}
-	if kt.Plugins.IsZero() {
+	out = appendPluginLaunchArgs(out, jarPath, kt.Plugins, support)
+	return appendFriendLaunchArgs(out, jarPath, kt.FriendPaths, support)
+}
+
+func appendPluginLaunchArgs(out []string, jarPath string, plugins gradlemodel.CompilerPlugins, support jarSupport) []string {
+	if plugins.IsZero() {
 		return out
 	}
 	if !support.compilerPlugins {
 		if _, warned := jarSupportWarn.LoadOrStore(jarPath+"#plugins", true); !warned {
-			fmt.Fprintf(os.Stderr, "warning: %s predates compiler plugin support; analyzing without the project's compiler plugins (%s) (rebuild or update the jar)\n", jarPath, kt.Plugins.Describe())
+			fmt.Fprintf(os.Stderr, "warning: %s predates compiler plugin support; analyzing without the project's compiler plugins (%s) (rebuild or update the jar)\n", jarPath, plugins.Describe())
 		}
 		return out
 	}
-	for _, jar := range kt.Plugins.Classpath {
+	for _, jar := range plugins.Classpath {
 		out = append(out, "--compiler-plugin", AbsolutePath(jar))
 	}
-	for _, option := range kt.Plugins.Options {
+	for _, option := range plugins.Options {
 		out = append(out, "--compiler-plugin-option", option)
+	}
+	return out
+}
+
+// appendFriendLaunchArgs adds the friend jars, absolute because a daemon runs
+// in its own directory. They are the same list FIR check requests carry.
+func appendFriendLaunchArgs(out []string, jarPath string, friends []string, support jarSupport) []string {
+	if len(friends) == 0 {
+		return out
+	}
+	if !support.friendPaths {
+		if _, warned := jarSupportWarn.LoadOrStore(jarPath+"#friends", true); !warned {
+			fmt.Fprintf(os.Stderr, "warning: %s predates friend path support; analyzing without the %d associate jar(s), so uses of their internal declarations compile with errors and skip incremental snapshots (rebuild or update the jar)\n", jarPath, len(friends))
+		}
+		return out
+	}
+	for _, jar := range friends {
+		out = append(out, "--friend-path", AbsolutePath(jar))
 	}
 	return out
 }

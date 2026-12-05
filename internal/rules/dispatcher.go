@@ -667,7 +667,7 @@ func (d *Dispatcher) RunColumnsWithStats(file *scanner.File) (scanner.FindingCol
 							t = time.Now()
 						}
 						runWithRuleProfileLabel(r.ID, "dispatch", func() {
-							safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts)
+							safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules)
 						})
 						if timeRules {
 							elapsed := time.Since(t).Nanoseconds()
@@ -707,7 +707,7 @@ func (d *Dispatcher) RunColumnsWithStats(file *scanner.File) (scanner.FindingCol
 						t = time.Now()
 					}
 					runWithRuleProfileLabel(r.ID, "dispatch", func() {
-						safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts)
+						safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules)
 					})
 					if timeRules {
 						elapsed := time.Since(t).Nanoseconds()
@@ -729,7 +729,7 @@ func (d *Dispatcher) RunColumnsWithStats(file *scanner.File) (scanner.FindingCol
 						t = time.Now()
 					}
 					runWithRuleProfileLabel(r.ID, "dispatch", func() {
-						safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts)
+						safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules)
 					})
 					if timeRules {
 						elapsed := time.Since(t).Nanoseconds()
@@ -759,7 +759,7 @@ func (d *Dispatcher) RunColumnsWithStats(file *scanner.File) (scanner.FindingCol
 					stats.Errors = append(stats.Errors, DispatchError{RuleName: r.ID, FilePath: filePathOrEmpty(file), PanicValue: rec})
 				}
 			}()
-			ctx := &api.Context{File: file, Rule: r, DefaultConfidence: api.ConfidenceMedium, Collector: collector, LibraryFacts: d.libraryFacts, JavaFacts: javaFileFacts, JavaSourceIndex: javaSourceIndex, JavaSemanticFacts: d.javaSemanticFacts, Facts: d.fileFacts}
+			ctx := &api.Context{File: file, Rule: r, DefaultConfidence: api.ConfidenceMedium, Collector: collector, LibraryFacts: d.libraryFacts, JavaFacts: javaFileFacts, JavaSourceIndex: javaSourceIndex, JavaSemanticFacts: d.javaSemanticFacts, Facts: d.fileFacts, ResourceModulesFor: d.resourceModules}
 			if r.Needs.Has(api.NeedsResolver) || r.OptionalResolver {
 				ctx.Resolver = resolver
 			}
@@ -795,7 +795,7 @@ func (d *Dispatcher) RunColumnsWithStats(file *scanner.File) (scanner.FindingCol
 // safeCheckV2NodeColumnar invokes a rule with a Collector attached so
 // ctx.Emit routes findings directly into columnar storage. It fills the caller's ctx scratch instead of
 // allocating a Context per call, so rules must not keep ctx after Check returns.
-func safeCheckV2NodeColumnar(ctx *api.Context, r *api.Rule, idx uint32, node *scanner.FlatNode, file *scanner.File, collector *scanner.FindingCollector, stats *RunStats, typeResolver typeinfer.TypeResolver, libraryFacts *librarymodel.Facts, javaFileFacts *javafacts.JavaFileFacts, javaSourceIndex *javafacts.SourceIndex, javaSemanticFacts *javafacts.Facts, fileFacts *filefacts.Cache) {
+func safeCheckV2NodeColumnar(ctx *api.Context, r *api.Rule, idx uint32, node *scanner.FlatNode, file *scanner.File, collector *scanner.FindingCollector, stats *RunStats, typeResolver typeinfer.TypeResolver, libraryFacts *librarymodel.Facts, javaFileFacts *javafacts.JavaFileFacts, javaSourceIndex *javafacts.SourceIndex, javaSemanticFacts *javafacts.Facts, fileFacts *filefacts.Cache, resourceModules func(string) (string, map[string]bool, bool)) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			line := 0
@@ -813,17 +813,18 @@ func safeCheckV2NodeColumnar(ctx *api.Context, r *api.Rule, idx uint32, node *sc
 		}
 	}()
 	*ctx = api.Context{
-		File:              file,
-		Node:              node,
-		Idx:               idx,
-		Rule:              r,
-		DefaultConfidence: api.ConfidenceVeryHigh,
-		Collector:         collector,
-		LibraryFacts:      libraryFacts,
-		JavaFacts:         javaFileFacts,
-		JavaSourceIndex:   javaSourceIndex,
-		JavaSemanticFacts: javaSemanticFacts,
-		Facts:             fileFacts,
+		File:               file,
+		Node:               node,
+		Idx:                idx,
+		Rule:               r,
+		DefaultConfidence:  api.ConfidenceVeryHigh,
+		Collector:          collector,
+		LibraryFacts:       libraryFacts,
+		JavaFacts:          javaFileFacts,
+		JavaSourceIndex:    javaSourceIndex,
+		JavaSemanticFacts:  javaSemanticFacts,
+		Facts:              fileFacts,
+		ResourceModulesFor: resourceModules,
 	}
 	if r.Needs.Has(api.NeedsResolver) || r.OptionalResolver {
 		ctx.Resolver = typeResolver

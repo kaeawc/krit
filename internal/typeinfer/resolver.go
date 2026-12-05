@@ -168,6 +168,49 @@ type TopLevelFunctionIndex interface {
 	HasTopLevelExtension(fqn string) bool
 }
 
+// TopLevelFunctionSourceIndex names the files that declare the functions
+// TopLevelFunctionIndex counts, so a caller can leave out a declaration that a
+// call in another module or source set cannot see.
+type TopLevelFunctionSourceIndex interface {
+	TopLevelFunctionPaths(fqn string, nargs int) []string
+	TopLevelExtensionPaths(fqn string) []string
+}
+
+// topLevelFunctionSources returns r, or the source resolver it wraps, as a
+// TopLevelFunctionSourceIndex, or nil.
+func topLevelFunctionSources(r TypeResolver) TopLevelFunctionSourceIndex {
+	for cur := r; cur != nil; {
+		if t, ok := cur.(TopLevelFunctionSourceIndex); ok {
+			return t
+		}
+		w, ok := cur.(interface{ Fallback() TypeResolver })
+		if !ok {
+			break
+		}
+		cur = w.Fallback()
+	}
+	return nil
+}
+
+// TopLevelFunctionPaths returns the files declaring the functions
+// HasTopLevelFunctionTaking(r, fqn, nargs) counts. ok is false when r has no
+// such index.
+func TopLevelFunctionPaths(r TypeResolver, fqn string, nargs int) (paths []string, ok bool) {
+	if t := topLevelFunctionSources(r); t != nil {
+		return t.TopLevelFunctionPaths(fqn, nargs), true
+	}
+	return nil, false
+}
+
+// TopLevelExtensionPaths returns the files declaring the extensions
+// HasTopLevelExtension(r, fqn) counts. ok is false when r has no such index.
+func TopLevelExtensionPaths(r TypeResolver, fqn string) (paths []string, ok bool) {
+	if t := topLevelFunctionSources(r); t != nil {
+		return t.TopLevelExtensionPaths(fqn), true
+	}
+	return nil, false
+}
+
 // HasTopLevelExtension reports whether r, or the source resolver it wraps,
 // indexes a non-private top-level extension function fqn. A resolver without
 // the index answers false.

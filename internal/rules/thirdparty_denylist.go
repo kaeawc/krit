@@ -15,6 +15,7 @@ package rules
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 
 	"github.com/kaeawc/krit/internal/filefacts"
@@ -491,23 +492,82 @@ func denyExtensionReceiverText(file *scanner.File, fn uint32) string {
 	return ""
 }
 
-// denyPackageDeclaresFunction reports whether the file's package declares, in any file, a top-level function called
-// name that a call passing nargs arguments without a receiver can resolve to, which wins over a default import. An
-// extension or a function taking another number of arguments does not.
+// denyPackageDeclaresFunction reports whether the file's package declares, in a file the call can see
+// (denyDeclarationVisible), a top-level function called name that a call passing nargs arguments without a receiver
+// can resolve to, which wins over a default import. An extension or a function taking another number of arguments
+// does not.
 func denyPackageDeclaresFunction(ctx *api.Context, name string, nargs int) bool {
 	pkg := moshiFilePackage(ctx.File)
+	if ctx.Resolver == nil || pkg == "" {
+		return false
+	}
 	// A member of a class in the package is recorded under pkg.name too, but only shadows inside its class.
-	return ctx.Resolver != nil && pkg != "" && typeinfer.HasTopLevelFunctionTaking(ctx.Resolver, pkg+"."+name, nargs)
+	if paths, ok := typeinfer.TopLevelFunctionPaths(ctx.Resolver, pkg+"."+name, nargs); ok {
+		return denyAnyVisible(ctx, paths)
+	}
+	return typeinfer.HasTopLevelFunctionTaking(ctx.Resolver, pkg+"."+name, nargs)
 }
 
 // denyPackageDeclaresExtension reports whether the file or its package declares a top-level extension function
-// called name, which wins over kotlin's default-imported or a star-imported extension of that name.
+// called name, in a file the call can see, which wins over kotlin's default-imported or a star-imported extension of
+// that name.
 func denyPackageDeclaresExtension(ctx *api.Context, name string) bool {
 	if denyFileTopLevelExtension(ctx.File, name) {
 		return true
 	}
 	pkg := moshiFilePackage(ctx.File)
-	return ctx.Resolver != nil && pkg != "" && typeinfer.HasTopLevelExtension(ctx.Resolver, pkg+"."+name)
+	if ctx.Resolver == nil || pkg == "" {
+		return false
+	}
+	if paths, ok := typeinfer.TopLevelExtensionPaths(ctx.Resolver, pkg+"."+name); ok {
+		return denyAnyVisible(ctx, paths)
+	}
+	return typeinfer.HasTopLevelExtension(ctx.Resolver, pkg+"."+name)
+}
+
+// denyAnyVisible reports whether the call's file can see a declaration in one of paths.
+func denyAnyVisible(ctx *api.Context, paths []string) bool {
+	for _, path := range paths {
+		if denyDeclarationVisible(ctx, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// denyDeclarationVisible reports whether code in the file being checked can see a public top-level declaration in
+// path (#2153). Code in a main source set sees neither a test source set nor a module its module does not depend on;
+// a test source set's view is not narrowed, since its test-only dependencies are not in the module graph. Without
+// a module graph, or for a file in no module, only the source set counts.
+func denyDeclarationVisible(ctx *api.Context, path string) bool {
+	caller := ctx.File.Path
+	if path == caller || denyInTestSourceSet(ctx, caller) {
+		return true
+	}
+	if denyInTestSourceSet(ctx, path) {
+		return false
+	}
+	if ctx.ResourceModulesFor == nil {
+		return true
+	}
+	mod, deps, ok := ctx.ResourceModulesFor(caller)
+	if !ok || mod == "" {
+		return true
+	}
+	declMod, _, _ := ctx.ResourceModulesFor(path)
+	return declMod == "" || declMod == mod || deps[declMod]
+}
+
+// denyInTestSourceSet reports whether path is under a Gradle test source set (src/test, src/androidTest,
+// src/testDebug, ...) inside the project.
+func denyInTestSourceSet(ctx *api.Context, path string) bool {
+	parts := strings.Split(strings.TrimPrefix(filepath.ToSlash(projectPath(ctx, path)), "/"), "/")
+	for i := 0; i+2 < len(parts); i++ {
+		if parts[i] == "src" && scanner.IsTestSourceSetName(parts[i+1]) {
+			return true
+		}
+	}
+	return false
 }
 
 // denyExtensionOwners returns the packages of the listed Kotlin extension functions a qualified call can be: through

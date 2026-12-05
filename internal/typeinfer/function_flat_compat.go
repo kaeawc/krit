@@ -142,6 +142,30 @@ func (r *defaultResolver) HasTopLevelExtension(fqn string) bool {
 	return false
 }
 
+// TopLevelFunctionPaths implements TopLevelFunctionSourceIndex: the files of
+// the declarations HasTopLevelFunctionTaking counts.
+func (r *defaultResolver) TopLevelFunctionPaths(fqn string, nargs int) []string {
+	var out []string
+	for _, d := range r.functionDecls[fqn] {
+		if d.TopLevel && !d.FileLocal && !d.Extension && d.Accepts(nargs) {
+			out = append(out, d.Path)
+		}
+	}
+	return out
+}
+
+// TopLevelExtensionPaths implements TopLevelFunctionSourceIndex: the files of
+// the declarations HasTopLevelExtension counts.
+func (r *defaultResolver) TopLevelExtensionPaths(fqn string) []string {
+	var out []string
+	for _, d := range r.functionDecls[fqn] {
+		if d.TopLevel && !d.FileLocal && d.Extension {
+			out = append(out, d.Path)
+		}
+	}
+	return out
+}
+
 // Accepts reports whether a call with nargs arguments can match the
 // declaration's parameter count; a negative nargs always can.
 func (d FunctionDecl) Accepts(nargs int) bool {

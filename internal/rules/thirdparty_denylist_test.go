@@ -1,8 +1,11 @@
 package rules_test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kaeawc/krit/internal/rules"
 )
 
 // The parity case (testdata/slack_lint/denylist) runs without a resolver; these cover what the source resolver
@@ -490,6 +493,94 @@ func TestDenyListedApiScopeOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := runRuleOnSourcesWithResolverAll(t, "DenyListedApi", tc.sources)
+			if len(got) != tc.want {
+				t.Errorf("want %d findings, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
+// denyModuleGraph hands the dispatcher a module graph in which each top-level directory named in deps is a module
+// (":" plus its name) that depends on the modules deps lists, transitively.
+func denyModuleGraph(deps map[string][]string) func(dir string, d *rules.Dispatcher) {
+	return func(dir string, d *rules.Dispatcher) {
+		d.SetResourceModulesResolver(func(path string) (string, map[string]bool, bool) {
+			rel, err := filepath.Rel(dir, path)
+			if err != nil {
+				return "", nil, true
+			}
+			name, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+			if _, ok := deps[name]; !ok {
+				return "", nil, true
+			}
+			reached := map[string]bool{}
+			queue := []string{name}
+			for len(queue) > 0 {
+				cur := queue[0]
+				queue = queue[1:]
+				for _, dep := range deps[cur] {
+					if !reached[":"+dep] {
+						reached[":"+dep] = true
+						queue = append(queue, dep)
+					}
+				}
+			}
+			return ":" + name, reached, true
+		})
+	}
+}
+
+// #2153: a same-package top-level function shadows a call only where Kotlin can see it: from the caller's module or
+// a module it depends on, and from a test source set only for a call in a test source set.
+func TestDenyListedApiModuleAndSourceSetShadow(t *testing.T) {
+	const (
+		fns    = "package com.ex\n\nfun <T> runCatching(block: () -> T): T = block()\n"
+		ext    = "package com.ex\n\nfun <T> String.runCatching(block: () -> T): T = block()\n"
+		use    = "package com.ex\n\nfun f() = runCatching { 1 }\n"
+		useExt = "package com.ex\n\nfun f() = \"x\".runCatching { 1 }\n"
+		main   = "/src/main/kotlin/com/ex/"
+		test   = "/src/test/kotlin/com/ex/"
+	)
+	noDeps := map[string][]string{"alpha": nil, "beta": nil}
+	for _, tc := range []struct {
+		name    string
+		sources map[string]string
+		target  string
+		graph   map[string][]string
+		want    int
+	}{
+		{"module the caller does not depend on", map[string]string{
+			"beta" + main + "Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", noDeps, 1},
+		{"extension in a module the caller does not depend on", map[string]string{
+			"beta" + main + "Fns.kt": ext, "alpha" + main + "Use.kt": useExt}, "alpha" + main + "Use.kt", noDeps, 1},
+		{"test source set, call in main", map[string]string{
+			"alpha" + test + "Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", nil, 1},
+		{"test source set, call in main, with a module graph", map[string]string{
+			"alpha" + test + "Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", noDeps, 1},
+		// What still shadows.
+		{"module the caller depends on", map[string]string{
+			"beta" + main + "Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt",
+			map[string][]string{"alpha": {"beta"}, "beta": nil}, 0},
+		{"module the caller depends on transitively", map[string]string{
+			"beta" + main + "Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt",
+			map[string][]string{"alpha": {"gamma"}, "gamma": {"beta"}, "beta": nil}, 0},
+		{"same module", map[string]string{
+			"alpha" + main + "Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", noDeps, 0},
+		{"test to test", map[string]string{
+			"alpha" + test + "Fns.kt": fns, "alpha" + test + "Use.kt": use}, "alpha" + test + "Use.kt", noDeps, 0},
+		{"main declaration, call in test", map[string]string{
+			"alpha" + main + "Fns.kt": fns, "alpha" + test + "Use.kt": use}, "alpha" + test + "Use.kt", noDeps, 0},
+		{"another module without a module graph", map[string]string{
+			"beta" + main + "Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", nil, 0},
+		{"declaration outside every module", map[string]string{
+			"shared" + main + "Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", noDeps, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var setup func(string, *rules.Dispatcher)
+			if tc.graph != nil {
+				setup = denyModuleGraph(tc.graph)
+			}
+			got := runRuleOnSourcesWithResolverSetup(t, "DenyListedApi", tc.sources, tc.target, setup)
 			if len(got) != tc.want {
 				t.Errorf("want %d findings, got %v", tc.want, got)
 			}

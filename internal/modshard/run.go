@@ -330,6 +330,7 @@ func loadModel(scanPaths []string) (model *gradlemodel.Model, repoRoot, reason s
 	if err != nil || model == nil {
 		return nil, "", "Gradle model not loadable"
 	}
+	model.AddRStubs(dir, scanPaths)
 	alignModelPaths(model, scanPaths)
 	return model, filepath.Dir(filepath.Dir(dir)), "" // <repo>/.krit/gradle-model
 }

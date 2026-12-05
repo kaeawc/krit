@@ -81,6 +81,44 @@ func TestPlanCountsDependencyContextFiles(t *testing.T) {
 	}
 }
 
+// A dependency's R stub sits among the module's own generated roots (#2131); when the
+// dependency compiles as context, the module still gets that root once.
+func TestPlanAddsADependencyRStubRootOnce(t *testing.T) {
+	model, root := fixtureModel(t)
+	if err := os.Remove(filepath.Join(root, "lib/build/intermediates/compile_library_classes_jar/release/bundleLibCompileToJarRelease/classes.jar")); err != nil {
+		t.Fatal(err)
+	}
+	stub := filepath.Join(t.TempDir(), "rstubs", "lib")
+	if err := os.MkdirAll(filepath.Join(stub, "com", "example", "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stub, "com", "example", "lib", "R.java"), []byte("package com.example.lib; public final class R {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := range model.Projects {
+		for j := range model.Projects[i].SourceSets {
+			if model.Projects[i].SourceSets[j].Kind == "main" {
+				model.Projects[i].SourceSets[j].GeneratedSourceDirs = []string{stub}
+			}
+		}
+	}
+	units, _ := Plan(model, root, []string{root}, nil)
+	for _, u := range units {
+		if u.Spec.ID != ":app:release" {
+			continue
+		}
+		roots := slices.Concat(u.Spec.SourceRoots, u.Spec.GeneratedSourceRoots, u.Spec.ContextSourceRoots)
+		if n := len(slices.DeleteFunc(roots, func(r string) bool { return r != stub })); n != 1 {
+			t.Fatalf(":app:release has the stub root %d times, want 1: %+v", n, u.Spec)
+		}
+		if !slices.Contains(u.Spec.ContextSourceRoots, filepath.Join(root, "lib", "src", "main", "kotlin")) {
+			t.Fatalf(":lib's sources must still compile as context: %v", u.Spec.ContextSourceRoots)
+		}
+		return
+	}
+	t.Fatal("no :app:release unit")
+}
+
 func TestSourceRootOf(t *testing.T) {
 	cases := map[string]string{
 		"/r/app/src/debug/kotlin/a/b/C.kt":  "/r/app/src/debug/kotlin",

@@ -139,7 +139,10 @@ func planWith(model *gradlemodel.Model, repoRoot string, scanPaths []string, out
 				missingProjects[projectOf(dep)] = true
 				// No build output: compile the dependency's sources with this module instead.
 				if d := byID[dep]; d != nil {
-					roots := append(append([]string{}, d.SourceRoots...), d.GeneratedSourceRoots...)
+					// A dependency's R stub can already be among the module's own generated roots (#2131).
+					roots := slices.DeleteFunc(append(append([]string{}, d.SourceRoots...), d.GeneratedSourceRoots...), func(root string) bool {
+						return slices.Contains(spec.GeneratedSourceRoots, root) || slices.Contains(spec.ContextSourceRoots, root)
+					})
 					if n := len(sourceFiles(roots)); n <= contextBudget {
 						contextBudget -= n
 						spec.ContextSourceRoots = append(spec.ContextSourceRoots, roots...)

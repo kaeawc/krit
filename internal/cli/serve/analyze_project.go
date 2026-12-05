@@ -794,6 +794,9 @@ func applyOracleModelArgs(args daemon.AnalyzeProjectArgs, projectArgs *pipeline.
 	projectArgs.OracleJvmTarget = args.OracleJvmTarget
 	projectArgs.OracleKotlin = args.OracleKotlin
 	projectArgs.GeneratedSourceDirs = args.OracleGeneratedSourceDirs
+	// The resident daemon that runs custom rules compiles with the same classpath and source roots.
+	projectArgs.CustomRuleClasspath = args.OracleClasspath
+	projectArgs.CustomRuleSourceDirs = args.OracleSourceDirs
 }
 
 // firStartFindingsPass returns the pipeline hook that starts the --fir pass

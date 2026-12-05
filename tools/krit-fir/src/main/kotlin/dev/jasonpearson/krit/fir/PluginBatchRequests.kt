@@ -94,7 +94,8 @@ private fun checkPluginFile(
     @Suppress("TooGenericExceptionCaught")
     return try {
         val text = source ?: java.io.File(path).readText()
-        if (text.isBlank()) return FileOutcome(fileError = "could not resolve source")
+        // A blank file has nothing to check; an error here would stop the Go side from caching the run.
+        if (text.isBlank()) return FileOutcome()
         val resolver = FirOracleResolver(
             oracle?.expressions.orEmpty(), FileOffsetTable(text), oracle?.lambdaSuspend.orEmpty(),
         )

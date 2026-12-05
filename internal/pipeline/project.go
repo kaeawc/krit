@@ -128,6 +128,11 @@ type ProjectArgs struct {
 	// CustomRuleJars are Kotlin custom-rule plugin jars loaded by the
 	// krit-fir daemon and merged into the standard finding stream.
 	CustomRuleJars []string
+	// CustomRuleClasspath and CustomRuleSourceDirs are the classpath and source roots the custom-rule daemon
+	// compiles with. NEEDS_RESOLVER rules read that compile even with the type oracle off, so they key the
+	// findings bundle when CustomRuleJars is set; nothing else reads them.
+	CustomRuleClasspath  []string
+	CustomRuleSourceDirs []string
 	// OnlyScope and ExcludeScope mirror --only-scope and --exclude-scope for
 	// the custom rules (rules.PluginRuleScope); ActiveRules is already
 	// filtered by them. Nil sets filter nothing.
@@ -678,11 +683,11 @@ func RunProjectStreaming(ctx context.Context, in ProjectInput, out io.Writer) (P
 	// re-formatting on kotlin-corpus scale.
 	//
 	// Gates mirror tryLoadFindingsBundleBeforeParse so the same
-	// correctness envelope applies: Fix / FixBinary / DryRun /
-	// CustomRuleJars all force the full FixupPhase+OutputPhase route.
+	// correctness envelope applies: Fix / FixBinary / DryRun all
+	// force the full FixupPhase+OutputPhase route.
 	// canUseBundleOutputCache catches the remaining response-shape
 	// requirements (Format=json, JSONCompact, no baseline/diff
-	// filtering, etc.).
+	// filtering, no custom rule jars, etc.).
 	if analysis.FindingsBundleHit && canUsePostParseBundleOutputShortcut(args, host) {
 		perfTimings, caches, budget := capturePerfOutputs(args, host)
 		shortcutStart := time.Now()
@@ -957,7 +962,8 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 	}
 	emitProjectAnalysisDiagnostics(host.Reporter, crossFileResult.Stats.Errors, dispatchResult.Stats.Errors, parseResult.ParseErrors)
 	kotlinPluginStart := time.Now()
-	if err := runKotlinPluginRulesAndMerge(ctx, args, host, indexResult, &crossFileResult, bundleHit); err != nil {
+	pluginCacheable, err := runKotlinPluginRulesAndMerge(ctx, args, host, indexResult, &crossFileResult, bundleHit)
+	if err != nil {
 		return ProjectAnalysisResult{}, err
 	}
 	perf.AddEntry(host.Tracker, "kotlinPluginRules", time.Since(kotlinPluginStart))
@@ -983,7 +989,8 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 			return loadBundleManifest(host, key)
 		})
 		manifest := buildDeltaManifest(manifestData, runFP)
-		findingsCacheable := len(crossFileResult.Stats.Errors) == 0
+		skipReason := bundleSaveSkipReason(len(crossFileResult.Stats.Errors), pluginCacheable)
+		findingsCacheable := skipReason == ""
 		// Update the in-memory mirrors synchronously so the next analyze
 		// reuses them no matter when the disk write lands. The disk write
 		// itself is the slow part (~300 ms on kotlin-corpus), so defer it
@@ -1007,7 +1014,7 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 			residentBundleStash(host, bundleKey, bundleSnapshot)
 		}
 		if !findingsCacheable && host.Reporter != nil {
-			host.Reporter.Verbosef("verbose: Findings bundle cache: save skipped after recovered rule panic\n")
+			host.Reporter.Verbosef("verbose: Findings bundle cache: save skipped after %s\n", skipReason)
 		}
 		storeDeltaManifestResident(host, manifestData, manifest)
 		runBackgroundSave(host, func() {
@@ -1036,6 +1043,18 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 		FindingsBundleHit:   bundleHit,
 		PhaseTimingsMs:      phaseTimings,
 	}, nil
+}
+
+// bundleSaveSkipReason names why a run's findings must not be saved to the findings bundle, "" when they may be:
+// a recovered rule panic or a custom rule that could not check a file leaves them partial.
+func bundleSaveSkipReason(ruleErrors int, pluginCacheable bool) string {
+	switch {
+	case ruleErrors > 0:
+		return "recovered rule panic"
+	case !pluginCacheable:
+		return "custom rule file error"
+	}
+	return ""
 }
 
 func startPendingFindingsPass(ctx context.Context, start func(context.Context, ParseResult) (PendingFindingsPass, error), parsed ParseResult) (PendingFindingsPass, error) {
@@ -2458,14 +2477,16 @@ func runFingerprintDiffFields(prior, current scanner.RunFingerprint) []string {
 	add("compilerSettings", prior.CompilerSettings, current.CompilerSettings)
 	add("xmlInputs", prior.XMLInputs, current.XMLInputs)
 	add("moduleGraph", prior.ModuleGraph, current.ModuleGraph)
+	add("customRules", prior.CustomRules, current.CustomRules)
 	return changed
 }
 
 // preParseBundleShortcutAllowed reports whether the pre-parse bundle hit may
-// serve the run. Fix / FixBinary / DryRun / CustomRuleJars / a findings post
-// pass all change the post-pipeline column set the bundle cannot replay.
+// serve the run. Fix / FixBinary / DryRun / a findings post pass all change
+// the post-pipeline column set the bundle cannot replay. Custom rule findings
+// are part of the bundle, keyed by RunFingerprint.CustomRules (#2141).
 func preParseBundleShortcutAllowed(args ProjectArgs, host ProjectHostState) bool {
-	if args.Fix || args.FixBinary || args.DryRun || len(args.CustomRuleJars) > 0 || host.FindingsPostPass != nil || host.StartFindingsPass != nil {
+	if args.Fix || args.FixBinary || args.DryRun || host.FindingsPostPass != nil || host.StartFindingsPass != nil {
 		return false
 	}
 	return host.FindingsBundleStore != nil && host.FindingsBundleCacheRoot != ""
@@ -2668,13 +2689,14 @@ func emitBundleHitOutput(
 // FindingColumns + active rules — anything that mutates the
 // post-bundle column set (baseline filter, diff filter, severity
 // promotion, min-confidence threshold) makes them incorrect, so
-// those cases fall back to the regular OutputPhase route.
+// those cases fall back to the regular OutputPhase route. Custom rules
+// are not active rules, so a run that loads them falls back too.
 // canUsePostParseBundleOutputShortcut reports whether the post-parse
 // BundleOutput shortcut is safe to take. Mirrors the Fix-related gate
 // in tryLoadFindingsBundleBeforeParse (the pre-parse path) so the
 // same correctness envelope applies to both bundle-hit routes — both
 // skip FixupPhase, so both must refuse when Fix / FixBinary / DryRun
-// / CustomRuleJars would change the post-pipeline column set.
+// would change the post-pipeline column set.
 //
 // Layered on top of canUseBundleOutputCache (which handles the
 // response-shape requirements: Format=json, JSONCompact, no
@@ -2683,7 +2705,7 @@ func canUsePostParseBundleOutputShortcut(args ProjectArgs, host ProjectHostState
 	if args.Fix || args.FixBinary || args.DryRun {
 		return false
 	}
-	if len(args.CustomRuleJars) > 0 || host.FindingsPostPass != nil || host.StartFindingsPass != nil {
+	if host.FindingsPostPass != nil || host.StartFindingsPass != nil {
 		return false
 	}
 	return canUseBundleOutputCache(args, host)
@@ -2691,6 +2713,9 @@ func canUsePostParseBundleOutputShortcut(args ProjectArgs, host ProjectHostState
 
 func canUseBundleOutputCache(args ProjectArgs, host ProjectHostState) bool {
 	if host.BundleOutput == nil || host.StoreBundleOutput == nil {
+		return false
+	}
+	if len(args.CustomRuleJars) > 0 {
 		return false
 	}
 	if args.Format != "json" || !args.JSONCompact {
@@ -2989,6 +3014,7 @@ func preparseBundleFingerprintWithPaths(
 		CompilerSettings: args.OracleKotlin.Identity(),
 		XMLInputs:        xmlFP,
 		ModuleGraph:      modelModuleGraphFingerprint(args),
+		CustomRules:      customRulesFingerprint(args),
 	}
 	if fp != prior.Fingerprint {
 		return scanner.RunFingerprint{}, nil, nil, false
@@ -3892,6 +3918,7 @@ const (
 	replayBailParseIncomplete = "parse_incomplete" // a dependent never came back parsed
 	replayBailXMLChanged      = "xml_changed"      // XML inputs differ from the prior run
 	replayBailGraphChanged    = "graph_changed"    // the model-derived module graph differs from the prior run's
+	replayBailCustomRules     = "custom_changed"   // the custom rule jars, their config or krit-fir differ from the prior run's
 	replayBailVersionChanged  = "version_changed"  // the binary differs from the prior run's
 	replayBailRulesChanged    = "rules_changed"    // the rule hash differs from the prior run's
 	replayBailConfigChanged   = "config_changed"   // the config hash differs from the prior run's
@@ -4008,6 +4035,8 @@ func replayRunInputsBail(prior, current scanner.RunFingerprint) string {
 		return replayBailXMLChanged
 	case prior.ModuleGraph != current.ModuleGraph:
 		return replayBailGraphChanged
+	case prior.CustomRules != current.CustomRules:
+		return replayBailCustomRules
 	}
 	return ""
 }
@@ -4189,8 +4218,8 @@ func tryAffectedSetDispatch(
 //
 // Returns nil when:
 //   - the bundle cache is disabled (no store / no root)
-//   - the call passes custom rule jars (computeRunFingerprint refuses
-//     fingerprinting in that case, so we mirror)
+//   - the parse covered part of the source set (computeRunFingerprint
+//     refuses fingerprinting in that case, so we mirror)
 //   - the Load misses (genuinely fresh combination of inputs)
 //
 // The runFP computation must match computeRunFingerprint byte-for-byte
@@ -4263,7 +4292,7 @@ func previewPostParseBundleHit(args ProjectArgs, host ProjectHostState, parseRes
 	if host.FindingsBundleStore == nil || host.FindingsBundleCacheRoot == "" {
 		return nil
 	}
-	if len(args.CustomRuleJars) > 0 || parseResult.PartialSources {
+	if parseResult.PartialSources {
 		return nil
 	}
 	// Cold runs (no prior manifest residing in the host) cannot hit
@@ -4290,6 +4319,7 @@ func previewPostParseBundleHit(args ProjectArgs, host ProjectHostState, parseRes
 		CompilerSettings: args.OracleKotlin.Identity(),
 		XMLInputs:        xmlInputsFingerprint(host, withScanModuleScripts(preparseAndroidProject(args, host), args.Paths), fileSetPaths(parseResult.KotlinFiles), buildFileReadersOf(args.ActiveRules)),
 		ModuleGraph:      modelModuleGraphFingerprint(args),
+		CustomRules:      customRulesFingerprint(args),
 	}
 	// Look up the prior manifest once — daemon callers wire
 	// FindingsBundleManifestLoader to an in-memory cache so this is
@@ -4383,9 +4413,6 @@ func computeRunFingerprint(args ProjectArgs, host ProjectHostState, parseResult 
 	if host.FindingsBundleStore == nil || host.FindingsBundleCacheRoot == "" {
 		return scanner.RunFingerprint{}, false
 	}
-	if len(args.CustomRuleJars) > 0 {
-		return scanner.RunFingerprint{}, false
-	}
 	// Over part of the source set, SourceSet hashes only that part (paths
 	// only, after a skipped parse), so a later state that shares it would
 	// load this state's bundle.
@@ -4411,6 +4438,7 @@ func computeRunFingerprint(args ProjectArgs, host ProjectHostState, parseResult 
 	}
 	fp.XMLInputs = xmlInputsFingerprint(host, withScanModuleScripts(indexResult.AndroidProject, args.Paths), fileSetPaths(parseResult.KotlinFiles), buildFileReadersOf(args.ActiveRules))
 	fp.ModuleGraph = modelModuleGraphFingerprint(args)
+	fp.CustomRules = customRulesFingerprint(args)
 	return fp, true
 }
 

@@ -84,6 +84,13 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 	}
 	// Run rejects invalid scope flags before the scan starts.
 	onlyScope, excludeScope, _ := parseScopeFlags(r.f)
+	customJars := parseCustomRuleJars(*r.f.CustomRuleJars)
+	var customClasspath, customSourceDirs []string
+	if len(customJars) > 0 {
+		// What the custom-rule daemon compiles with (runOracleIndex starts it with these).
+		customClasspath = effectiveOracleClasspath(r.f.modelClasspath, r.cfg)
+		customSourceDirs = customRuleSourceDirs(r.f.modelSourceDirs, r.paths)
+	}
 	return pipeline.ProjectInput{
 		Args: pipeline.ProjectArgs{
 			Config:              r.cfg,
@@ -106,14 +113,16 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 			OracleEnabled:       false,
 			// Separates --no-type-oracle (and --depth fast) runs from
 			// oracle-backed ones in the findings bundle's rule hash.
-			NoTypeOracle:       *r.f.NoTypeOracle,
-			NoCacheOracle:      *r.f.NoCacheOracle,
-			CustomRuleJars:     parseCustomRuleJars(*r.f.CustomRuleJars),
-			OnlyScope:          onlyScope,
-			ExcludeScope:       excludeScope,
-			TargetedResolution: r.depthPreset == DepthThorough,
-			ProfileDispatch:    *r.f.ProfileDispatch,
-			EmitPerFileStats:   true,
+			NoTypeOracle:         *r.f.NoTypeOracle,
+			NoCacheOracle:        *r.f.NoCacheOracle,
+			CustomRuleJars:       customJars,
+			CustomRuleClasspath:  customClasspath,
+			CustomRuleSourceDirs: customSourceDirs,
+			OnlyScope:            onlyScope,
+			ExcludeScope:         excludeScope,
+			TargetedResolution:   r.depthPreset == DepthThorough,
+			ProfileDispatch:      *r.f.ProfileDispatch,
+			EmitPerFileStats:     true,
 		},
 		Host: host,
 	}

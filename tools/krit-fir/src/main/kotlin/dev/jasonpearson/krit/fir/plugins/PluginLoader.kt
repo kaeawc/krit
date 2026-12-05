@@ -6,8 +6,11 @@ import dev.jasonpearson.krit.api.KritRuleInfo
 import dev.jasonpearson.krit.api.RuleApiVersion
 import java.io.File
 import java.net.URLClassLoader
+import java.security.MessageDigest
 import java.util.ServiceLoader
 import java.util.jar.JarFile
+
+private const val DIGEST_BUFFER_BYTES = 64 * 1024
 
 /**
  * Plugin-rule loader for the krit-fir backend. Loads JARs built
@@ -194,15 +197,22 @@ internal object PluginCapabilities {
 /**
  * Process-wide, synchronized registry of loaded plugin jars and their
  * rules. The K2-backed daemon may rebuild the per-request analysis
- * session, but the loaded JARs are stable across the daemon lifetime
+ * session, but the loaded JARs are kept across the daemon lifetime
  * so we keep the registry global.
+ *
+ * A jar is keyed on its canonical path and content digest. A jar rebuilt
+ * at the same path is reloaded in a fresh class loader and the old loader
+ * is closed, so a resident daemon runs the bytes the Go side keyed the
+ * findings bundle on (#2141).
  */
 internal object PluginRuleRegistry {
 
-    private val classloaders = mutableListOf<URLClassLoader>()
-    private val loadedJars = linkedSetOf<String>()
-    private val ruleIdsByJar = linkedMapOf<String, MutableList<String>>()
+    /** One loaded jar: its digest, its class loader (null when it was rejected) and the rule ids it registered. */
+    private class LoadedJar(val digest: String, val loader: URLClassLoader?, val ruleIds: List<String>)
+
+    private val loadedJars = linkedMapOf<String, LoadedJar>()
     private val rules = linkedMapOf<String, LoadedPluginRule>()
+    private val ruleJar = hashMapOf<String, String>()
     private val diagnostics: MutableList<PluginLoadDiagnostic> = mutableListOf()
 
     @Synchronized
@@ -212,49 +222,78 @@ internal object PluginRuleRegistry {
             if (!file.isFile) {
                 throw IllegalArgumentException("plugin jar not found: ${file.path}")
             }
-            if (file.path in loadedJars) {
+            val digest = contentDigest(file)
+            if (loadedJars[file.path]?.digest == digest) {
                 continue
             }
-            val sdkVersion = readSdkVersion(file)
-            val sdkDiagnostic = SdkCompatibility.check(file.path, sdkVersion)
-            sdkDiagnostic?.let { diagnostics.add(it) }
-            if (sdkDiagnostic?.level == PluginLoadDiagnostic.Level.ERROR) {
-                loadedJars.add(file.path)
-                continue
-            }
-            val loader = URLClassLoader(arrayOf(file.toURI().toURL()), KritRule::class.java.classLoader)
-            val staged: List<LoadedPluginRule>
-            try {
-                staged = stageRules(loader, sdkVersion)
-            } catch (t: Throwable) {
-                loader.closeQuietly()
-                throw t
-            }
-            val violations = staged.mapNotNull { loaded ->
-                val unsupported = PluginCapabilities.unsupported(loaded.descriptor.needs)
-                if (unsupported.isEmpty()) null else CapabilityViolation(loaded.descriptor.ruleId, unsupported)
-            }
-            if (violations.isNotEmpty()) {
-                diagnostics.add(
-                    PluginCapabilities.buildLoadDiagnostic(
-                        jar = file.path,
-                        ruleSdkVersion = sdkVersion,
-                        daemonSdkVersion = SdkCompatibility.DAEMON_SDK_VERSION,
-                        violations = violations,
-                    ),
-                )
-                loadedJars.add(file.path)
-                loader.closeQuietly()
-                continue
-            }
-            val jarRuleIds = ruleIdsByJar.getOrPut(file.path) { mutableListOf() }
-            for (loaded in staged) {
-                jarRuleIds.add(loaded.descriptor.ruleId)
-                rules[loaded.descriptor.ruleId] = loaded
-            }
-            loadedJars.add(file.path)
-            classloaders.add(loader)
+            unload(file.path)
+            loadedJars[file.path] = loadJar(file, digest)
         }
+    }
+
+    private fun loadJar(file: File, digest: String): LoadedJar {
+        val sdkVersion = readSdkVersion(file)
+        val sdkDiagnostic = SdkCompatibility.check(file.path, sdkVersion)
+        sdkDiagnostic?.let { diagnostics.add(it) }
+        if (sdkDiagnostic?.level == PluginLoadDiagnostic.Level.ERROR) {
+            return LoadedJar(digest, null, emptyList())
+        }
+        val loader = URLClassLoader(arrayOf(file.toURI().toURL()), KritRule::class.java.classLoader)
+        val staged: List<LoadedPluginRule>
+        try {
+            staged = stageRules(loader, sdkVersion)
+        } catch (t: Throwable) {
+            loader.closeQuietly()
+            throw t
+        }
+        val violations = staged.mapNotNull { loaded ->
+            val unsupported = PluginCapabilities.unsupported(loaded.descriptor.needs)
+            if (unsupported.isEmpty()) null else CapabilityViolation(loaded.descriptor.ruleId, unsupported)
+        }
+        if (violations.isNotEmpty()) {
+            diagnostics.add(
+                PluginCapabilities.buildLoadDiagnostic(
+                    jar = file.path,
+                    ruleSdkVersion = sdkVersion,
+                    daemonSdkVersion = SdkCompatibility.DAEMON_SDK_VERSION,
+                    violations = violations,
+                ),
+            )
+            loader.closeQuietly()
+            return LoadedJar(digest, null, emptyList())
+        }
+        for (loaded in staged) {
+            rules[loaded.descriptor.ruleId] = loaded
+            ruleJar[loaded.descriptor.ruleId] = file.path
+        }
+        return LoadedJar(digest, loader, staged.map { it.descriptor.ruleId })
+    }
+
+    /** Forget a jar's rules and diagnostics and close its class loader. A rule id another jar now owns is kept. */
+    private fun unload(path: String) {
+        val old = loadedJars.remove(path) ?: return
+        for (ruleId in old.ruleIds) {
+            if (ruleJar[ruleId] == path) {
+                rules.remove(ruleId)
+                ruleJar.remove(ruleId)
+            }
+        }
+        diagnostics.removeAll { it.jar == path }
+        // Closing releases the old jar's zip handle, so the new loader cannot read a cached copy of the old bytes.
+        old.loader?.closeQuietly()
+    }
+
+    private fun contentDigest(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(DIGEST_BUFFER_BYTES)
+            var read = input.read(buffer)
+            while (read != -1) {
+                md.update(buffer, 0, read)
+                read = input.read(buffer)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     // Loader close is best-effort: failing to release JAR file
@@ -323,7 +362,7 @@ internal object PluginRuleRegistry {
         val wanted = linkedSetOf<String>()
         for (jar in jars) {
             val path = File(jar).canonicalFile.path
-            wanted.addAll(ruleIdsByJar[path].orEmpty())
+            wanted.addAll(loadedJars[path]?.ruleIds.orEmpty())
         }
         return descriptors(wanted.toList())
     }
@@ -341,10 +380,9 @@ internal object PluginRuleRegistry {
     /** Drop all loaded state. Test-only — production code never resets. */
     @Synchronized
     internal fun resetForTesting() {
-        for (loader in classloaders) loader.closeQuietly()
-        classloaders.clear()
+        for (jar in loadedJars.values) jar.loader?.closeQuietly()
         loadedJars.clear()
-        ruleIdsByJar.clear()
+        ruleJar.clear()
         rules.clear()
         diagnostics.clear()
     }

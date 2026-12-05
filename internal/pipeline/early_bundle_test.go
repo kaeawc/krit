@@ -79,31 +79,6 @@ func TestPreviewPostParseBundleHit_NoStoreReturnsNil(t *testing.T) {
 	}
 }
 
-// TestPreviewPostParseBundleHit_CustomRuleJarsBypass mirrors
-// computeRunFingerprint's --custom-rule-jars gate: bundle caching
-// disables when custom rule jars are loaded (output depends on
-// jar-side behavior that the runFP doesn't capture). The preview
-// must respect the same gate so it doesn't serve stale findings on a
-// custom-rule-jars invocation.
-func TestPreviewPostParseBundleHit_CustomRuleJarsBypass(t *testing.T) {
-	store := &recordingPreviewStore{}
-	host := ProjectHostState{
-		FindingsBundleStore:     store,
-		FindingsBundleCacheRoot: "/tmp/cache",
-		PriorContentHashes:      map[string]string{"/repo/Foo.kt": "h1"},
-	}
-	args := ProjectArgs{Version: "test", CustomRuleJars: []string{"/path/to/jar"}}
-	parseResult := ParseResult{}
-
-	got := previewPostParseBundleHit(args, host, parseResult)
-	if got != nil {
-		t.Errorf("custom-rule-jars path must return nil; got %v", got)
-	}
-	if store.loadCalls != 0 {
-		t.Errorf("custom-rule-jars path must not call Load; got loadCalls=%d", store.loadCalls)
-	}
-}
-
 // A skipped parse leaves the files without content, so neither the preview
 // nor the canonical fingerprint may key a bundle on them: with no content
 // the key covers paths only and loads an earlier state's bundle.

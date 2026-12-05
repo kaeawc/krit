@@ -55,10 +55,9 @@ func TestCanUsePostParseBundleOutputShortcut_FixForcesFullPath(t *testing.T) {
 }
 
 // TestCanUsePostParseBundleOutputShortcut_CustomRuleJarsForcesFullPath
-// covers the custom-rule-jars case: those rules' outputs aren't
-// captured in the cached BundleOutput bytes (the cache is keyed on
-// the built-in rule set's fingerprint), so the shortcut would serve
-// findings missing the custom-jar contributions.
+// covers the custom-rule-jars case: the cached BundleOutput bytes are
+// formatted from the active rules, which do not include custom rules,
+// so both bundle-hit routes format custom findings through OutputPhase.
 func TestCanUsePostParseBundleOutputShortcut_CustomRuleJarsForcesFullPath(t *testing.T) {
 	host := ProjectHostState{
 		DaemonCaches: DaemonCaches{
@@ -74,6 +73,9 @@ func TestCanUsePostParseBundleOutputShortcut_CustomRuleJarsForcesFullPath(t *tes
 
 	if canUsePostParseBundleOutputShortcut(args, host) {
 		t.Errorf("custom-rule-jars must force the full route")
+	}
+	if canUseBundleOutputCache(args, host) {
+		t.Errorf("custom-rule-jars must not use the pre-parse BundleOutput cache")
 	}
 }
 

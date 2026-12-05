@@ -25,7 +25,7 @@ func TestRunKotlinPluginRulesRequiresDaemonWhenJarsConfigured(t *testing.T) {
 	indexResult := IndexResult{KotlinFiles: []*scanner.File{{Path: "src/A.kt"}}}
 	crossFile := &CrossFileResult{}
 
-	err := runKotlinPluginRulesAndMerge(context.Background(), args, ProjectHostState{}, indexResult, crossFile, false)
+	_, err := runKotlinPluginRulesAndMerge(context.Background(), args, ProjectHostState{}, indexResult, crossFile, false)
 	if err == nil {
 		t.Fatal("expected error when CustomRuleJars set without daemon, got nil")
 	}
@@ -42,7 +42,7 @@ func TestRunKotlinPluginRulesRequiresDaemonWhenJarsConfigured(t *testing.T) {
 }
 
 func TestRunKotlinPluginRulesNoOpWhenNoJars(t *testing.T) {
-	if err := runKotlinPluginRulesAndMerge(context.Background(), ProjectArgs{}, ProjectHostState{}, IndexResult{}, &CrossFileResult{}, false); err != nil {
+	if _, err := runKotlinPluginRulesAndMerge(context.Background(), ProjectArgs{}, ProjectHostState{}, IndexResult{}, &CrossFileResult{}, false); err != nil {
 		t.Fatalf("unexpected error with empty jars: %v", err)
 	}
 }
@@ -57,7 +57,7 @@ func TestRunKotlinPluginRulesNoOpWithoutKtFiles(t *testing.T) {
 	} {
 		crossFile := &CrossFileResult{}
 		indexResult := IndexResult{KotlinFiles: files}
-		if err := runKotlinPluginRulesAndMerge(context.Background(), args, ProjectHostState{}, indexResult, crossFile, false); err != nil {
+		if _, err := runKotlinPluginRulesAndMerge(context.Background(), args, ProjectHostState{}, indexResult, crossFile, false); err != nil {
 			t.Errorf("%s: unexpected error without a daemon: %v", name, err)
 		}
 	}
@@ -65,7 +65,7 @@ func TestRunKotlinPluginRulesNoOpWithoutKtFiles(t *testing.T) {
 
 func TestRunKotlinPluginRulesNoOpWhenBundleHit(t *testing.T) {
 	args := ProjectArgs{CustomRuleJars: []string{"/tmp/does-not-exist.jar"}}
-	if err := runKotlinPluginRulesAndMerge(context.Background(), args, ProjectHostState{}, IndexResult{}, &CrossFileResult{}, true); err != nil {
+	if _, err := runKotlinPluginRulesAndMerge(context.Background(), args, ProjectHostState{}, IndexResult{}, &CrossFileResult{}, true); err != nil {
 		t.Fatalf("unexpected error on bundle hit: %v", err)
 	}
 }

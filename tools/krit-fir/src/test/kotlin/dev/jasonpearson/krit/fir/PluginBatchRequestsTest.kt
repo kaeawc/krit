@@ -113,6 +113,34 @@ class PluginBatchRequestsTest {
         assertEquals(listOf("/src/A.kt"), findingFiles(response))
     }
 
+    @Test
+    fun blankFileIsCheckedWithNoFindingsAndNoError() {
+        val jar = buildJar("WordScanRule", wordScanRule("WordScanRule"))
+        val sessionId = open(listOf(jar), payloads = "")
+
+        val response = batch(sessionId, listOf("/src/Empty.kt" to "", "/src/Spaces.kt" to "  \n\t\n", "/src/A.kt" to "val a = WIDGET\n"))
+
+        assertFalse(""""fileErrors"""" in response, response)
+        assertFalse(""""ruleErrors"""" in response, response)
+        assertEquals(listOf("/src/A.kt"), findingFiles(response))
+    }
+
+    @Test
+    fun jarRebuiltAtTheSamePathRunsTheNewRuleInTheNextSession() {
+        val jar = buildJar("VersionRule", messageRule("VersionRule", "rules v1"))
+        val first = open(listOf(jar), payloads = "")
+        assertTrue(""""message":"rules v1"""" in batch(first, listOf("/src/A.kt" to "val a = 1\n")))
+
+        val rebuilt = buildJar("VersionRule", messageRule("VersionRule", "rules v2"))
+        assertEquals(jar.canonicalPath, rebuilt.canonicalPath)
+        val second = open(listOf(rebuilt), payloads = "")
+
+        val response = batch(second, listOf("/src/A.kt" to "val a = 1\n"))
+        assertTrue(""""message":"rules v2"""" in response, response)
+        assertFalse("rules v1" in response, response)
+        assertEquals(1, PluginRuleRegistry.descriptorsForJars(listOf(jar.absolutePath)).size)
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────
 
     private fun open(jars: List<File>, payloads: String): String {
@@ -145,6 +173,11 @@ class PluginBatchRequestsTest {
             }
             return out
         """,
+    )
+
+    private fun messageRule(id: String, message: String) = rule(
+        id, needs = "",
+        body = """return listOf(Finding(message = "$message", line = 1))""",
     )
 
     private fun pickyRule(id: String) = rule(

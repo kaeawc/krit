@@ -234,7 +234,7 @@ common --tool_java_runtime_version=remotejdk_21
 | `--@krit//:config=//:krit.yml` | `krit.yml` for every action (`--config`). |
 | `--@krit//:baseline=//:krit-baseline.xml` | Baseline of known findings (`--baseline`). |
 | `--@krit//:fail_on_findings` | Adds a [validation action](https://bazel.build/extending/rules#validation_actions) per target that fails the build when the target has findings, printing them. It runs with Bazel's default `--run_validations`. |
-| `--@krit//:scope=all` | Run every rule per target, not only the file-scope ones (see below). |
+| `--@krit//:scope=all` | Also run project-scope rules per target, not only the file-scope ones; rules that need every module stay in `krit_project_report` (see below). |
 | `--@krit//:custom_rules=//tools/krit:rules` | Kotlin custom rules to load (`--custom-rule-jars`); see [Kotlin custom rules](#kotlin-custom-rules-in-bazel). |
 | `--@krit//:fir=false` | Go-only analysis, without the JDK or krit-fir (custom rules still run in krit-fir). |
 | `--@krit//:worker=false` | No persistent worker: each Krit action starts its own krit-fir JVM. |
@@ -267,8 +267,19 @@ Each action sees one target, so by default it runs only krit's
 **file-scope** rules (`--only-scope file`; `krit --list-rules --format json`
 reports each rule's `scope`). A project-scope rule there would be wrong:
 DeadCode would report a function as unused when its only caller is in
-another target. `--@krit//:scope=all` runs every rule per target anyway,
+another target. `--@krit//:scope=all` runs the project-scope rules per target anyway,
 which suits a build with one target per module and no cross-target rules.
+Its actions also write a module graph of the target, with edges to its
+`deps`, `exports` and `associates` and to what those export, and pass it
+with `--module-graph-model`, so module-aware rules that read only a module's
+own files and dependencies run per target: `LayerDependencyViolation` and
+`PackageDependencyCycle`, say. Rules whose answer depends on a module's
+consumers or on every module of the build (`ModuleDeadCode`,
+`ConventionPluginDeadCode`, `VersionCatalogUnused`,
+`CompileSdkMismatchAcrossModules`, `KotlinVersionMismatchAcrossModules`,
+`ModuleTemplateConformance`) are skipped there and run in
+[krit_project_report](#krit_project_report). The default `file` scope writes
+no graph.
 
 #### Caching and remote execution
 

@@ -13,7 +13,7 @@ load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 load(":android.bzl", "android_inputs", "krit_android_sdk_aspect", "resource_dirs_build_file", "sdk_level_args")
 load(":custom_rules.bzl", "custom_rule_jars", "custom_rule_jars_arg")
 load(":kotlin.bzl", "KT_TOOLCHAIN")
-load(":model.bzl", "krit_model_json", "label_name", "target_source_set")
+load(":model.bzl", "krit_model_json", "label_name", "module_graph_json", "module_graph_project", "project_labels", "target_source_set")
 load(":toolchain.bzl", "KRIT_TOOLCHAIN_TYPE")
 
 _SOURCE_EXTENSIONS = ["kt", "kts", "java"]
@@ -113,6 +113,52 @@ fi
 def _exec_path(f):
     return f.path
 
+# Module-aware rules whose findings for a module depend on modules other than
+# it and its deps: its consumers (ModuleDeadCode, ConventionPluginDeadCode,
+# VersionCatalogUnused) or every module of the build (the *AcrossModules
+# rules, ModuleTemplateConformance's submodules). A per-target action under
+# --@krit//:scope=all sees neither, so it skips them; krit_project_report
+# runs them. The other module-aware rules read only the target's own files
+# and edges, and run there with the target's module graph.
+_WHOLE_GRAPH_RULES = [
+    "CompileSdkMismatchAcrossModules",
+    "ConventionPluginDeadCode",
+    "KotlinVersionMismatchAcrossModules",
+    "ModuleDeadCode",
+    "ModuleTemplateConformance",
+    "VersionCatalogUnused",
+]
+
+_EDGE_ATTRS = ["deps", "exports", "associates"]
+
+def _module_graph(target, ctx, srcs):
+    """The --module-graph-model of one target, as krit_project_report writes it.
+
+    The target is the only module: its edges are its deps, exports and
+    associates plus what those export, read from their compile jars, since
+    the aspect does not propagate. Leaving the deps out as modules keeps
+    their own findings in their own actions.
+    """
+    edges = {label: True for label in project_labels(ctx.rule.attr, _EDGE_ATTRS)}
+    for attr in _EDGE_ATTRS:
+        for dep in getattr(ctx.rule.attr, attr, None) or []:
+            if type(dep) != "Target" or JavaInfo not in dep or dep.label.workspace_root:
+                continue
+
+            # A dep's compile jars are its own and those of what it exports,
+            # transitively; each generated jar's owner is its target.
+            for jar in dep[JavaInfo].compile_jars.to_list():
+                if not jar.is_source and not jar.owner.workspace_root:
+                    edges[label_name(jar.owner)] = True
+    edges.pop(label_name(target.label), None)
+    return module_graph_json([module_graph_project(
+        target.label,
+        testonly = getattr(ctx.rule.attr, "testonly", False),
+        srcs = srcs,
+        project_deps = sorted(edges.keys()),
+        exports = project_labels(ctx.rule.attr, ["exports"]),
+    )])
+
 def _string(ctx, attr):
     return getattr(ctx.attr, attr)[BuildSettingInfo].value
 
@@ -161,6 +207,15 @@ def _krit_aspect_impl(target, ctx):
     # krit_project_report runs those once over the whole build.
     if _string(ctx, "_scope") == "file":
         krit_args += ["--only-scope", "file"]
+    else:
+        krit_args += ["--disable-rules", ",".join(_WHOLE_GRAPH_RULES)]
+        if not target.label.workspace_root:
+            # The action sees no BUILD files; module-aware rules read the
+            # target's edges from this model instead (#2217).
+            graph = ctx.actions.declare_file(name + ".krit-graph/module-graph.json")
+            ctx.actions.write(output = graph, content = _module_graph(target, ctx, srcs))
+            krit_args += ["--module-graph-model", graph.path]
+            inputs.append(graph)
     krit_args += sdk_level_args(
         _flag(ctx, "_min_sdk"),
         _flag(ctx, "_target_sdk"),
@@ -308,6 +363,9 @@ Flags:
   target has findings (with the default `--run_validations`).
 - `--@krit//:scope=all`: also run krit's project-scope rules in each
   target's action (the default `file` leaves them to krit_project_report).
+  Module-aware rules then read a module graph of the target and the targets
+  it compiles against (`--module-graph-model`); those that need a module's
+  consumers or the whole build, such as ModuleDeadCode, are skipped there.
 - `--@krit//:custom_rules=//tools/krit:rules`: Kotlin custom rules
   (krit-rule-api) to load with `--custom-rule-jars`; a `kt_jvm_library` or
   `java_library` gives its own jar, a filegroup its `.jar` files. The jars

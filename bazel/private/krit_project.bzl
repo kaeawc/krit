@@ -34,7 +34,7 @@ load("@rules_java//java/common:java_common.bzl", "java_common")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 load(":android.bzl", "resource_dirs_build_file", "sdk_level_args")
 load(":custom_rules.bzl", "custom_rule_jars", "custom_rule_jars_arg")
-load(":model.bzl", "label_name")
+load(":model.bzl", "module_graph_json", "module_graph_project", "project_labels")
 load(":toolchain.bzl", "KRIT_TOOLCHAIN_TYPE")
 
 _SOURCE_EXTENSIONS = ["kt", "kts", "java"]
@@ -50,17 +50,6 @@ _KritProjectSourcesInfo = provider(
 )
 
 _DEP_ATTRS = ["deps", "exports", "runtime_deps", "associates", "srcs"]
-
-# The labels of the main-repository JVM targets in attrs: projectDeps, as
-# krit_model_aspect writes them, from deps, exports and associates; exports
-# alone for the targets a dependent compiles against through this one.
-def _project_labels(rule_attr, attrs):
-    labels = {}
-    for attr in attrs:
-        for dep in getattr(rule_attr, attr, None) or []:
-            if type(dep) == "Target" and JavaInfo in dep and not dep.label.workspace_root:
-                labels[label_name(dep.label)] = True
-    return sorted(labels.keys())
 
 def _project_sources_aspect_impl(target, ctx):
     srcs, manifests, resources, projects = [], [], [], []
@@ -78,19 +67,17 @@ def _project_sources_aspect_impl(target, ctx):
         # The target in the module graph model, so krit has the Bazel target
         # graph that the action's missing BUILD files would give it (#1694).
         # A target with no sources (an exports-only facade) is a node too, so
-        # the edges through it hold.
+        # the edges through it hold. projectDeps come from deps, exports and
+        # associates, as krit_model_aspect writes them; exports alone are the
+        # targets a dependent compiles against through this one.
         if JavaInfo in target:
-            projects = [json.encode({
-                "path": label_name(target.label),
-                "dir": target.label.package or ".",
-                "sourceSets": [{
-                    "name": label_name(target.label),
-                    "kind": "test" if getattr(ctx.rule.attr, "testonly", False) else "main",
-                    "sourceFiles": sorted([f.path for f in srcs]),
-                    "projectDeps": _project_labels(ctx.rule.attr, ["deps", "exports", "associates"]),
-                    "exports": _project_labels(ctx.rule.attr, ["exports"]),
-                }],
-            })]
+            projects = [module_graph_project(
+                target.label,
+                testonly = getattr(ctx.rule.attr, "testonly", False),
+                srcs = srcs,
+                project_deps = project_labels(ctx.rule.attr, ["deps", "exports", "associates"]),
+                exports = project_labels(ctx.rule.attr, ["exports"]),
+            )]
     deps = []
     for attr in _DEP_ATTRS:
         for dep in getattr(ctx.rule.attr, attr, None) or []:
@@ -147,7 +134,7 @@ def _krit_project_report_impl(ctx):
         model = ctx.actions.declare_file(ctx.label.name + ".krit-project/module-graph.json")
         ctx.actions.write(
             output = model,
-            content = '{"schema": 2, "projects": [' + ", ".join(sorted(projects)) + "]}\n",
+            content = module_graph_json(projects),
         )
         inputs.append(model)
 

@@ -135,3 +135,44 @@ func TestLintSourceFileClassesAreSharedPerRun(t *testing.T) {
 		}
 	}
 }
+
+// A class declared in two source sets (src/debug and src/release) extends PreferenceActivity when any of its
+// declarations does, directly or through a base class declared twice, whatever order the files come in (#2223).
+func TestActivityPreferenceFacts_DuplicateClassAnyDeclarationExtends(t *testing.T) {
+	dir := t.TempDir()
+	parse := func(rel, body string) *scanner.File {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f, err := scanner.ParseFile(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	debug := parse("debug/Screens.kt", "package com.a\n\nimport android.preference.PreferenceActivity\n\n"+
+		"open class Settings : PreferenceActivity()\nopen class Base : PreferenceActivity()\n")
+	release := parse("release/Screens.kt", "package com.a\n\nimport android.app.Activity\n\n"+
+		"open class Settings : Activity()\nopen class Base : Activity()\n")
+	leaf := parse("main/Leaf.kt", "package com.a\n\nclass Leaf : Base()\nclass Plain\n")
+	want := map[string]bool{"com.a.Settings": true, "com.a.Base": true, "com.a.Leaf": true, "com.a.Plain": false}
+	for name, files := range map[string][]*scanner.File{
+		"debug first":   {debug, release, leaf},
+		"release first": {release, debug, leaf},
+		"leaf first":    {leaf, release, debug},
+	} {
+		facts := ComputeActivityPreferenceFacts(files)
+		for fqn, w := range want {
+			if got, ok := facts[fqn]; !ok || got != w {
+				t.Errorf("%s: fact for %s = %v (present %v), want %v", name, fqn, got, ok, w)
+			}
+		}
+		if len(facts) != len(want) {
+			t.Errorf("%s: facts %v, want %v", name, facts, want)
+		}
+	}
+}

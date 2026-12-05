@@ -104,10 +104,26 @@ func ComputeActivityPreferenceFactsForRun(files []*scanner.File) map[string]bool
 	return activityPreferenceFacts(lintSourceClasses(files))
 }
 
+// activityPreferenceFacts reads every declaration, not the one idx.classes kept for each FQN. A class declared in
+// two source sets extends PreferenceActivity when any declaration does (some build variant is then exposed), and
+// the facts do not depend on file order.
 func activityPreferenceFacts(idx *lintSourceIndex) map[string]bool {
-	facts := make(map[string]bool, len(idx.classes))
-	for fqn, c := range idx.classes {
-		facts[fqn] = preferenceChainReaches(c.decl, idx.byFQN, map[string]bool{})
+	decls := make(map[string][]*preferenceClassDecl, len(idx.classes))
+	for _, fc := range idx.files {
+		for _, c := range fc.classes {
+			decls[c.decl.fqn] = append(decls[c.decl.fqn], c.decl)
+		}
+	}
+	facts := make(map[string]bool, len(decls))
+	for fqn, ds := range decls {
+		reaches := false
+		for _, d := range ds {
+			if preferenceChainReaches(d, idx.byFQN, decls, map[*preferenceClassDecl]bool{}) {
+				reaches = true
+				break
+			}
+		}
+		facts[fqn] = reaches
 	}
 	return facts
 }
@@ -166,18 +182,20 @@ func preferenceDirectSupers(file *scanner.File, idx uint32) []string {
 	return supers
 }
 
-func preferenceChainReaches(d *preferenceClassDecl, byFQN map[string]*preferenceClassDecl, seen map[string]bool) bool {
-	if seen[d.fqn] {
+func preferenceChainReaches(d *preferenceClassDecl, byFQN map[string]*preferenceClassDecl, decls map[string][]*preferenceClassDecl, seen map[*preferenceClassDecl]bool) bool {
+	if seen[d] {
 		return false
 	}
-	seen[d.fqn] = true
+	seen[d] = true
 	for _, super := range d.supers {
 		fqn := resolvePreferenceSuper(d, super, byFQN)
 		if fqn == preferenceActivityFQN {
 			return true
 		}
-		if next := byFQN[fqn]; next != nil && preferenceChainReaches(next, byFQN, seen) {
-			return true
+		for _, next := range decls[fqn] {
+			if preferenceChainReaches(next, byFQN, decls, seen) {
+				return true
+			}
 		}
 	}
 	return false

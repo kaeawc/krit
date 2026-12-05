@@ -235,6 +235,18 @@ class OracleDispatchTest {
     }
 
     @Test
+    fun extractStringArrayIgnoresBracketsInsideStrings() {
+        val json = """{"compilerPluginClasspathPlain":["/twins/[cache]/x-2.4.21.jar","/a\"]b/y.jar"],"after":["z"]}"""
+        assertEquals(
+            listOf("/twins/[cache]/x-2.4.21.jar", "/a\"]b/y.jar"),
+            extractStringArray(json, "compilerPluginClasspathPlain"),
+        )
+        assertEquals(listOf("z"), extractStringArray(json, "after"))
+        assertEquals(emptyList(), extractStringArray("""{"k": [ ]}""", "k"))
+        assertEquals(null, extractStringArray("""{"other":["v"]}""", "k"))
+    }
+
+    @Test
     fun goDaemonStringFileMissUsesSiblingSourcesForCompilerDiagnostics() {
         // Regression for the <=8-miss path in internal/oracle/runMissAnalysis.
         // Only B.kt is a miss, but resolving its receiver type requires A.kt

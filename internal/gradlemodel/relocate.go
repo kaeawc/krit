@@ -133,6 +133,7 @@ func relocateProject(project *Project, rewrites []relocation) {
 		all(set.FriendPaths)
 		if set.Kotlin != nil {
 			all(set.Kotlin.CompilerPluginClasspath)
+			all(set.Kotlin.CompilerPluginClasspathPlain)
 			// `plugin:<id>:<key>=<value>`: a file option (KGP's FilesSubpluginOption, such
 			// as Compose's stabilityConfigurationPath) holds an absolute path.
 			for i, option := range set.Kotlin.CompilerPluginOptions {

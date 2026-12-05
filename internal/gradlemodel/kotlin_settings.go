@@ -30,6 +30,10 @@ type KotlinOptions struct {
 	// CompilerPlugins). Absent in a model exported before they existed.
 	CompilerPluginClasspath []string `json:"compilerPluginClasspath,omitempty"`
 	CompilerPluginOptions   []string `json:"compilerPluginOptions,omitempty"`
+	// CompilerPluginClasspathPlain are the plain (non-embeddable) twins of the
+	// embeddable jars in CompilerPluginClasspath that Gradle resolved (#1725).
+	// Absent when none resolved or in a model exported before they existed.
+	CompilerPluginClasspathPlain []string `json:"compilerPluginClasspathPlain,omitempty"`
 }
 
 // KotlinSettings is the effective, allowlist-filtered set of Kotlin compiler
@@ -515,6 +519,7 @@ func ResolveKotlinSettings(opts *KotlinOptions) KotlinSettings {
 	s.OptIns = sortedUnique(append(optIns, parsed.optIns...))
 
 	plugins, notes, rejected := ResolveCompilerPlugins(opts.CompilerPluginClasspath, opts.CompilerPluginOptions)
+	plugins.PlainTwins = pairedPlainTwins(plugins.Classpath, opts.CompilerPluginClasspathPlain)
 	s.Plugins = plugins
 	s.Notes = append(s.Notes, notes...)
 	s.Rejected = append(s.Rejected, rejected...)

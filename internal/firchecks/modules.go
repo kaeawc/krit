@@ -42,6 +42,9 @@ type ModuleSpec struct {
 	// Kotlin compiler plugins (gradlemodel.CompilerPlugins).
 	CompilerPluginClasspath []string `json:"compilerPluginClasspath,omitempty"`
 	CompilerPluginOptions   []string `json:"compilerPluginOptions,omitempty"`
+	// CompilerPluginClasspathPlain are the plain twins of the module's
+	// embeddable plugin jars (gradlemodel.CompilerPlugins.PlainTwins).
+	CompilerPluginClasspathPlain []string `json:"compilerPluginClasspathPlain,omitempty"`
 	// ContextSourceRoots are compiled with the module but belong to other modules: dependencies that
 	// have no built output. Their files are not checked as this module's.
 	ContextSourceRoots []string `json:"contextSourceRoots,omitempty"`
@@ -131,8 +134,9 @@ func ModuleSpecsFromModel(m *gradlemodel.Model) []ModuleSpec {
 				CompilerArgs:         nonNil(kotlin.CompilerArgs()),
 				JVMTarget:            s.JvmTarget,
 				// Like the compiler arguments, a module's plugins are its own.
-				CompilerPluginClasspath: withEmbeddableCompiler(kotlin.Plugins.Classpath, embeddableCompiler),
-				CompilerPluginOptions:   kotlin.Plugins.Options,
+				CompilerPluginClasspath:      withEmbeddableCompiler(kotlin.Plugins.Classpath, embeddableCompiler),
+				CompilerPluginOptions:        kotlin.Plugins.Options,
+				CompilerPluginClasspathPlain: kotlin.Plugins.PlainTwins,
 			}
 			for _, dep := range s.ProjectDeps {
 				if id, ok := mainOf[dep]; ok && id != spec.ID {

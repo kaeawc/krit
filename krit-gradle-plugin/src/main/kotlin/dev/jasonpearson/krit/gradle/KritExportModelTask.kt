@@ -32,6 +32,44 @@ internal const val MODEL_GENERATOR = "krit-gradle-plugin"
 internal fun pickAndroidVariant(available: List<String>, requested: String): String? =
     available.firstOrNull { it == requested } ?: available.sorted().firstOrNull()
 
+/** `-embeddable-<version>.jar`, the file name tail of an embeddable compiler plugin build. */
+private val EMBEDDABLE_JAR = Regex("^(.+)-embeddable-([0-9][^/]*)\\.jar$")
+
+/**
+ * The Kotlin compiler plugins `org.jetbrains.kotlin` publishes both as `<name>-embeddable` (which KGP puts on the
+ * plugin classpath) and as a plain `<name>` build for the plain compiler krit-fir embeds. Only these get a twin: any
+ * other `-embeddable` jar is a third party's or has no plain build (Parcelize has no embeddable build, DataFrame no
+ * plain one), and KGP's scripting support is filtered out by krit anyway.
+ */
+private val PLAIN_TWIN_ARTIFACTS = setOf(
+    "kotlin-allopen-compiler-plugin",
+    "kotlin-assignment-compiler-plugin",
+    "kotlin-atomicfu-compiler-plugin",
+    "kotlin-compose-compiler-plugin",
+    "kotlin-lombok-compiler-plugin",
+    "kotlin-noarg-compiler-plugin",
+    "kotlin-power-assert-compiler-plugin",
+    "kotlin-sam-with-receiver-compiler-plugin",
+    "kotlin-serialization-compiler-plugin",
+    "kotlinx-js-plain-objects-compiler-plugin",
+)
+
+/**
+ * The plain (non-embeddable) twin of an embeddable Kotlin compiler plugin jar named [fileName], as
+ * `org.jetbrains.kotlin:<name>:<version>`: `kotlin-compose-compiler-plugin-embeddable-2.4.21.jar` has
+ * `org.jetbrains.kotlin:kotlin-compose-compiler-plugin:2.4.21`. Null for a jar not in [PLAIN_TWIN_ARTIFACTS] (#1725).
+ */
+internal fun plainTwinCoordinates(fileName: String): String? {
+    val match = EMBEDDABLE_JAR.matchEntire(fileName) ?: return null
+    val (name, version) = match.destructured
+    if (name !in PLAIN_TWIN_ARTIFACTS) return null
+    return "org.jetbrains.kotlin:$name:$version"
+}
+
+/** The file name a resolved twin of [fileName] has in a Maven layout, or null. */
+internal fun plainTwinFileName(fileName: String): String? =
+    plainTwinCoordinates(fileName)?.split(':')?.let { (_, name, version) -> "$name-$version.jar" }
+
 internal fun bootClasspathPaths(files: List<File>): List<String> =
     files.map(::modelPath).distinct().sorted()
 
@@ -66,6 +104,9 @@ abstract class KritModelSourceSet {
     // The compile task's compiler plugin jars (in KGP's order) and `plugin:<id>:<key>=<value>` options.
     @get:Classpath abstract val kotlinCompilerPluginClasspath: ConfigurableFileCollection
     @get:Input abstract val kotlinCompilerPluginOptions: ListProperty<String>
+    // The plain twins of the embeddable jars in kotlinCompilerPluginClasspath that resolved (#1725); a twin that did
+    // not resolve is absent.
+    @get:Classpath abstract val kotlinCompilerPluginClasspathPlain: ConfigurableFileCollection
 }
 
 /** The stamp `krit gradle-model key --write` leaves next to the models (gradlemodel.InputsKeyFile). */
@@ -132,7 +173,7 @@ abstract class KritExportModelTask : DefaultTask() {
                         // Order is kept: it is the order KGP hands plugins and options to the compiler.
                         "compilerPluginClasspath" to sourceSet.kotlinCompilerPluginClasspath.files.map(::modelPath).distinct(),
                         "compilerPluginOptions" to sourceSet.kotlinCompilerPluginOptions.getOrElse(emptyList()),
-                    )
+                    ).also { kotlin -> plainTwins(sourceSet)?.let { kotlin["compilerPluginClasspathPlain"] = it } }
                 }
             }
         }
@@ -152,6 +193,27 @@ abstract class KritExportModelTask : DefaultTask() {
             "projects" to listOf(entry),
         ))
         removeModelsOfProjectsThatLeftTheBuild(output.parentFile)
+    }
+
+    /**
+     * The resolved plain twins of [sourceSet]'s embeddable plugin jars, or null when none resolved, so a model without
+     * twins is unchanged. Each embeddable jar whose twin did not resolve (offline, or not in the build's repositories)
+     * is logged at info level; krit-fir then has only the embeddable jar.
+     */
+    private fun plainTwins(sourceSet: KritModelSourceSet): List<String>? {
+        val twins = sourceSet.kotlinCompilerPluginClasspathPlain.files
+        val names = twins.mapTo(HashSet()) { it.name }
+        sourceSet.kotlinCompilerPluginClasspath.files.forEach { jar ->
+            val twin = plainTwinFileName(jar.name)
+            if (twin != null && twin !in names) {
+                logger.info(
+                    "krit: no plain twin of {} resolved ({}); krit-fir gets the embeddable jar only",
+                    jar.name,
+                    plainTwinCoordinates(jar.name),
+                )
+            }
+        }
+        return twins.map(::modelPath).distinct().takeIf { it.isNotEmpty() }
     }
 
     /**

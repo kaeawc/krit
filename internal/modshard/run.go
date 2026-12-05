@@ -763,6 +763,13 @@ func unitKey(u Unit, jarPath string, ident *identities, check *checkContext) (st
 		add(ident.of(p))
 	}
 	add(u.Spec.CompilerPluginOptions...)
+	// Only when there are any, so a unit without twins keeps its key.
+	if len(u.Spec.CompilerPluginClasspathPlain) > 0 {
+		add("|plainTwins")
+		for _, p := range u.Spec.CompilerPluginClasspathPlain {
+			add(ident.of(p))
+		}
+	}
 	add("|classpath")
 	for _, p := range u.Spec.Classpath {
 		add(ident.of(p))

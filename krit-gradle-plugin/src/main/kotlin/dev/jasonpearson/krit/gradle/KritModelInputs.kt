@@ -18,7 +18,8 @@ import java.io.File
  * `@Classpath` input.
  */
 internal object KritModelInputs {
-    private val CLASSPATH_KEYS = setOf("classpath", "bootClasspath", "generatedClasspath", "compilerPluginClasspath")
+    private val CLASSPATH_KEYS =
+        setOf("classpath", "bootClasspath", "generatedClasspath", "compilerPluginClasspath", "compilerPluginClasspathPlain")
     private const val ROOT = "\$ROOT"
     private const val GRADLE_CACHES = "\$GRADLE_CACHES"
     private const val GRADLE_USER_HOME = "\$GRADLE_USER_HOME"

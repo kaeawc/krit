@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
+import org.jetbrains.kotlin.config.KotlinCompilerVersion
 import org.jetbrains.kotlin.config.Services
 import java.io.File
 import java.nio.file.Files
@@ -25,12 +26,20 @@ import java.util.concurrent.ConcurrentHashMap
  * cannot load the whole set (a plugin built for an incompatible compiler, or an embeddable build that refers to
  * relocated IntelliJ classes, like the embeddable Compose plugin), each plugin it cannot load is left out with a
  * warning naming it and the others are kept, so one plugin never takes kotlinx.serialization or Metro with it (#1598).
+ * An embeddable jar that does not load is retried as its plain twin from [plainTwins], when the Gradle model exported
+ * one (#1725), but only when the twin's Kotlin major.minor version is the embedded compiler's; the twin then stands in
+ * for it. krit-fir never downloads a twin.
  */
 data class CompilerPlugins(
     val classpath: List<String> = emptyList(),
     val options: List<String> = emptyList(),
     /** What was not applied and why; never part of [identity]. */
     val warnings: List<String> = emptyList(),
+    /**
+     * Non-embeddable builds of embeddable jars in [classpath], paired by file name
+     * (`x-embeddable-1.0.jar` with `x-1.0.jar`). Only [verified] uses them, so a verified set has none.
+     */
+    val plainTwins: List<String> = emptyList(),
 ) {
     /** True when no plugin would be loaded. */
     val isEmpty: Boolean get() = classpath.isEmpty()
@@ -40,12 +49,14 @@ data class CompilerPlugins(
      * [addTo] puts each jar's file identity into a compile key.
      */
     val identity: String
-        get() = if (isEmpty) "" else "plugins=" + classpath.joinToString("\u001f") + "|options=" + options.joinToString("\u001f")
+        get() = if (isEmpty) "" else "plugins=" + classpath.joinToString("\u001f") + "|options=" + options.joinToString("\u001f") +
+            (if (plainTwins.isEmpty()) "" else "|plainTwins=" + plainTwins.joinToString("\u001f"))
 
     /** Adds the plugin set to a compile key: every jar's file identity (path, size, mtime, entry CRCs) and every option. */
     internal fun addTo(builder: FingerprintBuilder): FingerprintBuilder {
         if (isEmpty) return builder
         for (jar in classpath) builder.addFileIdentity("compilerPlugin", jar)
+        for (jar in plainTwins) builder.addFileIdentity("compilerPluginPlainTwin", jar)
         return builder.add("compilerPluginOptions", options)
     }
 
@@ -63,9 +74,15 @@ data class CompilerPlugins(
      * against. Each jar left out gets a warning saying why; the result is the empty set when none loads. A probe is one
      * frontend-only compile of a one-line file, run once per plugin set (by jar identity and options) per process, so
      * a set that loads costs one probe and one that does not about one more per jar and pass.
+     *
+     * An embeddable jar that does not load is probed again as its plain twin ([plainTwins]); a twin that loads is
+     * kept in its place, so the verified set, and every compile key built from it, names the twin. A twin built for
+     * another Kotlin major.minor than the embedded compiler is not tried: the probe exercises registration only, and
+     * such a twin can register and then break on the compiler APIs its checkers call.
      */
     fun verified(classpath: List<String>): CompilerPlugins {
-        if (isEmpty || probeCached(this, classpath).isEmpty()) return this
+        val probed = CompilerPlugins(this.classpath, options)
+        if (isEmpty || probeCached(probed, classpath).isEmpty()) return probed.copy(warnings = warnings)
         val kept = ArrayList<String>()
         val failures = LinkedHashMap<String, String>()
         var pending = this.classpath
@@ -73,12 +90,25 @@ data class CompilerPlugins(
             val before = kept.size
             val retry = ArrayList<String>()
             for (jar in pending) {
-                val failure = probeCached(copy(classpath = kept + jar), classpath)
-                if (failure.isEmpty()) {
-                    kept += jar
+                val failure = probeCached(probed.copy(classpath = kept + jar), classpath)
+                val twin = if (failure.isEmpty()) null else plainTwinOf(jar)
+                val skew = twin?.let { twinVersionSkew(File(jar).name, KotlinCompilerVersion.VERSION) }
+                val twinFailure = if (twin == null || skew != null) {
+                    null
                 } else {
-                    failures[jar] = failure
-                    retry += jar
+                    probeCached(probed.copy(classpath = kept + twin), classpath)
+                }
+                when {
+                    failure.isEmpty() -> kept += jar
+                    twin != null && twinFailure == "" -> kept += twin
+                    else -> {
+                        failures[jar] = when {
+                            twin == null -> failure
+                            skew != null -> "$failure; its plain twin ${File(twin).name} was not tried: $skew"
+                            else -> "$failure; its plain twin ${File(twin).name} did not load either: $twinFailure"
+                        }
+                        retry += jar
+                    }
                 }
             }
             pending = retry
@@ -91,8 +121,42 @@ data class CompilerPlugins(
         return loaded.copy(warnings = warnings + dropped)
     }
 
+    /** The plain twin of embeddable [jar] in [plainTwins], or null. */
+    private fun plainTwinOf(jar: String): String? {
+        val name = plainTwinName(File(jar).name) ?: return null
+        return plainTwins.firstOrNull { File(it).name == name }
+    }
+
     companion object {
         val EMPTY = CompilerPlugins()
+
+        /** `x-1.0.jar` for an embeddable `x-embeddable-1.0.jar`, else null. */
+        internal fun plainTwinName(embeddable: String): String? {
+            val at = embeddable.lastIndexOf(EMBEDDABLE)
+            if (at <= 0) return null
+            return embeddable.substring(0, at) + "-" + embeddable.substring(at + EMBEDDABLE.length)
+        }
+
+        private const val EMBEDDABLE = "-embeddable-"
+
+        private val MAJOR_MINOR = Regex("^(\\d+)\\.(\\d+)(?:[.-]|$)")
+
+        /**
+         * Why the plain twin of embeddable jar [embeddable] does not suit a compiler at [compilerVersion], or null when
+         * the version in the jar's name (`x-embeddable-<version>.jar`, Gradle's cache layout) has the same major.minor.
+         * A name without a readable version does not suit either.
+         */
+        internal fun twinVersionSkew(embeddable: String, compilerVersion: String): String? {
+            val at = embeddable.lastIndexOf(EMBEDDABLE)
+            val version = if (at <= 0) "" else embeddable.substring(at + EMBEDDABLE.length).removeSuffix(".jar")
+            val twin = MAJOR_MINOR.find(version)?.destructured?.let { (major, minor) -> "$major.$minor" }
+            val compiler = MAJOR_MINOR.find(compilerVersion)?.destructured?.let { (major, minor) -> "$major.$minor" }
+            return when {
+                twin == null -> "its Kotlin version is not in its name"
+                twin != compiler -> "it is for Kotlin $twin, and krit-fir embeds Kotlin $compilerVersion"
+                else -> null
+            }
+        }
 
         private val OPTION = Regex("^plugin:[^:=\\s]+:[^=\\s:]+=.*$", RegexOption.DOT_MATCHES_ALL)
 
@@ -113,35 +177,62 @@ data class CompilerPlugins(
 
         /**
          * The plugin set of [classpath] jars and [options], validated: missing jars and malformed options are
-         * dropped with a warning, duplicates are removed, and options without any jar are not applied.
+         * dropped with a warning, duplicates are removed, and options without any jar are not applied. [plainTwins]
+         * keeps only the existing twins of embeddable jars in the set.
          */
-        fun of(classpath: List<String>, options: List<String>): CompilerPlugins {
+        fun of(
+            classpath: List<String>,
+            options: List<String>,
+            plainTwins: List<String> = emptyList(),
+        ): CompilerPlugins {
             val warnings = mutableListOf<String>()
+            val jars = existingJars(classpath, warnings)
+            val applied = validOptions(options, warnings)
+            if (jars.isEmpty() && applied.isNotEmpty()) {
+                warnings += "ignoring ${applied.size} compiler plugin option(s): no compiler plugin jar was supplied"
+                applied.clear()
+            }
+            return CompilerPlugins(jars, applied, warnings, existingTwins(plainTwins, jars))
+        }
+
+        /** The absolute paths of the [classpath] entries that exist, once each; each missing one adds a warning. */
+        private fun existingJars(classpath: List<String>, warnings: MutableList<String>): List<String> {
             val jars = LinkedHashSet<String>()
             for (raw in classpath) {
                 val entry = raw.trim()
                 if (entry.isEmpty()) continue
                 val file = File(entry)
-                if (!file.isFile && !file.isDirectory) {
+                if (file.isFile || file.isDirectory) {
+                    jars += file.absolutePath
+                } else {
                     warnings += "ignoring compiler plugin $entry (not found)"
-                    continue
                 }
-                jars += file.absolutePath
             }
+            return jars.toList()
+        }
+
+        /** The well-formed [options], once each; each malformed one adds a warning. */
+        private fun validOptions(options: List<String>, warnings: MutableList<String>): MutableList<String> {
             val applied = mutableListOf<String>()
             for (raw in options) {
                 val option = raw.trim()
                 if (option.isEmpty()) continue
                 when {
-                    !OPTION.matches(option) -> warnings += "ignoring compiler plugin option $option (expected plugin:<id>:<key>=<value>)"
+                    !OPTION.matches(option) ->
+                        warnings += "ignoring compiler plugin option $option (expected plugin:<id>:<key>=<value>)"
                     option !in applied -> applied += option
                 }
             }
-            if (jars.isEmpty() && applied.isNotEmpty()) {
-                warnings += "ignoring ${applied.size} compiler plugin option(s): no compiler plugin jar was supplied"
-                applied.clear()
-            }
-            return CompilerPlugins(jars.toList(), applied, warnings)
+            return applied
+        }
+
+        /** The existing [plainTwins] whose names pair with an embeddable jar in [jars], as absolute paths. */
+        private fun existingTwins(plainTwins: List<String>, jars: List<String>): List<String> {
+            val twinNames = jars.mapNotNullTo(HashSet()) { plainTwinName(File(it).name) }
+            return plainTwins.map { it.trim() }
+                .filter { it.isNotEmpty() && File(it).name in twinNames && File(it).isFile }
+                .map { File(it).absolutePath }
+                .distinct()
         }
 
         private fun probe(plugins: CompilerPlugins, classpath: List<String>): String {

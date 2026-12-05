@@ -150,3 +150,20 @@ func TestKotlinLaunchArgsRenderFriendPaths(t *testing.T) {
 		t.Fatalf("daemon launch args = %v", got)
 	}
 }
+
+// Plain twins of embeddable plugin jars (#1725) follow the plugins as
+// `--compiler-plugin-plain`, absolute, and only when there are any.
+func TestKotlinLaunchArgsRenderPlainTwins(t *testing.T) {
+	dir := t.TempDir()
+	fir := writeJar(t, dir, "fir.jar", "dev/jasonpearson/krit/fir/runner/KotlinCompilerSettings.class", "dev/jasonpearson/krit/fir/runner/CompilerPlugins.class")
+	plugins := gradlemodel.CompilerPlugins{Classpath: []string{"/plugins/kotlin-x-plugin-embeddable-2.4.21.jar"}}
+	without := KotlinLaunchArgs(fir, gradlemodel.KotlinSettings{Plugins: plugins})
+	if want := []string{"--compiler-plugin", "/plugins/kotlin-x-plugin-embeddable-2.4.21.jar"}; !reflect.DeepEqual(without, want) {
+		t.Fatalf("without twins = %v", without)
+	}
+	plugins.PlainTwins = []string{"/plugins/kotlin-x-plugin-2.4.21.jar"}
+	with := KotlinLaunchArgs(fir, gradlemodel.KotlinSettings{Plugins: plugins})
+	if want := append(append([]string{}, without...), "--compiler-plugin-plain", "/plugins/kotlin-x-plugin-2.4.21.jar"); !reflect.DeepEqual(with, want) {
+		t.Fatalf("with twins = %v want %v", with, want)
+	}
+}

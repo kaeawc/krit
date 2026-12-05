@@ -290,3 +290,73 @@ func TestIncrementalPlanStringCarriesTheSliceFallbackDetail(t *testing.T) {
 		t.Fatalf("plan = %q", got)
 	}
 }
+
+// The plain twins of embeddable plugin jars (#1725) reach krit-fir in a field
+// of their own, absolute, and only when there are any.
+func TestCheckRequestCarriesPlainTwins(t *testing.T) {
+	plugins := gradlemodel.CompilerPlugins{Classpath: []string{"plugins/kotlin-x-plugin-embeddable-2.4.21.jar"}}
+	without, _, err := encodeCheckRequest(7, []fileRef{{Path: "/p/A.kt"}}, nil, nil, nil, nil, FileFacts{}, CompileTarget{Kotlin: gradlemodel.KotlinSettings{Plugins: plugins}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(without), "compilerPluginClasspathPlain") {
+		t.Fatalf("absent twins must be omitted: %s", without)
+	}
+	plugins.PlainTwins = []string{"plugins/kotlin-x-plugin-2.4.21.jar"}
+	with, _, err := encodeCheckRequest(7, []fileRef{{Path: "/p/A.kt"}}, nil, nil, nil, nil, FileFacts{}, CompileTarget{Kotlin: gradlemodel.KotlinSettings{Plugins: plugins}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req struct {
+		Plain []string `json:"compilerPluginClasspathPlain"`
+	}
+	if err := json.Unmarshal(with, &req); err != nil {
+		t.Fatal(err)
+	}
+	abs, _ := filepath.Abs("plugins/kotlin-x-plugin-2.4.21.jar")
+	if !reflect.DeepEqual(req.Plain, []string{abs}) {
+		t.Fatalf("twins = %v", req.Plain)
+	}
+	if got, want := strings.Replace(string(with), `,"compilerPluginClasspathPlain":["`+abs+`"]`, "", 1), string(without); got != want {
+		t.Fatalf("the twin field is the only difference:\n%s\n%s", got, want)
+	}
+}
+
+func TestModuleSpecsFromModelCarryPlainTwins(t *testing.T) {
+	root := t.TempDir()
+	embeddable := filepath.Join(root, "kotlin-x-plugin-embeddable-2.4.21.jar")
+	plain := filepath.Join(root, "kotlin-x-plugin-2.4.21.jar")
+	for _, jar := range []string{embeddable, plain} {
+		if err := os.WriteFile(jar, []byte("jar"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(root, "model")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"schema":2,"projects":[{"path":":p","dir":%q,"sourceSets":[
+		{"name":"main","kind":"main","kotlin":{"compilerPluginClasspath":[%q],"compilerPluginClasspathPlain":[%q]}},
+		{"name":"test","kind":"test","kotlin":{"compilerPluginClasspath":[%q]}}]}]}`, root, embeddable, plain, embeddable)
+	if err := os.WriteFile(filepath.Join(dir, "p.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	model, _, err := gradlemodel.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]ModuleSpec{}
+	for _, s := range ModuleSpecsFromModel(model) {
+		by[s.ID] = s
+	}
+	if main := by[":p:main"]; !reflect.DeepEqual(main.CompilerPluginClasspathPlain, []string{plain}) {
+		t.Fatalf("main = %+v", main)
+	}
+	test, err := json.Marshal(by[":p:test"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(test), "compilerPluginClasspathPlain") {
+		t.Fatalf("a module without twins omits the field: %s", test)
+	}
+}

@@ -201,8 +201,24 @@ krit {
     exportGenerated = false  // default: export declared paths without running code generation
     androidVariant = "debug" // default; choose another Android variant if needed
     exportTests = true       // default; false exports (and resolves) production source sets only
+    resolvePlainPluginTwins = true // unset by default; see below
 }
 ```
+
+The export also resolves the plain twins of JetBrains' embeddable compiler plugin jars (the
+Compose plugin's, for example) from the project's repositories, so krit-fir can load them. A twin
+that does not resolve is left out without failing the export. Dependency verification
+(`gradle/verification-metadata.xml`) changes this:
+
+- Strict verification (the default mode) never resolves twins, even with
+  `resolvePlainPluginTwins = true`, because Gradle keeps a rejected twin's failure for the whole
+  build. An info line says so; `--dependency-verification lenient` or `off` allows them.
+- Lenient verification resolves them only with `resolvePlainPluginTwins = true` or
+  `-Pkrit.resolvePlainPluginTwins=true`.
+- Without verification they resolve unless the setting is `false`. `false` never resolves them.
+
+Gradle reads that file only at the build tree root (the root build's settings directory), so an
+included build follows the root build's verification.
 
 With `exportTests = false`, test sources that a scan still reads (`kritCheck`'s default
 `src/test/kotlin`, `kritCheckTest`, `kritCheckAll`) get no classpath from the model, so FIR

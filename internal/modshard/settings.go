@@ -35,7 +35,9 @@ type settingsGroup struct {
 	// args, plugins and options are the group's compiler arguments and
 	// compiler plugins, the same for every unit.
 	args, plugins, options []string
-	jvmTarget, platform    string
+	// twins are the plain twins of the group's embeddable plugin jars.
+	twins               []string
+	jvmTarget, platform string
 }
 
 func (g *settingsGroup) label() string {
@@ -79,6 +81,11 @@ func settingsKey(spec firchecks.ModuleSpec) string {
 	parts = append(parts, sortedCopy(spec.CompilerPluginClasspath)...)
 	parts = append(parts, "|options")
 	parts = append(parts, spec.CompilerPluginOptions...)
+	// Only when there are any, so a unit without twins keeps its key.
+	if len(spec.CompilerPluginClasspathPlain) > 0 {
+		parts = append(parts, "|plainTwins")
+		parts = append(parts, sortedCopy(spec.CompilerPluginClasspathPlain)...)
+	}
 	return strings.Join(parts, "\x00")
 }
 
@@ -137,7 +144,8 @@ func groupBySettings(units []Unit) (groups []*settingsGroup, left []string) {
 		g := byKey[key]
 		if g == nil {
 			g = &settingsGroup{args: u.Spec.CompilerArgs, plugins: u.Spec.CompilerPluginClasspath,
-				options: u.Spec.CompilerPluginOptions, jvmTarget: u.Spec.JVMTarget, platform: u.Spec.Platform}
+				options: u.Spec.CompilerPluginOptions, twins: u.Spec.CompilerPluginClasspathPlain,
+				jvmTarget: u.Spec.JVMTarget, platform: u.Spec.Platform}
 			byKey[key] = g
 			groups = append(groups, g)
 		}
@@ -153,14 +161,15 @@ func groupBySettings(units []Unit) (groups []*settingsGroup, left []string) {
 func groupUnit(index int, g *settingsGroup) Unit {
 	first := g.units[0].Spec
 	spec := firchecks.ModuleSpec{
-		ID:                      fmt.Sprintf(":krit-settings-%d:group", index),
-		Platform:                first.Platform,
-		Kind:                    "main",
-		JVMTarget:               g.jvmTarget,
-		CompilerArgs:            slices.Clone(g.args),
-		CompilerPluginClasspath: slices.Clone(g.plugins),
-		CompilerPluginOptions:   slices.Clone(g.options),
-		DependsOn:               []string{},
+		ID:                           fmt.Sprintf(":krit-settings-%d:group", index),
+		Platform:                     first.Platform,
+		Kind:                         "main",
+		JVMTarget:                    g.jvmTarget,
+		CompilerArgs:                 slices.Clone(g.args),
+		CompilerPluginClasspath:      slices.Clone(g.plugins),
+		CompilerPluginOptions:        slices.Clone(g.options),
+		CompilerPluginClasspathPlain: slices.Clone(g.twins),
+		DependsOn:                    []string{},
 	}
 	if spec.CompilerArgs == nil {
 		spec.CompilerArgs = []string{}

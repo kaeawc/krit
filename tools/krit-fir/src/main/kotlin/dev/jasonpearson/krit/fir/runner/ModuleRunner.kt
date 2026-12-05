@@ -37,6 +37,8 @@ data class ModuleSpec(
      * targets sharing a directory do not share files. Files of [generatedSourceRoots] always compile.
      */
     val sourceFiles: List<String> = emptyList(),
+    /** Plain twins of the module's embeddable plugin jars ([CompilerPlugins.plainTwins]). */
+    val compilerPluginClasspathPlain: List<String> = emptyList(),
 ) {
     internal val edges get() = (dependsOn + friends).distinct()
     internal val roots get() = (sourceRoots + generatedSourceRoots + fragments.flatMap { it.sourceRoots }).distinct()
@@ -401,6 +403,7 @@ internal class ModuleRunner(
     /** The plugins of every module compiled together (one module, or a dependency cycle), in module order. */
     private fun componentPlugins(component: List<ModuleSpec>): CompilerPlugins = CompilerPlugins.of(
         component.flatMap { it.compilerPluginClasspath }, component.flatMap { it.compilerPluginOptions },
+        component.flatMap { it.compilerPluginClasspathPlain },
     )
 
     private fun reconcileOutputs() {
@@ -485,9 +488,12 @@ internal class ModuleRunner(
                 module.classpath, module.dependsOn, module.friends, args.getValue(module.id), module.jvmTarget,
                 module.fragments.map { listOf(it.name, it.sourceRoots, it.refines) },
                 module.compilerPluginClasspath, module.compilerPluginOptions, module.sourceFiles))
+            // Only when there are any, so a module without twins keeps its key.
+            if (module.compilerPluginClasspathPlain.isNotEmpty()) value(module.compilerPluginClasspathPlain)
             sources.getValue(module.id).forEach { content(File(it)) }
             module.classpath.forEach { content(File(it), true) }
             module.compilerPluginClasspath.forEach { content(File(it), true) }
+            module.compilerPluginClasspathPlain.forEach { content(File(it), true) }
         }
         return hash.digest().joinToString("") { "%02x".format(it) }
     }

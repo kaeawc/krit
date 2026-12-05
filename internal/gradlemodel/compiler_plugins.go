@@ -22,6 +22,10 @@ import (
 type CompilerPlugins struct {
 	Classpath []string `json:"classpath,omitempty"`
 	Options   []string `json:"options,omitempty"`
+	// PlainTwins are plain (non-embeddable) builds of embeddable jars in
+	// Classpath, paired by file name (x-embeddable-1.0.jar with x-1.0.jar).
+	// krit-fir tries a twin when its embeddable jar does not load (#1725).
+	PlainTwins []string `json:"plainTwins,omitempty"`
 }
 
 // IsZero reports whether no plugin would be loaded. Options without a jar are
@@ -36,7 +40,76 @@ func (p CompilerPlugins) identity() string {
 	if p.IsZero() {
 		return ""
 	}
-	return "|plugins=" + ClasspathContentFingerprint(p.Classpath) + "|pluginOptions=" + strings.Join(p.Options, "\x1f")
+	return "|plugins=" + ClasspathContentFingerprint(p.identityJars()) + "|pluginOptions=" + strings.Join(p.Options, "\x1f")
+}
+
+// identityJars is Classpath followed by PlainTwins. Twins are appended, not
+// substituted: krit-fir still compiles with an embeddable jar that loads, so
+// its content stays in the key. Without twins it is Classpath, so the
+// identity is unchanged.
+func (p CompilerPlugins) identityJars() []string {
+	if len(p.PlainTwins) == 0 {
+		return p.Classpath
+	}
+	out := make([]string, 0, len(p.Classpath)+len(p.PlainTwins))
+	return append(append(out, p.Classpath...), p.PlainTwins...)
+}
+
+// plainTwinName is x-1.0.jar for an embeddable x-embeddable-1.0.jar, "" for
+// any other name.
+func plainTwinName(embeddable string) string {
+	at := strings.LastIndex(embeddable, embeddableInfix)
+	if at <= 0 {
+		return ""
+	}
+	return embeddable[:at] + "-" + embeddable[at+len(embeddableInfix):]
+}
+
+const embeddableInfix = "-embeddable-"
+
+// pairedPlainTwins keeps the twins that exist and pair with an embeddable jar
+// of classpath, in classpath order, one per jar. nil when there are none.
+func pairedPlainTwins(classpath, twins []string) []string {
+	byJar := plainTwinsByJar(classpath, twins)
+	var out []string
+	for _, jar := range classpath {
+		if twin, ok := byJar[jar]; ok {
+			out = append(out, twin)
+		}
+	}
+	return out
+}
+
+// plainTwinsByJar maps each embeddable jar path of classpath to its existing
+// twin from twins, paired by file name; each twin pairs with one jar at most.
+func plainTwinsByJar(classpath, twins []string) map[string]string {
+	if len(twins) == 0 {
+		return nil
+	}
+	byName := map[string]string{}
+	for _, raw := range twins {
+		twin := strings.TrimSpace(raw)
+		if twin == "" {
+			continue
+		}
+		if _, ok := byName[filepath.Base(twin)]; ok {
+			continue
+		}
+		if _, err := os.Stat(twin); err != nil {
+			continue
+		}
+		byName[filepath.Base(twin)] = twin
+	}
+	out := map[string]string{}
+	for _, jar := range classpath {
+		if name := plainTwinName(filepath.Base(jar)); name != "" {
+			if twin, ok := byName[name]; ok {
+				out[jar] = twin
+				delete(byName, name)
+			}
+		}
+	}
+	return out
 }
 
 // Describe names the plugin jars for verbose output.
@@ -149,7 +222,7 @@ func (s KotlinSettings) WithCompilerPlugins(classpath, options []string, source 
 	// not: krit.yml adds to the model's options rather than being a second source
 	// set whose disagreeing values would drop both. Exact duplicates are removed.
 	jars, mergeNotes := mergeCompilerPlugins([]KotlinSettings{
-		{Plugins: CompilerPlugins{Classpath: s.Plugins.Classpath}},
+		{Plugins: CompilerPlugins{Classpath: s.Plugins.Classpath, PlainTwins: s.Plugins.PlainTwins}},
 		{Plugins: CompilerPlugins{Classpath: plugins.Classpath}},
 	})
 	merged := append([]string(nil), s.Plugins.Options...)
@@ -166,7 +239,8 @@ func (s KotlinSettings) WithCompilerPlugins(classpath, options []string, source 
 	if jars.IsZero() {
 		merged = nil
 	}
-	s.Plugins = CompilerPlugins{Classpath: jars.Classpath, Options: merged}
+	// krit.yml supplies no twins; the model's stay paired with the jars kept.
+	s.Plugins = CompilerPlugins{Classpath: jars.Classpath, Options: merged, PlainTwins: jars.PlainTwins}
 	s.Notes = append(s.Notes, mergeNotes...)
 	return s
 }
@@ -182,8 +256,14 @@ func (s KotlinSettings) WithCompilerPlugins(classpath, options []string, source 
 func mergeCompilerPlugins(sets []KotlinSettings) (CompilerPlugins, []string) {
 	var out CompilerPlugins
 	var notes []string
+	twinOf := map[string]string{}    // jar path -> twin from a source set that lists that path
 	artifacts := map[string]string{} // artifact name -> jar kept
 	for _, s := range sets {
+		for jar, twin := range plainTwinsByJar(s.Plugins.Classpath, s.Plugins.PlainTwins) {
+			if _, ok := twinOf[jar]; !ok {
+				twinOf[jar] = twin
+			}
+		}
 		for _, jar := range s.Plugins.Classpath {
 			artifact := jarVersionRe.ReplaceAllString(filepath.Base(jar), "")
 			kept, ok := artifacts[artifact]
@@ -238,6 +318,13 @@ func mergeCompilerPlugins(sets []KotlinSettings) (CompilerPlugins, []string) {
 	}
 	if out.IsZero() {
 		out.Options = nil
+	}
+	// A kept jar takes only a twin paired with that same path in some source
+	// set, so a twin of a dropped jar with the same file name is left out.
+	for _, jar := range out.Classpath {
+		if twin, ok := twinOf[jar]; ok {
+			out.PlainTwins = append(out.PlainTwins, twin)
+		}
 	}
 	return out, notes
 }

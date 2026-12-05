@@ -80,6 +80,16 @@ abstract class KritExtension @Inject constructor(objects: ObjectFactory) {
      */
     abstract val exportTests: Property<Boolean>
 
+    /**
+     * Resolve the plain (non-embeddable) twins of the Kotlin compiler plugins' embeddable jars, such as the Compose
+     * plugin's, from the project's repositories during model export, so krit-fir can load plugins whose embeddable
+     * build it cannot. Without dependency verification, unset resolves them. Under lenient verification
+     * (`gradle/verification-metadata.xml` with `--dependency-verification lenient`) only true resolves them. Under
+     * strict verification they are never resolved, even when true, because Gradle keeps a rejected twin's failure for
+     * the whole build. False never resolves them. The `krit.resolvePlainPluginTwins` Gradle property sets it too.
+     */
+    abstract val resolvePlainPluginTwins: Property<Boolean>
+
     /** Android variant exported to the Gradle model. Defaults to debug. */
     abstract val androidVariant: Property<String>
 

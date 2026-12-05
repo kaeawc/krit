@@ -91,6 +91,9 @@ public class FakeAndroidPlugin implements Plugin<Project> {
                 pluginClasspath.from(
                         getProject().file("plugins/kotlin-scripting-compiler-embeddable-2.4.21.jar"),
                         getProject().file("plugins/kotlin-serialization-compiler-plugin-embeddable-2.4.21.jar"));
+                if (getProject().hasProperty("fakeComposePlugin")) {
+                    pluginClasspath.from(getProject().file("plugins/kotlin-compose-compiler-plugin-embeddable-2.4.21.jar"));
+                }
                 FakeCompilerPluginConfig config = new FakeCompilerPluginConfig();
                 config.allOptions().put("org.jetbrains.kotlinx.serialization",
                         List.of(new FakeSubpluginOption("disableIntrinsic", "true")));

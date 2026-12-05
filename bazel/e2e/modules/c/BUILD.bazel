@@ -1,0 +1,14 @@
+load("@rules_java//java:java_library.bzl", "java_library")
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+
+kt_jvm_library(
+    name = "impl",
+    srcs = ["Impl.kt"],
+)
+
+# No sources: //modules/a:top uses :impl through this target's exports.
+java_library(
+    name = "api",
+    visibility = ["//modules:__subpackages__"],
+    exports = [":impl"],
+)

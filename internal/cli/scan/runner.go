@@ -96,6 +96,7 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 			GeneratedSourceDirs: r.f.modelGeneratedSourceDirs,
 			GradleModelDir:      *r.f.GradleModel,
 			NoGradleModel:       *r.f.NoGradleModel,
+			ModuleGraphModel:    *r.f.ModuleGraphModel,
 			EditorConfigEnabled: *r.f.EditorConfig,
 			Workers:             *r.f.Jobs,
 			StartTime:           r.start,

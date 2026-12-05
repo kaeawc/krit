@@ -111,6 +111,7 @@ var inProcessScanFlags = []scanFlagRoute{
 	{name: "generate-schema", why: "describes the calling binary's rules"},
 	{name: "dump-oracle-diagnostics", why: "meta command with no daemon verb"},
 	{name: "gradle-project-outputs", value: "outputs.json", why: "the request carries no project outputs"},
+	{name: "module-graph-model", value: "module-graph.json", why: "the request carries no module graph model"},
 	{name: "no-cross-file-cache", why: "the daemon also keeps a code index in memory; with --no-cache the scan is delegated"},
 	{name: "no-oracle-filter", why: "it changes which files the resident type oracle loads; it is a findings-equivalence baseline"},
 	{name: "min-fir-coverage", value: "0.8", why: "the daemon's delta and fix paths carry no coverage gate"},

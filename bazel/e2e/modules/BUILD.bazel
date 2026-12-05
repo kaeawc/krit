@@ -1,0 +1,23 @@
+load("@krit//:defs.bzl", "krit_project_report")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# krit's module-aware rules over Bazel targets (#1694). The action sees no
+# BUILD files; krit_project_report passes krit the target graph with
+# --module-graph-model instead. ModuleDeadCode reads it: each target is one
+# module, so //modules/a:base's siblingOnly, used by //modules/a:top, is not
+# reported, and ownOnly, used only inside :base, is. //modules/c:impl's
+# implApi is used through //modules/c:api's exports. ModuleDependencyCycle
+# skips Bazel graphs (#1067).
+krit_project_report(
+    name = "modules_report",
+    config = "krit.yml",
+    fail_on_findings = "false",
+    deps = ["//modules/a:top"],
+)
+
+sh_test(
+    name = "modules_report_test",
+    srcs = ["modules_report_test.sh"],
+    args = ["$(rootpaths :modules_report)"],
+    data = [":modules_report"],
+)

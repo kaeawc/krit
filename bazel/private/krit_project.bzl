@@ -17,15 +17,24 @@ targets and their dependencies in the main repository:
         deps = ["//app:binary"],
     )
 
+Module-aware rules such as ModuleDeadCode run over the Bazel target graph:
+each main-repository JVM target is one module, and the rule writes the
+targets, their sources, deps and exports to a file it passes with
+--module-graph-model, since the action sees no BUILD files.
+ModuleDependencyCycle stays off for Bazel graphs (#1067): Bazel rejects
+target cycles itself.
+
 The action is Go-only (no JVM) unless it loads Kotlin custom rules, and
 cacheable: Bazel re-runs it when one of the collected sources, manifests,
-resources, the config or a custom rule jar changes.
+resources, the config, a custom rule jar or the targets' deps change.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_java//java/common:java_common.bzl", "java_common")
+load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 load(":android.bzl", "resource_dirs_build_file", "sdk_level_args")
 load(":custom_rules.bzl", "custom_rule_jars", "custom_rule_jars_arg")
+load(":model.bzl", "label_name")
 load(":toolchain.bzl", "KRIT_TOOLCHAIN_TYPE")
 
 _SOURCE_EXTENSIONS = ["kt", "kts", "java"]
@@ -36,13 +45,25 @@ _KritProjectSourcesInfo = provider(
         "srcs": "depset of File",
         "manifests": "depset of File",
         "resources": "depset of File",
+        "projects": "depset of string: one krit model project (JSON) per main-repository JVM target",
     },
 )
 
 _DEP_ATTRS = ["deps", "exports", "runtime_deps", "associates", "srcs"]
 
+# The labels of the main-repository JVM targets in attrs: projectDeps, as
+# krit_model_aspect writes them, from deps, exports and associates; exports
+# alone for the targets a dependent compiles against through this one.
+def _project_labels(rule_attr, attrs):
+    labels = {}
+    for attr in attrs:
+        for dep in getattr(rule_attr, attr, None) or []:
+            if type(dep) == "Target" and JavaInfo in dep and not dep.label.workspace_root:
+                labels[label_name(dep.label)] = True
+    return sorted(labels.keys())
+
 def _project_sources_aspect_impl(target, ctx):
-    srcs, manifests, resources = [], [], []
+    srcs, manifests, resources, projects = [], [], [], []
 
     # Only the main repository's own sources: external repositories are
     # dependencies, not part of the project.
@@ -53,6 +74,23 @@ def _project_sources_aspect_impl(target, ctx):
         if manifest and manifest.is_source:
             manifests = [manifest]
         resources = [f for f in getattr(ctx.rule.files, "resource_files", []) if f.is_source]
+
+        # The target in the module graph model, so krit has the Bazel target
+        # graph that the action's missing BUILD files would give it (#1694).
+        # A target with no sources (an exports-only facade) is a node too, so
+        # the edges through it hold.
+        if JavaInfo in target:
+            projects = [json.encode({
+                "path": label_name(target.label),
+                "dir": target.label.package or ".",
+                "sourceSets": [{
+                    "name": label_name(target.label),
+                    "kind": "test" if getattr(ctx.rule.attr, "testonly", False) else "main",
+                    "sourceFiles": sorted([f.path for f in srcs]),
+                    "projectDeps": _project_labels(ctx.rule.attr, ["deps", "exports", "associates"]),
+                    "exports": _project_labels(ctx.rule.attr, ["exports"]),
+                }],
+            })]
     deps = []
     for attr in _DEP_ATTRS:
         for dep in getattr(ctx.rule.attr, attr, None) or []:
@@ -62,6 +100,7 @@ def _project_sources_aspect_impl(target, ctx):
         srcs = depset(srcs, transitive = [d.srcs for d in deps]),
         manifests = depset(manifests, transitive = [d.manifests for d in deps]),
         resources = depset(resources, transitive = [d.resources for d in deps]),
+        projects = depset(projects, transitive = [d.projects for d in deps]),
     )]
 
 _project_sources_aspect = aspect(
@@ -85,6 +124,7 @@ def _krit_project_report_impl(ctx):
     srcs = depset(transitive = [i.srcs for i in infos]).to_list()
     manifests = depset(transitive = [i.manifests for i in infos]).to_list()
     resources = depset(transitive = [i.resources for i in infos]).to_list()
+    projects = depset(transitive = [i.projects for i in infos]).to_list()
     extra = ctx.files.srcs
     if not srcs and not manifests and not resources and not extra:
         fail("krit_project_report %s: no sources, manifests or resources in deps" % ctx.label)
@@ -102,6 +142,14 @@ def _krit_project_report_impl(ctx):
         )
         scan.append(build_file)
         inputs.append(build_file)
+    model = None
+    if projects:
+        model = ctx.actions.declare_file(ctx.label.name + ".krit-project/module-graph.json")
+        ctx.actions.write(
+            output = model,
+            content = '{"schema": 2, "projects": [' + ", ".join(sorted(projects)) + "]}\n",
+        )
+        inputs.append(model)
 
     # `krit bazel-worker` runs one krit scan from a param file, with
     # scratch per-user state and, without a JAVA_HOME, no JVM (see
@@ -126,6 +174,9 @@ def _krit_project_report_impl(ctx):
         "--report",
         "plain=" + plain.path,
     ])
+    if model:
+        # Module-aware rules read the target graph from it.
+        args.add("--module-graph-model", model)
     if ctx.file.config:
         args.add("--config", ctx.file.config)
         inputs.append(ctx.file.config)

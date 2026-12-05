@@ -89,6 +89,9 @@ type ProjectArgs struct {
 	// --no-gradle-model for the oracle's file-to-project map.
 	GradleModelDir string
 	NoGradleModel  bool
+	// ModuleGraphModel mirrors --module-graph-model: the Bazel target graph
+	// module-aware rules read instead of discovered modules.
+	ModuleGraphModel string
 	// EditorConfigEnabled participates in the analysis-cache rule hash.
 	// CLI callers set this from --editorconfig; false preserves the
 	// daemon's existing hash contract.
@@ -1190,6 +1193,7 @@ func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHos
 		ModuleHasAwareRule:  hasModuleAwareRule,
 		GradleModelDir:      args.GradleModelDir,
 		NoGradleModel:       args.NoGradleModel,
+		ModuleGraphModel:    args.ModuleGraphModel,
 		InputTypesPath:      args.InputTypesPath,
 		OracleClasspath:     args.OracleClasspath,
 		OracleSourceDirs:    args.OracleSourceDirs,
@@ -2453,6 +2457,7 @@ func runFingerprintDiffFields(prior, current scanner.RunFingerprint) []string {
 	add("libraryFacts", prior.LibraryFacts, current.LibraryFacts)
 	add("compilerSettings", prior.CompilerSettings, current.CompilerSettings)
 	add("xmlInputs", prior.XMLInputs, current.XMLInputs)
+	add("moduleGraph", prior.ModuleGraph, current.ModuleGraph)
 	return changed
 }
 
@@ -2983,6 +2988,7 @@ func preparseBundleFingerprintWithPaths(
 		LibraryFacts:     libraryFactsFP,
 		CompilerSettings: args.OracleKotlin.Identity(),
 		XMLInputs:        xmlFP,
+		ModuleGraph:      modelModuleGraphFingerprint(args),
 	}
 	if fp != prior.Fingerprint {
 		return scanner.RunFingerprint{}, nil, nil, false
@@ -3885,6 +3891,7 @@ const (
 	replayBailParseFailed     = "parse_failed"     // parseFilesByPath errored
 	replayBailParseIncomplete = "parse_incomplete" // a dependent never came back parsed
 	replayBailXMLChanged      = "xml_changed"      // XML inputs differ from the prior run
+	replayBailGraphChanged    = "graph_changed"    // the model-derived module graph differs from the prior run's
 	replayBailVersionChanged  = "version_changed"  // the binary differs from the prior run's
 	replayBailRulesChanged    = "rules_changed"    // the rule hash differs from the prior run's
 	replayBailConfigChanged   = "config_changed"   // the config hash differs from the prior run's
@@ -3999,6 +4006,8 @@ func replayRunInputsBail(prior, current scanner.RunFingerprint) string {
 		return replayBailCompilerChanged
 	case prior.XMLInputs != current.XMLInputs:
 		return replayBailXMLChanged
+	case prior.ModuleGraph != current.ModuleGraph:
+		return replayBailGraphChanged
 	}
 	return ""
 }
@@ -4280,6 +4289,7 @@ func previewPostParseBundleHit(args ProjectArgs, host ProjectHostState, parseRes
 		LibraryFacts:     libraryFactsFP,
 		CompilerSettings: args.OracleKotlin.Identity(),
 		XMLInputs:        xmlInputsFingerprint(host, withScanModuleScripts(preparseAndroidProject(args, host), args.Paths), fileSetPaths(parseResult.KotlinFiles), buildFileReadersOf(args.ActiveRules)),
+		ModuleGraph:      modelModuleGraphFingerprint(args),
 	}
 	// Look up the prior manifest once — daemon callers wire
 	// FindingsBundleManifestLoader to an in-memory cache so this is
@@ -4400,7 +4410,28 @@ func computeRunFingerprint(args ProjectArgs, host ProjectHostState, parseResult 
 		fp.LibraryFacts = indexResult.LibraryFacts.Fingerprint()
 	}
 	fp.XMLInputs = xmlInputsFingerprint(host, withScanModuleScripts(indexResult.AndroidProject, args.Paths), fileSetPaths(parseResult.KotlinFiles), buildFileReadersOf(args.ActiveRules))
+	fp.ModuleGraph = modelModuleGraphFingerprint(args)
 	return fp, true
+}
+
+// modelModuleGraphFingerprint hashes the --module-graph-model file, which
+// sets the module graph in place of discovered build files (#1694); "" without
+// one or without module-aware rules. The graph is a function of the file, read
+// from the same working directory.
+func modelModuleGraphFingerprint(args ProjectArgs) string {
+	if args.ModuleGraphModel == "" {
+		return ""
+	}
+	if _, _, moduleAware := ClassifyCrossFileNeeds(args.ActiveRules); !moduleAware {
+		return ""
+	}
+	data, err := os.ReadFile(args.ModuleGraphModel)
+	if err != nil {
+		// No graph, which differs from the discovered one a run without the
+		// flag reads.
+		return hashutil.HashHex([]byte("unreadable\x00" + args.ModuleGraphModel))
+	}
+	return hashutil.HashHex(data)
 }
 
 // crossFileStructuralFingerprint hashes sorted (path, structural-fp)

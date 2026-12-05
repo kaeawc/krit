@@ -88,6 +88,16 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 	if model.Forwarded {
 		warnBuildChangesUnderForwardedModel(ref, repoRoot, untracked)
 	}
+	if *f.ModuleGraphModel != "" {
+		// Without it the base scan has no module graph, and every
+		// module-aware finding would count as new.
+		// A model that cannot be rewritten is passed as it is, so the base
+		// scan fails to read it as this one does.
+		base.ModuleGraphModel = filepath.Join(listDir, "module-graph.json")
+		if err := moduleGraphModelForBase(*f.ModuleGraphModel, base.ModuleGraphModel, repoRoot, tmp); err != nil {
+			base.ModuleGraphModel = mapPathToWorktree(repoRoot, tmp, *f.ModuleGraphModel)
+		}
+	}
 	if prFiles != nil {
 		base.PRFileList = filepath.Join(listDir, "pr-files.txt")
 		if err := writePRFileList(base.PRFileList, prFiles, repoRoot, tmp); err != nil {
@@ -195,6 +205,9 @@ const deltaBaseWaitDelay = 5 * time.Second
 type baseScanInputs struct {
 	PRFileList  string
 	GradleModel string
+	// ModuleGraphModel is the --module-graph-model file rewritten for the
+	// worktree (moduleGraphModelForBase).
+	ModuleGraphModel string
 }
 
 // firstN is at most n of items, with a count of the rest.
@@ -224,6 +237,9 @@ func deltaSnapshotArgsForFlags(f *scanFlags, paths []string, repoRoot, tmp strin
 		args = append(args, "--gradle-model", base.GradleModel)
 	case *f.NoGradleModel:
 		args = append(args, "--no-gradle-model")
+	}
+	if base.ModuleGraphModel != "" {
+		args = append(args, "--module-graph-model", base.ModuleGraphModel)
 	}
 	if *f.NoTypeOracle {
 		args = append(args, "--no-type-oracle")

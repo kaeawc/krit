@@ -19,7 +19,13 @@ var buildFiles = []string{"build.gradle.kts", "build.gradle"}
 // ParseDependencies parses the build.gradle.kts (or build.gradle) file for a
 // module and populates its Dependencies and IsPublished fields. It also
 // updates the graph's Consumers reverse-index.
+//
+// A graph whose edges come from a model (LoadBazelModuleGraph) is left as
+// is: a Gradle file beside a Bazel target would replace them.
 func ParseDependencies(graph *Graph, module *Module) error {
+	if graph.depsFromModel {
+		return nil
+	}
 	content, err := readBuildFile(module.Dir)
 	if err != nil {
 		return err

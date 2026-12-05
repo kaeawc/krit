@@ -77,6 +77,10 @@ type RunFingerprint struct {
 	// project has no such XML and is omitted from FindingsBundleKey for parity
 	// with bundles written before it existed.
 	XMLInputs string
+	// ModuleGraph is the identity of the module graph module-aware rules read
+	// when it comes from a krit model rather than build files (#1694). Empty
+	// otherwise and omitted from FindingsBundleKey for parity.
+	ModuleGraph string
 }
 
 type FindingsBundleStore interface {
@@ -109,7 +113,8 @@ func (ConservativeDeltaPlanner) Plan(previous, current RunFingerprint, changed [
 		previous.Android == current.Android &&
 		previous.LibraryFacts == current.LibraryFacts &&
 		previous.CompilerSettings == current.CompilerSettings &&
-		previous.XMLInputs == current.XMLInputs
+		previous.XMLInputs == current.XMLInputs &&
+		previous.ModuleGraph == current.ModuleGraph
 	if !stable {
 		return DeltaPlan{ChangedPaths: changed, AffectedPaths: changed}
 	}
@@ -314,6 +319,9 @@ func FindingsBundleKey(fp RunFingerprint) string {
 	}
 	if fp.XMLInputs != "" {
 		writeFingerprintField(h, fp.XMLInputs)
+	}
+	if fp.ModuleGraph != "" {
+		writeFingerprintField(h, fp.ModuleGraph)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

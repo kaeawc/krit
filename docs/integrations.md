@@ -342,20 +342,36 @@ It collects the main repository's `srcs`, `manifest` and `resource_files` of
 `deps` and of everything they depend on (`deps`, `exports`, `runtime_deps`,
 `associates`) and runs one krit action that writes
 `krit_project.krit.sarif` and `.krit.txt`. Bazel caches it until one of those
-files, or the config, changes. The action is Go-only (no JVM) unless it
-loads custom rules (see below). `config` defaults to `--@krit//:config`;
+files, the config, or the targets' deps change. The action is Go-only (no
+JVM) unless it loads custom rules (see below). `config` defaults to
+`--@krit//:config`;
 `fail_on_findings` (`auto`, `true`, `false`) adds a validation action, `auto`
 following `--@krit//:fail_on_findings`. `srcs` adds files outside the graph.
 Together with `krit_aspect` it reports what one whole-repository krit run
 reports, since the two scopes partition the rules.
 
-Module-aware rules (module dependency rules) need krit's module graph. For
-file scan paths krit discovers it from the nearest directory above the
-**first** file that has a Gradle settings file or a Bazel `MODULE.bazel` /
-`WORKSPACE`, looking no higher than a repository root (`.git`) or a Bazel
-execution root. A file in no such build has no module graph. This action's
-files sit below the execution root, which holds no BUILD files in a sandbox,
-so the graph is empty here and those rules find nothing yet (#1694).
+Module-aware rules (module dependency rules such as `ModuleDeadCode`) need
+krit's module graph. The action's sandbox holds no BUILD files, so the rule
+writes the graph itself: one module per main-repository JVM target of `deps`
+and their dependencies, named by its label (`//app:lib`), owning that
+target's own `srcs`, with edges from its `deps`, `exports` and `associates`
+and through the `exports` of those targets, so a target with no sources that
+only exports others keeps the edges through it. It passes the file with
+`--module-graph-model`, and the file is an action input: changing a target's
+deps re-runs the action. Two targets in one package are two modules, as they
+are two Kotlin compilation units, so a declaration one of them uses from the
+other is not reported as could-be-internal. A file several targets compile
+belongs to one of them, and a use through any of those targets counts. A file
+no target lists, such as one only the rule's `srcs` names, belongs to no
+module. Gradle build files beside a target are not read: the deps are the
+model's. `ModuleDependencyCycle` stays off
+for Bazel graphs (#1067): Bazel rejects target cycles itself.
+
+Outside this action, for file scan paths krit discovers the module graph from
+the nearest directory above the **first** file that has a Gradle settings
+file or a Bazel `MODULE.bazel` / `WORKSPACE`, looking no higher than a
+repository root (`.git`) or a Bazel execution root. A file in no such build
+has no module graph.
 
 ### Kotlin custom rules in Bazel
 

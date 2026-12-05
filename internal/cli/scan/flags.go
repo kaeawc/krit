@@ -77,6 +77,7 @@ type scanFlags struct {
 	NoCacheOracle         *bool
 	GradleModel           *string
 	NoGradleModel         *bool
+	ModuleGraphModel      *string
 	GradleProjectOutputs  *string
 	// GeneratedSrcjars are --generated-srcjar archives: generated sources
 	// compiled as FIR and oracle context and never reported on.
@@ -216,6 +217,7 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.NoCacheOracle = fs.Bool("no-cache-oracle", false, "Disable the on-disk incremental oracle cache (forces a full JVM run)")
 	f.GradleModel = fs.String("gradle-model", "", "Read exported Gradle model from DIR (overrides --no-gradle-model)")
 	f.NoGradleModel = fs.Bool("no-gradle-model", false, "Disable automatic Gradle model discovery")
+	f.ModuleGraphModel = fs.String("module-graph-model", "", "Read the module graph of module-aware rules from FILE, a krit model of Bazel targets with their source files, deps and exports (krit_project_report writes it), instead of discovering modules from build files. Runs in-process")
 	f.GeneratedSrcjars = &clishared.MultiString{}
 	fs.Var(f.GeneratedSrcjars, "generated-srcjar", "Generated-source jar (.srcjar, e.g. KSP, kapt, Wire, SQLDelight or view-binding output) compiled as FIR and type-oracle context, never reported on; repeatable")
 	f.GradleProjectOutputs = fs.String("gradle-project-outputs", "", "Read built outputs of Gradle project dependencies from FILE (JSON, written by the Gradle plugin); those projects resolve from their outputs instead of being compiled from source")

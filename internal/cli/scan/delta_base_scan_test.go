@@ -292,3 +292,56 @@ func TestDiffFilterFailsOpenWhenUntrackedListingFails(t *testing.T) {
 		})
 	}
 }
+
+// The base scan gets --module-graph-model too, or it has no module graph and
+// every module-aware finding counts as new. Its copy names the worktree's
+// files: relative paths resolve against this process's directory, as the
+// current scan resolves them, and the base scan runs in the worktree.
+func TestDeltaBaseScanGetsTheModuleGraphModel(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, tmp, list := filepath.Join(root, "repo"), filepath.Join(root, "base"), filepath.Join(root, "list")
+	src := filepath.Join(repo, "out", "module-graph.json")
+	writeFile(t, src, `{"schema": 2, "projects": [
+  {"path": "//a:a", "dir": "a", "sourceSets": [{"kind": "main", "sourceFiles": ["a/A.kt", "`+filepath.Join(repo, "a", "B.kt")+`"], "projectDeps": ["//b:b"]}]},
+  {"path": "//b:b", "dir": "", "sourceSets": [{"kind": "main", "sourceFiles": ["/elsewhere/C.kt"]}]}
+]}`)
+	t.Chdir(repo)
+
+	dest := filepath.Join(list, "module-graph.json")
+	if err := os.MkdirAll(list, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := moduleGraphModelForBase("out/module-graph.json", dest, repo, tmp); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	for _, want := range []string{
+		`"dir":"` + filepath.Join(tmp, "a") + `"`,
+		`"sourceFiles":["` + filepath.Join(tmp, "a", "A.kt") + `","` + filepath.Join(tmp, "a", "B.kt") + `"]`,
+		`"dir":"` + tmp + `"`,
+		`"/elsewhere/C.kt"`,
+		`"projectDeps":["//b:b"]`,
+		`"schema":2`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("base model lacks %s: %s", want, got)
+		}
+	}
+
+	f := freshScanFlags(t)
+	*f.ModuleGraphModel = "out/module-graph.json"
+	args := deltaSnapshotArgsForFlags(f, []string{repo}, repo, tmp, baseScanInputs{ModuleGraphModel: dest})
+	if at := slices.Index(args, "--module-graph-model"); at < 0 || at+1 >= len(args) || args[at+1] != dest {
+		t.Errorf("args lack --module-graph-model %s: %v", dest, args)
+	}
+	if args := deltaSnapshotArgsForFlags(freshScanFlags(t), nil, repo, tmp, baseScanInputs{}); slices.Contains(args, "--module-graph-model") {
+		t.Errorf("default base scan args = %v", args)
+	}
+}

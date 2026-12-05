@@ -523,6 +523,9 @@ func TestScanRereadsASameSecondSameSizeEdit(t *testing.T) {
 // A warm load re-hashes no res file whose size and mtime are unchanged and older than its memo
 // entry, and re-hashes a file whose size or mtime changed.
 func TestScanTrustsSizeAndMtimeOfOldFiles(t *testing.T) {
+	if !ctimeSupported {
+		t.Skip("no ctime on this platform, so no file is trusted")
+	}
 	res := filepath.Join(t.TempDir(), "res")
 	values := filepath.Join(res, "values", "strings.xml")
 	layout := filepath.Join(res, "layout", "screen.xml")
@@ -675,5 +678,77 @@ func TestScanRereadsAFileWhoseOnlyCtimeChanged(t *testing.T) {
 	got := string(JavaSource("p", symbols))
 	if *reads != 1 || !strings.Contains(got, "int after_;") || strings.Contains(got, "int before;") {
 		t.Fatalf("a ctime-only change: %d reads, want 1, and the new field:\n%s", *reads, got)
+	}
+}
+
+// Without a ctime, a same-size rewrite that restores the old mtime is caught only by reading the
+// file again, so no file is trusted.
+func TestScanRereadsEveryFileWithoutCtime(t *testing.T) {
+	ctimeSupported = false
+	t.Cleanup(func() { ctimeSupported = platformCtime })
+	res := filepath.Join(t.TempDir(), "res")
+	path := filepath.Join(res, "values", "strings.xml")
+	writeFile(t, path, `<resources><string name="before">x</string></resources>`)
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	setMtime(t, path, old)
+	_, first := Scan([]string{res})
+	writeFile(t, path, `<resources><string name="after_">x</string></resources>`)
+	setMtime(t, path, old)
+	reads := countReads(t)
+	symbols, second := Scan([]string{res})
+	got := string(JavaSource("p", symbols))
+	if *reads != 1 || !strings.Contains(got, "int after_;") || strings.Contains(got, "int before;") || second == first {
+		t.Fatalf("without ctime: %d reads, want 1, a new fingerprint and the new field:\n%s", *reads, got)
+	}
+}
+
+// AAPT2 and javac both accept a combining mark after the first character, so its field stays; a
+// leading mark or a currency sign other than $ is rejected by AAPT2.
+func TestCollectKeepsNamesWithCombiningMarks(t *testing.T) {
+	res := filepath.Join(t.TempDir(), "res")
+	writeFile(t, filepath.Join(res, "values", "strings.xml"), "<resources>"+
+		`<string name="cafe`+"\u0301"+`_title">x</string>`+
+		`<string name="`+"\u0301"+`lead">x</string>`+
+		`<string name="price`+"\u20ac"+`">x</string>`+
+		"</resources>")
+	got := string(JavaSource("p", Collect([]string{res})))
+	if !strings.Contains(got, "int cafe\u0301_title;") {
+		t.Fatalf("stub lost the name with a combining mark:\n%s", got)
+	}
+	for _, bad := range []string{"\u0301lead", "price\u20ac"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("stub declares %q:\n%s", bad, got)
+		}
+	}
+}
+
+// A styleable array and another styleable's attr index can map to one field name, as can two
+// spellings of one name; each class declares every field once, the styleable array first.
+func TestJavaSourceDeclaresEachStyleableFieldOnce(t *testing.T) {
+	symbols := NewSymbols()
+	symbols.addStyleable("Widget", []string{"title", "android:text", "android_text"})
+	symbols.addStyleable("Widget_title", []string{"size"})
+	symbols.addStyleable("Theme.App", nil)
+	symbols.addStyleable("Theme_App", nil)
+	got := nestedClass(t, string(JavaSource("p", symbols)), "styleable")
+	seen := map[string]bool{}
+	for _, line := range strings.Split(got, "\n") {
+		decl, ok := strings.CutPrefix(strings.TrimSpace(line), "public static ")
+		if !ok || !strings.HasSuffix(decl, ";") {
+			continue
+		}
+		_, field, _ := strings.Cut(strings.TrimSuffix(decl, ";"), " ")
+		if seen[field] {
+			t.Fatalf("styleable declares %s twice:\n%s", field, got)
+		}
+		seen[field] = true
+	}
+	for _, want := range []string{"int[] Widget_title;", "int Widget_title_size;", "int[] Theme_App;", "int Widget_android_text;"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("styleable lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "int Widget_title;") {
+		t.Fatalf("the attr index must yield to the styleable array:\n%s", got)
 	}
 }

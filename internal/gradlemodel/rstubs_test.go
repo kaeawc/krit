@@ -479,6 +479,33 @@ func TestAddRStubsIncludesTheVariantsResDirs(t *testing.T) {
 	}
 }
 
+// A warm load after only the variant changed reads the new variant's res dirs: its stub matches a
+// cold load of the same model in a fresh build root.
+func TestAddRStubsFollowsAVariantChangeWarm(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	project := func(root, variant string) map[string]any {
+		lib := writeAndroidProject(t, root, "lib", "com.example.lib", "lib_title", missingRJar(root, "lib"))
+		lib["sourceSets"].([]any)[0].(map[string]any)["variant"] = variant
+		for set, name := range map[string]string{"free": "free_only", "paid": "paid_only"} {
+			write(t, filepath.Join(root, "lib", "src", set, "res", "values", "strings.xml"), `<resources><string name="`+name+`">x</string></resources>`)
+		}
+		return lib
+	}
+	warmRoot := t.TempDir()
+	model, _ := loadStubbed(t, writeModel(t, warmRoot, project(warmRoot, "freeDebug")))
+	if got := stubSource(t, stubsByProject(model)[":lib"]); !strings.Contains(got, "int free_only;") {
+		t.Fatalf("first variant's stub:\n%s", got)
+	}
+	model, _ = loadStubbed(t, writeModel(t, warmRoot, project(warmRoot, "paidDebug")))
+	warm := stubSource(t, stubsByProject(model)[":lib"])
+	coldRoot := t.TempDir()
+	model, _ = loadStubbed(t, writeModel(t, coldRoot, project(coldRoot, "paidDebug")))
+	cold := stubSource(t, stubsByProject(model)[":lib"])
+	if warm != cold || !strings.Contains(warm, "int paid_only;") || strings.Contains(warm, "free_only") {
+		t.Fatalf("warm stub after a variant change:\n%s\nwant the cold stub:\n%s", warm, cold)
+	}
+}
+
 // A module with only src/main/res keeps exactly the stub it had.
 func TestAddRStubsMainOnlyStubIsUnchanged(t *testing.T) {
 	t.Setenv(fsutil.HomeEnv, t.TempDir())

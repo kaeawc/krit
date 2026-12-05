@@ -126,13 +126,18 @@ var javaKeywords = map[string]bool{
 }
 
 // javaIdentifier reports whether name can name a Java field. AAPT2 rejects a resource whose name
-// cannot, so the stub leaves it out rather than write a file that does not compile.
+// cannot, so the stub leaves it out rather than write a file that does not compile. The first
+// character is a letter, _ or $; each later one is also a digit, a combining mark, a letter number
+// or a connector, which both javac and AAPT2 accept (other currency signs only javac does).
 func javaIdentifier(name string) bool {
 	if name == "" || javaKeywords[name] {
 		return false
 	}
 	for i, r := range name {
-		if r != '_' && r != '$' && !unicode.IsLetter(r) && (i == 0 || !unicode.IsDigit(r)) {
+		switch {
+		case r == '_' || r == '$' || unicode.IsLetter(r):
+		case i > 0 && unicode.In(r, unicode.Nd, unicode.Nl, unicode.Mn, unicode.Mc, unicode.Pc):
+		default:
 			return false
 		}
 	}
@@ -181,6 +186,8 @@ var (
 	// readFile and now are os.ReadFile and time.Now, replaced by tests.
 	readFile = os.ReadFile
 	now      = time.Now
+	// ctimeSupported is platformCtime, replaced by tests.
+	ctimeSupported = platformCtime
 )
 
 type memoEntry struct {
@@ -192,7 +199,7 @@ type memoEntry struct {
 
 // fileMemo is one read of a parsed res file.
 type fileMemo struct {
-	// ctime is the inode change time, 0 where fileCtime does not read one.
+	// ctime is the inode change time, 0 where none is read; a 0 ctime is never trusted.
 	size, mtime, ctime int64
 	// read is when the file was read; zero when it could not be.
 	read    time.Time
@@ -203,17 +210,25 @@ type fileMemo struct {
 // trusted reports whether a file with info still holds what m read, without reading it again: its
 // size, mtime and ctime match and the mtime is before the second m was read in. A write in that
 // second can keep size and mtime and still change the contents, as racy git describes, so it is
-// read again. The ctime catches a write that restores the old mtime; on darwin and linux only, so
-// elsewhere (Windows) size and mtime decide alone.
+// read again. The ctime catches a write that restores the old mtime, so where no ctime is read
+// (Windows) no file is trusted and every parsed file is read again.
 //
 // Limits: FAT stores mtime in 2-second units, so a same-size write in the second after the read
 // can get an mtime before that read's second; and a network file system whose clock runs behind
-// the host's can stamp a later write with an earlier mtime. Either can be trusted wrongly, and
-// FAT has no ctime to catch it.
+// the host's can stamp a later write with an earlier mtime. Either can be trusted wrongly where
+// the write leaves the ctime alone.
 func (m fileMemo) trusted(info fs.FileInfo) bool {
 	mtime := info.ModTime()
-	return !m.read.IsZero() && m.size == info.Size() && m.mtime == mtime.UnixNano() && m.ctime == fileCtime(info) &&
-		mtime.Before(m.read.Truncate(time.Second))
+	return !m.read.IsZero() && m.ctime != 0 && m.size == info.Size() && m.mtime == mtime.UnixNano() &&
+		m.ctime == changeTime(info) && mtime.Before(m.read.Truncate(time.Second))
+}
+
+// changeTime is info's ctime where ctimeSupported, else 0.
+func changeTime(info fs.FileInfo) int64 {
+	if !ctimeSupported {
+		return 0
+	}
+	return fileCtime(info)
 }
 
 // Collect returns the resources declared under the res directories. A
@@ -229,9 +244,9 @@ func Collect(resDirs []string) *Symbols {
 // sizes and modification times, and the contents of the XML files it parses).
 // The fingerprint changes whenever a resource file is added, removed or edited,
 // and Scan parses only directories whose listing changed since the last call.
-// An XML file whose size, mtime and (on darwin and linux) ctime match its last
-// read, and whose mtime is before the second of that read, is not read again:
-// its last hash stands in.
+// An XML file whose size, mtime and ctime match its last read, and whose mtime
+// is before the second of that read, is not read again: its last hash stands
+// in. Where no ctime is read (Windows), every XML file is read again.
 func Scan(resDirs []string) (*Symbols, string) {
 	out := NewSymbols()
 	h := sha256.New()
@@ -317,7 +332,7 @@ func collectDir(resDir string) (*Symbols, string) {
 // readResFile reads and parses one XML res file of type typ. A file that cannot be read declares
 // only what its name does: a values file nothing, another type its own field.
 func readResFile(path, typ string, info fs.FileInfo) fileMemo {
-	f := fileMemo{size: info.Size(), mtime: info.ModTime().UnixNano(), ctime: fileCtime(info), symbols: NewSymbols()}
+	f := fileMemo{size: info.Size(), mtime: info.ModTime().UnixNano(), ctime: changeTime(info), symbols: NewSymbols()}
 	if typ != "values" {
 		f.symbols.add(typ, resourceName(info.Name()))
 	}
@@ -475,12 +490,32 @@ func symbolTypes(symbols *Symbols) map[string]bool {
 	return types
 }
 
+// writeStyleables declares each styleable's array and its attrs' index fields. Two of them can map
+// to one field name (styleable Widget_title and attr title of Widget, or Theme.App and Theme_App);
+// each name is declared once, the arrays first and then in sorted order, so the class compiles.
 func writeStyleables(b *bytes.Buffer, styleables map[string]map[string]bool) {
-	for _, name := range slices.Sorted(maps.Keys(styleables)) {
+	names := slices.Sorted(maps.Keys(styleables))
+	arrays := map[string]bool{}
+	for _, name := range names {
+		arrays[FieldName(name)] = true
+	}
+	declared := map[string]bool{}
+	for _, name := range names {
 		field := FieldName(name)
+		if declared[field] {
+			slog.Debug("rstub: skipped a styleable whose field another styleable declares", "styleable", name, "field", field)
+			continue
+		}
+		declared[field] = true
 		fmt.Fprintf(b, "        public static int[] %s;\n", field)
 		for _, attr := range slices.Sorted(maps.Keys(styleables[name])) {
-			fmt.Fprintf(b, "        public static int %s_%s;\n", field, FieldName(attr))
+			index := field + "_" + FieldName(attr)
+			if declared[index] || arrays[index] {
+				slog.Debug("rstub: skipped a styleable attr whose field is already declared", "styleable", name, "attr", attr, "field", index)
+				continue
+			}
+			declared[index] = true
+			fmt.Fprintf(b, "        public static int %s;\n", index)
 		}
 	}
 }

@@ -5,7 +5,7 @@ import (
 	"syscall"
 )
 
-const ctimeSupported = true
+const platformCtime = true
 
 // fileCtime is info's inode change time in nanoseconds, or 0 when it is unknown.
 func fileCtime(info fs.FileInfo) int64 {

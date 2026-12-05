@@ -3,6 +3,7 @@ package gradlemodel
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // VariantNameComponents returns the source set names a variant or flavor-combination name is built
@@ -27,7 +28,8 @@ func VariantNameComponents(name string, whole bool) []string {
 				continue
 			}
 			c := strings.Join(words[i:j], "")
-			out = append(out, strings.ToLower(c[:1])+c[1:])
+			first, size := utf8.DecodeRuneInString(c)
+			out = append(out, string(unicode.ToLower(first))+c[size:])
 		}
 	}
 	return out

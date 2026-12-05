@@ -3885,6 +3885,12 @@ const (
 	replayBailParseFailed     = "parse_failed"     // parseFilesByPath errored
 	replayBailParseIncomplete = "parse_incomplete" // a dependent never came back parsed
 	replayBailXMLChanged      = "xml_changed"      // XML inputs differ from the prior run
+	replayBailVersionChanged  = "version_changed"  // the binary differs from the prior run's
+	replayBailRulesChanged    = "rules_changed"    // the rule hash differs from the prior run's
+	replayBailConfigChanged   = "config_changed"   // the config hash differs from the prior run's
+	replayBailAndroidChanged  = "android_changed"  // the Gradle library inputs differ from the prior run's
+	replayBailLibraryChanged  = "library_changed"  // the library facts differ from the prior run's
+	replayBailCompilerChanged = "compiler_changed" // the Kotlin compiler settings differ from the prior run's
 	replayBailRuleError       = "rule_error"       // a rule panicked during the replay
 	replayBailPartialParse    = "partial_parse"    // project-scope rules would run on a partial parse
 )
@@ -3943,10 +3949,13 @@ func dropFindingsByRule(fc scanner.FindingColumns, ruleIDs map[string]bool) scan
 	})
 }
 
-// tryAffectedSetDispatchXMLStable runs tryAffectedSetDispatch only when the
-// XML inputs match the prior run's. The affected set is derived from Kotlin and
-// Java edits, so an XML edit made alongside them could change findings of a
-// file outside it, and the prior bundle would carry the stale rows forward.
+// tryAffectedSetDispatchXMLStable runs tryAffectedSetDispatch only when every
+// run-wide input matches the prior run's. The affected set is derived from
+// Kotlin and Java edits, so an XML edit made alongside them could change
+// findings of a file outside it, and the prior bundle would carry the stale
+// rows forward. The manifest key names only the repo and scan paths, so the
+// same holds for a new binary, rule set, config, Gradle library inputs,
+// library facts or compiler settings (#2212).
 func tryAffectedSetDispatchXMLStable(
 	ctx context.Context,
 	args ProjectArgs,
@@ -3957,11 +3966,41 @@ func tryAffectedSetDispatchXMLStable(
 	manifest deltaManifestData,
 ) (DispatchResult, CrossFileResult, string, error) {
 	if manifest.enabled && manifest.manifestKey != "" {
-		if prior, ok := loadBundleManifest(host, manifest.manifestKey); ok && prior.Fingerprint.XMLInputs != runFP.XMLInputs {
-			return DispatchResult{}, CrossFileResult{}, replayBailXMLChanged, nil
+		if prior, ok := loadBundleManifest(host, manifest.manifestKey); ok {
+			if reason := replayRunInputsBail(prior.Fingerprint, runFP); reason != "" {
+				return DispatchResult{}, CrossFileResult{}, reason, nil
+			}
 		}
 	}
 	return tryAffectedSetDispatch(ctx, args, host, indexResult, parseResult, manifest)
+}
+
+// replayRunInputsBail returns the bail reason for the first run-wide input that
+// differs between the prior bundle and this run, else "". Each of these can
+// change the findings of a file outside the affected set. SourceSet and
+// CrossFile are left out: they move on every edit, and the content-hash diff
+// and the reverse-dependency index bound what that edit reaches. OracleFacts
+// is left out too: it moves whenever an edited file's own facts change, and
+// the files a declaration edit reaches through the resolver join the affected
+// set (#1778).
+func replayRunInputsBail(prior, current scanner.RunFingerprint) string {
+	switch {
+	case prior.Version != current.Version:
+		return replayBailVersionChanged
+	case prior.Rules != current.Rules:
+		return replayBailRulesChanged
+	case prior.Config != current.Config:
+		return replayBailConfigChanged
+	case prior.Android != current.Android:
+		return replayBailAndroidChanged
+	case prior.LibraryFacts != current.LibraryFacts:
+		return replayBailLibraryChanged
+	case prior.CompilerSettings != current.CompilerSettings:
+		return replayBailCompilerChanged
+	case prior.XMLInputs != current.XMLInputs:
+		return replayBailXMLChanged
+	}
+	return ""
 }
 
 // unionAffected adds the paths in extra that affected does not already name,

@@ -36,6 +36,39 @@ func TestTryAffectedSetDispatch_BailReasons(t *testing.T) {
 	}
 }
 
+// TestReplayRunInputsBail names each run-wide input that blocks the replay and
+// lets through the ones every warm edit moves.
+func TestReplayRunInputsBail(t *testing.T) {
+	base := scanner.RunFingerprint{
+		Version: "v", Rules: "r", Config: "c", SourceSet: "s", CrossFile: "x", OracleFacts: "o",
+		Android: "a", LibraryFacts: "l", CompilerSettings: "k", XMLInputs: "m",
+	}
+	cases := []struct {
+		name   string
+		edit   func(*scanner.RunFingerprint)
+		reason string
+	}{
+		{"unchanged", func(*scanner.RunFingerprint) {}, ""},
+		{"source set", func(fp *scanner.RunFingerprint) { fp.SourceSet = "s2" }, ""},
+		{"cross file", func(fp *scanner.RunFingerprint) { fp.CrossFile = "x2" }, ""},
+		{"oracle facts", func(fp *scanner.RunFingerprint) { fp.OracleFacts = "o2" }, ""},
+		{"version", func(fp *scanner.RunFingerprint) { fp.Version = "v2" }, replayBailVersionChanged},
+		{"rules", func(fp *scanner.RunFingerprint) { fp.Rules = "r2" }, replayBailRulesChanged},
+		{"config", func(fp *scanner.RunFingerprint) { fp.Config = "c2" }, replayBailConfigChanged},
+		{"android", func(fp *scanner.RunFingerprint) { fp.Android = "a2" }, replayBailAndroidChanged},
+		{"library facts", func(fp *scanner.RunFingerprint) { fp.LibraryFacts = "l2" }, replayBailLibraryChanged},
+		{"compiler settings", func(fp *scanner.RunFingerprint) { fp.CompilerSettings = "k2" }, replayBailCompilerChanged},
+		{"xml inputs", func(fp *scanner.RunFingerprint) { fp.XMLInputs = "m2" }, replayBailXMLChanged},
+	}
+	for _, tc := range cases {
+		current := base
+		tc.edit(&current)
+		if got := replayRunInputsBail(base, current); got != tc.reason {
+			t.Errorf("%s: reason %q, want %q", tc.name, got, tc.reason)
+		}
+	}
+}
+
 // TestMergeParsedFiles appends without mutating the original and de-dups
 // nothing (callers guarantee disjoint inputs).
 func TestMergeParsedFiles(t *testing.T) {

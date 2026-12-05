@@ -483,7 +483,12 @@ if printf '%s\n' "$base_all" | grep -q ModuleDeadCode; then
   echo "ERROR: a per-target action ran ModuleDeadCode, which needs the target's consumers" >&2
   exit 1
 fi
-if modules_report top | grep -q LayerDependencyViolation; then
+top_default="$(modules_report top)" || {
+  echo "ERROR: building //modules/a:top's report with the default scope failed" >&2
+  exit 1
+}
+if printf '%s\n' "$top_default" | grep -q LayerDependencyViolation; then
+  printf '%s\n' "$top_default" >&2
   echo "ERROR: the default per-target action ran a module-aware rule" >&2
   exit 1
 fi

@@ -117,3 +117,22 @@ func TestNonFIRScanWritesNoRStub(t *testing.T) {
 		t.Fatalf("the FIR model context lacks the R stub root: %v", m.GeneratedSourceDirs)
 	}
 }
+
+// Two scanned files in one module share its model directory, so the preflight
+// synthesizes its stubs and prints the R stub notice once.
+func TestFIRPreflightPrintsTheRStubNoticeOncePerModelDir(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	_, file := unbuiltAndroidModel(t)
+	other := filepath.Join(filepath.Dir(file), "Other.kt")
+	if err := os.WriteFile(other, []byte("package com.example.widget\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{file, other}
+	var out bytes.Buffer
+	for _, dir := range firModelDirs(paths, "", false) {
+		warnStaleGradleModel(dir, paths, &out)
+	}
+	if n := strings.Count(out.String(), "krit: R jar missing for"); n != 1 {
+		t.Fatalf("the R stub notice printed %d times, want 1:\n%s", n, out.String())
+	}
+}

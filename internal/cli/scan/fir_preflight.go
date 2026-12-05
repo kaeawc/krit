@@ -28,16 +28,7 @@ func PreflightFIR(ctx context.Context, paths []string, cfg *config.Config, expli
 	if _, err := oracle.EnsureBackendJar(ctx, oracle.BackendFIR, paths, false); err != nil {
 		return nil, fmt.Errorf("FIR requires krit-fir.jar: %w; set KRIT_FIR_JAR to a local jar or pass --no-fir to scan with Go only", err)
 	}
-	modelDirs := make([]string, 0)
-	if explicitModel != "" {
-		modelDirs = append(modelDirs, explicitModel)
-	} else if !noModel {
-		for _, path := range paths {
-			if dir := gradlemodel.Discover(path); dir != "" {
-				modelDirs = append(modelDirs, dir)
-			}
-		}
-	}
+	modelDirs := firModelDirs(paths, explicitModel, noModel)
 	if len(modelDirs) == 0 && (cfg == nil || !cfg.HasTopLevelOption("oracle", "classpath")) && len(dedupePreservingOrder(splitEnvClasspath())) == 0 {
 		return nil, fmt.Errorf("FIR requires a declared classpath source: run Gradle's kritExportModel task, set oracle.classpath in krit.yml (including [] for stdlib-only projects), or set CLASSPATH; see docs/configuration.md for Maven and Bazel recipes; or pass --no-fir")
 	}
@@ -49,6 +40,24 @@ func PreflightFIR(ctx context.Context, paths []string, cfg *config.Config, expli
 		warnStaleGradleModel(dir, paths, warnings)
 	}
 	return model, nil
+}
+
+// firModelDirs is the Gradle model directories of a FIR scan of paths, each once: the files of one
+// module share theirs.
+func firModelDirs(paths []string, explicitModel string, noModel bool) []string {
+	modelDirs := make([]string, 0)
+	if explicitModel != "" {
+		return append(modelDirs, explicitModel)
+	}
+	if noModel {
+		return modelDirs
+	}
+	for _, path := range paths {
+		if dir := gradlemodel.Discover(path); dir != "" && !slices.Contains(modelDirs, dir) {
+			modelDirs = append(modelDirs, dir)
+		}
+	}
+	return modelDirs
 }
 
 func warnStaleGradleModel(dir string, paths []string, out io.Writer) {

@@ -421,3 +421,99 @@ func TestAddRStubsStubsOnlyTheScannedModules(t *testing.T) {
 		t.Errorf("rstubs holds %v (%v), want the two scanned modules' directories", entries, err)
 	}
 }
+
+// A build-script edit that keeps its size and modification time still changes the stub's
+// namespace: the module memo is keyed on the build script's contents.
+func TestAddRStubsRereadsANamespaceEditWithPreservedMtime(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	dir := writeModel(t, root, writeAndroidProject(t, root, "lib", "com.example.one", "lib_title", missingRJar(root, "lib")))
+	script := filepath.Join(root, "lib", "build.gradle.kts")
+	stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(script, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if model, _ := loadStubbed(t, dir); stubsByProject(model)[":lib"].Namespace != "com.example.one" {
+		t.Fatalf("RStubs = %+v, want com.example.one", model.RStubs)
+	}
+	write(t, script, "android {\n    namespace = \"com.example.two\"\n}\n")
+	if err := os.Chtimes(script, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	model, _ := loadStubbed(t, dir)
+	stub := stubsByProject(model)[":lib"]
+	if stub.Namespace != "com.example.two" || !strings.Contains(stubSource(t, stub), "package com.example.two;") {
+		t.Fatalf("a namespace edit with a preserved mtime must refresh the stub: %+v", model.RStubs)
+	}
+}
+
+// A res directory created after the first load is picked up by the next one, though the build
+// script and the model did not change.
+func TestAddRStubsFindsAResDirectoryCreatedLater(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	dir := writeModel(t, root, writeAndroidProject(t, root, "lib", "com.example.lib", "lib_title", missingRJar(root, "lib")))
+	res := filepath.Join(root, "lib", "src", "main", "res")
+	if err := os.RemoveAll(res); err != nil {
+		t.Fatal(err)
+	}
+	model, _ := loadStubbed(t, dir)
+	if src := stubSource(t, stubsByProject(model)[":lib"]); strings.Contains(src, "lib_title") {
+		t.Fatalf("no res yet, so no lib_title:\n%s", src)
+	}
+	write(t, filepath.Join(res, "values", "strings.xml"), `<resources><string name="late_title">x</string></resources>`)
+	model, _ = loadStubbed(t, dir)
+	if src := stubSource(t, stubsByProject(model)[":lib"]); !strings.Contains(src, "int late_title;") {
+		t.Fatalf("a res directory created later must be picked up:\n%s", src)
+	}
+}
+
+// An explicit model directory outside .krit/gradle-model reads the scanned build's
+// gradle.properties, found from the scan paths, not the model directory's grandparent.
+func TestAddRStubsFindsTheBuildRootOfAnExplicitModelDir(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	write(t, filepath.Join(root, "settings.gradle.kts"), "include(\":app\", \":feature\")\n")
+	write(t, filepath.Join(root, "gradle.properties"), "android.nonTransitiveRClass=false\n")
+	body, err := json.Marshal(map[string]any{"schema": 2, "projects": []any{
+		writeAndroidProject(t, root, "app", "com.example.app", "app_title", missingRJar(root, "app"), "feature"),
+		writeAndroidProject(t, root, "feature", "com.example.feature", "feature_title", missingRJar(root, "feature")),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "ci", "cache", "model")
+	write(t, filepath.Join(dir, "model.json"), string(body))
+	model, _, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model.AddRStubs(dir, []string{filepath.Join(root, "app", "src", "main", "kotlin", "Main.kt")})
+	if app := stubSource(t, stubsByProject(model)[":app"]); !strings.Contains(app, "int feature_title;") {
+		t.Fatalf("the scanned build's nonTransitiveRClass=false must merge :feature's resources:\n%s", app)
+	}
+}
+
+// gradle.properties is in Java properties format: whitespace also separates a key from its value.
+func TestNonTransitivePropertyAcceptsEverySeparator(t *testing.T) {
+	for line, want := range map[string]bool{
+		"android.nonTransitiveRClass=false":      false,
+		"android.nonTransitiveRClass = false":    false,
+		"android.nonTransitiveRClass:false":      false,
+		"android.nonTransitiveRClass false":      false,
+		"android.nonTransitiveRClass\tfalse":     false,
+		"android.nonTransitiveRClass   :  false": false,
+		"android.nonTransitiveRClass true":       true,
+	} {
+		path := filepath.Join(t.TempDir(), "gradle.properties")
+		write(t, path, "org.gradle.jvmargs=-Xmx2g\n"+line+"\n")
+		if value, ok := nonTransitiveProperty(path); !ok || value != want {
+			t.Errorf("%q: got (%t, %t), want (%t, true)", line, value, ok, want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "gradle.properties")
+	write(t, path, "android.nonTransitiveRClassX false\n")
+	if _, ok := nonTransitiveProperty(path); ok {
+		t.Error("a longer key is another property")
+	}
+}

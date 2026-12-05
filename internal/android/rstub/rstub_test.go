@@ -457,3 +457,59 @@ func TestResDirsFollowSourceSetsAndBuildScript(t *testing.T) {
 		t.Fatalf("ResDirs = %v, want %v", got, want)
 	}
 }
+
+// A same-size edit that keeps the file's modification time still refreshes the symbols and the
+// fingerprint: the memo is keyed on the XML contents, not only on size and time.
+func TestScanRereadsASameSizeEditWithPreservedMtime(t *testing.T) {
+	for _, rel := range []string{filepath.Join("values", "strings.xml"), filepath.Join("layout", "screen.xml")} {
+		t.Run(filepath.Dir(rel), func(t *testing.T) {
+			res := filepath.Join(t.TempDir(), "res")
+			path := filepath.Join(res, rel)
+			body := func(name string) string {
+				if filepath.Dir(rel) == "values" {
+					return `<resources><string name="` + name + `">x</string></resources>`
+				}
+				return `<FrameLayout android:id="@+id/` + name + `"/>`
+			}
+			writeFile(t, path, body("before"))
+			stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
+			if err := os.Chtimes(path, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+			symbols, before := Scan([]string{res})
+			if got := string(JavaSource("p", symbols)); !strings.Contains(got, "int before;") {
+				t.Fatalf("first scan:\n%s", got)
+			}
+			writeFile(t, path, body("after_"))
+			if err := os.Chtimes(path, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+			symbols, after := Scan([]string{res})
+			if got := string(JavaSource("p", symbols)); !strings.Contains(got, "int after_;") || strings.Contains(got, "int before;") {
+				t.Fatalf("a same-size edit with a preserved mtime must refresh the symbols:\n%s", got)
+			}
+			if after == before {
+				t.Fatal("a same-size edit with a preserved mtime must change the fingerprint")
+			}
+		})
+	}
+}
+
+// AAPT2 declares R.id fields for @+id/ references in values item text, such as a style item.
+func TestCollectAddsIDsFromValuesItemText(t *testing.T) {
+	res := filepath.Join(t.TempDir(), "res")
+	writeFile(t, filepath.Join(res, "values", "styles.xml"), `<resources>
+    <style name="Demo"><item name="android:id">@+id/from_style</item></style>
+    <item type="id" name="plain_id"/>
+    <string name="not_an_id">@id/referenced_only</string>
+</resources>`)
+	got := string(JavaSource("p", Collect([]string{res})))
+	for _, field := range []string{"int Demo;", "int from_style;", "int plain_id;"} {
+		if !strings.Contains(got, field) {
+			t.Errorf("stub lacks %q:\n%s", field, got)
+		}
+	}
+	if strings.Contains(got, "referenced_only") {
+		t.Errorf("@id/ without + declares no id:\n%s", got)
+	}
+}

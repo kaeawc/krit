@@ -130,7 +130,7 @@ func FieldName(name string) string {
 
 var (
 	memoMu sync.Mutex
-	// memo maps a res directory to its last file stat listing and the symbols
+	// memo maps a res directory to its last file listing and the symbols
 	// parsed from it, so the several model loads of one run parse each
 	// directory once. An edited directory replaces its entry, so the memo holds
 	// one entry per directory however long the process runs.
@@ -152,9 +152,9 @@ func Collect(resDirs []string) *Symbols {
 }
 
 // Scan is Collect plus a fingerprint of the directories' file listing (names,
-// sizes and modification times). The fingerprint changes whenever a resource
-// file is added, removed or edited, and Scan parses only directories whose
-// listing changed since the last call.
+// sizes and modification times, and the contents of the XML files it parses).
+// The fingerprint changes whenever a resource file is added, removed or edited,
+// and Scan parses only directories whose listing changed since the last call.
 func Scan(resDirs []string) (*Symbols, string) {
 	out := NewSymbols()
 	h := sha256.New()
@@ -171,7 +171,11 @@ func collectDir(resDir string) (*Symbols, string) {
 	if err != nil {
 		return nil, resDir
 	}
-	type file struct{ typ, dir, name string }
+	// data holds the contents of an XML file the symbols are parsed from; nil for others.
+	type file struct {
+		typ, name string
+		data      []byte
+	}
 	var files []file
 	var key strings.Builder
 	key.WriteString(resDir)
@@ -193,8 +197,19 @@ func collectDir(resDir string) (*Symbols, string) {
 			if err != nil || !info.Mode().IsRegular() {
 				continue
 			}
-			files = append(files, file{typ, dir, child.Name()})
+			f := file{typ: typ, name: child.Name()}
 			fmt.Fprintf(&key, "\x00%s/%s\x00%d\x00%d", entry.Name(), child.Name(), info.Size(), info.ModTime().UnixNano())
+			if parsed(typ, child.Name()) {
+				// Size and time miss an edit that keeps both, so the key holds the contents' hash.
+				data, err := os.ReadFile(filepath.Join(dir, child.Name()))
+				if err != nil {
+					continue
+				}
+				sum := sha256.Sum256(data)
+				fmt.Fprintf(&key, "\x00%x", sum[:16])
+				f.data = data
+			}
+			files = append(files, f)
 		}
 	}
 	listing := key.String()
@@ -206,18 +221,17 @@ func collectDir(resDir string) (*Symbols, string) {
 	}
 	out := NewSymbols()
 	for _, f := range files {
-		path := filepath.Join(f.dir, f.name)
 		switch f.typ {
 		case "values":
-			if strings.HasSuffix(f.name, ".xml") {
-				collectValues(path, out)
+			if f.data != nil {
+				collectValues(f.data, out)
 			}
 		default:
-			name, ext, _ := strings.Cut(f.name, ".")
+			name, _, _ := strings.Cut(f.name, ".")
 			out.add(f.typ, name)
 			// Layouts, menus, navigation graphs and other XML resources declare ids with @+id/.
-			if f.typ != "raw" && strings.HasSuffix(ext, "xml") {
-				collectIDs(path, out)
+			if f.data != nil {
+				collectIDs(f.data, out)
 			}
 		}
 	}
@@ -227,6 +241,16 @@ func collectDir(resDir string) (*Symbols, string) {
 	return out, listing
 }
 
+// parsed reports whether a res file of type typ is parsed for the names it declares: values XML,
+// and the XML files of other types but raw, which can declare ids.
+func parsed(typ, name string) bool {
+	if typ == "values" {
+		return strings.HasSuffix(name, ".xml")
+	}
+	_, ext, _ := strings.Cut(name, ".")
+	return typ != "raw" && strings.HasSuffix(ext, "xml")
+}
+
 // memoSize is the number of res directories the memo holds, for tests.
 func memoSize() int {
 	memoMu.Lock()
@@ -234,21 +258,9 @@ func memoSize() int {
 	return len(memo)
 }
 
-func parse(path string) *android.XMLNode {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
+func collectValues(data []byte, out *Symbols) {
 	root, err := android.ParseXMLAST(context.Background(), data)
-	if err != nil {
-		return nil
-	}
-	return root
-}
-
-func collectValues(path string, out *Symbols) {
-	root := parse(path)
-	if root == nil || root.Tag != "resources" {
+	if err != nil || root == nil || root.Tag != "resources" {
 		return
 	}
 	for _, el := range root.Children {
@@ -279,6 +291,18 @@ func collectValues(path string, out *Symbols) {
 				out.add(typ, name)
 			}
 		}
+		collectTextIDs(el, out)
+	}
+}
+
+// collectTextIDs adds the R.id field AAPT2 declares for each @+id/ reference in the text of el and
+// its descendants, such as a style item's value.
+func collectTextIDs(el *android.XMLNode, out *Symbols) {
+	if id, ok := strings.CutPrefix(strings.TrimSpace(el.Text), "@+id/"); ok {
+		out.add("id", id)
+	}
+	for _, child := range el.Children {
+		collectTextIDs(child, out)
 	}
 }
 
@@ -292,9 +316,8 @@ func collectEnumIDs(attr *android.XMLNode, out *Symbols) {
 	}
 }
 
-func collectIDs(path string, out *Symbols) {
-	data, err := os.ReadFile(path)
-	if err != nil || !bytes.Contains(data, []byte("@+id/")) {
+func collectIDs(data []byte, out *Symbols) {
+	if !bytes.Contains(data, []byte("@+id/")) {
 		return
 	}
 	root, err := android.ParseXMLAST(context.Background(), data)
@@ -575,19 +598,23 @@ func Namespace(moduleDir string) (string, error) {
 	return "", ErrNoNamespace
 }
 
-// ResDirs lists the module's resource directories that exist: the res/ beside
-// each source root under src/<set>/ (src/main/res, src/debug/res, ...), the
-// directories its build script adds with res.srcDirs, and the res/ beside a
-// flat-layout AndroidManifest.xml.
+// ResDirs lists the module's resource directories that exist among
+// ResDirCandidates.
 func ResDirs(moduleDir string, sourceRoots []string) []string {
+	return ExistingDirs(ResDirCandidates(moduleDir, sourceRoots))
+}
+
+// ResDirCandidates lists where the module's resource directories can be, whether
+// or not they exist: the res/ beside each source root under src/<set>/
+// (src/main/res, src/debug/res, ...), the directories its build script adds with
+// res.srcDirs, and the res/ of a flat layout, beside the module's
+// AndroidManifest.xml.
+func ResDirCandidates(moduleDir string, sourceRoots []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(dir string) {
 		dir = filepath.Clean(dir)
-		if seen[dir] {
-			return
-		}
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		if !seen[dir] {
 			seen[dir] = true
 			out = append(out, dir)
 		}
@@ -607,8 +634,20 @@ func ResDirs(moduleDir string, sourceRoots []string) []string {
 			}
 		}
 	}
-	if flat := android.FlatLayoutResDir(filepath.Join(moduleDir, "AndroidManifest.xml")); flat != "" {
-		add(flat)
+	if !slices.Contains(strings.Split(filepath.ToSlash(moduleDir), "/"), "src") {
+		// android.FlatLayoutResDir, without its check that the directory exists.
+		add(filepath.Join(moduleDir, "res"))
+	}
+	return out
+}
+
+// ExistingDirs is the directories among dirs that exist, in order.
+func ExistingDirs(dirs []string) []string {
+	var out []string
+	for _, dir := range dirs {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			out = append(out, dir)
+		}
 	}
 	return out
 }

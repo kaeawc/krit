@@ -55,10 +55,12 @@ func stubTarget(set SourceSet) bool { return set.Kind != "androidTest" }
 // moduleInfo is what a project's build script and manifest say about its R.
 type moduleInfo struct {
 	// stamp identifies the inputs below were read from: the build scripts'
-	// and manifests' sizes and modification times, and the source roots.
+	// and manifests' contents, and the source roots.
 	stamp     string
 	namespace string
-	resDirs   []string
+	// resCandidates are where the module's res directories can be; resDirs are
+	// those that existed when the module was last read.
+	resCandidates, resDirs []string
 }
 
 // stubEntry is the last stub AddRStubs published for one module.
@@ -100,7 +102,7 @@ func (m *Model) AddRStubs(modelDir string, scanPaths []string) RStubNotes {
 		return RStubNotes{}
 	}
 	m.rStubsAdded = true
-	pass := newStubPass(m, ModelRoot(modelDir, nil))
+	pass := newStubPass(m, ModelRoot(modelDir, scanPaths))
 	pass.scope = pass.scopeOf(scanPaths)
 	for i := range m.Projects {
 		if !pass.scope[m.Projects[i].Path] {
@@ -129,7 +131,7 @@ type stubPass struct {
 	// scope holds the paths of the projects this pass stubs and attaches to.
 	scope map[string]bool
 	infos map[string]moduleInfo
-	scans map[string]string
+	scans map[string]resScan
 	// missing holds each source set's missing R jars, by project path and set index.
 	missing map[string][][]string
 	// rootNonTransitive is android.nonTransitiveRClass in the root gradle.properties, when rootSet.
@@ -143,12 +145,12 @@ type stubPass struct {
 func newStubPass(m *Model, buildRoot string) *stubPass {
 	pass := &stubPass{
 		model: m, buildRoot: buildRoot, byPath: make(map[string]*Project, len(m.Projects)),
-		infos: map[string]moduleInfo{}, scans: map[string]string{}, missing: map[string][][]string{}, stubOf: map[string]string{},
+		infos: map[string]moduleInfo{}, scans: map[string]resScan{}, missing: map[string][][]string{}, stubOf: map[string]string{},
 	}
 	for i := range m.Projects {
 		pass.byPath[m.Projects[i].Path] = &m.Projects[i]
 	}
-	pass.rootNonTransitive, pass.rootSet = gradleBoolProperty(filepath.Join(buildRoot, "gradle.properties"), nonTransitiveRClass)
+	pass.rootNonTransitive, pass.rootSet = nonTransitiveProperty(filepath.Join(buildRoot, "gradle.properties"))
 	return pass
 }
 
@@ -178,13 +180,23 @@ func (pass *stubPass) info(p *Project) moduleInfo {
 	return info
 }
 
-func (pass *stubPass) fingerprint(p *Project) string {
-	if fp, ok := pass.scans[p.Path]; ok {
-		return fp
+// resScan is one read of a project's resources: the symbols and the fingerprint of what they
+// were parsed from.
+type resScan struct {
+	symbols     *rstub.Symbols
+	fingerprint string
+}
+
+// scan reads the project's resources once per pass, so a stub is rendered from the same read its
+// fingerprint names.
+func (pass *stubPass) scan(p *Project) resScan {
+	if scan, ok := pass.scans[p.Path]; ok {
+		return scan
 	}
-	_, fp := rstub.Scan(pass.info(p).resDirs)
-	pass.scans[p.Path] = fp
-	return fp
+	symbols, fp := rstub.Scan(pass.info(p).resDirs)
+	scan := resScan{symbols: symbols, fingerprint: fp}
+	pass.scans[p.Path] = scan
+	return scan
 }
 
 // nonTransitive is android.nonTransitiveRClass for the project: the root
@@ -193,7 +205,7 @@ func (pass *stubPass) nonTransitive(p *Project) bool {
 	if pass.rootSet {
 		return pass.rootNonTransitive
 	}
-	if value, ok := gradleBoolProperty(filepath.Join(p.Dir, "gradle.properties"), nonTransitiveRClass); ok {
+	if value, ok := nonTransitiveProperty(filepath.Join(p.Dir, "gradle.properties")); ok {
 		return value
 	}
 	return true
@@ -243,11 +255,11 @@ func (pass *stubPass) synthesize(project *Project) error {
 	var deps []*Project
 	nonTransitive := pass.nonTransitive(project)
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%t\x00%s\x00", info.namespace, nonTransitive, pass.fingerprint(project))
+	fmt.Fprintf(h, "%s\x00%t\x00%s\x00", info.namespace, nonTransitive, pass.scan(project).fingerprint)
 	if !nonTransitive {
 		deps = projectDepClosure(project.Path, mainDeps(project), pass.byPath)
 		for _, dep := range deps {
-			fmt.Fprintf(h, "%s\x00%s\x00", dep.Path, pass.fingerprint(dep))
+			fmt.Fprintf(h, "%s\x00%s\x00", dep.Path, pass.scan(dep).fingerprint)
 		}
 	}
 	fingerprint := hex.EncodeToString(h.Sum(nil))
@@ -260,9 +272,10 @@ func (pass *stubPass) synthesize(project *Project) error {
 			}
 			pass.root = root
 		}
-		symbols := rstub.Collect(info.resDirs)
+		symbols := rstub.NewSymbols()
+		symbols.Merge(pass.scan(project).symbols)
 		for _, dep := range deps {
-			symbols.Merge(rstub.Collect(pass.info(dep).resDirs))
+			symbols.Merge(pass.scan(dep).symbols)
 		}
 		var err error
 		if dir, err = rstub.Write(pass.root, key, info.namespace, rstub.JavaSource(info.namespace, symbols)); err != nil {
@@ -349,7 +362,7 @@ func storeStub(key string, entry stubEntry) {
 
 // readModuleInfo reads the project's namespace and res directories, reusing
 // the last read while its build scripts, manifests and source roots are
-// unchanged.
+// unchanged. Which res directories exist is checked on every read.
 func readModuleInfo(buildRoot string, p *Project) moduleInfo {
 	var roots []string
 	for _, set := range p.SourceSets {
@@ -359,8 +372,9 @@ func readModuleInfo(buildRoot string, p *Project) moduleInfo {
 	}
 	var stamp strings.Builder
 	for _, name := range []string{"build.gradle.kts", "build.gradle", filepath.Join("src", "main", "AndroidManifest.xml"), "AndroidManifest.xml"} {
-		if info, err := os.Stat(filepath.Join(p.Dir, name)); err == nil {
-			fmt.Fprintf(&stamp, "%s\x00%d\x00%d\x00", name, info.Size(), info.ModTime().UnixNano())
+		// Contents, not size and time: an edit can keep both.
+		if data, err := os.ReadFile(filepath.Join(p.Dir, name)); err == nil {
+			fmt.Fprintf(&stamp, "%s\x00%x\x00", name, sha256.Sum256(data))
 		}
 	}
 	stamp.WriteString(strings.Join(roots, "\x00"))
@@ -369,9 +383,12 @@ func readModuleInfo(buildRoot string, p *Project) moduleInfo {
 	cached, ok := stubMemo[key]
 	stubMu.Unlock()
 	if ok && cached.info.stamp == stamp.String() {
-		return cached.info
+		info := cached.info
+		info.resDirs = rstub.ExistingDirs(info.resCandidates)
+		return info
 	}
-	info := moduleInfo{stamp: stamp.String(), resDirs: rstub.ResDirs(p.Dir, roots)}
+	info := moduleInfo{stamp: stamp.String(), resCandidates: rstub.ResDirCandidates(p.Dir, roots)}
+	info.resDirs = rstub.ExistingDirs(info.resCandidates)
 	info.namespace, _ = rstub.Namespace(p.Dir)
 	return info
 }
@@ -409,9 +426,10 @@ func projectDepClosure(self string, deps []string, byPath map[string]*Project) [
 	return out
 }
 
-// gradleBoolProperty reads a boolean from a gradle.properties file. ok is false
-// when the file or the key is absent.
-func gradleBoolProperty(path, key string) (value, ok bool) {
+// nonTransitiveProperty reads android.nonTransitiveRClass from a
+// gradle.properties file. ok is false when the file or the key is absent.
+func nonTransitiveProperty(path string) (value, ok bool) {
+	const key = nonTransitiveRClass
 	file, err := os.Open(path)
 	if err != nil {
 		return false, false
@@ -423,11 +441,16 @@ func gradleBoolProperty(path, key string) (value, ok bool) {
 		if line == "" || line[0] == '#' || line[0] == '!' {
 			continue
 		}
-		i := strings.IndexAny(line, "=:")
-		if i < 0 || strings.TrimSpace(line[:i]) != key {
+		// The key ends at the first '=', ':' or whitespace (the Java properties format).
+		i := strings.IndexAny(line, "=: \t\f")
+		if i < 0 || line[:i] != key {
 			continue
 		}
-		value, ok = strings.EqualFold(strings.TrimSpace(line[i+1:]), "true"), true
+		rest := strings.TrimLeft(line[i:], " \t\f")
+		if rest != "" && (rest[0] == '=' || rest[0] == ':') {
+			rest = rest[1:]
+		}
+		value, ok = strings.EqualFold(strings.TrimSpace(rest), "true"), true
 	}
 	return value, ok
 }

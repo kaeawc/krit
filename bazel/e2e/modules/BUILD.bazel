@@ -1,6 +1,9 @@
 load("@krit//:defs.bzl", "krit_project_report")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
+# The krit_aspect --@krit//:scope=all check in scripts/bazel-e2e-local.sh.
+exports_files(["scope_all.krit.yml"])
+
 # krit's module-aware rules over Bazel targets (#1694). The action sees no
 # BUILD files; krit_project_report passes krit the target graph with
 # --module-graph-model instead. ModuleDeadCode reads it: each target is one

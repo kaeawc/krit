@@ -452,6 +452,64 @@ if lib_report | grep -q DeadCode; then
   echo "ERROR: the default per-target action ran the project-scope DeadCode rule" >&2
   exit 1
 fi
+
+# Module-aware rules per target (#2217): with --@krit//:scope=all each
+# action gets the module graph of its target and the targets it compiles
+# against. //modules/a:top reaches //modules/c:impl only through
+# //modules/c:api's exports, and scope_all.krit.yml forbids that edge.
+# ModuleDeadCode needs a module's consumers, which one target's action does
+# not see, so it stays in krit_project_report: //modules/a:base's
+# siblingOnly, used by :top, would be reported here otherwise.
+echo "== --@krit//:scope=all: per-target actions get their target's module graph"
+modules_report() {
+  local target="$1"
+  shift
+  build ${extra[@]+"${extra[@]}"} --@krit//:config=//modules:scope_all.krit.yml "$@" "//modules/a:$target" > /dev/null 2>&1 || {
+    build ${extra[@]+"${extra[@]}"} --@krit//:config=//modules:scope_all.krit.yml "$@" "//modules/a:$target"
+    return 1
+  }
+  # shellcheck disable=SC2086
+  cat "$($BAZEL info ${extra[@]+"${extra[@]}"} bazel-bin 2> /dev/null)/modules/a/$target.krit.txt"
+}
+top_all="$(modules_report top --@krit//:scope=all)"
+printf '%s\n' "$top_all" | grep -q "LayerDependencyViolation.*//modules/a:top .* must not depend on //modules/c:impl" || {
+  printf '%s\n' "$top_all" >&2
+  echo "ERROR: --@krit//:scope=all gave //modules/a:top's action no module graph with its export edges" >&2
+  exit 1
+}
+base_all="$(modules_report base --@krit//:scope=all)"
+if printf '%s\n' "$base_all" | grep -q ModuleDeadCode; then
+  printf '%s\n' "$base_all" >&2
+  echo "ERROR: a per-target action ran ModuleDeadCode, which needs the target's consumers" >&2
+  exit 1
+fi
+top_default="$(modules_report top)" || {
+  echo "ERROR: building //modules/a:top's report with the default scope failed" >&2
+  exit 1
+}
+if printf '%s\n' "$top_default" | grep -q LayerDependencyViolation; then
+  printf '%s\n' "$top_default" >&2
+  echo "ERROR: the default per-target action ran a module-aware rule" >&2
+  exit 1
+fi
+# The default scope writes no graph and passes none, so its action keys stay
+# as they were.
+modules_aquery() {
+  # shellcheck disable=SC2086
+  env -u KRIT_BAZEL_RELEASE -u KRIT_FIR_JAR $BAZEL aquery --lockfile_mode=off --noshow_progress --symlink_prefix=/ \
+    --aspects=@krit//:defs.bzl%krit_aspect --output_groups=krit --include_param_files \
+    ${extra[@]+"${extra[@]}"} "$@" 'mnemonic("^Krit$", //modules/...)'
+}
+modules_aquery --@krit//:scope=all > "$work/aquery-all.txt"
+modules_aquery > "$work/aquery-file.txt"
+grep -q -- "--module-graph-model" "$work/aquery-all.txt" || {
+  echo "ERROR: aquery shows no --module-graph-model in the --@krit//:scope=all actions" >&2
+  exit 1
+}
+if ! grep -q "Mnemonic: Krit" "$work/aquery-file.txt" || grep -q "module-graph" "$work/aquery-file.txt"; then
+  echo "ERROR: the default per-target actions are missing or read a module graph" >&2
+  exit 1
+fi
 echo "OK: scope"
 
 # Persistent worker: the Krit actions above ran on a multiplex worker that

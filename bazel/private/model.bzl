@@ -108,6 +108,55 @@ def label_name(label):
     repo = "@" + label.repo_name if label.repo_name else ""
     return "%s//%s:%s" % (repo, label.package, label.name)
 
+def project_labels(rule_attr, attrs):
+    """Returns the sorted labels of the main-repository JVM targets in a rule's attrs.
+
+    Args:
+      rule_attr: ctx.rule.attr of the analyzed target.
+      attrs: attribute names, such as ["deps", "exports", "associates"].
+
+    Returns:
+      list of string, as label_name writes them.
+    """
+    labels = {}
+    for attr in attrs:
+        for dep in getattr(rule_attr, attr, None) or []:
+            if type(dep) == "Target" and JavaInfo in dep and not dep.label.workspace_root:
+                labels[label_name(dep.label)] = True
+    return sorted(labels.keys())
+
+def module_graph_project(label, testonly, srcs, project_deps, exports):
+    """Returns one target of a --module-graph-model file, as JSON.
+
+    krit's module-aware rules read the file (internal/module/model_graph.go):
+    the target is one module, with its own files and the targets it depends on.
+
+    Args:
+      label: the target's Label.
+      testonly: whether the target is testonly; its edges are test edges.
+      srcs: list of File, the target's own sources.
+      project_deps: list of string, the labels of the targets it depends on.
+      exports: list of string, the labels of the targets it exports.
+
+    Returns:
+      string.
+    """
+    return json.encode({
+        "path": label_name(label),
+        "dir": label.package or ".",
+        "sourceSets": [{
+            "name": label_name(label),
+            "kind": "test" if testonly else "main",
+            "sourceFiles": sorted([f.path for f in srcs]),
+            "projectDeps": project_deps,
+            "exports": exports,
+        }],
+    })
+
+def module_graph_json(projects):
+    """Returns a --module-graph-model file of module_graph_project entries."""
+    return '{"schema": 2, "projects": [' + ", ".join(sorted(projects)) + "]}\n"
+
 def krit_source_set(
         label,
         classpath,

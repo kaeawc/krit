@@ -21,8 +21,8 @@ class FriendPathsFlagTest {
 
     @Test
     fun flagRepeatsInOrderAndKeepsEachValueWhole() {
-        val args = arrayOf("--friend-path", "/x/a.jar", "--sources", "/s", "--friend-path", "/x/b:c.jar")
-        assertEquals(listOf("/x/a.jar", "/x/b:c.jar"), FriendPathsFlag.parse(args))
+        val args = arrayOf("--friend-path", "/x/a.jar", "--sources", "/s", "--friend-path", "/x/b:c.jar", "--friend-path", " /x/lead.jar")
+        assertEquals(listOf("/x/a.jar", "/x/b:c.jar", " /x/lead.jar"), FriendPathsFlag.parse(args))
     }
 
     @Test

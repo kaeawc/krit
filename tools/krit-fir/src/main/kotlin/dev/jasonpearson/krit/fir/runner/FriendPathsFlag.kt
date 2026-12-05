@@ -14,6 +14,5 @@ object FriendPathsFlag {
         args.withIndex()
             .filter { (i, arg) -> arg == FLAG && i + 1 < args.size }
             .map { (i, _) -> args[i + 1] }
-            .map { it.trim() }
             .filter { it.isNotEmpty() }
 }

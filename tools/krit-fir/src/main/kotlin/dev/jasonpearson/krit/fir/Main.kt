@@ -589,6 +589,12 @@ fun handleRequestLine(trimmed: String, session: AnalysisSession, startTime: Long
             "analyzeFile" -> withActiveSession(request, session) { activeSession ->
                 withWarnings(handleAnalyzeFile(request, activeSession), activeSession, request.jvmTarget)
             }
+            "openPluginSession" -> RequestResult.Response(handleOpenPluginSession(request))
+            "analyzePluginFiles" -> withActiveSession(request, session) { activeSession ->
+                val response = handleAnalyzePluginFiles(request.id, trimmed, activeSession)
+                withWarnings(response, activeSession, request.jvmTarget)
+            }
+            "closePluginSession" -> RequestResult.Response(handleClosePluginSession(request.id, trimmed))
             else -> RequestResult.Response("""{"id":${request.id},"error":"Unknown command: ${escJson(request.command)}"}""")
         }
     } catch (e: Exception) {
@@ -822,7 +828,8 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
     val path = extractString(json, "path")
     val source = extractString(json, "source")
     val files = extractFileRefs(json)
-    val payloads = if (command == "analyzeFile") ProjectPayloads.parse(json) else ProjectPayloads.EMPTY
+    val carriesPayloads = command == "analyzeFile" || command == "openPluginSession"
+    val payloads = if (carriesPayloads) ProjectPayloads.parse(json) else ProjectPayloads.EMPTY
     return CheckRequest(
         id = id, command = command, files = files, sourceDirs = sourceDirs, generatedSourceDirs = generatedSourceDirs,
         classpath = classpath,
@@ -905,7 +912,7 @@ internal fun handleAnalyzeFile(request: CheckRequest, session: AnalysisSession):
             val outcome = PluginRuleRunner.run(
                 file = file,
                 ruleIds = request.ruleIds,
-                ruleConfigs = null,
+                ruleConfigs = request.ruleConfigs,
                 resolver = resolver,
                 projectPayloads = request.projectPayloads,
             )

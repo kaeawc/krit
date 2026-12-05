@@ -69,6 +69,10 @@ type Daemon struct {
 	// with "Unknown command" (it predates #810), so later calls skip the
 	// request and use plain analyzeAll.
 	noSharedCheck atomic.Bool
+	// noPluginBatch is set once this daemon's jar answered openPluginSession
+	// with "Unknown command" (it predates #2141), so later runs skip the probe
+	// and use per-file analyzeFile.
+	noPluginBatch atomic.Bool
 	// backend is the oracle backend the caller launched or connected this
 	// daemon for (WithBackend); empty when the caller did not say.
 	backend Backend
@@ -470,21 +474,9 @@ func (d *Daemon) AnalyzePluginFile(
 	if len(ruleConfigs) > 0 {
 		params["ruleConfigs"] = ruleConfigs
 	}
-	if gradle != nil {
-		params["gradle"] = gradle
-	}
-	if manifest != nil {
-		params["manifest"] = manifest
-	}
-	if resources != nil {
-		params["resources"] = resources
-	}
-	if modules != nil {
-		params["moduleIndex"] = modules
-	}
-	if crossFile != nil {
-		params["crossFile"] = crossFile
-	}
+	addPluginPayloadParams(params, PluginPayloads{
+		Gradle: gradle, Manifest: manifest, Resources: resources, Modules: modules, CrossFile: crossFile,
+	})
 	result, err := d.sendResult("analyzeFile", params)
 	if err != nil {
 		return AnalyzePluginFileResult{}, err

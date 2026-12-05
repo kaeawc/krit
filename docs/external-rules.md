@@ -368,20 +368,23 @@ moves the entry into the supported set.
 
 ### Wire payload cost
 
-Project-scope payloads ride on every `analyzeFile` RPC the Go pipeline
-issues — one per Kotlin file. For payloads that are at most a few KB
-(gradle, manifest, module index, most projects' resources) the per-file
-re-serialisation is negligible. `NEEDS_CROSS_FILE` is different: on a
-100 KLOC project the declarations + references payload can run into
-the megabytes, and shipping it ~1000 times per scan is wasteful.
+A scan opens one custom-rule session on the daemon (`openPluginSession`)
+that carries the rule selection, their options and every project-scope
+payload once. The files then go in batches of 200 (`analyzePluginFiles`),
+each naming the session instead of re-sending the payloads, so even a
+megabyte-sized `NEEDS_CROSS_FILE` payload is serialised once per scan.
+`--perf` shows it as `kotlinCustomRules` with `payloadUploads=1`. If the
+daemon drops the session (it keeps the newest eight), krit uploads it once
+more and continues.
 
-A future change will hoist project-scope payloads onto a separate
-`setProjectContext` RPC the daemon caches per session; until then,
-declare `NEEDS_CROSS_FILE` only when the rule genuinely needs
-whole-project visibility, and prefer narrower lookups (`isReferenced`,
-`declarationByFqn`) over walking the full lists. Tracked alongside the
-per-file pattern in
-[#357](https://github.com/kaeawc/krit/issues/357).
+Krit-fir checks the files of a batch one at a time, so a rule's `check`
+never runs on two files at once.
+
+A rule that throws on one file is reported on stderr
+(`warning: custom rule <id> failed on <file>: <message>`) and the other
+files still run. A failed request, such as the daemon exiting, still fails
+the scan. An older krit-fir without sessions gets one `analyzeFile` request
+per file, with a warning once per scan.
 
 ### Project facts can be null
 

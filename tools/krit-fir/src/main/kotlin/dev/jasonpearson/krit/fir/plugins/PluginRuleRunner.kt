@@ -1,10 +1,15 @@
 package dev.jasonpearson.krit.fir.plugins
 
 import dev.jasonpearson.krit.api.Capability
+import dev.jasonpearson.krit.api.CrossFileContext
 import dev.jasonpearson.krit.api.Finding
 import dev.jasonpearson.krit.api.FixSafety
+import dev.jasonpearson.krit.api.GradleContext
 import dev.jasonpearson.krit.api.KritFile
+import dev.jasonpearson.krit.api.ManifestContext
+import dev.jasonpearson.krit.api.ModuleIndexContext
 import dev.jasonpearson.krit.api.Resolver
+import dev.jasonpearson.krit.api.ResourcesContext
 import dev.jasonpearson.krit.api.RuleContext
 
 /**
@@ -38,30 +43,34 @@ internal object PluginRuleRunner {
         ruleConfigs: Map<String, Map<String, Any?>>?,
         resolver: Resolver? = null,
         projectPayloads: ProjectPayloads = ProjectPayloads.EMPTY,
+    ): RunResult =
+        run(file, PluginRuleRegistry.selected(ruleIds), ruleConfigs, resolver, ProjectContexts.of(projectPayloads))
+
+    /**
+     * Runs [rules] against [file] with project contexts built beforehand, so a
+     * batch of files shares one set of contexts and their lazily built indexes.
+     */
+    fun run(
+        file: KritFile,
+        rules: List<LoadedPluginRule>,
+        ruleConfigs: Map<String, Map<String, Any?>>?,
+        resolver: Resolver?,
+        contexts: ProjectContexts,
     ): RunResult {
         val findings = mutableListOf<PluginFinding>()
         val errors = linkedMapOf<String, String>()
-        // Build each project-scope context once per request and reuse
-        // across every rule's RuleContext. Lazy maps in the wrappers
-        // mean an unconsulted context costs nothing beyond construction.
-        val gradle = projectPayloads.gradle?.let(::PayloadGradleContext)
-        val manifest = projectPayloads.manifest?.let(::PayloadManifestContext)
-        val resources = projectPayloads.resources?.let(::PayloadResourcesContext)
-        val moduleIndex = projectPayloads.moduleIndex?.let(::PayloadModuleIndexContext)
-        val crossFile = projectPayloads.crossFile?.let(::PayloadCrossFileContext)
-
-        for (loaded in PluginRuleRegistry.selected(ruleIds)) {
+        for (loaded in rules) {
             val options = ruleConfigs?.get(loaded.descriptor.ruleId).orEmpty()
             val needs = loaded.descriptor.needs
             val ctx = RuleContext(
                 ruleId = loaded.descriptor.ruleId,
                 config = options,
                 resolver = resolver.takeIf { needs.contains(Capability.NEEDS_RESOLVER.name) },
-                gradle = gradle.takeIf { needs.contains(Capability.NEEDS_GRADLE.name) },
-                manifest = manifest.takeIf { needs.contains(Capability.NEEDS_MANIFEST.name) },
-                resources = resources.takeIf { needs.contains(Capability.NEEDS_RESOURCES.name) },
-                moduleIndex = moduleIndex.takeIf { needs.contains(Capability.NEEDS_MODULE_INDEX.name) },
-                crossFile = crossFile.takeIf { needs.contains(Capability.NEEDS_CROSS_FILE.name) },
+                gradle = contexts.gradle.takeIf { needs.contains(Capability.NEEDS_GRADLE.name) },
+                manifest = contexts.manifest.takeIf { needs.contains(Capability.NEEDS_MANIFEST.name) },
+                resources = contexts.resources.takeIf { needs.contains(Capability.NEEDS_RESOURCES.name) },
+                moduleIndex = contexts.moduleIndex.takeIf { needs.contains(Capability.NEEDS_MODULE_INDEX.name) },
+                crossFile = contexts.crossFile.takeIf { needs.contains(Capability.NEEDS_CROSS_FILE.name) },
             )
             try {
                 for (finding in loaded.rule.check(file, ctx)) {
@@ -72,6 +81,29 @@ internal object PluginRuleRunner {
             }
         }
         return RunResult(findings, errors)
+    }
+
+    /**
+     * The rule-facing project contexts built from one request's payloads. Their
+     * lookup indexes are built lazily and thread-safely, so files checked on
+     * several threads share them.
+     */
+    class ProjectContexts(
+        val gradle: GradleContext?,
+        val manifest: ManifestContext?,
+        val resources: ResourcesContext?,
+        val moduleIndex: ModuleIndexContext?,
+        val crossFile: CrossFileContext?,
+    ) {
+        companion object {
+            fun of(payloads: ProjectPayloads): ProjectContexts = ProjectContexts(
+                gradle = payloads.gradle?.let(::PayloadGradleContext),
+                manifest = payloads.manifest?.let(::PayloadManifestContext),
+                resources = payloads.resources?.let(::PayloadResourcesContext),
+                moduleIndex = payloads.moduleIndex?.let(::PayloadModuleIndexContext),
+                crossFile = payloads.crossFile?.let(::PayloadCrossFileContext),
+            )
+        }
     }
 
     data class RunResult(

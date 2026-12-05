@@ -416,17 +416,6 @@ func TestPluginLoadDiagnosticFormat(t *testing.T) {
 	}
 }
 
-func TestFormatPluginErrorsDeterministic(t *testing.T) {
-	got := formatPluginErrors(map[string]string{
-		"ZRule": "z failed",
-		"ARule": "a failed",
-	})
-	want := "ARule: a failed; ZRule: z failed"
-	if got != want {
-		t.Fatalf("formatPluginErrors = %q, want %q", got, want)
-	}
-}
-
 func TestPluginFindingsRoundTripThroughBaseline(t *testing.T) {
 	// Issue #307: plugin findings must produce stable BaselineIDs that
 	// survive a --create-baseline / --baseline round-trip the same way

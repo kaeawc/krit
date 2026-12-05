@@ -264,6 +264,22 @@ func readSDKLevelsDeclaredIn(dir string) SDKLevels {
 	return levels
 }
 
+// SDKLevelInputs returns every file ResolveSDKLevels reads for sourcePath, whether or not it exists: the build
+// scripts and manifests of each directory from the source's own up to the first that declares a level. A cache key
+// over a result that depends on the levels hashes these, so creating a nearer one or editing the one read moves it.
+func SDKLevelInputs(sourcePath string) []string {
+	var files []string
+	for _, dir := range ancestorDirs(filepath.Dir(sourcePath)) {
+		for _, rel := range sdkInputs {
+			files = append(files, filepath.Join(dir, rel))
+		}
+		if !sdkLevelsDeclaredIn(dir).IsZero() {
+			break
+		}
+	}
+	return files
+}
+
 // ancestorDirs returns dir and each directory above it, nearest first.
 func ancestorDirs(dir string) []string {
 	if dir == "" || dir == "." {

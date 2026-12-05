@@ -88,14 +88,75 @@ func uintptrToHex(v uint64) string {
 // scanner.LangXML AndroidManifest.xml files. JavaSemanticFactsFP is
 // dropped for the same reason as resourceKey — manifest rules cannot
 // observe Java semantic facts. See the resourceKey comment.
-func (in AndroidInput) manifestKey(contentHash, bundleFP string) string {
+func (in AndroidInput) manifestKey(contentHash, scopeFP string) string {
 	return scanner.AndroidFindingsKey(scanner.AndroidFindingsKeyInputs{
 		Kind:           scanner.AndroidFindingsKindManifest,
 		RuleHash:       in.RuleHash,
 		LibraryFactsFP: in.LibraryFactsFP,
 		InputFP:        contentHash,
-		Extra:          bundleFP,
+		Extra:          scopeFP,
 	})
+}
+
+// manifestKeyScope computes, for each manifest of one run, the part of its key beyond manifestInputFP (#1960). A
+// manifest rule sees one manifest and reads its own module's files, so no other manifest, res directory or build
+// script enters the key, and an edit of one module misses that module's manifest alone. What it covers:
+//   - the build script lookupManifestGradleInfo reads for the manifest and the version catalogs its aliases resolve
+//     through (gradleInfoResolver), when a manifest rule reads them (rules.ReadsManifestGradleInfo). A catalog every
+//     module's aliases resolve through, or a settings edit that changes the catalogs imported, moves every key;
+//   - the files the SDK-level walk reads for the module, when a rule reads it (rules.ReadsManifestSDKLevels);
+//   - shared: inputs every manifest's findings depend on, the parsed sources when ExportedPreferenceActivityManifest
+//     is active.
+//
+// The RTL main projects RtlEnabledManifest reads are keyed in RuleHash (withRtlMains).
+type manifestKeyScope struct {
+	gradleInfo bool
+	sdkLevels  bool
+	shared     string
+	resolver   *gradleInfoResolver
+	// prepared holds the fingerprints prepare computed.
+	prepared map[string]string
+}
+
+func (in AndroidInput) newManifestKeyScope(shared string) *manifestKeyScope {
+	return &manifestKeyScope{
+		gradleInfo: rules.ReadsManifestGradleInfo(in.ActiveRules),
+		sdkLevels:  rules.ReadsManifestSDKLevels(in.ActiveRules),
+		shared:     shared,
+		resolver:   newGradleInfoResolver(),
+	}
+}
+
+// prepare computes the fingerprints of the manifests across workers, for the bundle key and then each manifest's.
+func (s *manifestKeyScope) prepare(manifests []string, workers int) {
+	fps := make([]string, len(manifests))
+	forEachParallel(len(manifests), workers, func(i int) { fps[i] = s.compute(manifests[i]) })
+	s.prepared = make(map[string]string, len(manifests))
+	for i, manifest := range manifests {
+		s.prepared[manifest] = fps[i]
+	}
+}
+
+func (s *manifestKeyScope) fingerprint(manifest string) string {
+	if fp, ok := s.prepared[manifest]; ok {
+		return fp
+	}
+	return s.compute(manifest)
+}
+
+func (s *manifestKeyScope) compute(manifest string) string {
+	h := hashutil.Hasher().New()
+	_, _ = h.Write([]byte("shared\x00" + s.shared + "\x00"))
+	if s.gradleInfo {
+		_, _ = h.Write([]byte("gradle-info\x00" + s.resolver.fingerprint([]string{manifest}, 1) + "\x00"))
+	}
+	if s.sdkLevels {
+		// RtlEnabledManifest resolves the levels of a layout path in the res directory beside the manifest; that walk
+		// also covers ObsoleteSdkIntManifest's, which starts at the manifest's own directory.
+		_, _ = h.Write([]byte("sdk-levels\x00"))
+		writeUnscannedFileHashes(h, hashutil.Default(), android.SDKLevelInputs(filepath.Join(filepath.Dir(manifest), "res", "layout", "x.xml")), nil)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // manifestInputFP identifies one manifest as the rules see it. Its bytes alone are not enough: findings carry the

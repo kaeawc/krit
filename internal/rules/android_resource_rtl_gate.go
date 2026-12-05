@@ -16,6 +16,19 @@ var rtlGatedRuleIDs = []string{
 // RtlGatedRuleIDs returns the IDs of the rules that need the pipeline to resolve main projects.
 func RtlGatedRuleIDs() []string { return append([]string(nil), rtlGatedRuleIDs...) }
 
+// ReadsManifestSDKLevels reports whether an active manifest rule reads its module's SDK levels through
+// android.ResolveSDKLevels, which can walk past the module's build script to an enclosing module's:
+// RtlEnabledManifest does (rtlModuleCache.forLayout), and so does ObsoleteSdkIntManifest when the manifest declares
+// no minSdk (obsoleteSdkMinSdkAt). The manifest cache keys then hash android.SDKLevelInputs.
+func ReadsManifestSDKLevels(active []*api.Rule) bool {
+	for _, r := range active {
+		if r != nil && (r.ID == "RtlEnabledManifest" || r.ID == "ObsoleteSdkIntManifest") {
+			return true
+		}
+	}
+	return false
+}
+
 // rtlAPI is the first API level with native start/end and textAlignment support.
 const rtlAPI = 17
 

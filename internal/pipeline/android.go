@@ -611,25 +611,29 @@ func (p AndroidPhase) runManifestPhase(in AndroidInput, manifests *parsedManifes
 	var bundleFP string
 	var bundleKey string
 	var bundleCollector *scanner.FindingCollector
+	var scope *manifestKeyScope
 	resDirFPs := newResDirFingerprints(in.CacheDir, len(in.Project.ResDirs))
 	if cacheable {
 		bundleFP = p.manifestBundleFingerprint(in.Project.ManifestPaths)
 		for _, path := range in.Project.ManifestPaths {
 			bundleFP += "\x00" + in.manifestModuleFP(path, &resDirFPs)
 		}
-		// Manifest rules read each manifest's build script and the version catalogs its aliases resolve through (an
-		// app or a library module), which the module fingerprints above don't cover (#1853). The same fingerprint
-		// keys the resource rules that read build files, so a run computes it once (#1883).
-		if rules.ReadsManifestGradleInfo(in.ActiveRules) {
-			bundleFP += "\x00" + gradleInfoFingerprint(in.Project, buildFileReadersOf(in.ActiveRules))
-		}
+		var shared string
 		if preferenceFacts.needed {
 			// Source-derived facts feed the manifest findings, so the source set must key the cache.
 			if sourceFP, _, ok := in.warmResourceSourceBundleFingerprint(); ok {
-				bundleFP += "\x00" + sourceFP
+				shared = sourceFP
 			} else {
 				cacheable = false
 			}
+		}
+		// Manifest rules read each manifest's build script and the version catalogs its aliases resolve through (an
+		// app or a library module), which the module fingerprints above don't cover (#1853). Each manifest's key
+		// takes only its own (#1960); the bundle takes every manifest's.
+		scope = in.newManifestKeyScope(shared)
+		scope.prepare(in.Project.ManifestPaths, sysres.CPUs())
+		for _, path := range in.Project.ManifestPaths {
+			bundleFP += "\x00" + scope.fingerprint(path)
 		}
 		bundleKey = in.manifestBundleKey(bundleFP)
 		if cached, ok := scanner.LoadAndroidFindings(in.CacheDir, bundleKey); ok {
@@ -648,7 +652,7 @@ func (p AndroidPhase) runManifestPhase(in AndroidInput, manifests *parsedManifes
 			if err != nil {
 				stats.skips++
 			} else {
-				key := in.manifestKey(in.manifestInputFP(path, contentHash, &resDirFPs), bundleFP)
+				key := in.manifestKey(in.manifestInputFP(path, contentHash, &resDirFPs), scope.fingerprint(path))
 				if cached, ok := scanner.LoadAndroidFindings(in.CacheDir, key); ok {
 					collector.AppendColumns(&cached)
 					bundleCollector.AppendColumns(&cached)

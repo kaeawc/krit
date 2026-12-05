@@ -146,12 +146,12 @@ build() {
 }
 
 echo "== krit_aspect over //typed/... //kotlin_settings/... (first build)"
-build "${extra[@]}" //typed/... //kotlin_settings/...
+build ${extra[@]+"${extra[@]}"} //typed/... //kotlin_settings/...
 # shellcheck disable=SC2086
 $BAZEL clean
 echo "== krit_aspect over //typed/... //kotlin_settings/... (second build after bazel clean: every Krit action must be a cache hit)"
 log="$work/exec.json"
-build "${extra[@]}" --execution_log_json_file="$log" //typed/... //kotlin_settings/...
+build ${extra[@]+"${extra[@]}"} --execution_log_json_file="$log" //typed/... //kotlin_settings/...
 python3 - "$log" << 'PY'
 import json, sys
 text = open(sys.argv[1]).read()
@@ -173,7 +173,7 @@ print("OK: %d Krit actions, all cache hits after bazel clean" % len(krit))
 PY
 
 echo "== --@krit//:fail_on_findings fails the build on //typed/app's finding"
-if out="$(build "${extra[@]}" --@krit//:fail_on_findings //typed/app 2>&1)"; then
+if out="$(build ${extra[@]+"${extra[@]}"} --@krit//:fail_on_findings //typed/app 2>&1)"; then
   printf '%s\n' "$out"
   echo "ERROR: the build passed although //typed/app has a krit finding" >&2
   exit 1
@@ -187,7 +187,7 @@ case "$out" in
     ;;
 esac
 echo "== --@krit//:fail_on_findings passes on the clean //typed/lib"
-build "${extra[@]}" --@krit//:fail_on_findings //typed/lib
+build ${extra[@]+"${extra[@]}"} --@krit//:fail_on_findings //typed/lib
 
 # Without the target's kotlinc_opts or compiler plugin the sources do not
 # compile, so the Kotlin settings are what makes the FIR pass work.
@@ -196,7 +196,7 @@ for case in "settings_without_kotlinc_opts:'when' expression must be exhaustive"
   target="//kotlin_settings:${case%%:*}"
   want="${case#*:}"
   echo "== $target: the Krit action fails without the Kotlin setting"
-  if out="$(build "${extra[@]}" "$target" 2>&1)"; then
+  if out="$(build ${extra[@]+"${extra[@]}"} "$target" 2>&1)"; then
     printf '%s\n' "$out"
     echo "ERROR: krit analyzed $target although it lacks the Kotlin setting it needs" >&2
     exit 1
@@ -214,12 +214,12 @@ done
 # file, in a Gradle-style src/main/kotlin, compiles against the srcjar's
 # sources, so the action is not degraded and FIR reports the finding.
 echo "== krit_aspect on //srcjar (a generated srcjar in srcs)"
-build "${extra[@]}" //srcjar/... > /dev/null 2>&1 || build "${extra[@]}" //srcjar/...
+build ${extra[@]+"${extra[@]}"} //srcjar/... > /dev/null 2>&1 || build ${extra[@]+"${extra[@]}"} //srcjar/...
 # shellcheck disable=SC2086
 grep -q "srcjar/src/main/kotlin/d/UsesGen.kt:5:.*UnnecessarySafeCall" \
-  "$($BAZEL info "${extra[@]}" bazel-bin 2> /dev/null)/srcjar/srcjar.krit.txt" || {
+  "$($BAZEL info ${extra[@]+"${extra[@]}"} bazel-bin 2> /dev/null)/srcjar/srcjar.krit.txt" || {
   # shellcheck disable=SC2086
-  cat "$($BAZEL info "${extra[@]}" bazel-bin 2> /dev/null)/srcjar/srcjar.krit.txt" >&2
+  cat "$($BAZEL info ${extra[@]+"${extra[@]}"} bazel-bin 2> /dev/null)/srcjar/srcjar.krit.txt" >&2
   echo "ERROR: krit_aspect did not report //srcjar's FIR finding through the srcjar" >&2
   exit 1
 }
@@ -228,9 +228,9 @@ grep -q "srcjar/src/main/kotlin/d/UsesGen.kt:5:.*UnnecessarySafeCall" \
 # unknown and krit reports nothing.
 echo "== --@krit//:min_sdk_version reaches krit_aspect's actions"
 sdk_report() {
-  build "${extra[@]}" "$@" //sdk > /dev/null 2>&1 || build "${extra[@]}" "$@" //sdk
+  build ${extra[@]+"${extra[@]}"} "$@" //sdk > /dev/null 2>&1 || build ${extra[@]+"${extra[@]}"} "$@" //sdk
   # shellcheck disable=SC2086
-  cat "$($BAZEL info "${extra[@]}" bazel-bin 2> /dev/null)/sdk/sdk.krit.txt"
+  cat "$($BAZEL info ${extra[@]+"${extra[@]}"} bazel-bin 2> /dev/null)/sdk/sdk.krit.txt"
 }
 if sdk_report | grep -q ObsoleteSdkInt; then
   echo "ERROR: //sdk reported ObsoleteSdkInt without a minSdk" >&2
@@ -258,7 +258,7 @@ env -u KRIT_BAZEL_RELEASE -u KRIT_FIR_JAR $BAZEL aquery \
   --include_param_files \
   --include_file_write_contents \
   --output=jsonproto \
-  "${extra[@]}" 'mnemonic("^(Krit|FileWrite)$", //typed/... + //kotlin_settings/...)' > "$work/aquery.json"
+  ${extra[@]+"${extra[@]}"} 'mnemonic("^(Krit|FileWrite)$", //typed/... + //kotlin_settings/...)' > "$work/aquery.json"
 python3 - "$work/aquery.json" << 'PY'
 import json, re, sys
 graph = json.load(open(sys.argv[1]))
@@ -296,10 +296,10 @@ upstream="$repo_root/bazel/e2e/typed/lib/Upstream.kt"
 cp "$upstream" "$work/Upstream.kt.orig"
 trap 'cp "$work/Upstream.kt.orig" "$upstream"; rm -rf "$work"' EXIT
 abi=(--define=experimental_use_abi_jars=1)
-build "${extra[@]}" "${abi[@]}" //typed/... > /dev/null 2>&1 || build "${extra[@]}" "${abi[@]}" //typed/...
+build ${extra[@]+"${extra[@]}"} "${abi[@]}" //typed/... > /dev/null 2>&1 || build ${extra[@]+"${extra[@]}"} "${abi[@]}" //typed/...
 sed -i.bak 's/"upstream"/"upstream, edited"/' "$upstream" && rm -f "$upstream.bak"
-build "${extra[@]}" "${abi[@]}" --execution_log_json_file="$log" //typed/... > /dev/null 2>&1 ||
-  build "${extra[@]}" "${abi[@]}" //typed/...
+build ${extra[@]+"${extra[@]}"} "${abi[@]}" --execution_log_json_file="$log" //typed/... > /dev/null 2>&1 ||
+  build ${extra[@]+"${extra[@]}"} "${abi[@]}" //typed/...
 cp "$work/Upstream.kt.orig" "$upstream"
 trap 'rm -rf "$work"' EXIT
 python3 - "$log" << 'PY'
@@ -335,10 +335,10 @@ env -u KRIT_BAZEL_RELEASE -u KRIT_FIR_JAR $BAZEL test \
   --noshow_progress \
   --symlink_prefix=/ \
   --disk_cache="$disk_cache" \
-  "${extra[@]}" "${stripping[@]}" //associates/...
-build "${extra[@]}" "${stripping[@]}" //associates:lib_test > /dev/null 2>&1 || build "${extra[@]}" "${stripping[@]}" //associates:lib_test
+  ${extra[@]+"${extra[@]}"} "${stripping[@]}" //associates/...
+build ${extra[@]+"${extra[@]}"} "${stripping[@]}" //associates:lib_test > /dev/null 2>&1 || build ${extra[@]+"${extra[@]}"} "${stripping[@]}" //associates:lib_test
 # shellcheck disable=SC2086
-model="$($BAZEL info "${extra[@]}" "${stripping[@]}" bazel-bin 2> /dev/null)/associates/lib_test.krit-model/model.json"
+model="$($BAZEL info ${extra[@]+"${extra[@]}"} "${stripping[@]}" bazel-bin 2> /dev/null)/associates/lib_test.krit-model/model.json"
 python3 - "$model" << 'PY'
 import json, sys
 source_set = json.load(open(sys.argv[1]))["projects"][0]["sourceSets"][0]
@@ -360,11 +360,11 @@ PY
 # the large resource estimate) instead of hitting the disk cache.
 echo "== krit_large exec group: a platform's krit_large.* properties reach large Krit actions only"
 large=(--extra_execution_platforms=//:krit_large_test_platform --@krit//:worker=false)
-build "${extra[@]}" "${large[@]}" --@krit//:large_target_sources=1 --execution_log_json_file="$log" //typed/lib > /dev/null 2>&1 ||
-  build "${extra[@]}" "${large[@]}" --@krit//:large_target_sources=1 //typed/lib
+build ${extra[@]+"${extra[@]}"} "${large[@]}" --@krit//:large_target_sources=1 --execution_log_json_file="$log" //typed/lib > /dev/null 2>&1 ||
+  build ${extra[@]+"${extra[@]}"} "${large[@]}" --@krit//:large_target_sources=1 //typed/lib
 cp "$log" "$work/large.json"
-build "${extra[@]}" "${large[@]}" --execution_log_json_file="$log" //typed/app > /dev/null 2>&1 ||
-  build "${extra[@]}" "${large[@]}" //typed/app
+build ${extra[@]+"${extra[@]}"} "${large[@]}" --execution_log_json_file="$log" //typed/app > /dev/null 2>&1 ||
+  build ${extra[@]+"${extra[@]}"} "${large[@]}" //typed/app
 python3 - "$work/large.json" "$log" << 'PY'
 import json, sys
 def krit_spawns(path):
@@ -403,10 +403,10 @@ PY
 # compared with each other: both resolve to the same execution platform here.
 echo "== JAVA_HOME of large and small Krit actions follows --tool_java_runtime_version"
 jdk=(--java_runtime_version=remotejdk_17 --tool_java_runtime_version=remotejdk_21)
-build "${extra[@]}" "${jdk[@]}" --@krit//:large_target_sources=1 --execution_log_json_file="$work/jdk-large.json" //typed/lib > /dev/null 2>&1 ||
-  build "${extra[@]}" "${jdk[@]}" --@krit//:large_target_sources=1 //typed/lib
-build "${extra[@]}" "${jdk[@]}" --execution_log_json_file="$work/jdk-small.json" //typed/app > /dev/null 2>&1 ||
-  build "${extra[@]}" "${jdk[@]}" //typed/app
+build ${extra[@]+"${extra[@]}"} "${jdk[@]}" --@krit//:large_target_sources=1 --execution_log_json_file="$work/jdk-large.json" //typed/lib > /dev/null 2>&1 ||
+  build ${extra[@]+"${extra[@]}"} "${jdk[@]}" --@krit//:large_target_sources=1 //typed/lib
+build ${extra[@]+"${extra[@]}"} "${jdk[@]}" --execution_log_json_file="$work/jdk-small.json" //typed/app > /dev/null 2>&1 ||
+  build ${extra[@]+"${extra[@]}"} "${jdk[@]}" //typed/app
 python3 - "$work/jdk-large.json" "$work/jdk-small.json" << 'PY'
 import json, sys
 for path, group in zip(sys.argv[1:], ("krit_large", "default")):
@@ -435,12 +435,12 @@ PY
 # checks the whole-build report has only unusedApi.
 echo "== --@krit//:scope: per-target actions skip project-scope rules"
 lib_report() {
-  build "${extra[@]}" --@krit//:config=//project:krit.yml "$@" //project/lib > /dev/null 2>&1 || {
-    build "${extra[@]}" --@krit//:config=//project:krit.yml "$@" //project/lib
+  build ${extra[@]+"${extra[@]}"} --@krit//:config=//project:krit.yml "$@" //project/lib > /dev/null 2>&1 || {
+    build ${extra[@]+"${extra[@]}"} --@krit//:config=//project:krit.yml "$@" //project/lib
     return 1
   }
   # shellcheck disable=SC2086
-  cat "$($BAZEL info "${extra[@]}" bazel-bin 2> /dev/null)/project/lib/lib.krit.txt"
+  cat "$($BAZEL info ${extra[@]+"${extra[@]}"} bazel-bin 2> /dev/null)/project/lib/lib.krit.txt"
 }
 lib_report --@krit//:scope=all | grep -q "DeadCode.*'usedApi'" || {
   echo "ERROR: --@krit//:scope=all did not run DeadCode per target" >&2
@@ -462,12 +462,12 @@ cp "$consumer" "$work/Consumer.kt.orig"
 restore_consumer() { cp "$work/Consumer.kt.orig" "$consumer"; }
 trap 'restore_consumer; rm -rf "$work"' EXIT
 report() {
-  build "${extra[@]}" --execution_log_json_file="$log" //typed/app > /dev/null 2>&1 || {
-    build "${extra[@]}" //typed/app
+  build ${extra[@]+"${extra[@]}"} --execution_log_json_file="$log" //typed/app > /dev/null 2>&1 || {
+    build ${extra[@]+"${extra[@]}"} //typed/app
     return 1
   }
   # shellcheck disable=SC2086
-  cat "$($BAZEL info "${extra[@]}" bazel-bin 2> /dev/null)/typed/app/app.krit.txt"
+  cat "$($BAZEL info ${extra[@]+"${extra[@]}"} bazel-bin 2> /dev/null)/typed/app/app.krit.txt"
 }
 sed -i.bak 's/upstream.name?.length/upstream.name.length/' "$consumer" && rm -f "$consumer.bak"
 # Capture first: a failed build must fail here, not pass as "no finding".
@@ -505,7 +505,7 @@ PY
 # One worker JVM serves every target (#1666): its reports must match one
 # JVM per action on targets that share file and declaration names.
 echo "== persistent worker: one JVM for every target, the same reports as one-shot"
-BAZEL="$BAZEL" bash "$repo_root/scripts/bazel-worker-parity.sh" ${extra[@]+"${extra[@]}"}
+BAZEL="$BAZEL" bash "$repo_root/scripts/bazel-worker-parity.sh" ${extra[@]+${extra[@]+"${extra[@]}"}}
 
 # export_model: a krit model of the Bazel graph for scans outside Bazel. A
 # plain krit run in the workspace then finds .krit/bazel-model and gets the
@@ -515,8 +515,8 @@ BAZEL="$BAZEL" bash "$repo_root/scripts/bazel-worker-parity.sh" ${extra[@]+"${ex
 echo "== bazel run @krit//:export_model, then krit outside Bazel"
 # shellcheck disable=SC2086
 BAZEL="$BAZEL" $BAZEL run --lockfile_mode=off --noshow_progress --symlink_prefix=/ \
-  --disk_cache="$disk_cache" "${extra[@]}" @krit//:export_model -- \
-  --lockfile_mode=off --symlink_prefix=/ --disk_cache="$disk_cache" "${extra[@]}" \
+  --disk_cache="$disk_cache" ${extra[@]+"${extra[@]}"} @krit//:export_model -- \
+  --lockfile_mode=off --symlink_prefix=/ --disk_cache="$disk_cache" ${extra[@]+"${extra[@]}"} \
   //typed/... //kotlin_settings/...
 models=(.krit/bazel-model/*.krit-model.json)
 [ -f "${models[0]}" ] || {
@@ -563,11 +563,11 @@ if [ "${KRIT_E2E_ANDROID:-}" = 1 ]; then
   fi
   cd "$repo_root/bazel/e2e_android"
   echo "== bazel/e2e_android: bazel test (first run)"
-  run "${extra[@]}"
+  run ${extra[@]+"${extra[@]}"}
   # shellcheck disable=SC2086
   $BAZEL clean
   echo "== bazel/e2e_android: bazel test (second run after bazel clean: every test must be cached)"
-  out="$(run "${extra[@]}" 2>&1)" || {
+  out="$(run ${extra[@]+"${extra[@]}"} 2>&1)" || {
     printf '%s\n' "$out"
     exit 1
   }

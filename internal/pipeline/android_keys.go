@@ -105,6 +105,8 @@ func (in AndroidInput) manifestKey(contentHash, scopeFP string) string {
 //     through (gradleInfoResolver), when a manifest rule reads them (rules.ReadsManifestGradleInfo). A catalog every
 //     module's aliases resolve through, or a settings edit that changes the catalogs imported, moves every key;
 //   - the files the SDK-level walk reads for the module, when a rule reads it (rules.ReadsManifestSDKLevels);
+//   - the res/xml files of every source set beside the manifest, test ones included, when a rule reads them
+//     (rules.ReadsManifestResXML, #2224);
 //   - shared: inputs every manifest's findings depend on, the parsed sources when ExportedPreferenceActivityManifest
 //     is active.
 //
@@ -112,6 +114,7 @@ func (in AndroidInput) manifestKey(contentHash, scopeFP string) string {
 type manifestKeyScope struct {
 	gradleInfo bool
 	sdkLevels  bool
+	resXML     bool
 	shared     string
 	resolver   *gradleInfoResolver
 	// prepared holds the fingerprints prepare computed.
@@ -122,6 +125,7 @@ func (in AndroidInput) newManifestKeyScope(shared string) *manifestKeyScope {
 	return &manifestKeyScope{
 		gradleInfo: rules.ReadsManifestGradleInfo(in.ActiveRules),
 		sdkLevels:  rules.ReadsManifestSDKLevels(in.ActiveRules),
+		resXML:     rules.ReadsManifestResXML(in.ActiveRules),
 		shared:     shared,
 		resolver:   newGradleInfoResolver(),
 	}
@@ -157,6 +161,10 @@ func (s *manifestKeyScope) compute(manifest string) string {
 		writeUnscannedFileHashes(h, hashutil.Default(), android.SDKLevelInputs(filepath.Join(filepath.Dir(manifest), "res", "layout", "x.xml")), nil)
 		// The layout walk can stop at a declaration under res before it reaches ObsoleteSdkIntManifest's start.
 		writeUnscannedFileHashes(h, hashutil.Default(), android.SDKLevelInputs(manifest), nil)
+	}
+	if s.resXML {
+		_, _ = h.Write([]byte("res-xml\x00"))
+		writeUnscannedFileHashes(h, hashutil.Default(), rules.ManifestResXMLFiles(manifest), nil)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

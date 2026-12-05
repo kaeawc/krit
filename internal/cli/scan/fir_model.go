@@ -33,13 +33,16 @@ type FIRModelContext struct {
 	SourceDirs, GeneratedSourceDirs []string
 	JvmTarget                       string
 	Kotlin                          gradlemodel.KotlinSettings
+	// RStubs synthesizes R classes for projects whose R jar is missing
+	// (gradlemodel.AddRStubs). Only a FIR session sets it.
+	RStubs bool
 }
 
 // LoadFIRModelContext loads the compile context `krit --fir <paths>` uses,
 // with the model discovered from paths. Model warnings, and in verbose mode
 // progress, go to out.
 func LoadFIRModelContext(paths []string, cfg *config.Config, verbose bool, out io.Writer) (FIRModelContext, error) {
-	var m FIRModelContext
+	m := FIRModelContext{RStubs: true}
 	classpath, err := loadGradleClasspath(paths, "", false, verbose, out)
 	if err != nil {
 		return m, err
@@ -61,7 +64,7 @@ func (m *FIRModelContext) loadCompileContext(paths, srcjars []string, cfg *confi
 	for project := range m.ProjectOutputs {
 		built[project] = true
 	}
-	m.SourceDirs, m.GeneratedSourceDirs, m.JvmTarget = loadGradleCompileContextBuilt(paths, m.ModelDir, m.NoModel, built, verboseOut)
+	m.SourceDirs, m.GeneratedSourceDirs, m.JvmTarget = loadGradleCompileContextStubbed(paths, m.ModelDir, m.NoModel, built, m.RStubs, verboseOut)
 	m.SourceDirs, m.GeneratedSourceDirs = withGeneratedSrcjars(m.SourceDirs, m.GeneratedSourceDirs, srcjars, verbose, out)
 	// Built project dependencies resolve from their outputs, not from source context.
 	m.Classpath = dedupePreservingOrder(append(m.Classpath, gradlemodel.ProjectOutputEntries(m.ProjectOutputs)...))

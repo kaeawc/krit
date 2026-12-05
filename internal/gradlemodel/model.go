@@ -16,7 +16,14 @@ import (
 )
 
 // Model contains valid projects from all readable model files.
-type Model struct{ Projects []Project }
+type Model struct {
+	Projects []Project
+	// RStubs are the R classes AddRStubs synthesized for projects whose R jar
+	// is missing; each one's Dir is among those projects' GeneratedSourceDirs.
+	RStubs []RStub
+	// rStubsAdded is set once AddRStubs ran on this model.
+	rStubsAdded bool
+}
 
 // Project is one Gradle project and its exported source sets.
 type Project struct {

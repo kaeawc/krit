@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,16 +28,7 @@ func PreflightFIR(ctx context.Context, paths []string, cfg *config.Config, expli
 	if _, err := oracle.EnsureBackendJar(ctx, oracle.BackendFIR, paths, false); err != nil {
 		return nil, fmt.Errorf("FIR requires krit-fir.jar: %w; set KRIT_FIR_JAR to a local jar or pass --no-fir to scan with Go only", err)
 	}
-	modelDirs := make([]string, 0)
-	if explicitModel != "" {
-		modelDirs = append(modelDirs, explicitModel)
-	} else if !noModel {
-		for _, path := range paths {
-			if dir := gradlemodel.Discover(path); dir != "" {
-				modelDirs = append(modelDirs, dir)
-			}
-		}
-	}
+	modelDirs := firModelDirs(paths, explicitModel, noModel)
 	if len(modelDirs) == 0 && (cfg == nil || !cfg.HasTopLevelOption("oracle", "classpath")) && len(dedupePreservingOrder(splitEnvClasspath())) == 0 {
 		return nil, fmt.Errorf("FIR requires a declared classpath source: run Gradle's kritExportModel task, set oracle.classpath in krit.yml (including [] for stdlib-only projects), or set CLASSPATH; see docs/configuration.md for Maven and Bazel recipes; or pass --no-fir")
 	}
@@ -50,16 +42,43 @@ func PreflightFIR(ctx context.Context, paths []string, cfg *config.Config, expli
 	return model, nil
 }
 
+// firModelDirs is the Gradle model directories of a FIR scan of paths, each once: the files of one
+// module share theirs.
+func firModelDirs(paths []string, explicitModel string, noModel bool) []string {
+	modelDirs := make([]string, 0)
+	if explicitModel != "" {
+		return append(modelDirs, explicitModel)
+	}
+	if noModel {
+		return modelDirs
+	}
+	for _, path := range paths {
+		if dir := gradlemodel.Discover(path); dir != "" && !slices.Contains(modelDirs, dir) {
+			modelDirs = append(modelDirs, dir)
+		}
+	}
+	return modelDirs
+}
+
 func warnStaleGradleModel(dir string, paths []string, out io.Writer) {
 	model, _, err := gradlemodel.Load(dir)
 	if err != nil {
 		return
 	}
+	notes := model.AddRStubs(dir, paths)
+	for _, warning := range notes.Warnings {
+		fmt.Fprintf(out, "warning: gradle model: %s\n", warning)
+	}
 	// Only the entries of the source sets this scan compiles: a per-project scan (kritCheck) loads
 	// every project's model, and another project's not-yet-built R jar is not this scan's (#1993).
 	present, missing := model.CompileContext(paths).ClasspathWithMissing()
+	// A missing R jar a synthesized R class stands in for leaves no type unresolved (#2131).
+	missing = withoutStubbedRJars(missing, model.RStubs)
 	if msg := missingClasspathWarning(dir, missing, len(present)+len(missing)); msg != "" {
 		fmt.Fprintln(out, msg)
+	}
+	if line := rStubLine(model.RStubs); line != "" {
+		fmt.Fprintln(out, line)
 	}
 	// A stamped model (`krit gradle-model key --write`) is checked by content: a
 	// model restored from a CI cache has fresh modification times either way. Only
@@ -99,6 +118,30 @@ func warnStaleGradleModel(dir string, paths []string, out io.Writer) {
 			}
 		}
 	}
+}
+
+// withoutStubbedRJars is missing without the R jars an R stub replaces.
+func withoutStubbedRJars(missing []string, stubs []gradlemodel.RStub) []string {
+	stubbed := map[string]bool{}
+	for _, stub := range stubs {
+		for _, jar := range stub.RJars {
+			stubbed[jar] = true
+		}
+	}
+	return slices.DeleteFunc(missing, func(entry string) bool { return stubbed[entry] })
+}
+
+// rStubLine is the notice a FIR scan prints when it resolves some projects' R
+// from synthesized stubs instead of AGP's R jars (#2131); "" when none.
+func rStubLine(stubs []gradlemodel.RStub) string {
+	if len(stubs) == 0 {
+		return ""
+	}
+	projects := "projects"
+	if len(stubs) == 1 {
+		projects = "project"
+	}
+	return fmt.Sprintf("krit: R jar missing for %d %s; using R classes synthesized from res/ (build the project for exact R)", len(stubs), projects)
 }
 
 func newestModelTime(dir string) time.Time {

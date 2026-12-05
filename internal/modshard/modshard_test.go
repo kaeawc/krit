@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,6 +78,118 @@ func TestPlanCountsDependencyContextFiles(t *testing.T) {
 		}
 		if u.ContextFiles != want {
 			t.Fatalf("%s: ContextFiles = %d, want %d", u.Spec.ID, u.ContextFiles, want)
+		}
+	}
+}
+
+// A dependency's R stub sits among the module's own generated roots (#2131); when the
+// dependency compiles as context, the module still gets that root once.
+func TestPlanAddsADependencyRStubRootOnce(t *testing.T) {
+	model, root := fixtureModel(t)
+	if err := os.Remove(filepath.Join(root, "lib/build/intermediates/compile_library_classes_jar/release/bundleLibCompileToJarRelease/classes.jar")); err != nil {
+		t.Fatal(err)
+	}
+	stub := filepath.Join(t.TempDir(), "rstubs", "lib")
+	if err := os.MkdirAll(filepath.Join(stub, "com", "example", "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stub, "com", "example", "lib", "R.java"), []byte("package com.example.lib; public final class R {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := range model.Projects {
+		for j := range model.Projects[i].SourceSets {
+			if model.Projects[i].SourceSets[j].Kind == "main" {
+				model.Projects[i].SourceSets[j].GeneratedSourceDirs = []string{stub}
+			}
+		}
+	}
+	units, _ := Plan(model, root, []string{root}, nil)
+	for _, u := range units {
+		if u.Spec.ID != ":app:release" {
+			continue
+		}
+		roots := slices.Concat(u.Spec.SourceRoots, u.Spec.GeneratedSourceRoots, u.Spec.ContextSourceRoots)
+		if n := len(slices.DeleteFunc(roots, func(r string) bool { return r != stub })); n != 1 {
+			t.Fatalf(":app:release has the stub root %d times, want 1: %+v", n, u.Spec)
+		}
+		if !slices.Contains(u.Spec.ContextSourceRoots, filepath.Join(root, "lib", "src", "main", "kotlin")) {
+			t.Fatalf(":lib's sources must still compile as context: %v", u.Spec.ContextSourceRoots)
+		}
+		return
+	}
+	t.Fatal("no :app:release unit")
+}
+
+// stubbedFixtureModel is fixtureModel with :lib unbuilt and R stubs attached as AddRStubs attaches
+// them: each project's main set gets its own stub, and :app's also gets :lib's.
+func stubbedFixtureModel(t *testing.T) (model *gradlemodel.Model, root, appStub, libStub string) {
+	t.Helper()
+	model, root = fixtureModel(t)
+	if err := os.Remove(filepath.Join(root, "lib/build/intermediates/compile_library_classes_jar/release/bundleLibCompileToJarRelease/classes.jar")); err != nil {
+		t.Fatal(err)
+	}
+	stubs := t.TempDir()
+	stub := func(name string) string {
+		dir := filepath.Join(stubs, name)
+		if err := os.MkdirAll(filepath.Join(dir, "com", "example", name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "com", "example", name, "R.java"), []byte("package com.example."+name+"; public final class R {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	appStub, libStub = stub("app"), stub("lib")
+	model.RStubs = []gradlemodel.RStub{{Project: ":app", Dir: appStub}, {Project: ":lib", Dir: libStub}}
+	for i := range model.Projects {
+		p := &model.Projects[i]
+		for j := range p.SourceSets {
+			switch {
+			case p.Path == ":lib":
+				p.SourceSets[j].GeneratedSourceDirs = []string{libStub}
+			case p.SourceSets[j].Kind == "main":
+				p.SourceSets[j].GeneratedSourceDirs = []string{appStub, libStub}
+			}
+		}
+	}
+	return model, root, appStub, libStub
+}
+
+// An R stub every dependent of an unbuilt module compiles is not a source two projects own: :app
+// stays eligible for isolation, and the stub stays among its compiled roots (#2131).
+func TestRStubsAreNotSharedSources(t *testing.T) {
+	model, root, _, libStub := stubbedFixtureModel(t)
+	units, _ := Plan(model, root, []string{root}, nil)
+	for _, u := range units {
+		for _, f := range u.Sources {
+			if strings.HasPrefix(f, libStub+string(filepath.Separator)) {
+				t.Fatalf("%s lists the R stub %s among its own sources", u.Spec.ID, f)
+			}
+		}
+		if u.Spec.ID == ":app:release" && !slices.Contains(u.Spec.GeneratedSourceRoots, libStub) {
+			t.Fatalf(":app:release must still compile :lib's stub: %+v", u.Spec)
+		}
+	}
+	kept, skipped, _ := isolationUnits(units, []string{filepath.Join(root, "app", "src", "main", "kotlin", "A.kt")})
+	if len(kept) != 1 || kept[0].Spec.ID != ":app:release" || len(skipped) != 0 {
+		t.Fatalf(":app depending on unbuilt :lib must stay eligible for isolation: kept %+v, skipped %v", kept, skipped)
+	}
+}
+
+// A residual unit of an uncovered app source compiles the stubs its template compiled, so lib.R
+// still resolves (#2131).
+func TestResidualUnitsKeepRStubRoots(t *testing.T) {
+	model, root, appStub, libStub := stubbedFixtureModel(t)
+	units, _ := Plan(model, root, []string{root}, nil)
+	stray := filepath.Join(root, "app", "src", "extra", "kotlin", "Stray.kt")
+	residual := ResidualUnits(model, units, []string{stray})
+	if len(residual) != 1 {
+		t.Fatalf("ResidualUnits = %+v, want one unit", residual)
+	}
+	spec := residual[0].Spec
+	for _, stub := range []string{appStub, libStub} {
+		if !slices.Contains(spec.ContextSourceRoots, stub) {
+			t.Errorf("residual unit lacks the R stub %s in its context: %v", stub, spec.ContextSourceRoots)
 		}
 	}
 }

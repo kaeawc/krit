@@ -115,6 +115,7 @@ func planWith(model *gradlemodel.Model, repoRoot string, scanPaths []string, out
 		return j
 	}
 	closures := dependencyClosures(byID)
+	stubs := rStubRoots(model)
 	missingProjects := map[string]bool{}
 	for i := range specs {
 		spec := specs[i]
@@ -139,7 +140,10 @@ func planWith(model *gradlemodel.Model, repoRoot string, scanPaths []string, out
 				missingProjects[projectOf(dep)] = true
 				// No build output: compile the dependency's sources with this module instead.
 				if d := byID[dep]; d != nil {
-					roots := append(append([]string{}, d.SourceRoots...), d.GeneratedSourceRoots...)
+					// A dependency's R stub can already be among the module's own generated roots (#2131).
+					roots := slices.DeleteFunc(append(append([]string{}, d.SourceRoots...), d.GeneratedSourceRoots...), func(root string) bool {
+						return slices.Contains(spec.GeneratedSourceRoots, root) || slices.Contains(spec.ContextSourceRoots, root)
+					})
 					if n := len(sourceFiles(roots)); n <= contextBudget {
 						contextBudget -= n
 						spec.ContextSourceRoots = append(spec.ContextSourceRoots, roots...)
@@ -169,7 +173,9 @@ func planWith(model *gradlemodel.Model, repoRoot string, scanPaths []string, out
 			}
 		}
 		spec.DependsOn = []string{}
-		sources := ownSources(spec)
+		// An R stub is compiled for resolution only, by every dependent of an unbuilt module, so no
+		// project owns it (#2131).
+		sources := slices.DeleteFunc(ownSources(spec), func(f string) bool { return inRoots(f, stubs) })
 		units = append(units, Unit{Spec: spec, Files: len(sources), ContextFiles: maxContextFiles - contextBudget, Sources: sources, ContextDropped: contextDropped})
 	}
 	sort.Slice(units, func(i, j int) bool { return units[i].Spec.ID < units[j].Spec.ID })
@@ -289,6 +295,7 @@ func residualUnits(model *gradlemodel.Model, units []Unit, files []string, fallb
 		}
 	}
 	groups := residualRoots(model, files, fallback != nil)
+	stubs := rStubRoots(model)
 	var out []Unit
 	for key, fs := range groups {
 		projectPath, root, _ := strings.Cut(key, "\x00")
@@ -316,6 +323,11 @@ func residualUnits(model *gradlemodel.Model, units []Unit, files []string, fallb
 		spec.Fragments = nil
 		if fallback != nil {
 			spec.ContextSourceRoots = slices.Concat(template.Spec.ContextSourceRoots, template.Spec.SourceRoots, template.Spec.GeneratedSourceRoots)
+		} else {
+			// The R stubs the template compiled resolve R for the residual files too (#2131).
+			spec.ContextSourceRoots = slices.Concat(template.Spec.ContextSourceRoots, slices.DeleteFunc(slices.Clone(template.Spec.GeneratedSourceRoots), func(root string) bool {
+				return !slices.Contains(stubs, root) || slices.Contains(template.Spec.ContextSourceRoots, root)
+			}))
 		}
 		out = append(out, Unit{Spec: spec, Files: len(fs), ContextFiles: template.ContextFiles})
 	}
@@ -389,4 +401,23 @@ func incompleteContext(units []Unit) string {
 		}
 	}
 	return ""
+}
+
+// rStubRoots are the source roots of the model's synthesized R classes (gradlemodel.AddRStubs).
+func rStubRoots(model *gradlemodel.Model) []string {
+	roots := make([]string, 0, len(model.RStubs))
+	for _, stub := range model.RStubs {
+		roots = append(roots, stub.Dir)
+	}
+	return roots
+}
+
+// inRoots reports whether file is under one of roots.
+func inRoots(file string, roots []string) bool {
+	for _, root := range roots {
+		if strings.HasPrefix(file, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }

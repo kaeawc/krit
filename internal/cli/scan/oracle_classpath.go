@@ -123,6 +123,13 @@ func loadGradleCompileContext(paths []string, explicit string, disabled bool, ve
 // loadGradleCompileContextBuilt is loadGradleCompileContext where the projects in built
 // supply compiled outputs (--gradle-project-outputs), so their sources are not context.
 func loadGradleCompileContextBuilt(paths []string, explicit string, disabled bool, built map[string]bool, verboseOut ...io.Writer) (dirs, generated []string, target string) {
+	return loadGradleCompileContextStubbed(paths, explicit, disabled, built, false, verboseOut...)
+}
+
+// loadGradleCompileContextStubbed is loadGradleCompileContextBuilt that, when rStubs is set,
+// synthesizes R classes for projects whose R jar is missing (gradlemodel.AddRStubs). Only a FIR
+// scan sets it: synthesis stats res/ trees and writes under krit's home.
+func loadGradleCompileContextStubbed(paths []string, explicit string, disabled bool, built map[string]bool, rStubs bool, verboseOut ...io.Writer) (dirs, generated []string, target string) {
 	if disabled && explicit == "" {
 		return nil, nil, ""
 	}
@@ -148,6 +155,9 @@ func loadGradleCompileContextBuilt(paths []string, explicit string, disabled boo
 		if err != nil {
 			continue
 		}
+		if rStubs {
+			addRStubs(model, modelDir, paths, verboseOut...)
+		}
 		// A model directory with no project file says nothing about generated roots.
 		loaded = loaded || len(model.Projects) > 0
 		roots, fallback := model.CompileSourceContextBuilt(paths, built)
@@ -165,6 +175,18 @@ func loadGradleCompileContextBuilt(paths []string, explicit string, disabled boo
 		}
 	}
 	return dedupePreservingOrder(dirs), knownRoots(dedupePreservingOrder(generated), loaded), target
+}
+
+// addRStubs synthesizes the model's R stubs and prints AddRStubs' verbose notes. Its warnings
+// are the FIR preflight's to print.
+func addRStubs(model *gradlemodel.Model, modelDir string, paths []string, verboseOut ...io.Writer) {
+	notes := model.AddRStubs(modelDir, paths)
+	if len(verboseOut) == 0 || verboseOut[0] == nil {
+		return
+	}
+	for _, note := range notes.Verbose {
+		fmt.Fprintf(verboseOut[0], "gradle model: %s\n", note)
+	}
 }
 
 // knownRoots is roots, or an empty non-nil list when they are known and there

@@ -321,6 +321,8 @@ func loadScanGradleContext(ctx context.Context, f *scanFlags) error {
 	}
 	if !*f.Init && !*f.Version && *f.Completions == "" {
 		m := f.firModelContext()
+		// R stubs serve FIR only; a Go-only scan never stats res/ trees for them (#2131).
+		m.RStubs = f.firPreflightPassed
 		m.loadCompileContext(flag.Args(), *f.GeneratedSrcjars, quietScanConfig(f), *f.Verbose, os.Stderr)
 		f.modelClasspath, f.modelSourceDirs, f.modelGeneratedSourceDirs = m.Classpath, m.SourceDirs, m.GeneratedSourceDirs
 		f.modelJvmTarget, f.modelKotlin = m.JvmTarget, m.Kotlin

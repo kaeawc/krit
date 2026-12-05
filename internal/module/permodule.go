@@ -97,14 +97,27 @@ func BuildPerModuleIndexWithGlobal(graph *Graph, allFiles []*scanner.File, worke
 		}
 		bucket.symbols = append(bucket.symbols, sym)
 	}
+	// A reference in a file several targets compile is made by each of them.
+	refModules := map[string][]string{}
 	for _, ref := range pmi.GlobalIndex.References {
-		modPath := resolveModule(ref.File)
-		bucket, ok := buckets[modPath]
+		mods, ok := refModules[ref.File]
 		if !ok {
-			bucket = &moduleBucket{}
-			buckets[modPath] = bucket
+			if graph.files != nil {
+				mods = graph.FileModules(ref.File)
+			}
+			if len(mods) <= 1 {
+				mods = []string{resolveModule(ref.File)}
+			}
+			refModules[ref.File] = mods
 		}
-		bucket.refs = append(bucket.refs, ref)
+		for _, modPath := range mods {
+			bucket, ok := buckets[modPath]
+			if !ok {
+				bucket = &moduleBucket{}
+				buckets[modPath] = bucket
+			}
+			bucket.refs = append(bucket.refs, ref)
+		}
 	}
 
 	// Step 3: build per-module CodeIndex values in parallel from the buckets.

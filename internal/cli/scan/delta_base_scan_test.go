@@ -345,3 +345,38 @@ func TestDeltaBaseScanGetsTheModuleGraphModel(t *testing.T) {
 		t.Errorf("default base scan args = %v", args)
 	}
 }
+
+// A --module-graph-model that cannot be rewritten for the worktree fails the
+// delta: a base scan without a graph would count every module-aware finding
+// as new.
+func TestDeltaFailsWhenTheModuleGraphModelCannotBeRewritten(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "repo")
+	gitRepo(t, repo, map[string]string{"a/A.kt": "package a\n"})
+	model := filepath.Join(root, "out", "module-graph.json")
+	writeFile(t, model, `{"schema": 2, "projects": [`)
+
+	ran := filepath.Join(root, "ran")
+	fake := filepath.Join(root, "krit")
+	writeFile(t, fake, "#!/bin/sh\ntouch "+ran+"\necho '{\"findings\":[]}'\n")
+	if err := os.Chmod(fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldExe := deltaBaseExecutable
+	t.Cleanup(func() { deltaBaseExecutable = oldExe })
+	deltaBaseExecutable = func() (string, error) { return fake, nil }
+	t.Chdir(repo)
+
+	f := freshScanFlags(t)
+	*f.ModuleGraphModel = model
+	_, err = deltaBaseFindingIDsForFlags("HEAD", f, []string{repo}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "module-graph-model") {
+		t.Errorf("err = %v, want the model rewrite error", err)
+	}
+	if _, statErr := os.Stat(ran); statErr == nil {
+		t.Error("the base scan ran without a module graph")
+	}
+}

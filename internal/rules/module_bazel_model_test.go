@@ -126,3 +126,29 @@ func TestModuleDeadCodeFileSharedByTwoTargets(t *testing.T) {
 		t.Errorf("findings = %+v, want none", findings)
 	}
 }
+
+// //p:a and //p:b both compile Shared.kt, which calls backend(), and each
+// target's own impl file defines it. The call in Shared.kt counts in both
+// targets, so neither backend() is reported.
+func TestModuleDeadCodeSharedFileReferenceCountsInEveryTarget(t *testing.T) {
+	root := t.TempDir()
+	pDir := filepath.Join(root, "p")
+	shared := writeAndParse(t, pDir, "Shared.kt", "package p\n\nprivate fun shared(): Int = backend()\n")
+	aImpl := writeAndParse(t, pDir, "AImpl.kt", "package p\n\ninternal fun backend(): Int = 1\n")
+	bImpl := writeAndParse(t, pDir, "BImpl.kt", "package p\n\ninternal fun backend(): Int = 2\n")
+
+	graph := loadModelGraph(t, root, `{"schema": 2, "projects": [
+  {"path": "//p:a", "dir": "`+pDir+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared.Path+`", "`+aImpl.Path+`"]}]},
+  {"path": "//p:b", "dir": "`+pDir+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared.Path+`", "`+bImpl.Path+`"]}]}
+]}`)
+	pmi := module.BuildPerModuleIndex(graph, []*scanner.File{shared, aImpl, bImpl}, 1)
+
+	rule := &ModuleDeadCodeRule{BaseRule: BaseRule{RuleName: "ModuleDeadCode", RuleSetName: "dead-code", Sev: "warning"}}
+	ctx := &api.Context{ModuleIndex: pmi, Collector: scanner.NewFindingCollector(0)}
+	rule.check(ctx)
+	for _, f := range api.ContextFindings(ctx) {
+		if strings.Contains(f.Message, "'backend'") {
+			t.Errorf("backend() is called from Shared.kt in its own target: %s:%d %q", f.File, f.Line, f.Message)
+		}
+	}
+}

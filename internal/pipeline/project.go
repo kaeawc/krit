@@ -4415,9 +4415,9 @@ func computeRunFingerprint(args ProjectArgs, host ProjectHostState, parseResult 
 }
 
 // modelModuleGraphFingerprint hashes the --module-graph-model file, which
-// sets the module graph in place of discovered build files (#1694); "" without
-// one or without module-aware rules. The graph is a function of the file, read
-// from the same working directory.
+// sets the module graph in place of discovered build files (#1694), and the
+// working directory its relative paths resolve against
+// (module.LoadBazelModuleGraph); "" without one or without module-aware rules.
 func modelModuleGraphFingerprint(args ProjectArgs) string {
 	if args.ModuleGraphModel == "" {
 		return ""
@@ -4431,7 +4431,11 @@ func modelModuleGraphFingerprint(args ProjectArgs) string {
 		// flag reads.
 		return hashutil.HashHex([]byte("unreadable\x00" + args.ModuleGraphModel))
 	}
-	return hashutil.HashHex(data)
+	base, err := filepath.Abs(".")
+	if err != nil {
+		base = "unresolved"
+	}
+	return hashutil.HashHex(append(append(data, 0), base...))
 }
 
 // crossFileStructuralFingerprint hashes sorted (path, structural-fp)

@@ -179,3 +179,31 @@ func TestRunProjectAnalysis_ModelGraphIgnoresGradleBuildFiles(t *testing.T) {
 		t.Errorf("Consumers(//b:b) = %v, want only //a:a", consumers)
 	}
 }
+
+// Relative model paths resolve against the working directory (the Bazel
+// execroot), so the same model read from another directory names other
+// files, and the findings bundle key moves with it.
+func TestModelModuleGraphFingerprintFollowsWorkingDir(t *testing.T) {
+	root := t.TempDir()
+	model := filepath.Join(root, "module-graph.json")
+	writeFile(t, model, `{"schema": 2, "projects": [
+  {"path": "//a:a", "dir": "a", "sourceSets": [{"kind": "main", "sourceFiles": ["a/A.kt"], "projectDeps": []}]}
+]}`)
+	var sink *module.Graph
+	args := ProjectArgs{Paths: []string{"."}, ActiveRules: []*api.Rule{graphRecorder(&sink)}, ModuleGraphModel: model}
+
+	t.Chdir(root)
+	first := modelModuleGraphFingerprint(args)
+	other := filepath.Join(root, "other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(other)
+	if second := modelModuleGraphFingerprint(args); second == first {
+		t.Errorf("fingerprint %q is the same from another working directory", second)
+	}
+	t.Chdir(root)
+	if again := modelModuleGraphFingerprint(args); again != first {
+		t.Errorf("fingerprint %q from the first directory again, was %q", again, first)
+	}
+}

@@ -62,7 +62,7 @@ func LoadBazelModuleGraph(modelPath string) (*Graph, error) {
 		exports: map[string][]string{},
 	}
 	b.graph.BuildSystem = BuildSystemBazel
-	b.graph.files = map[string]string{}
+	b.graph.files = map[string][]string{}
 	b.graph.coOwners = map[string][]string{}
 	b.graph.depsFromModel = true
 	projects := slices.Clone(file.Projects)
@@ -116,14 +116,17 @@ func (b *modelGraphBuilder) addProject(project modelProject) {
 				continue
 			}
 			m.SourceRoots = append(m.SourceRoots, abs)
-			// A file two targets compile belongs to the first by label;
-			// the other is recorded so its uses count (ModuleUsers).
-			owner, ok := b.graph.files[abs]
-			switch {
-			case !ok:
-				b.graph.files[abs] = label
-			case owner != label && !slices.Contains(b.graph.coOwners[owner], label):
-				b.graph.coOwners[owner] = append(b.graph.coOwners[owner], label)
+			// A file two targets compile belongs to the first by label.
+			// Each other target is recorded so the owner's declarations
+			// count its uses (ModuleUsers), and so the file's references
+			// count in its index too (BuildPerModuleIndex).
+			mods := b.graph.files[abs]
+			if slices.Contains(mods, label) {
+				continue
+			}
+			b.graph.files[abs] = append(mods, label)
+			if len(mods) > 0 && !slices.Contains(b.graph.coOwners[mods[0]], label) {
+				b.graph.coOwners[mods[0]] = append(b.graph.coOwners[mods[0]], label)
 			}
 		}
 		for _, dep := range mainRepoLabels(set.ProjectDeps, label) {

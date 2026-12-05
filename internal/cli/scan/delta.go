@@ -91,11 +91,9 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 	if *f.ModuleGraphModel != "" {
 		// Without it the base scan has no module graph, and every
 		// module-aware finding would count as new.
-		// A model that cannot be rewritten is passed as it is, so the base
-		// scan fails to read it as this one does.
 		base.ModuleGraphModel = filepath.Join(listDir, "module-graph.json")
 		if err := moduleGraphModelForBase(*f.ModuleGraphModel, base.ModuleGraphModel, repoRoot, tmp); err != nil {
-			base.ModuleGraphModel = mapPathToWorktree(repoRoot, tmp, *f.ModuleGraphModel)
+			return nil, fmt.Errorf("--delta: --module-graph-model for the base scan: %w", err)
 		}
 	}
 	if prFiles != nil {

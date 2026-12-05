@@ -649,6 +649,17 @@ func (p IndexPhase) discoverModuleGraph(ctx context.Context, in IndexInput, reso
 	if p.SkipModules || in.BuildModuleIndex {
 		return nil
 	}
+	if in.ModuleGraphModel != "" {
+		// A warm cross-findings hit skips runModuleIndexBuild, and
+		// module-aware rules then run over this graph: it must be the
+		// model's, not one discovered from build files.
+		graph, err := module.LoadBazelModuleGraph(in.ModuleGraphModel)
+		if err != nil {
+			in.warnf("warning: module discovery failed, module-aware rules are skipped: %v\n", err)
+			return nil
+		}
+		return graph
+	}
 	scanRoot := p.ScanRoot
 	if scanRoot == "" {
 		scanRoot = "."

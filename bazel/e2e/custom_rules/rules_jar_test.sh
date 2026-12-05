@@ -9,4 +9,6 @@ done
 services=$(unzip -p "$jar" META-INF/services/dev.jasonpearson.krit.api.KritRule | tr -d '\r')
 want=$'e2e.rules.NoFixmeRule\ne2e.rules.UnusedMarkerRule'
 [ "$services" = "$want" ] || { echo "unexpected services file:"; echo "$services"; exit 1; } >&2
-unzip -l "$jar" | grep -q 'e2e/rules/NoFixmeRule.class' || { echo "jar lacks the compiled rules" >&2; exit 1; }
+# Capture the listing first: with pipefail, grep -q exiting early would fail unzip with SIGPIPE.
+listing=$(unzip -l "$jar")
+grep -qF 'e2e/rules/NoFixmeRule.class' <<<"$listing" || { echo "jar lacks the compiled rules:"; echo "$listing"; exit 1; } >&2

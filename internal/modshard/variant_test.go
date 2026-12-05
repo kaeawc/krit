@@ -129,16 +129,7 @@ func TestVariantUnitsStopAtTheLimit(t *testing.T) {
 	}
 }
 
-func TestNameComponents(t *testing.T) {
-	if got := nameComponents("freeStagingRelease", false); !slices.Equal(got, []string{"free", "freeStaging", "staging", "stagingRelease", "release"}) {
-		t.Errorf("got %v", got)
-	}
-	if got := nameComponents("debug", true); !slices.Equal(got, []string{"debug"}) {
-		t.Errorf("got %v", got)
-	}
-	if got := nameComponents("Release", false); len(got) != 0 {
-		t.Errorf("a single word has no other components: %v", got)
-	}
+func TestVariantKind(t *testing.T) {
 	for set, want := range map[string]string{"testRelease": "test", "test": "test", "androidTestFree": "androidTest", "testFixturesDebug": "", "release": "main", "testing": "main"} {
 		if kind, _ := variantKind(set); kind != want {
 			t.Errorf("variantKind(%q) = %q, want %q", set, kind, want)

@@ -447,6 +447,78 @@ func TestAddRStubsRereadsANamespaceEditWithPreservedMtime(t *testing.T) {
 	}
 }
 
+// The stub of a flavored variant holds the res of every source set the variant compiles: its
+// build type, its flavors and their combination. Another flavor's res stays out, and a field
+// declared twice is one field.
+func TestAddRStubsIncludesTheVariantsResDirs(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	lib := writeAndroidProject(t, root, "lib", "com.example.lib", "lib_title", missingRJar(root, "lib"))
+	sets := lib["sourceSets"].([]any)
+	main := sets[0].(map[string]any)
+	main["name"], main["variant"] = "freeStagingDebug", "freeStagingDebug"
+	src := filepath.Join(root, "lib", "src")
+	for set, name := range map[string]string{
+		"free": "free_only", "staging": "staging_only", "freeStaging": "free_staging_only",
+		"debug": "debug_only", "freeStagingDebug": "variant_only", "paid": "paid_only",
+	} {
+		write(t, filepath.Join(src, set, "res", "values", "strings.xml"), `<resources><string name="`+name+`">x</string><string name="lib_title">y</string></resources>`)
+	}
+	model, _ := loadStubbed(t, writeModel(t, root, lib))
+	got := stubSource(t, stubsByProject(model)[":lib"])
+	for _, field := range []string{"lib_title", "free_only", "staging_only", "free_staging_only", "debug_only", "variant_only"} {
+		if !strings.Contains(got, "int "+field+";") {
+			t.Errorf("stub lacks %s:\n%s", field, got)
+		}
+	}
+	if strings.Contains(got, "paid_only") {
+		t.Errorf("another flavor's res must stay out:\n%s", got)
+	}
+	if n := strings.Count(got, "int lib_title;"); n != 1 {
+		t.Errorf("lib_title declared %d times, want 1:\n%s", n, got)
+	}
+}
+
+// A warm load after only the variant changed reads the new variant's res dirs: its stub matches a
+// cold load of the same model in a fresh build root.
+func TestAddRStubsFollowsAVariantChangeWarm(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	project := func(root, variant string) map[string]any {
+		lib := writeAndroidProject(t, root, "lib", "com.example.lib", "lib_title", missingRJar(root, "lib"))
+		lib["sourceSets"].([]any)[0].(map[string]any)["variant"] = variant
+		for set, name := range map[string]string{"free": "free_only", "paid": "paid_only"} {
+			write(t, filepath.Join(root, "lib", "src", set, "res", "values", "strings.xml"), `<resources><string name="`+name+`">x</string></resources>`)
+		}
+		return lib
+	}
+	warmRoot := t.TempDir()
+	model, _ := loadStubbed(t, writeModel(t, warmRoot, project(warmRoot, "freeDebug")))
+	if got := stubSource(t, stubsByProject(model)[":lib"]); !strings.Contains(got, "int free_only;") {
+		t.Fatalf("first variant's stub:\n%s", got)
+	}
+	model, _ = loadStubbed(t, writeModel(t, warmRoot, project(warmRoot, "paidDebug")))
+	warm := stubSource(t, stubsByProject(model)[":lib"])
+	coldRoot := t.TempDir()
+	model, _ = loadStubbed(t, writeModel(t, coldRoot, project(coldRoot, "paidDebug")))
+	cold := stubSource(t, stubsByProject(model)[":lib"])
+	if warm != cold || !strings.Contains(warm, "int paid_only;") || strings.Contains(warm, "free_only") {
+		t.Fatalf("warm stub after a variant change:\n%s\nwant the cold stub:\n%s", warm, cold)
+	}
+}
+
+// A module with only src/main/res keeps exactly the stub it had.
+func TestAddRStubsMainOnlyStubIsUnchanged(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	model, _ := loadStubbed(t, writeModel(t, root, writeAndroidProject(t, root, "lib", "com.example.lib", "lib_title", missingRJar(root, "lib"))))
+	want := "// Synthesized by krit from res/ because the module's R jar is missing (#2131). Not AGP output.\n" +
+		"package com.example.lib;\n\npublic final class R {\n    private R() {}\n\n" +
+		"    public static final class string {\n        private string() {}\n        public static int lib_title;\n    }\n}\n"
+	if got := stubSource(t, stubsByProject(model)[":lib"]); got != want {
+		t.Fatalf("main-only stub changed:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // A res directory created after the first load is picked up by the next one, though the build
 // script and the model did not change.
 func TestAddRStubsFindsAResDirectoryCreatedLater(t *testing.T) {

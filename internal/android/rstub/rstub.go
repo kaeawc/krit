@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -33,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/kaeawc/krit/internal/android"
 	"github.com/kaeawc/krit/internal/fsutil"
@@ -75,14 +77,23 @@ func (s *Symbols) add(typ, name string) {
 	if name == "" {
 		return
 	}
+	field := FieldName(name)
+	if !javaIdentifier(field) {
+		slog.Debug("rstub: skipped a resource whose field name is not a Java identifier", "type", typ, "name", name)
+		return
+	}
 	if s.Names[typ] == nil {
 		s.Names[typ] = map[string]bool{}
 	}
-	s.Names[typ][FieldName(name)] = true
+	s.Names[typ][field] = true
 }
 
 func (s *Symbols) addStyleable(name string, attrs []string) {
 	if name == "" {
+		return
+	}
+	if !javaIdentifier(FieldName(name)) {
+		slog.Debug("rstub: skipped a styleable whose field name is not a Java identifier", "name", name)
 		return
 	}
 	set := s.Styleables[name]
@@ -91,10 +102,46 @@ func (s *Symbols) addStyleable(name string, attrs []string) {
 		s.Styleables[name] = set
 	}
 	for _, attr := range attrs {
-		if attr != "" {
-			set[attr] = true
+		if attr == "" {
+			continue
+		}
+		if !javaIdentifier(FieldName(name) + "_" + FieldName(attr)) {
+			slog.Debug("rstub: skipped a styleable attr whose field name is not a Java identifier", "styleable", name, "attr", attr)
+			continue
+		}
+		set[attr] = true
+	}
+}
+
+// javaKeywords are the reserved words and literals that cannot name a Java field.
+var javaKeywords = map[string]bool{
+	"_": true, "abstract": true, "assert": true, "boolean": true, "break": true, "byte": true, "case": true,
+	"catch": true, "char": true, "class": true, "const": true, "continue": true, "default": true, "do": true,
+	"double": true, "else": true, "enum": true, "extends": true, "false": true, "final": true, "finally": true,
+	"float": true, "for": true, "goto": true, "if": true, "implements": true, "import": true, "instanceof": true,
+	"int": true, "interface": true, "long": true, "native": true, "new": true, "null": true, "package": true,
+	"private": true, "protected": true, "public": true, "return": true, "short": true, "static": true,
+	"strictfp": true, "super": true, "switch": true, "synchronized": true, "this": true, "throw": true,
+	"throws": true, "transient": true, "true": true, "try": true, "void": true, "volatile": true, "while": true,
+}
+
+// javaIdentifier reports whether name can name a Java field. AAPT2 rejects a resource whose name
+// cannot, so the stub leaves it out rather than write a file that does not compile. The first
+// character is a letter, _ or $; each later one is also a digit, a combining mark, a letter number
+// or a connector, which both javac and AAPT2 accept (other currency signs only javac does).
+func javaIdentifier(name string) bool {
+	if name == "" || javaKeywords[name] {
+		return false
+	}
+	for i, r := range name {
+		switch {
+		case r == '_' || r == '$' || unicode.IsLetter(r):
+		case i > 0 && unicode.In(r, unicode.Nd, unicode.Nl, unicode.Mn, unicode.Mc, unicode.Pc):
+		default:
+			return false
 		}
 	}
+	return true
 }
 
 // Merge adds other's names to s, as AGP merges a dependency's resources into a
@@ -135,17 +182,59 @@ var (
 	// directory once. An edited directory replaces its entry, so the memo holds
 	// one entry per directory however long the process runs.
 	memo = map[string]memoEntry{}
+
+	// readFile and now are os.ReadFile and time.Now, replaced by tests.
+	readFile = os.ReadFile
+	now      = time.Now
+	// ctimeSupported is platformCtime, replaced by tests.
+	ctimeSupported = platformCtime
 )
 
 type memoEntry struct {
 	listing string
 	symbols *Symbols
+	// files holds each parsed XML file's last read, by <type dir>/<file name>.
+	files map[string]fileMemo
+}
+
+// fileMemo is one read of a parsed res file.
+type fileMemo struct {
+	// ctime is the inode change time, 0 where none is read; a 0 ctime is never trusted.
+	size, mtime, ctime int64
+	// read is when the file was read; zero when it could not be.
+	read    time.Time
+	sum     string
+	symbols *Symbols
+}
+
+// trusted reports whether a file with info still holds what m read, without reading it again: its
+// size, mtime and ctime match and the mtime is before the second m was read in. A write in that
+// second can keep size and mtime and still change the contents, as racy git describes, so it is
+// read again. The ctime catches a write that restores the old mtime, so where no ctime is read
+// (Windows) no file is trusted and every parsed file is read again.
+//
+// Limits: FAT stores mtime in 2-second units, so a same-size write in the second after the read
+// can get an mtime before that read's second; and a network file system whose clock runs behind
+// the host's can stamp a later write with an earlier mtime. Either can be trusted wrongly where
+// the write leaves the ctime alone.
+func (m fileMemo) trusted(info fs.FileInfo) bool {
+	mtime := info.ModTime()
+	return !m.read.IsZero() && m.ctime != 0 && m.size == info.Size() && m.mtime == mtime.UnixNano() &&
+		m.ctime == changeTime(info) && mtime.Before(m.read.Truncate(time.Second))
+}
+
+// changeTime is info's ctime where ctimeSupported, else 0.
+func changeTime(info fs.FileInfo) int64 {
+	if !ctimeSupported {
+		return 0
+	}
+	return fileCtime(info)
 }
 
 // Collect returns the resources declared under the res directories. A
 // directory that does not exist declares nothing; a file that cannot be
 // read or parsed is skipped, and its resources stay unresolved as they would
-// without a stub.
+// without a stub. A file-type resource such as a layout keeps its field.
 func Collect(resDirs []string) *Symbols {
 	symbols, _ := Scan(resDirs)
 	return symbols
@@ -155,6 +244,9 @@ func Collect(resDirs []string) *Symbols {
 // sizes and modification times, and the contents of the XML files it parses).
 // The fingerprint changes whenever a resource file is added, removed or edited,
 // and Scan parses only directories whose listing changed since the last call.
+// An XML file whose size, mtime and ctime match its last read, and whose mtime
+// is before the second of that read, is not read again: its last hash stands
+// in. Where no ctime is read (Windows), every XML file is read again.
 func Scan(resDirs []string) (*Symbols, string) {
 	out := NewSymbols()
 	h := sha256.New()
@@ -171,12 +263,12 @@ func collectDir(resDir string) (*Symbols, string) {
 	if err != nil {
 		return nil, resDir
 	}
-	// data holds the contents of an XML file the symbols are parsed from; nil for others.
-	type file struct {
-		typ, name string
-		data      []byte
-	}
-	var files []file
+	memoMu.Lock()
+	cached := memo[resDir]
+	memoMu.Unlock()
+	files := map[string]fileMemo{}
+	// own holds the symbols of each file, in listing order.
+	var own []*Symbols
 	var key strings.Builder
 	key.WriteString(resDir)
 	for _, entry := range entries {
@@ -197,48 +289,74 @@ func collectDir(resDir string) (*Symbols, string) {
 			if err != nil || !info.Mode().IsRegular() {
 				continue
 			}
-			f := file{typ: typ, name: child.Name()}
-			fmt.Fprintf(&key, "\x00%s/%s\x00%d\x00%d", entry.Name(), child.Name(), info.Size(), info.ModTime().UnixNano())
-			if parsed(typ, child.Name()) {
-				// Size and time miss an edit that keeps both, so the key holds the contents' hash.
-				data, err := os.ReadFile(filepath.Join(dir, child.Name()))
-				if err != nil {
+			rel := entry.Name() + "/" + child.Name()
+			fmt.Fprintf(&key, "\x00%s\x00%d\x00%d", rel, info.Size(), info.ModTime().UnixNano())
+			if !parsed(typ, child.Name()) {
+				// A values file that is not XML, such as notes.txt, declares nothing.
+				if typ == "values" {
 					continue
 				}
-				sum := sha256.Sum256(data)
-				fmt.Fprintf(&key, "\x00%x", sum[:16])
-				f.data = data
+				symbols := NewSymbols()
+				symbols.add(typ, resourceName(child.Name()))
+				own = append(own, symbols)
+				continue
 			}
-			files = append(files, f)
+			f, ok := cached.files[rel]
+			if !ok || !f.trusted(info) {
+				f = readResFile(filepath.Join(dir, child.Name()), typ, info)
+			}
+			files[rel] = f
+			if f.read.IsZero() {
+				key.WriteString("\x00unreadable")
+			} else {
+				// Size and time miss an edit that keeps both within a second, so the key holds the contents' hash.
+				fmt.Fprintf(&key, "\x00%s", f.sum)
+			}
+			own = append(own, f.symbols)
 		}
 	}
 	listing := key.String()
-	memoMu.Lock()
-	cached, ok := memo[resDir]
-	memoMu.Unlock()
-	if ok && cached.listing == listing {
-		return cached.symbols, listing
-	}
-	out := NewSymbols()
-	for _, f := range files {
-		switch f.typ {
-		case "values":
-			if f.data != nil {
-				collectValues(f.data, out)
-			}
-		default:
-			name, _, _ := strings.Cut(f.name, ".")
-			out.add(f.typ, name)
-			// Layouts, menus, navigation graphs and other XML resources declare ids with @+id/.
-			if f.data != nil {
-				collectIDs(f.data, out)
-			}
+	out := cached.symbols
+	if cached.listing != listing || out == nil {
+		out = NewSymbols()
+		for _, symbols := range own {
+			out.Merge(symbols)
 		}
 	}
 	memoMu.Lock()
-	memo[resDir] = memoEntry{listing: listing, symbols: out}
+	memo[resDir] = memoEntry{listing: listing, symbols: out, files: files}
 	memoMu.Unlock()
 	return out, listing
+}
+
+// readResFile reads and parses one XML res file of type typ. A file that cannot be read declares
+// only what its name does: a values file nothing, another type its own field.
+func readResFile(path, typ string, info fs.FileInfo) fileMemo {
+	f := fileMemo{size: info.Size(), mtime: info.ModTime().UnixNano(), ctime: changeTime(info), symbols: NewSymbols()}
+	if typ != "values" {
+		f.symbols.add(typ, resourceName(info.Name()))
+	}
+	read := now()
+	data, err := readFile(path)
+	if err != nil {
+		return f
+	}
+	f.read = read
+	sum := sha256.Sum256(data)
+	f.sum = hex.EncodeToString(sum[:16])
+	if typ == "values" {
+		collectValues(data, f.symbols)
+	} else {
+		// Layouts, menus, navigation graphs and other XML resources declare ids with @+id/.
+		collectIDs(data, f.symbols)
+	}
+	return f
+}
+
+// resourceName is the resource a file declares: its name up to the first dot (bg_tile.9.png is bg_tile).
+func resourceName(file string) string {
+	name, _, _ := strings.Cut(file, ".")
+	return name
 }
 
 // parsed reports whether a res file of type typ is parsed for the names it declares: values XML,
@@ -372,12 +490,32 @@ func symbolTypes(symbols *Symbols) map[string]bool {
 	return types
 }
 
+// writeStyleables declares each styleable's array and its attrs' index fields. Two of them can map
+// to one field name (styleable Widget_title and attr title of Widget, or Theme.App and Theme_App);
+// each name is declared once, the arrays first and then in sorted order, so the class compiles.
 func writeStyleables(b *bytes.Buffer, styleables map[string]map[string]bool) {
-	for _, name := range slices.Sorted(maps.Keys(styleables)) {
+	names := slices.Sorted(maps.Keys(styleables))
+	arrays := map[string]bool{}
+	for _, name := range names {
+		arrays[FieldName(name)] = true
+	}
+	declared := map[string]bool{}
+	for _, name := range names {
 		field := FieldName(name)
+		if declared[field] {
+			slog.Debug("rstub: skipped a styleable whose field another styleable declares", "styleable", name, "field", field)
+			continue
+		}
+		declared[field] = true
 		fmt.Fprintf(b, "        public static int[] %s;\n", field)
 		for _, attr := range slices.Sorted(maps.Keys(styleables[name])) {
-			fmt.Fprintf(b, "        public static int %s_%s;\n", field, FieldName(attr))
+			index := field + "_" + FieldName(attr)
+			if declared[index] || arrays[index] {
+				slog.Debug("rstub: skipped a styleable attr whose field is already declared", "styleable", name, "attr", attr, "field", index)
+				continue
+			}
+			declared[index] = true
+			fmt.Fprintf(b, "        public static int %s;\n", index)
 		}
 	}
 }
@@ -600,16 +738,17 @@ func Namespace(moduleDir string) (string, error) {
 
 // ResDirs lists the module's resource directories that exist among
 // ResDirCandidates.
-func ResDirs(moduleDir string, sourceRoots []string) []string {
-	return ExistingDirs(ResDirCandidates(moduleDir, sourceRoots))
+func ResDirs(moduleDir string, sourceRoots, sourceSets []string) []string {
+	return ExistingDirs(ResDirCandidates(moduleDir, sourceRoots, sourceSets))
 }
 
 // ResDirCandidates lists where the module's resource directories can be, whether
 // or not they exist: the res/ beside each source root under src/<set>/
-// (src/main/res, src/debug/res, ...), the directories its build script adds with
-// res.srcDirs, and the res/ of a flat layout, beside the module's
+// (src/main/res, src/debug/res, ...), src/<set>/res for each named source set
+// (a variant's build type and flavors), the directories its build script adds
+// with res.srcDirs, and the res/ of a flat layout, beside the module's
 // AndroidManifest.xml.
-func ResDirCandidates(moduleDir string, sourceRoots []string) []string {
+func ResDirCandidates(moduleDir string, sourceRoots, sourceSets []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(dir string) {
@@ -624,6 +763,11 @@ func ResDirCandidates(moduleDir string, sourceRoots []string) []string {
 		set := filepath.Dir(root)
 		if filepath.Base(filepath.Dir(set)) == "src" {
 			add(filepath.Join(set, "res"))
+		}
+	}
+	for _, set := range sourceSets {
+		if set != "" && !strings.ContainsAny(set, `/\.`) {
+			add(filepath.Join(moduleDir, "src", set, "res"))
 		}
 	}
 	for _, name := range []string{"build.gradle.kts", "build.gradle"} {

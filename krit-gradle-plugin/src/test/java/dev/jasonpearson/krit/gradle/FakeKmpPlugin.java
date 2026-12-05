@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import org.gradle.api.tasks.TaskProvider;
 
 /** KGP-shaped fixture with no dependency on the real Kotlin Gradle plugin. */
 public class FakeKmpPlugin implements Plugin<Project> {
@@ -166,6 +167,16 @@ public class FakeKmpPlugin implements Plugin<Project> {
         project.getExtensions().add("kotlin", kotlin);
         for (String name : List.of("jvmMainCompileClasspath", "jvmTestCompileClasspath"))
             project.getConfigurations().create(name).setCanBeResolved(true);
+        // -PfakeStdlib mirrors KGP 2.4.21's addStdlibDependency: a withDependencies action on a
+        // source-set configuration that the test compile classpath extends adds the stdlib.
+        if (project.hasProperty("fakeStdlib")) {
+            org.gradle.api.artifacts.Configuration testImplementation = project.getConfigurations().create("jvmTestImplementation");
+            testImplementation.setCanBeResolved(false);
+            testImplementation.setCanBeConsumed(false);
+            project.getConfigurations().getByName("jvmTestCompileClasspath").extendsFrom(testImplementation);
+            testImplementation.withDependencies(dependencies -> dependencies.addLater(
+                    project.provider(() -> project.getDependencies().create("ex:stdlib:1.0"))));
+        }
         if (android) for (String name : List.of("androidDebugCompileClasspath",
                 "androidDebugUnitTestCompileClasspath", "androidDebugAndroidTestCompileClasspath"))
             project.getConfigurations().create(name).setCanBeResolved(true);
@@ -192,6 +203,15 @@ public class FakeKmpPlugin implements Plugin<Project> {
                     task -> task.getOutputFile().set(project.getLayout().getBuildDirectory().file("vendor/vendor.jar")));
             project.getDependencies().add("jvmTestCompileClasspath",
                     project.files(vendor.flatMap(FakeJar::getOutputFile)));
+            // -PfakeListedJar adds a file dependency mapped from a task's output, which Gradle
+            // cannot list before the task ran (#2049), to the test and main classpaths.
+            if (project.hasProperty("fakeListedJar")) {
+                TaskProvider<FakeJar> listed = project.getTasks().register("listedJar", FakeJar.class,
+                        task -> task.getOutputFile().set(project.getLayout().getBuildDirectory().file("listed/listed.jar")));
+                for (String name : List.of("jvmTestCompileClasspath", "jvmMainCompileClasspath"))
+                    project.getDependencies().add(name, project.files(
+                            listed.flatMap(FakeJar::getOutputFile).map(file -> file.getAsFile())));
+            }
             // The Android-KMP library's test compilations get the main compilation's outputs the
             // same way, here built by compileAndroidMain (#1998).
             if (androidKmpLibrary && androidKmpTests) {

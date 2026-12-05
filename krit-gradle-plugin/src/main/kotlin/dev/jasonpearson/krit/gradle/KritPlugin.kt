@@ -14,7 +14,9 @@ import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.provider.Provider
 import org.gradle.api.file.RegularFile
+import org.gradle.api.InvalidUserCodeException
 import org.gradle.api.artifacts.Configuration
+import org.gradle.api.artifacts.DependencySet
 import org.gradle.api.artifacts.FileCollectionDependency
 import org.gradle.api.file.FileCollection
 import org.gradle.api.tasks.TaskProvider
@@ -823,6 +825,38 @@ class KritPlugin : Plugin<Project> {
     }
 
     /**
+     * Removes from [dependencies], in place and in order, each file dependency holding one of this
+     * project's classes directories. One files() call may add a local jar to those directories
+     * (#1998): its other files stay, as plain files, so a task-built jar in that call is not built.
+     * A file dependency mapped from a task's output cannot be listed before the task ran (#2049):
+     * Gradle throws an [InvalidUserCodeException]. Its location is unknown, so it is not own output
+     * and stays.
+     */
+    private fun withoutOwnOutputs(project: Project, dependencies: DependencySet, ownBuild: java.nio.file.Path) {
+        val kept = dependencies.mapNotNull { dependency ->
+            if (dependency !is FileCollectionDependency) return@mapNotNull dependency
+            val files = try {
+                dependency.files.files
+            } catch (e: InvalidUserCodeException) {
+                project.logger.info(
+                    "krit: keeping file dependency {} whole, its files are not known yet: {}",
+                    dependency.files,
+                    e.message,
+                )
+                return@mapNotNull dependency
+            }
+            val (own, other) = files.partition { isOwnClassesDir(it, ownBuild) }
+            when {
+                own.isEmpty() -> dependency
+                other.isEmpty() -> null
+                else -> project.dependencies.create(project.files(other))
+            }
+        }
+        dependencies.clear()
+        dependencies.addAll(kept)
+    }
+
+    /**
      * A compilation's output directory under [ownBuild] (`build/classes/kotlin/jvm/main`, KSP's
      * `build/generated/ksp/jvm/jvmMain/classes`), not an archive: a jar a task wrote under build/ is
      * a real dependency. Read by name, so it holds before the directory exists.
@@ -1172,7 +1206,7 @@ class KritPlugin : Plugin<Project> {
                 val ownBuild = if (spec.ownOutputsOnClasspath) {
                     project.layout.buildDirectory.get().asFile.toPath().toAbsolutePath().normalize()
                 } else null
-                val externalArtifacts = spec.configuration.incoming.artifactView {
+                fun externalArtifacts(configuration: Configuration) = configuration.incoming.artifactView {
                     if (spec.platform == "android") {
                         attributes.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "android-classes-jar")
                     }
@@ -1180,26 +1214,23 @@ class KritPlugin : Plugin<Project> {
                         id !is ProjectComponentIdentifier && (ownBuild == null || !isOwnBuildOutput(id, ownBuild))
                     }
                 }.files
-                // The view still carries a filtered-out file dependency's producer (compileKotlinJvm). A
-                // KMP test compilation's classpath therefore takes the view's files without its build
-                // dependencies, and is built by them minus the own outputs' producers: exporting must
-                // not compile main code, but a kept task-built dependency is still built (#1987).
-                //
-                // A file dependency holding any own classes directory counts (#1998): one files() call
-                // may add a local jar to the main outputs. A task-built jar in that same call then is
-                // not built by the export, and krit reports it missing.
+                // A KMP test compilation's classpath resolves a copy of its configuration without the
+                // own-output file dependencies, so the export does not compile main code, while a kept
+                // task-built dependency is still built (#1987). Gradle visits the copy lazily, as it
+                // does a main classpath: building the task graph lists no files (#2049). The copy is
+                // made when the graph is built, after every plugin declared its dependencies.
                 if (ownBuild != null) {
-                    val ownOutputs = project.files(Callable {
-                        spec.configuration.allDependencies.withType(FileCollectionDependency::class.java)
-                            .map { it.files }
-                            .filter { files -> files.files.any { f -> isOwnClassesDir(f, ownBuild) } }
-                    })
-                    classpath.from(project.files(Callable { externalArtifacts.files }).builtBy(Callable {
-                        externalArtifacts.buildDependencies.getDependencies(null) -
-                            ownOutputs.buildDependencies.getDependencies(null)
-                    }))
+                    val withoutOwnOutputs = lazy {
+                        // copyRecursive() skips parents' withDependencies actions (KGP adds kotlin-stdlib
+                        // this way); incoming.dependencies runs the hierarchy's actions first.
+                        spec.configuration.incoming.dependencies
+                        spec.configuration.copyRecursive().apply {
+                            withDependencies { withoutOwnOutputs(project, this, ownBuild) }
+                        }
+                    }
+                    classpath.from(project.files(Callable { externalArtifacts(withoutOwnOutputs.value) }))
                 } else {
-                    classpath.from(externalArtifacts)
+                    classpath.from(externalArtifacts(spec.configuration))
                 }
                 val extraProjectDeps = spec.extraProjectDeps
                 projectDeps.set(spec.configuration.incoming.resolutionResult.rootComponent.map { root ->

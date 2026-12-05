@@ -96,6 +96,24 @@ func TestManifestBuildScriptIsTheOneRead(t *testing.T) {
 	}
 }
 
+// A nearer script name that cannot be read (here a directory) is skipped the way lookupManifestGradleInfo skips it,
+// so the cache keys hash the script the rules actually read.
+func TestManifestBuildScriptFollowsReadFailureFallback(t *testing.T) {
+	root := t.TempDir()
+	manifest := filepath.Join(root, "app/src/main/AndroidManifest.xml")
+	writeModuleFile(t, root, "app/src/main/AndroidManifest.xml", "<manifest/>")
+	if err := os.MkdirAll(filepath.Join(root, "app/src/build.gradle.kts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeModuleFile(t, root, "app/build.gradle.kts", "plugins { id(\"com.android.library\") }\n")
+	if got, want := ManifestBuildScript(manifest), filepath.Join(root, "app/build.gradle.kts"); got != want {
+		t.Fatalf("ManifestBuildScript = %q, want %q", got, want)
+	}
+	if !lookupManifestGradleInfo(manifest).isLibrary {
+		t.Fatal("lookupManifestGradleInfo did not fall back to app/build.gradle.kts")
+	}
+}
+
 // BuildScriptCatalogReads gates the cache keys' catalog searches on the same aliases readManifestGradleInfo resolves
 // (#1853).
 func TestBuildScriptCatalogReads(t *testing.T) {

@@ -78,12 +78,20 @@ func ManifestBuildScriptCandidates(manifestPath string) []string {
 	return paths
 }
 
-// ManifestBuildScript returns the build script lookupManifestGradleInfo reads for a manifest: the first of its
-// ManifestBuildScriptCandidates that exists, or "" when none does.
+// ManifestBuildScript returns the build script lookupManifestGradleInfo reads for a manifest, or "" when it reads
+// none. Like readManifestGradleInfo it takes the first existing script name in each search directory and moves on
+// to the next directory when that script cannot be read (a directory, say).
 func ManifestBuildScript(manifestPath string) string {
-	for _, path := range ManifestBuildScriptCandidates(manifestPath) {
-		if _, err := os.Stat(path); err == nil {
-			return path
+	for _, dir := range manifestModuleSearchDirs(manifestPath) {
+		for _, name := range manifestBuildScriptNames {
+			path := filepath.Join(dir, name)
+			if _, err := os.Stat(path); err != nil {
+				continue
+			}
+			if _, err := os.ReadFile(path); err == nil {
+				return path
+			}
+			break
 		}
 	}
 	return ""

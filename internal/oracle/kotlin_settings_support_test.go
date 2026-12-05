@@ -111,3 +111,42 @@ func TestKotlinLaunchArgsRenderCompilerPluginsForKritFir(t *testing.T) {
 		t.Fatal("a daemon launched with plugins must not answer for one without")
 	}
 }
+
+// Friend jars go to a krit-fir jar that understands `--friend-path`, one flag
+// per jar and absolute because a daemon runs in its own directory (#2199). A
+// jar that predates the flag gets everything else, and no friends leaves the
+// args as they were.
+func TestKotlinLaunchArgsRenderFriendPaths(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	settingsClass := "dev/jasonpearson/krit/fir/runner/KotlinCompilerSettings.class"
+	fir := writeJar(t, dir, "fir.jar", settingsClass, "dev/jasonpearson/krit/fir/runner/CompilerPlugins.class", friendPathsClass)
+	oldFir := writeJar(t, dir, "old-fir.jar", settingsClass, "dev/jasonpearson/krit/fir/runner/CompilerPlugins.class")
+	if !JarSupportsFriendPaths(fir) || JarSupportsFriendPaths(oldFir) {
+		t.Fatal("friend path support detection")
+	}
+	settings := []string{"--kotlin-arg", "-language-version=2.3"}
+	kt := gradlemodel.KotlinSettings{LanguageVersion: "2.3", FriendPaths: []string{"libs/main.jar", "/abs/other.jar"}}
+	friends := []string{"--friend-path", filepath.Join(dir, "libs", "main.jar"), "--friend-path", "/abs/other.jar"}
+
+	if got, want := KotlinLaunchArgs(fir, kt), append(append([]string{}, settings...), friends...); !reflect.DeepEqual(got, want) {
+		t.Fatalf("krit-fir args = %v want %v", got, want)
+	}
+	if got := KotlinLaunchArgs(fir, gradlemodel.KotlinSettings{FriendPaths: kt.FriendPaths}); !reflect.DeepEqual(got, friends) {
+		t.Fatalf("friends without other settings = %v", got)
+	}
+	if got := KotlinLaunchArgs(oldFir, kt); !reflect.DeepEqual(got, settings) {
+		t.Fatalf("old krit-fir args = %v want %v", got, settings)
+	}
+	// Pin: no friends gives the args from before the flag existed.
+	noFriends := gradlemodel.KotlinSettings{LanguageVersion: "2.3"}
+	if got := KotlinLaunchArgs(fir, noFriends); !reflect.DeepEqual(got, settings) {
+		t.Fatalf("no friends = %v want %v", got, settings)
+	}
+	if got := KotlinLaunchArgs(fir, gradlemodel.KotlinSettings{}); got != nil {
+		t.Fatalf("no settings, no flags: %v", got)
+	}
+	if got := appendDaemonJarArgsKT(nil, fir, nil, nil, kt, "--daemon"); !reflect.DeepEqual(got[len(got)-4:], friends) {
+		t.Fatalf("daemon launch args = %v", got)
+	}
+}

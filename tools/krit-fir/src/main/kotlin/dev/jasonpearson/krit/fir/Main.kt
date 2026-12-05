@@ -12,6 +12,7 @@ import dev.jasonpearson.krit.fir.plugins.ProjectPayloads
 import dev.jasonpearson.krit.fir.incremental.BundleStore
 import dev.jasonpearson.krit.fir.runner.AnalysisSession
 import dev.jasonpearson.krit.fir.incremental.incrementalRecordingFromEnv
+import dev.jasonpearson.krit.fir.runner.FriendPathsFlag
 import dev.jasonpearson.krit.fir.runner.KotlinCompilerSettings
 import dev.jasonpearson.krit.fir.runner.BatchResult
 import dev.jasonpearson.krit.fir.runner.CompilerPlugins
@@ -99,6 +100,7 @@ fun main(args: Array<String>) {
     // One-shot CLI:
     //   krit-fir --sources DIR[,DIR...] --output FILE
     //            [--files LIST_FILE] [--classpath JAR[:JAR...]]
+    //            [--friend-path JAR]...
     //            [--cache-deps-out FILE]
     //            [--check-request JSON_FILE --check-out FILE]
     // This is the one-shot arg vector `oracle.InvokeWithFiles` builds on
@@ -120,6 +122,7 @@ fun main(args: Array<String>) {
         jvmTarget = jvmTarget,
         kotlinArgs = extractCliValues(args, "--kotlin-arg"),
         compilerPlugins = cliCompilerPlugins(args),
+        friendPaths = FriendPathsFlag.parse(args),
         cacheDepsOutPath = extractCliValue(args, "--cache-deps-out"),
         checkRequestPath = extractCliValue(args, "--check-request"),
         checkOutPath = extractCliValue(args, "--check-out"),
@@ -170,6 +173,7 @@ internal fun createDaemonSession(args: Array<String>): AnalysisSession =
         extractCliSources(args).orEmpty(), extractCliClasspath(args), extractCliValue(args, "--jvm-target").orEmpty(),
         extractCliValues(args, "--kotlin-arg"),
         compilerPlugins = cliCompilerPlugins(args),
+        friendPaths = FriendPathsFlag.parse(args),
     ).also { session -> (session.kotlinSettingsWarnings + session.compilerPluginWarnings).forEach { System.err.println(it) } }
 
 private fun printOneShotUsage() {
@@ -183,6 +187,7 @@ private fun printOneShotUsage() {
         |           [--jvm-target VERSION]
         |           [--kotlin-arg ARG]...
         |           [--compiler-plugin JAR]... [--compiler-plugin-option plugin:ID:KEY=VALUE]...
+        |           [--friend-path JAR]...
         |           [--cache-deps-out FILE]
         |           [--check-request JSON_FILE --check-out FILE]
         """.trimMargin(),
@@ -278,6 +283,7 @@ internal fun runOneShot(
     jvmTarget: String = "",
     kotlinArgs: List<String> = emptyList(),
     compilerPlugins: CompilerPlugins = CompilerPlugins.EMPTY,
+    friendPaths: List<String> = emptyList(),
     cacheDepsOutPath: String?,
     checkRequestPath: String? = null,
     checkOutPath: String? = null,
@@ -298,7 +304,8 @@ internal fun runOneShot(
     val session = AnalysisSession(
         sources, classpath, jvmTarget, kotlinArgs, incrementalRecording = keepIncremental, incrementalPlanning = keepIncremental,
         compilerPlugins = compilerPlugins, generatedSourceDirs = checkRequest?.generatedSourceDirs,
-        friendPaths = checkRequest?.friendPaths.orEmpty(),
+        // A riding check request's friends win, as they would on a daemon; otherwise the launch flags apply (#2199).
+        friendPaths = checkRequest?.friendPaths.orEmpty().ifEmpty { friendPaths },
     ).also { it.snapshotRootOverride = snapshotRoot }
     (session.kotlinSettingsWarnings + session.compilerPluginWarnings).forEach { System.err.println(it) }
     val files = if (filesListPath.isNullOrBlank()) {
@@ -459,6 +466,9 @@ internal fun withWarnings(
     return json.dropLast(1) + ",\"warning\":" + jsonStr(warnings.distinct().joinToString("; ")) + "}"
 }
 
+/** The daemon stderr prefix [withActiveSession] logs when a request rebuilds the session. */
+internal const val SESSION_REBUILT_LOG = "krit-fir: session rebuilt"
+
 /**
  * Runs [body] on [session], or on a rebuilt session when the request's inputs
  * changed. The rebuilt session takes over the retained module state up front
@@ -474,6 +484,8 @@ internal inline fun withActiveSession(
         if (session.generatedSourceDirs == null) request.generatedSourceDirs?.let { session.generatedSourceDirs = it }
         return RequestResult.Response(body(session))
     }
+    // The daemon log line tells a launch that missed an input from one that matched it (#2199).
+    System.err.println("$SESSION_REBUILT_LOG for request ${request.id}: its inputs differ from the session's")
     val rebuilt = session.rebuild(
         request.sourceDirs, request.classpath, request.jvmTarget.ifEmpty { session.jvmTarget },
         request.kotlinArgs.ifEmpty { session.kotlinArgs },

@@ -151,10 +151,12 @@ func (s *manifestKeyScope) compute(manifest string) string {
 		_, _ = h.Write([]byte("gradle-info\x00" + s.resolver.fingerprint([]string{manifest}, 1) + "\x00"))
 	}
 	if s.sdkLevels {
-		// RtlEnabledManifest resolves the levels of a layout path in the res directory beside the manifest; that walk
-		// also covers ObsoleteSdkIntManifest's, which starts at the manifest's own directory.
+		// RtlEnabledManifest resolves the levels of a layout path in the res directory beside the manifest, and
+		// ObsoleteSdkIntManifest those of the manifest itself.
 		_, _ = h.Write([]byte("sdk-levels\x00"))
 		writeUnscannedFileHashes(h, hashutil.Default(), android.SDKLevelInputs(filepath.Join(filepath.Dir(manifest), "res", "layout", "x.xml")), nil)
+		// The layout walk can stop at a declaration under res before it reaches ObsoleteSdkIntManifest's start.
+		writeUnscannedFileHashes(h, hashutil.Default(), android.SDKLevelInputs(manifest), nil)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

@@ -41,7 +41,7 @@ func TestModelGeneratedDirsSuppressGoRulesUnlessIncluded(t *testing.T) {
 			t.Errorf("includeGenerated=%t: Go findings=%d, want %d", tc.include, got, tc.want)
 		}
 	}
-	if !IsGeneratedSourcePath(modelFile, []string{modelGenerated}) || IsGeneratedSourcePath(filepath.Join(root, "build", "parser2", "File.kt"), []string{modelGenerated}) {
+	if !IsGeneratedSourcePathUnder(modelFile, nil, []string{modelGenerated}) || IsGeneratedSourcePathUnder(filepath.Join(root, "build", "parser2", "File.kt"), nil, []string{modelGenerated}) {
 		t.Fatal("model generated directory boundary not respected")
 	}
 }

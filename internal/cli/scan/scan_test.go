@@ -22,7 +22,7 @@ func TestFilterGeneratedPathStringsDoesNotAliasInput(t *testing.T) {
 	// Mimic the CLI's aliasing pattern.
 	alias := input
 
-	filtered := filterGeneratedPathStrings(alias)
+	filtered := filterGeneratedPathStrings(alias, nil)
 
 	if got, want := len(filtered), 3; got != want {
 		t.Fatalf("filtered len = %d, want %d", got, want)

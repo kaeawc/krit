@@ -30,8 +30,12 @@ func projectRoot(ctx *api.Context) string {
 
 // isProjectTestFile is scanner.IsTestFile(projectPath(ctx, path)), except
 // that a configured test marker spelled as an absolute path inside the
-// project root still matches (scanner.IsTestFileIn).
+// project root still matches (scanner.IsTestFileIn). The verdict for the
+// file under analysis is cached per file (filefacts.Cache.IsProjectTestFile).
 func isProjectTestFile(ctx *api.Context, path string) bool {
+	if ctx != nil && ctx.Facts != nil && ctx.File != nil && ctx.File.Path == path {
+		return ctx.Facts.IsProjectTestFile(ctx.File)
+	}
 	return scanner.IsTestFileAt(projectRoot(ctx), path, projectPath(ctx, path))
 }
 

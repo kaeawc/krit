@@ -31,6 +31,12 @@ var (
 	// configuredTestPaths are the markers testPaths took from config (the
 	// additions or the override), for IsTestFileIn.
 	configuredTestPaths []string
+	// hasConfiguredTestPaths mirrors len(configuredTestPaths) > 0, so
+	// IsTestFileAt skips the lock when no test paths are configured.
+	hasConfiguredTestPaths atomic.Bool
+	// testPathGeneration counts InitTestPaths calls, so a verdict cached
+	// outside this package can tell it was computed from older markers.
+	testPathGeneration atomic.Uint64
 )
 
 func InitTestPaths(config []string, override []string) {
@@ -47,10 +53,17 @@ func InitTestPaths(config []string, override []string) {
 	testPaths = next
 	testPathsOverride = len(override) > 0
 	configuredTestPaths = configured
+	hasConfiguredTestPaths.Store(len(configured) > 0)
 	testPathMu.Unlock()
 	// Swap after the markers change so a result computed from old markers is never served from the new memo.
 	testPathMemo.Store(new(sync.Map))
+	// Bump after the swap so a verdict cached under the new generation comes from the new memo.
+	testPathGeneration.Add(1)
 }
+
+// TestPathGeneration returns a value that changes each time InitTestPaths
+// changes the markers; a cached IsTestFile verdict is valid while it holds.
+func TestPathGeneration() uint64 { return testPathGeneration.Load() }
 
 // testPathMemo holds IsTestFile results by path; rules ask for the same file once per node.
 var testPathMemo atomic.Pointer[sync.Map]
@@ -84,7 +97,7 @@ func IsTestFileAt(root, path, rel string) bool {
 	if IsTestFile(rel) {
 		return true
 	}
-	if rel == path {
+	if rel == path || !hasConfiguredTestPaths.Load() {
 		return false
 	}
 	testPathMu.RLock()

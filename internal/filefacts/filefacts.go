@@ -75,6 +75,15 @@ type Cache struct {
 	projectRoot string
 	// projectPaths memoizes ProjectPath under projectRoot: path -> string.
 	projectPaths sync.Map
+	// testVerdicts memoizes IsProjectTestFile: *scanner.File -> *testVerdict.
+	testVerdicts sync.Map
+}
+
+// testVerdict is an IsProjectTestFile result with the inputs it read.
+type testVerdict struct {
+	root       string
+	generation uint64
+	test       bool
 }
 
 type stringSlotKey struct {
@@ -187,6 +196,25 @@ func (c *Cache) ProjectPath(path string) string {
 	rel := scanner.RootRelativePath(c.projectRoot, path)
 	c.projectPaths.Store(path, rel)
 	return rel
+}
+
+// IsProjectTestFile returns scanner.IsTestFileAt(c.ProjectRoot(),
+// file.Path, c.ProjectPath(file.Path)), computed once per file: per-node
+// rule checks ask for it on every callback (#2242). A verdict computed under
+// another root or older test-path markers is recomputed.
+func (c *Cache) IsProjectTestFile(file *scanner.File) bool {
+	if c == nil {
+		return scanner.IsTestFileIn("", file.Path)
+	}
+	root, generation := c.projectRoot, scanner.TestPathGeneration()
+	if v, ok := c.testVerdicts.Load(file); ok {
+		if tv := v.(*testVerdict); tv.root == root && tv.generation == generation {
+			return tv.test
+		}
+	}
+	test := scanner.IsTestFileAt(root, file.Path, c.ProjectPath(file.Path))
+	c.testVerdicts.Store(file, &testVerdict{root: root, generation: generation, test: test})
+	return test
 }
 
 // ProjectRoot returns the root SetProjectRoot recorded, or "".

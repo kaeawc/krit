@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/kaeawc/krit/internal/android"
+	"github.com/kaeawc/krit/internal/cache"
+	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/rules"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
@@ -195,5 +197,80 @@ func TestBundleRulesHashFollowsMarkedRoot(t *testing.T) {
 	_, b := hashes(filepath.Join(t.TempDir(), "ci2", "nested"))
 	if a != b {
 		t.Fatalf("moving the checkout changed the nested bundle rule hash: %s vs %s", a, b)
+	}
+}
+
+// runCrossRootKeyScan runs one cross-file rule over module with the
+// cross-file caches under repo, and reports how often the rule ran.
+func runCrossRootKeyScan(t *testing.T, repo, module string, host ProjectHostState, calls *int) {
+	t.Helper()
+	source := filepath.Join(module, "A.kt")
+	rule := api.FakeRule("CrossRootKey", api.WithNeeds(api.NeedsCrossFile), api.WithCheck(func(ctx *api.Context) {
+		*calls++
+		ctx.Emit(scanner.Finding{File: source, Line: 1, Col: 1, Message: "cross"})
+	}))
+	host.CrossFileCacheDir = scanner.CrossFileCacheDir(repo)
+	host.CrossFindingsCacheDir = scanner.CrossFindingsCacheDir(repo)
+	if _, err := RunProject(context.Background(), ProjectInput{
+		Args: ProjectArgs{Config: config.NewConfig(), Paths: []string{module}, ActiveRules: []*api.Rule{rule}, Format: "json", Version: "test"},
+		Host: host,
+	}); err != nil {
+		t.Fatalf("RunProject: %v", err)
+	}
+}
+
+func writeCrossRootKeySource(t *testing.T, module string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(module, "A.kt"), []byte("package p\n\nclass A\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The daemon keeps its cross-file findings cache under its fixed repo, and
+// a nested-marker move changes neither the index fingerprint nor the rule
+// hash, so that cache must key on the marked root too (#2238). Both the
+// cross-file phase's lookup and the warm pre-parse lookup are covered.
+func TestDaemonCrossFindingsCacheKeysOnMarkedRoot(t *testing.T) {
+	for _, warm := range []bool{false, true} {
+		repo := t.TempDir()
+		module := filepath.Join(repo, "module")
+		mkdirs(t, filepath.Join(repo, ".hg"), module)
+		writeCrossRootKeySource(t, module)
+		cachePath := filepath.Join(t.TempDir(), "krit.cache")
+		calls := 0
+		run := func() {
+			t.Helper()
+			host := ProjectHostState{CrossFindingsCacheRepoDir: repo}
+			if warm {
+				host.AnalysisCache = cache.Load(cachePath)
+				host.AnalysisCacheFilePath = cachePath
+				host.AnalysisCacheLookup = true
+			}
+			runCrossRootKeyScan(t, repo, module, host, &calls)
+		}
+		run()
+		run()
+		if calls != 1 {
+			t.Fatalf("warm=%v: rule calls = %d under one root, want 1 (cross findings cache should hit)", warm, calls)
+		}
+		mkdirs(t, filepath.Join(module, ".hg"))
+		run()
+		if calls != 2 {
+			t.Fatalf("warm=%v: rule calls = %d after the root moved, want 2 (cross findings cache must miss)", warm, calls)
+		}
+	}
+}
+
+// When the marked root is the daemon's repo, the cross findings key is the
+// one the CLI (no cache repo) writes and reads.
+func TestCrossFindingsCacheKeyUnchangedAtRepoRoot(t *testing.T) {
+	repo := t.TempDir()
+	mkdirs(t, filepath.Join(repo, ".hg"))
+	writeCrossRootKeySource(t, repo)
+	calls := 0
+	runCrossRootKeyScan(t, repo, repo, ProjectHostState{CrossFindingsCacheRepoDir: repo}, &calls)
+	runCrossRootKeyScan(t, repo, repo, ProjectHostState{}, &calls)
+	if calls != 1 {
+		t.Fatalf("rule calls = %d, want 1: a root at the cache repo must keep the CLI's cross findings key", calls)
 	}
 }

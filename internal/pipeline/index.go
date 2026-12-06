@@ -344,6 +344,9 @@ type IndexInput struct {
 	// invocation. Independent of CrossFileCacheDir so the index cache and
 	// findings cache can be cleared separately.
 	CrossFindingsCacheDir string
+	// CrossFindingsRootKey is the marked root's cacheRootKey relative to the
+	// repo holding CrossFindingsCacheDir; "" when the cache follows the root.
+	CrossFindingsRootKey string
 	// CrossFileWorkers is the pre-computed initial worker count for the
 	// Kotlin-only case (before Java file paths are known). IndexPhase
 	// recomputes when Java files land. When zero, IndexPhase derives it
@@ -825,6 +828,7 @@ func (p IndexPhase) Run(ctx context.Context, in IndexInput) (IndexResult, error)
 		ParseResult:           in.ParseResult,
 		LibraryFacts:          in.PrebuiltLibraryFacts,
 		CrossFindingsCacheDir: in.CrossFindingsCacheDir,
+		CrossFindingsRootKey:  in.CrossFindingsRootKey,
 		CrossFileCacheDir:     in.CrossFileCacheDir,
 		CodeIndexCache:        in.CodeIndexCache,
 		JavaSourceIndexCache:  in.JavaSourceIndexCache,

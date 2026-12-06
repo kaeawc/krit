@@ -149,16 +149,18 @@ func TestLoadBazelModuleGraph_UnlistedFileHasNoModule(t *testing.T) {
 	}
 }
 
-// A file two targets compile is owned by one of them, and the other target
-// and its consumers count as users of the owner.
+// A file two targets compile is owned by the first by label. For a
+// declaration in it, the other target and its consumers are users too; for one
+// in a file only the owner compiles, only the owner's consumers are (#2217).
 func TestLoadBazelModuleGraph_SharedFileUsers(t *testing.T) {
 	root := t.TempDir()
 	p, app := filepath.Join(root, "p"), filepath.Join(root, "app")
-	shared := filepath.Join(p, "Shared.kt")
+	shared, libOnly := filepath.Join(p, "Shared.kt"), filepath.Join(p, "LibOnly.kt")
+	androidOnly := filepath.Join(p, "AndroidOnly.kt")
 	graph, err := LoadBazelModuleGraph(writeModelFile(t, root, `{"schema": 2, "projects": [
   {"path": "//app:app", "dir": "`+app+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+filepath.Join(app, "App.kt")+`"], "projectDeps": ["//p:lib_android"]}]},
-  {"path": "//p:lib", "dir": "`+p+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared+`"]}]},
-  {"path": "//p:lib_android", "dir": "`+p+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared+`"]}]}
+  {"path": "//p:lib", "dir": "`+p+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared+`", "`+libOnly+`"]}]},
+  {"path": "//p:lib_android", "dir": "`+p+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared+`", "`+androidOnly+`"]}]}
 ]}`))
 	if err != nil || graph == nil {
 		t.Fatalf("graph = %v, err = %v", graph, err)
@@ -166,13 +168,43 @@ func TestLoadBazelModuleGraph_SharedFileUsers(t *testing.T) {
 	if got := graph.FileToModule(shared); got != "//p:lib" {
 		t.Fatalf("FileToModule(Shared.kt) = %q", got)
 	}
-	if got, want := graph.ModuleUsers("//p:lib"), []string{"//app:app", "//p:lib_android"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("ModuleUsers(//p:lib) = %v, want %v", got, want)
+	if got, want := graph.FileUsers(shared), []string{"//app:app", "//p:lib_android"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("FileUsers(Shared.kt) = %v, want %v", got, want)
+	}
+	if got := graph.FileUsers(libOnly); len(got) != 0 {
+		t.Errorf("FileUsers(LibOnly.kt) = %v, want none: no other target compiles it", got)
 	}
 	if got := graph.Consumers["//p:lib"]; len(got) != 0 {
 		t.Errorf("Consumers(//p:lib) = %v, want the graph's edges only", got)
 	}
-	if got, want := graph.ModuleUsers("//p:lib_android"), []string{"//app:app"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("ModuleUsers(//p:lib_android) = %v, want %v", got, want)
+	if got, want := graph.FileUsers(androidOnly), []string{"//app:app"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("FileUsers(AndroidOnly.kt) = %v, want %v", got, want)
+	}
+}
+
+// A file a test target and library targets compile is owned by the first
+// library by label, though the test target sorts first; a file only test
+// targets compile keeps the first by label (#2217).
+func TestLoadBazelModuleGraph_SharedFileOwnerPrefersNonTest(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "p")
+	shared, testOnly := filepath.Join(p, "Shared.kt"), filepath.Join(p, "Fixture.kt")
+	graph, err := LoadBazelModuleGraph(writeModelFile(t, root, `{"schema": 2, "projects": [
+  {"path": "//p:a_test", "dir": "`+p+`", "sourceSets": [{"kind": "test", "sourceFiles": ["`+shared+`", "`+testOnly+`"]}]},
+  {"path": "//p:b_test", "dir": "`+p+`", "sourceSets": [{"kind": "test", "sourceFiles": ["`+testOnly+`"]}]},
+  {"path": "//p:lib", "dir": "`+p+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared+`"]}]},
+  {"path": "//p:lib_jvm", "dir": "`+p+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared+`"]}]}
+]}`))
+	if err != nil || graph == nil {
+		t.Fatalf("graph = %v, err = %v", graph, err)
+	}
+	if got, want := graph.FileModules(shared), []string{"//p:lib", "//p:lib_jvm", "//p:a_test"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("FileModules(Shared.kt) = %v, want %v", got, want)
+	}
+	if got := graph.FileToModule(testOnly); got != "//p:a_test" {
+		t.Errorf("FileToModule(Fixture.kt) = %q, want //p:a_test", got)
+	}
+	if got, want := graph.FileUsers(shared), []string{"//p:a_test", "//p:lib_jvm"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("FileUsers(Shared.kt) = %v, want %v", got, want)
 	}
 }

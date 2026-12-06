@@ -51,9 +51,6 @@ type Graph struct {
 	// targets of one package share a directory (LoadBazelModuleGraph).
 	// FileToModule uses only it.
 	files map[string][]string
-	// coOwners maps a module to the other modules that compile one of the
-	// files it owns (LoadBazelModuleGraph).
-	coOwners map[string][]string
 	// depsFromModel is set when the edges come from a model, so no build
 	// file is parsed for them (ParseDependencies).
 	depsFromModel bool
@@ -68,19 +65,25 @@ const RootBucket = "root"
 // a graph a file in RootBucket is one no target compiles.
 func (g *Graph) ListsFiles() bool { return g.files != nil }
 
-// ModuleUsers is the modules that can use path's declarations: its
-// consumers, plus each module that compiles one of path's files and that
-// module's consumers. Sorted, without path.
-func (g *Graph) ModuleUsers(path string) []string {
-	if len(g.coOwners[path]) == 0 {
-		return g.Consumers[path]
+// FileUsers is the modules other than its owner that can use the
+// declarations in filePath: the owner's consumers, plus each other module
+// that compiles the file and that module's consumers. A module that compiles
+// only the owner's other files is no user. Sorted.
+func (g *Graph) FileUsers(filePath string) []string {
+	mods := g.FileModules(filePath)
+	if len(mods) == 0 {
+		return nil
 	}
-	users := slices.Clone(g.Consumers[path])
-	for _, co := range g.coOwners[path] {
+	owner := mods[0]
+	if len(mods) == 1 {
+		return g.Consumers[owner]
+	}
+	users := slices.Clone(g.Consumers[owner])
+	for _, co := range mods[1:] {
 		users = append(users, co)
 		users = append(users, g.Consumers[co]...)
 	}
-	users = slices.DeleteFunc(users, func(u string) bool { return u == path })
+	users = slices.DeleteFunc(users, func(u string) bool { return u == owner })
 	slices.Sort(users)
 	return slices.Compact(users)
 }

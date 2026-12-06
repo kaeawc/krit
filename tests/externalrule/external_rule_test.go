@@ -8,13 +8,17 @@
 package externalrule_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -326,6 +330,58 @@ func TestExternalRuleExample_EndToEnd(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("warm run serves custom findings from the findings bundle", func(t *testing.T) {
+		// #2141: a run that loads a rule jar keeps the findings bundle. An
+		// unchanged warm run is served from it with the same findings; a
+		// changed jar or plugin rule config misses.
+		project := t.TempDir()
+		copyTree(t, samplesDir, project)
+		t.Setenv("KRIT_STATE_DIR", t.TempDir())
+		jar := filepath.Join(t.TempDir(), "rules.jar")
+		copyFile(t, jarPath, jar)
+		cfg := filepath.Join(project, "krit.yml")
+		writeFile(t, cfg, "pluginRules: {}\n")
+		scan := func() (findings []string, served bool) {
+			t.Helper()
+			stdout := runKrit(t, kritBin, repoRoot,
+				"--custom-rule-jars", jar,
+				"--daemon",
+				"--config", cfg,
+				"-f", "json",
+				"--perf",
+				"-q",
+				project,
+			)
+			return customRuleFindings(t, stdout), bundleServed(t, stdout)
+		}
+
+		cold, served := scan()
+		if served {
+			t.Fatal("cold run was served from the findings bundle")
+		}
+		if len(cold) == 0 {
+			t.Fatalf("cold run reported no %s finding", ruleID)
+		}
+		warm, served := scan()
+		if !served {
+			t.Fatal("unchanged warm run was not served from the findings bundle")
+		}
+		if strings.Join(warm, "\n") != strings.Join(cold, "\n") {
+			t.Fatalf("warm findings %v differ from cold %v", warm, cold)
+		}
+
+		touchJar(t, jar)
+		if got, served := scan(); served || strings.Join(got, "\n") != strings.Join(cold, "\n") {
+			t.Fatalf("after a jar edit: served=%v findings=%v, want a miss with %v", served, got, cold)
+		}
+
+		writeFile(t, cfg, "pluginRules:\n  "+ruleID+":\n    active: false\n")
+		got, served := scan()
+		if served || len(got) != 0 {
+			t.Fatalf("after deactivating %s: served=%v findings=%v, want a miss without it", ruleID, served, got)
+		}
+	})
 }
 
 // locateLocalKritRuleApi returns the version under
@@ -449,4 +505,136 @@ func runKrit(t *testing.T, bin, repoRoot string, args ...string) string {
 			args, err, stderr.String(), string(out))
 	}
 	return string(out)
+}
+
+// customRuleFindings returns the ruleID findings of a JSON report as sorted "file:line" strings.
+func customRuleFindings(t *testing.T, stdout string) []string {
+	t.Helper()
+	var payload struct {
+		Findings []struct {
+			File string `json:"file"`
+			Line int    `json:"line"`
+			Rule string `json:"rule"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	var out []string
+	for _, f := range payload.Findings {
+		if f.Rule == ruleID {
+			out = append(out, fmt.Sprintf("%s:%d", f.File, f.Line))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// bundleServed reports whether a --perf JSON report's run was served from the findings bundle: the pre-parse
+// shortcut's bundleOutcome or the post-index dispatchPath says so.
+func bundleServed(t *testing.T, stdout string) bool {
+	t.Helper()
+	var out struct {
+		PerfTiming any `json:"perfTiming"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+		t.Fatalf("invalid JSON output: %v", err)
+	}
+	served := false
+	var walk func(any)
+	walk = func(node any) {
+		switch v := node.(type) {
+		case map[string]any:
+			name, _ := v["name"].(string)
+			for _, key := range []string{"attributes", "details"} {
+				if attrs, ok := v[key].(map[string]any); ok {
+					if name == "bundleOutcome" && attrs["outcome"] == "hit" || name == "dispatchPath" && attrs["path"] == "cacheHitFullBundle" {
+						served = true
+					}
+				}
+			}
+			for _, child := range v {
+				walk(child)
+			}
+		case []any:
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	walk(out.PerfTiming)
+	return served
+}
+
+func copyTree(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		copyFile(t, path, filepath.Join(dst, rel))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("copy %s: %v", src, err)
+	}
+}
+
+func copyFile(t *testing.T, src, dst string) {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dst, string(data))
+}
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// touchJar rewrites the jar with one more entry, so its bytes change and its rules do not.
+func touchJar(t *testing.T, path string) {
+	t.Helper()
+	r, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, f := range r.File {
+		if f.FileInfo().IsDir() {
+			// A directory entry may record the size of an empty deflate stream, which Copy refuses to write.
+			if _, err := w.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Store, Modified: f.Modified}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := w.Copy(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = r.Close()
+	extra, err := w.Create("META-INF/touched.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = extra.Write([]byte("touched"))
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, buf.String())
 }

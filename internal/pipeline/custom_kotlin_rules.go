@@ -2,7 +2,10 @@ package pipeline
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -11,8 +14,11 @@ import (
 	"time"
 
 	"github.com/kaeawc/krit/internal/android"
+	"github.com/kaeawc/krit/internal/buildid"
 	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/diag"
+	"github.com/kaeawc/krit/internal/gradlemodel"
+	"github.com/kaeawc/krit/internal/hashutil"
 	"github.com/kaeawc/krit/internal/librarymodel"
 	"github.com/kaeawc/krit/internal/module"
 	"github.com/kaeawc/krit/internal/oracle"
@@ -31,28 +37,141 @@ const (
 	capabilityNeedsCrossFile   = "NEEDS_CROSS_FILE"
 )
 
-func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host ProjectHostState, indexResult IndexResult, crossFileResult *CrossFileResult, bundleHit bool) error {
+// customRulesFingerprint is the RunFingerprint.CustomRules component, "" without custom rule jars. With the source
+// and project inputs the other components hash, it decides which custom rules run and what they report: each jar's
+// content (its rules and their code), the pluginRules config (activation and options), the scope filter
+// selectPluginRules applies, the krit-fir jar that runs the rules, and the classpath, source roots and Kotlin settings
+// of the compile NEEDS_RESOLVER rules read. The selected rule ids are a function of these,
+// so a warm run needs no daemon to key the bundle. The capability payloads come from inputs other components hash:
+// LibraryFacts (Gradle), XMLInputs (manifests, res directories, build scripts) and SourceSet (the code index).
+func customRulesFingerprint(args ProjectArgs) string {
+	if len(args.CustomRuleJars) == 0 {
+		return ""
+	}
+	h := hashutil.Hasher().New()
+	_, _ = h.Write([]byte("custom-rules/v1\x00"))
+	// Jar order is kept: it decides which jar wins a duplicate rule id.
+	for _, token := range args.jarTokens() {
+		_, _ = h.Write([]byte("jar\x00" + token + "\x00"))
+	}
+	_, _ = h.Write([]byte("pluginRules\x00"))
+	if section, ok := args.Config.Data()[config.PluginRulesKey]; ok {
+		if data, err := json.Marshal(section); err == nil {
+			_, _ = h.Write(data)
+		} else {
+			_, _ = h.Write([]byte("marshal-error:" + err.Error()))
+		}
+	}
+	_, _ = h.Write([]byte("\x00only\x00" + scopeSetKey(args.OnlyScope) + "\x00exclude\x00" + scopeSetKey(args.ExcludeScope)))
+	_, _ = h.Write([]byte("\x00fir\x00" + oracle.JarIdentity(oracle.FindBackendJar(oracle.BackendFIR, args.Paths))))
+	_, _ = h.Write([]byte("\x00classpath\x00" + gradlemodel.ClasspathFingerprint(args.CustomRuleClasspath)))
+	_, _ = h.Write([]byte("\x00kotlin\x00" + args.CustomRuleKotlin.Identity()))
+	_, _ = h.Write([]byte("\x00sources\x00" + compiledSourcesFingerprint(args.CustomRuleSourceDirs, args.Paths)))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// compiledSourcesFingerprint hashes the list of source roots the resolver compile reads and the contents of the
+// roots outside the scan paths. SourceSet covers the contents of the sources under the scan paths, but not which
+// of those roots the compile includes.
+func compiledSourcesFingerprint(dirs, scanPaths []string) string {
+	scanKeys := make([]string, 0, len(scanPaths))
+	for _, p := range scanPaths {
+		scanKeys = append(scanKeys, oracle.SourceDirKey(p))
+	}
+	var b strings.Builder
+	for _, dir := range dirs {
+		key := oracle.SourceDirKey(dir)
+		if key == "" {
+			continue
+		}
+		b.WriteString(key)
+		b.WriteByte(0)
+		if slices.ContainsFunc(scanKeys, func(scan string) bool { return isWithinDir(scan, key) }) {
+			b.WriteString("in-scan")
+			b.WriteByte(0)
+			continue
+		}
+		switch info, err := os.Stat(key); {
+		case err != nil:
+			b.WriteString("missing")
+		case info.IsDir():
+			if hx, err := hashutil.DirTreeHash(key); err == nil {
+				b.WriteString(hx)
+			} else {
+				b.WriteString("unreadable")
+			}
+		default:
+			if hx, err := hashutil.Default().HashFile(key, nil); err == nil {
+				b.WriteString(hx)
+			} else {
+				b.WriteString("unreadable")
+			}
+		}
+		b.WriteByte(0)
+	}
+	return hashutil.HashHex([]byte(b.String()))
+}
+
+// scopeSetKey spells a scope filter for a cache key. A nil set admits every scope, so it differs from an empty one.
+func scopeSetKey(set rules.ScopeSet) string {
+	if set == nil {
+		return "all"
+	}
+	scopes := make([]int, 0, len(set))
+	for scope, on := range set {
+		if on {
+			scopes = append(scopes, int(scope))
+		}
+	}
+	sort.Ints(scopes)
+	parts := make([]string, len(scopes))
+	for i, scope := range scopes {
+		parts[i] = strconv.Itoa(scope)
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+// customRuleDaemon is the part of the krit-fir daemon custom rules use. *oracle.Daemon implements it.
+type customRuleDaemon interface {
+	pluginRuleHost
+	ListPlugins(jars, digests []string) (oracle.ListPluginsResult, error)
+}
+
+// customRuleDaemonFor returns the daemon that runs custom rules, nil when none is running. Tests replace it.
+var customRuleDaemonFor = func(indexResult IndexResult, host ProjectHostState) customRuleDaemon {
+	if indexResult.Daemon != nil {
+		return indexResult.Daemon
+	}
+	if host.OracleDaemon != nil {
+		return host.OracleDaemon
+	}
+	return nil
+}
+
+// runKotlinPluginRulesAndMerge runs the selected custom rules and merges their findings into crossFileResult. It
+// returns a skipReason when the findings must not be saved to the findings bundle: a custom rule could not check a
+// file, or a rule jar changed while the rules ran.
+func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host ProjectHostState, indexResult IndexResult, crossFileResult *CrossFileResult, bundleHit bool) (skipReason string, err error) {
 	if len(args.CustomRuleJars) == 0 || bundleHit || !hasKtFile(indexResult.KotlinFiles) {
-		return nil
+		return "", nil
 	}
-	daemon := indexResult.Daemon
+	daemon := customRuleDaemonFor(indexResult, host)
 	if daemon == nil {
-		daemon = host.OracleDaemon
-	}
-	if daemon == nil {
-		return fmt.Errorf("kotlin custom rules require the krit-fir daemon; pass --daemon. Released krit binaries auto-download the matching krit-fir.jar into ~/.krit/jars/ on first use; for dev builds run: make fir-jar (or set KRIT_FIR_JAR to an existing jar)")
+		return "", fmt.Errorf("kotlin custom rules require the krit-fir daemon; pass --daemon. Released krit binaries auto-download the matching krit-fir.jar into ~/.krit/jars/ on first use; for dev builds run: make fir-jar (or set KRIT_FIR_JAR to an existing jar)")
 	}
 
-	list, err := daemon.ListPlugins(args.CustomRuleJars)
+	// krit-fir refuses a jar whose bytes differ from these, the ones the findings bundle key hashes.
+	digests := sha256Digests(args.jarTokens())
+	list, err := daemon.ListPlugins(args.CustomRuleJars, digests)
 	if err != nil {
-		return fmt.Errorf("list Kotlin custom rules: %w", err)
+		return "", fmt.Errorf("list Kotlin custom rules: %w", err)
 	}
 	if err := reportPluginDiagnostics(host.Reporter, list.Diagnostics); err != nil {
-		return err
+		return "", err
 	}
 	ruleIDs, ruleOptions := selectPluginRules(list.Rules, args.Config, args.OnlyScope, args.ExcludeScope)
 	if len(ruleIDs) == 0 {
-		return nil
+		return jarsChangedReason(args.CustomRuleJars, digests), nil
 	}
 
 	payloads := buildPluginPayloads(list.Rules, ruleIDs, indexResult)
@@ -64,10 +183,10 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 	}
 	started := time.Now()
 	run, err := runPluginRules(ctx, daemon, host.Reporter, oracle.PluginSessionRequest{
-		Jars: args.CustomRuleJars, RuleIDs: ruleIDs, RuleConfigs: ruleOptions, Payloads: payloads,
+		Jars: args.CustomRuleJars, JarDigests: digests, RuleIDs: ruleIDs, RuleConfigs: ruleOptions, Payloads: payloads,
 	}, files, defaultPluginBatchSize, pluginBatchThreads())
 	if err != nil {
-		return err
+		return "", err
 	}
 	recordPluginPerf(host.Tracker, run, len(files), time.Since(started))
 	reportPluginFileErrors(host.Reporter, run.errors)
@@ -88,7 +207,56 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 	cols = applySuppressionColumns(&cols, indexResult.SourceFiles())
 	collector.AppendColumns(&cols)
 	crossFileResult.Findings = *collector.Columns()
-	return nil
+	if len(run.errors) > 0 {
+		return "custom rule file error", nil
+	}
+	return jarsChangedReason(args.CustomRuleJars, digests), nil
+}
+
+// customRuleJarTokens is buildid.JarToken of each jar: its SHA-256, or "missing" / "unknown".
+func customRuleJarTokens(jars []string) []string {
+	tokens := make([]string, len(jars))
+	for i, jar := range jars {
+		tokens[i] = buildid.JarToken(jar)
+	}
+	return tokens
+}
+
+// jarTokens is the custom rule jar tokens RunProjectAnalysis pinned for the run, or a fresh read without a pin.
+func (args ProjectArgs) jarTokens() []string {
+	if args.customRuleJarTokens != nil {
+		return args.customRuleJarTokens
+	}
+	return customRuleJarTokens(args.CustomRuleJars)
+}
+
+// sha256Digests keeps the tokens that are SHA-256 digests and blanks the rest, so krit-fir reports a missing jar
+// itself.
+func sha256Digests(tokens []string) []string {
+	digests := make([]string, len(tokens))
+	for i, token := range tokens {
+		if isSHA256Hex(token) {
+			digests[i] = token
+		}
+	}
+	return digests
+}
+
+// jarsChangedReason re-hashes the jars after the rules ran. An older krit-fir ignores the expected digests, so a
+// jar replaced after the run was fingerprinted would otherwise save findings from other bytes under its key.
+func jarsChangedReason(jars, digests []string) string {
+	if slices.Equal(sha256Digests(customRuleJarTokens(jars)), digests) {
+		return ""
+	}
+	return "custom rule jar change during the run"
+}
+
+func isSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
 }
 
 // buildPluginPayloads builds only the payloads the selected rules declared a

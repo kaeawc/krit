@@ -81,6 +81,11 @@ type RunFingerprint struct {
 	// when it comes from a krit model rather than build files (#1694). Empty
 	// otherwise and omitted from FindingsBundleKey for parity.
 	ModuleGraph string
+	// CustomRules is the identity of the Kotlin custom rules a run loads: the
+	// rule jars' content, their pluginRules config, the scope filter that
+	// selects them and the krit-fir jar that runs them (#2141). Empty without
+	// custom rule jars and omitted from FindingsBundleKey for parity.
+	CustomRules string
 }
 
 type FindingsBundleStore interface {
@@ -114,7 +119,8 @@ func (ConservativeDeltaPlanner) Plan(previous, current RunFingerprint, changed [
 		previous.LibraryFacts == current.LibraryFacts &&
 		previous.CompilerSettings == current.CompilerSettings &&
 		previous.XMLInputs == current.XMLInputs &&
-		previous.ModuleGraph == current.ModuleGraph
+		previous.ModuleGraph == current.ModuleGraph &&
+		previous.CustomRules == current.CustomRules
 	if !stable {
 		return DeltaPlan{ChangedPaths: changed, AffectedPaths: changed}
 	}
@@ -322,6 +328,9 @@ func FindingsBundleKey(fp RunFingerprint) string {
 	}
 	if fp.ModuleGraph != "" {
 		writeFingerprintField(h, fp.ModuleGraph)
+	}
+	if fp.CustomRules != "" {
+		writeFingerprintField(h, fp.CustomRules)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

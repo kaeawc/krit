@@ -25,7 +25,7 @@ private const val MAX_PLUGIN_BATCH_THREADS = 16
  * options and project payloads for the scan's `analyzePluginFiles` batches.
  */
 internal fun handleOpenPluginSession(request: CheckRequest): String = try {
-    PluginRuleRegistry.load(request.pluginJars)
+    PluginRuleRegistry.load(request.pluginJars, request.pluginJarDigests)
     val contexts = PluginRuleRunner.ProjectContexts.of(request.projectPayloads)
     val id = PluginSessions.open(PluginSession(request.ruleIds, request.ruleConfigs, contexts))
     PluginResponse.buildOpenSession(request.id, id)
@@ -94,7 +94,8 @@ private fun checkPluginFile(
     @Suppress("TooGenericExceptionCaught")
     return try {
         val text = source ?: java.io.File(path).readText()
-        if (text.isBlank()) return FileOutcome(fileError = "could not resolve source")
+        // A blank file has nothing to check; an error here would stop the Go side from caching the run.
+        if (text.isBlank()) return FileOutcome()
         val resolver = FirOracleResolver(
             oracle?.expressions.orEmpty(), FileOffsetTable(text), oracle?.lambdaSuspend.orEmpty(),
         )

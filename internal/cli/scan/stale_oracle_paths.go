@@ -7,6 +7,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/perf"
+	"github.com/kaeawc/krit/internal/pipeline"
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/store"
 )
@@ -47,7 +48,7 @@ func computeStaleOraclePaths(scanPaths []string, kotlinFilePaths []string, inclu
 // directory, or its store scope), not another scope's.
 func computeStaleOraclePathsWithStore(scanPaths []string, kotlinFilePaths []string, includeGenerated bool, tracker perf.Tracker, verbose bool, oracleStore *store.FileStore, scope oracle.ExpansionScope) []string {
 	if !includeGenerated {
-		kotlinFilePaths = filterGeneratedPathStrings(kotlinFilePaths)
+		kotlinFilePaths = filterGeneratedPathStrings(kotlinFilePaths, pipeline.GeneratedPathRoots(scanPaths))
 	}
 	if len(kotlinFilePaths) == 0 {
 		return nil

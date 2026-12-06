@@ -584,7 +584,7 @@ func (r *runner) filterRules() (handled bool, code int) {
 		if pipeline.NeedsJavaBeforeDispatch(r.activeRules) {
 			r.javaPathsForDispatch = r.allJavaPaths
 			if !*r.f.IncludeGenerated {
-				r.javaPathsForDispatch = filterGeneratedPathStrings(r.javaPathsForDispatch, r.f.modelGeneratedSourceDirs...)
+				r.javaPathsForDispatch = filterGeneratedPathStrings(r.javaPathsForDispatch, pipeline.GeneratedPathRoots(r.paths), r.f.modelGeneratedSourceDirs...)
 			}
 		}
 		androidProjectEmpty := r.sess.AndroidProject == nil || r.sess.AndroidProject.IsEmpty()

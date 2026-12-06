@@ -54,7 +54,7 @@ func TestFilterGeneratedSourceFilesWithAllowlistDoesNotAliasInput(t *testing.T) 
 	}
 	alias := input
 
-	filtered, dropped := filterGeneratedSourceFilesWithAllowlist(alias, nil)
+	filtered, dropped := filterGeneratedSourceFilesWithAllowlist(alias, nil, nil)
 
 	if got, want := len(filtered), 3; got != want {
 		t.Fatalf("filtered len = %d, want %d", got, want)

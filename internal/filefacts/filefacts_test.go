@@ -337,3 +337,39 @@ func TestRequestFactComputedAcrossForgetStaysInItsGeneration(t *testing.T) {
 		t.Fatalf("the later request got %q, want a recompute", got)
 	}
 }
+
+// IsProjectTestFile caches scanner.IsTestFileAt per file and recomputes it
+// after the root or the test-path markers change (#2242).
+func TestIsProjectTestFileMatchesScannerAndTracksInputs(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "test", "repo")
+	t.Cleanup(func() { scanner.InitTestPaths(nil, nil) })
+	c := NewCache()
+	c.SetProjectRoot(root)
+	files := map[string]*scanner.File{}
+	for _, rel := range []string{"app/src/main/Foo.kt", "app/src/test/FooTest.kt", "spec/Bar.kt"} {
+		files[rel] = &scanner.File{Path: filepath.Join(root, rel)}
+	}
+	check := func(stage string) {
+		t.Helper()
+		for rel, f := range files {
+			want := scanner.IsTestFileIn(root, f.Path)
+			for range 2 {
+				if got := c.IsProjectTestFile(f); got != want {
+					t.Errorf("%s: IsProjectTestFile(%s) = %t, want %t", stage, rel, got, want)
+				}
+			}
+		}
+	}
+	check("defaults")
+	if c.IsProjectTestFile(files["app/src/main/Foo.kt"]) {
+		t.Error("a test folder above the root marked a main source")
+	}
+	scanner.InitTestPaths([]string{filepath.Join(root, "spec") + string(filepath.Separator)}, nil)
+	check("configured marker")
+	if !c.IsProjectTestFile(files["spec/Bar.kt"]) {
+		t.Error("configured absolute marker inside the root did not match after InitTestPaths")
+	}
+	c.SetProjectRoot("")
+	root = ""
+	check("no root")
+}

@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -92,7 +93,7 @@ func (p ParsePhase) Run(ctx context.Context, in ParseInput) (ParseResult, error)
 	// via File.Generated.
 	if !in.IncludeGenerated {
 		var droppedGenerated int
-		kotlinFiles, droppedGenerated = filterGeneratedSourceFilesWithAllowlist(kotlinFiles, in.IncludeGeneratedAllowlist, in.GeneratedSourceDirs...)
+		kotlinFiles, droppedGenerated = filterGeneratedSourceFilesWithAllowlist(kotlinFiles, in.IncludeGeneratedAllowlist, GeneratedPathRoots(in.Paths), in.GeneratedSourceDirs...)
 		if droppedGenerated > 0 {
 			in.logf("verbose: Skipped %d files in */generated/* dirs (pass --include-generated to re-enable)\n", droppedGenerated)
 		}
@@ -139,7 +140,7 @@ func (p ParsePhase) Run(ctx context.Context, in ParseInput) (ParseResult, error)
 			javaFiles, javaParseErrs, _ = scanWithResident(ctx, javaPaths, workers, in.ParseCache, in.ResidentFiles, scanner.ScanJavaFilesCached)
 			parseErrs = append(parseErrs, javaParseErrs...)
 			if !in.IncludeGenerated {
-				javaFiles, _ = filterGeneratedSourceFilesWithAllowlist(javaFiles, in.IncludeGeneratedAllowlist, in.GeneratedSourceDirs...)
+				javaFiles, _ = filterGeneratedSourceFilesWithAllowlist(javaFiles, in.IncludeGeneratedAllowlist, GeneratedPathRoots(in.Paths), in.GeneratedSourceDirs...)
 			}
 			installSourceSuppressionAll(javaFiles, workers, ruleExcludes, ruleAliases, projectRoot)
 		}
@@ -177,7 +178,7 @@ func DefaultKnownSafeGenerators() []string {
 	}
 }
 
-func filterGeneratedSourceFilesWithAllowlist(files []*scanner.File, allowlist []string, generatedDirs ...string) ([]*scanner.File, int) {
+func filterGeneratedSourceFilesWithAllowlist(files []*scanner.File, allowlist, roots []string, generatedDirs ...string) ([]*scanner.File, int) {
 	// Allocate a fresh slice — sibling [:0] filters in the path
 	// pipeline (filterGeneratedSourcePaths, filterGeneratedPathStrings)
 	// already cause caller-slice corruption when input is aliased. Match
@@ -186,11 +187,11 @@ func filterGeneratedSourceFilesWithAllowlist(files []*scanner.File, allowlist []
 	filtered := make([]*scanner.File, 0, len(files))
 	var droppedGenerated int
 	for _, f := range files {
-		if f == nil || !IsGeneratedSourcePath(f.Path, generatedDirs) {
+		if f == nil || !IsGeneratedSourcePathUnder(f.Path, roots, generatedDirs) {
 			filtered = append(filtered, f)
 			continue
 		}
-		if pathMatchesAnySubstring(f.Path, allowlist) {
+		if pathMatchesAnySubstring(pathBelowRoots(f.Path, roots), allowlist) {
 			f.Generated = true
 			filtered = append(filtered, f)
 			continue
@@ -202,9 +203,48 @@ func filterGeneratedSourceFilesWithAllowlist(files []*scanner.File, allowlist []
 
 // IsGeneratedSourcePath recognizes conventional and Gradle-model generated
 // roots. filepath.Rel enforces directory boundaries (e.g. parser vs parser2).
+// It reads the whole path, so a "generated" folder above the project also
+// matches; callers that know the scan paths use IsGeneratedSourcePathUnder.
 func IsGeneratedSourcePath(path string, generatedDirs []string) bool {
-	if strings.Contains(filepath.ToSlash(path), "/generated/") {
+	return IsGeneratedSourcePathUnder(path, nil, generatedDirs)
+}
+
+// GeneratedPathRoots returns the directories whose descendants
+// IsGeneratedSourcePathUnder reads a "/generated/" folder below: the project
+// root of scanPaths (the marked root, else the first scan path) and each
+// scan path itself, all absolute.
+func GeneratedPathRoots(scanPaths []string) []string {
+	var roots []string
+	if root := projectroot.Find(scanPaths); root != "" {
+		roots = append(roots, root)
+	}
+	for _, p := range scanPaths {
+		if p == "" {
+			continue
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			continue
+		}
+		if fi, err := os.Stat(abs); err == nil && !fi.IsDir() {
+			abs = filepath.Dir(abs)
+		}
+		roots = append(roots, abs)
+	}
+	return roots
+}
+
+// IsGeneratedSourcePathUnder is IsGeneratedSourcePath, except that the
+// "/generated/" folder check reads path relative to the outermost of roots
+// that contains it, so a "generated" folder above the scanned project does
+// not drop every file in it (#2242). A path under none of roots is read whole.
+// The Gradle-model generatedDirs match as absolute directories either way.
+func IsGeneratedSourcePathUnder(path string, roots, generatedDirs []string) bool {
+	if strings.Contains(filepath.ToSlash(pathBelowRoots(path, roots)), "/generated/") {
 		return true
+	}
+	if len(generatedDirs) == 0 {
+		return false
 	}
 	absolutePath, err := filepath.Abs(path)
 	if err != nil {
@@ -224,6 +264,37 @@ func IsGeneratedSourcePath(path string, generatedDirs []string) bool {
 		}
 	}
 	return false
+}
+
+// pathBelowRoots returns path relative to the outermost root containing it,
+// with a leading separator, or path unchanged when no root contains it.
+func pathBelowRoots(path string, roots []string) string {
+	if len(roots) == 0 {
+		return path
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	best := ""
+	for _, root := range roots {
+		if root == "" || (best != "" && len(root) >= len(best)) {
+			continue
+		}
+		rel, err := filepath.Rel(root, abs)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		best = root
+	}
+	if best == "" {
+		return path
+	}
+	rel, _ := filepath.Rel(best, abs)
+	if rel == "." {
+		return string(filepath.Separator)
+	}
+	return string(filepath.Separator) + rel
 }
 
 func pathMatchesAnySubstring(path string, substrings []string) bool {

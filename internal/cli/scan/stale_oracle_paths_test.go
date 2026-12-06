@@ -43,7 +43,7 @@ func TestFilterGeneratedPathStrings_DropsGeneratedKotlin(t *testing.T) {
 		filepath.FromSlash("kotlin-native/runtime/src/main/kotlin/generated/_CollectionsNative.kt"),
 		"src/main/kotlin/Bar.kt",
 	}
-	out := filterGeneratedPathStrings(in)
+	out := filterGeneratedPathStrings(in, nil)
 	if len(out) != 2 {
 		t.Fatalf("expected 2 retained paths after /generated/ filter, got %d: %v", len(out), out)
 	}

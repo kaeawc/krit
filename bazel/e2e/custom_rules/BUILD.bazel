@@ -4,11 +4,12 @@ load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":custom_rules_report_test.bzl", "custom_rules_report_test", "with_custom_rules")
 
-# Two Kotlin custom rules built against krit-rule-api from Maven Central:
-# e2e.NoFixme (file scope) and e2e.UnusedMarker (NEEDS_CROSS_FILE, project
-# scope). krit_rules_library writes the manifest attributes and the
-# META-INF/services file. krit-fir provides krit-rule-api and the Kotlin
-# stdlib at run time, so only this jar loads.
+# Three Kotlin custom rules built against krit-rule-api from Maven Central:
+# e2e.NoFixme (file scope), e2e.UnusedMarker (NEEDS_CROSS_FILE, project
+# scope) and e2e.PingType (NEEDS_RESOLVER). krit_rules_library writes the
+# manifest attributes and the META-INF/services file. krit-fir provides
+# krit-rule-api, the Kotlin stdlib and the compiler's PSI at run time, so
+# only this jar loads.
 krit_rules_library(
     name = "rules",
     srcs = glob(["rules/*.kt"]),
@@ -17,9 +18,14 @@ krit_rules_library(
     rules = [
         "e2e.rules.NoFixmeRule",
         "e2e.rules.UnusedMarkerRule",
+        "e2e.rules.PingTypeRule",
     ],
     vendor_id = "e2e",
-    deps = ["@krit_e2e_maven//:dev_jasonpearson_krit_krit_rule_api"],
+    deps = [
+        "@krit_e2e_maven//:dev_jasonpearson_krit_krit_rule_api",
+        # The PSI types of KritFile.ktFile and Resolver; neverlink, so not in the jar.
+        "@rules_kotlin//kotlin/compiler:kotlin-compiler",
+    ],
 )
 
 # The jar's manifest attributes and services file.
@@ -60,6 +66,47 @@ custom_rules_report_test(
         "e2e.UnusedMarker",
     ],
     target = ":lib",
+)
+
+# The same Caller.kt in two targets whose deps define e2e.iso.api.Probe with
+# different ping() types: e2e.PingType's verdict comes from each target's own
+# classpath. scripts/bazel-worker-parity.sh runs both on one worker.
+kt_jvm_library(
+    name = "iso_int_api",
+    srcs = ["iso/int_api/Probe.kt"],
+)
+
+kt_jvm_library(
+    name = "iso_text_api",
+    srcs = ["iso/text_api/Probe.kt"],
+)
+
+kt_jvm_library(
+    name = "iso_a",
+    srcs = ["iso/a/Caller.kt"],
+    deps = [":iso_int_api"],
+)
+
+kt_jvm_library(
+    name = "iso_b",
+    srcs = ["iso/b/Caller.kt"],
+    deps = [":iso_text_api"],
+)
+
+custom_rules_report_test(
+    name = "iso_a_aspect_report_test",
+    custom_rules = ":rules",
+    expect = ["ping() returns kotlin.Int"],
+    reject = ["kotlin.String"],
+    target = ":iso_a",
+)
+
+custom_rules_report_test(
+    name = "iso_b_aspect_report_test",
+    custom_rules = ":rules",
+    expect = ["ping() returns kotlin.String"],
+    reject = ["kotlin.Int"],
+    target = ":iso_b",
 )
 
 # A target with no .kt file skips custom rules and still gets a report, with

@@ -31,23 +31,57 @@ func (r *runner) filterColumnsByDelta(ref string) (scanner.FindingColumns, error
 	return filterColumnsNewSince(r.allColumns, baseIDs, r.basePath), nil
 }
 
-// deltaBaseModuleGraphModel writes the base scan's copy of
-// --module-graph-model into listDir and returns its path, or "" without one.
-// Without it the base scan has no module graph, and every module-aware
-// finding would count as new.
-func deltaBaseModuleGraphModel(f *scanFlags, repoRoot, tmp, listDir string, moduleAware bool) (string, error) {
+// deltaBaseModuleGraphModel writes the base scan's module graph model into
+// listDir and returns its path, or "" without one: --base-module-graph-model
+// when given, else this checkout's --module-graph-model. Without one the base
+// scan has no module graph, and every module-aware finding would count as new.
+//
+// A file the change deletes is in no target of this checkout's model, and a
+// call from a file no target lists still counts as a use, so the base scan
+// keeps what the deleted file used alive. A BUILD change can remove a deps
+// edge or move srcs to another target, which only the base revision's model
+// shows: --delta warns when build files changed and no base model was given
+// (#2217). untracked nil lists the untracked files with git.
+func deltaBaseModuleGraphModel(f *scanFlags, ref, repoRoot, tmp, listDir string, untracked untrackedRepoFiles, moduleAware bool) (string, error) {
+	baseModel := ""
+	if f.BaseModuleGraphModel != nil {
+		baseModel = *f.BaseModuleGraphModel
+	}
 	if *f.ModuleGraphModel == "" {
+		if baseModel != "" {
+			return "", errors.New("--delta: --base-module-graph-model needs --module-graph-model")
+		}
 		return "", nil
 	}
-	path := filepath.Join(listDir, "module-graph.json")
-	if err := moduleGraphModelForBase(*f.ModuleGraphModel, path, repoRoot, tmp); err != nil {
-		return "", fmt.Errorf("--delta: --module-graph-model for the base scan: %w", err)
+	src, flag := *f.ModuleGraphModel, "--module-graph-model"
+	if baseModel != "" {
+		src, flag = baseModel, "--base-module-graph-model"
 	}
-	// The base revision's own graph is not built (#2217).
-	if moduleAware {
-		fmt.Fprintf(os.Stderr, "warning: --delta: the base-ref scan reads this checkout's --module-graph-model, so module findings the change causes by removing a file or a deps edge are in the base scan too and are not reported as new\n")
+	path := filepath.Join(listDir, "module-graph.json")
+	if err := moduleGraphModelForBase(src, path, repoRoot, tmp); err != nil {
+		return "", fmt.Errorf("--delta: %s for the base scan: %w", flag, err)
+	}
+	if baseModel == "" && moduleAware {
+		warnBuildChangesUnderHeadModuleGraph(ref, repoRoot, untracked)
 	}
 	return path, nil
+}
+
+// warnBuildChangesUnderHeadModuleGraph warns when build inputs changed since
+// ref while the base scan reads this checkout's module graph model.
+func warnBuildChangesUnderHeadModuleGraph(ref, repoRoot string, untracked untrackedRepoFiles) {
+	if untracked == nil {
+		untracked = gitUntrackedRepo(repoRoot)
+	}
+	changed, err := changedBuildInputs(ref, repoRoot, untracked)
+	if err == nil && len(changed) == 0 {
+		return
+	}
+	what := "build files may have changed since " + ref
+	if err == nil {
+		what = fmt.Sprintf("build files changed since %s (%s)", ref, strings.Join(firstN(changed, 3), ", "))
+	}
+	fmt.Fprintf(os.Stderr, "warning: --delta: %s; the base-ref scan reads this checkout's --module-graph-model, so module findings the change causes by removing a deps edge or moving files to another target are in the base scan too and are not reported as new; pass the base revision's model with --base-module-graph-model\n", what)
 }
 
 // deltaBaseFindingIDsForFlags spawns a base-ref worktree and re-execs
@@ -62,7 +96,7 @@ func deltaBaseModuleGraphModel(f *scanFlags, repoRoot, tmp, listDir string, modu
 // too (forwardModelToBase: it is untracked, so the checkout has none), so the
 // base compiles the same modules against this checkout's build outputs.
 // untracked lists the repository's untracked files for the build-change
-// warning; nil lists them with git. moduleAware says a module-aware rule is
+// warnings; nil lists them with git. moduleAware says a module-aware rule is
 // active, so the base scan's head module graph can hide findings.
 func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFiles []string, untracked untrackedRepoFiles, moduleAware bool) (map[string]bool, error) {
 	repoRoot, err := gitRepoRoot()
@@ -109,7 +143,7 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 	if model.Forwarded {
 		warnBuildChangesUnderForwardedModel(ref, repoRoot, untracked)
 	}
-	if base.ModuleGraphModel, err = deltaBaseModuleGraphModel(f, repoRoot, tmp, listDir, moduleAware); err != nil {
+	if base.ModuleGraphModel, err = deltaBaseModuleGraphModel(f, ref, repoRoot, tmp, listDir, untracked, moduleAware); err != nil {
 		return nil, err
 	}
 	if prFiles != nil {
@@ -219,8 +253,9 @@ const deltaBaseWaitDelay = 5 * time.Second
 type baseScanInputs struct {
 	PRFileList  string
 	GradleModel string
-	// ModuleGraphModel is the --module-graph-model file rewritten for the
-	// worktree (moduleGraphModelForBase).
+	// ModuleGraphModel is the --base-module-graph-model or
+	// --module-graph-model file rewritten for the worktree
+	// (moduleGraphModelForBase).
 	ModuleGraphModel string
 }
 

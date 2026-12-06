@@ -149,6 +149,7 @@ var irrelevantScanFlags = []scanFlagRoute{
 	{name: "fail-on-degraded", why: "the CLI applies it to the daemon's FIR status"},
 	{name: "no-pr-mode", why: "without it a PR-mode scan runs in-process; with it the scan is delegated as usual"},
 	{name: "pr-files", value: "files.txt", why: "PR mode for --delta's base scan, which runs in-process when there is JVM work"},
+	{name: "base-module-graph-model", value: "base-graph.json", why: "read by --delta's base scan, which runs in the CLI process, next to --module-graph-model, which runs in-process"},
 	{name: "experiment-candidates", value: "x", why: "read by --experiment-matrix, which runs in-process"},
 	{name: "experiment-intent", value: "performance", why: "read by --experiment-matrix, which runs in-process"},
 	{name: "experiment-runs", value: "1", why: "read by --experiment-matrix, which runs in-process"},

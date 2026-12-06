@@ -384,9 +384,16 @@ could-be-internal finding. A file no target lists, such as one only the rule's
 `srcs` names, belongs to no module: `ModuleDeadCode` reports nothing in it,
 and its calls still count as uses. Gradle build files beside a target are not
 read: the deps are the model's. `krit --delta` gives its base-ref scan this
-checkout's model, not the base revision's, and, with a module-aware rule
-active, warns: when the change removes a file or a deps edge, a module
-finding it causes is in the base scan too and is not reported as new. `ModuleDependencyCycle` stays off
+checkout's model unless `--base-module-graph-model FILE` names the base
+revision's (built in a checkout of the base ref; its relative paths resolve
+against the working directory, as `--module-graph-model`'s do). A file the
+change deletes is in no target of this checkout's model, so in the base scan
+its calls still count as uses and a finding its deletion causes is new either
+way. A removed deps edge, or files moved to another target, shows only in the
+base revision's model: without it, a module finding such a change causes is in
+the base scan too and is not reported as new, so with a module-aware rule
+active and a build file changed since the base ref, `--delta` warns and names
+the flag. `ModuleDependencyCycle` stays off
 for Bazel graphs (#1067): Bazel rejects target cycles itself.
 
 Outside this action, for file scan paths krit discovers the module graph from

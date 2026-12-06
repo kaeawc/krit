@@ -267,7 +267,7 @@ func (r *WearMaterialThemeRule) check(ctx *api.Context) {
 		if m == nil {
 			continue
 		}
-		root := wearAbsPath(acuiManifestModuleRoot(m.Path))
+		root := wearAbsPath(acuiManifestModuleRoot(ctx, m.Path))
 		wear := wearIsWearProject(ctx, m)
 		wearByRoot[root] = wearByRoot[root] || wear
 		anyWear = anyWear || wear

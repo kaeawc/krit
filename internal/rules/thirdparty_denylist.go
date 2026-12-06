@@ -548,7 +548,9 @@ func denyDeclarationVisible(ctx *api.Context, path string) bool {
 	if path == caller {
 		return true
 	}
+	// rawpath-ok: denyTestRoot and denyIsTestCode read the paths relative to the project root themselves.
 	root := denyTestRoot(ctx, caller, path)
+	// rawpath-ok: denyIsTestCode reads the path relative to root.
 	if denyIsTestCode(ctx, root, caller) {
 		return true
 	}

@@ -99,13 +99,13 @@ func (r *OnClickRule) check(ctx *api.Context) {
 	// that owns this res directory, not every same-named layout's.
 	module := ""
 	if ctx.File != nil {
-		module = onClickModuleDir(ctx.File.Path)
+		module = onClickModuleDir(ctx, ctx.File.Path)
 	}
 	for _, file := range ctx.ParsedFiles {
 		if file == nil || file.FlatTree == nil {
 			continue
 		}
-		if module != "" && !onClickSameModule(file.Path, module) {
+		if module != "" && !onClickSameModule(ctx, file.Path, module) {
 			continue
 		}
 		for idx := range file.FlatTree.Types {
@@ -129,13 +129,14 @@ func (r *OnClickRule) check(ctx *api.Context) {
 }
 
 // onClickModuleDir returns the module directory of a res directory,
-// `<module>/src/<set>/res` or `<module>/res`, or "" for a path that is not one.
-func onClickModuleDir(resDir string) string {
+// `<module>/src/<set>/res` or `<module>/res`, or "" for a path that is not one. A src/ above the project root
+// does not count.
+func onClickModuleDir(ctx *api.Context, resDir string) string {
 	if resDir == "" || filepath.Base(resDir) != "res" {
 		return ""
 	}
 	set := filepath.Dir(resDir)
-	if filepath.Base(filepath.Dir(set)) == "src" {
+	if projectFolderName(ctx, filepath.Dir(set)) == "src" {
 		return filepath.Dir(filepath.Dir(set))
 	}
 	return set
@@ -145,20 +146,20 @@ func onClickModuleDir(resDir string) string {
 // file under `<dir>/src/<set>/kotlin|java/` belongs to <dir>, which keeps a
 // nested module's Activities out of its parent's; a file in no such tree
 // falls back to lying under module.
-func onClickSameModule(path, module string) bool {
-	if owner := onClickSourceModuleDir(path); owner != "" {
+func onClickSameModule(ctx *api.Context, path, module string) bool {
+	if owner := onClickSourceModuleDir(ctx, path); owner != "" {
 		return owner == module
 	}
 	return strings.HasPrefix(path, module+string(filepath.Separator))
 }
 
 // onClickSourceModuleDir returns <dir> for the last `<dir>/src/<set>/kotlin`
-// or `.../java` in path, or "".
-func onClickSourceModuleDir(path string) string {
-	segs := strings.Split(filepath.ToSlash(path), "/")
+// or `.../java` inside the project root, or "".
+func onClickSourceModuleDir(ctx *api.Context, path string) string {
+	prefix, segs := projectSegments(ctx, path)
 	for i := len(segs) - 3; i > 0; i-- {
 		if segs[i] == "src" && (segs[i+2] == "kotlin" || segs[i+2] == "java") {
-			return filepath.FromSlash(strings.Join(segs[:i], "/"))
+			return joinProjectSegments(prefix, segs[:i])
 		}
 	}
 	return ""

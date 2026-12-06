@@ -149,7 +149,8 @@ func runGroupShardsKritIn(t *testing.T, bin, jar, project, shards, state string,
 // with the merged session's settings, takes the type oracle and the FIR check
 // from those compiles, and reports the same findings as the default flow, in
 // which the merged compile serves the oracle and the settings split rechecks
-// the groups (#2130). The default flow is unchanged.
+// the groups (#2130). KRIT_MODULE_SHARDS=0 keeps that flow now that groups is
+// the default, and an unset KRIT_MODULE_SHARDS runs groups.
 func TestFirGroupShardsMatchTheDefaultFlowEndToEnd(t *testing.T) {
 	root := repoRoot(t)
 	jar := firchecks.FindFirJar([]string{root})
@@ -160,7 +161,7 @@ func TestFirGroupShardsMatchTheDefaultFlowEndToEnd(t *testing.T) {
 	project := writeGroupShardsProject(t)
 	bad := filepath.Join(project, "other", "src", "main", "kotlin", "other", "Bad.kt")
 
-	want, def := runGroupShardsKrit(t, bin, jar, project, "")
+	want, def := runGroupShardsKrit(t, bin, jar, project, "0")
 	for _, line := range []string{
 		"verbose: Running krit-fir (",
 		"verbose: FIR settings: session 2: :core:test, :other:main [(compiler defaults) jvm=17]",
@@ -169,11 +170,11 @@ func TestFirGroupShardsMatchTheDefaultFlowEndToEnd(t *testing.T) {
 		"verbose: FIR gated: " + bad + ": This declaration needs opt-in.",
 	} {
 		if !strings.Contains(def, line) {
-			t.Fatalf("default flow: missing %q; stderr:\n%s", line, def)
+			t.Fatalf("KRIT_MODULE_SHARDS=0 flow: missing %q; stderr:\n%s", line, def)
 		}
 	}
 	if strings.Contains(def, "settings-group shards") || strings.Contains(def, "moduleShardsGroups") {
-		t.Fatalf("default flow used the settings-group shards; stderr:\n%s", def)
+		t.Fatalf("KRIT_MODULE_SHARDS=0 flow used the settings-group shards; stderr:\n%s", def)
 	}
 
 	got, groups := runGroupShardsKrit(t, bin, jar, project, "groups")
@@ -200,6 +201,15 @@ func TestFirGroupShardsMatchTheDefaultFlowEndToEnd(t *testing.T) {
 	}
 	if len(want) == 0 {
 		t.Fatal("the fixture reports no findings, so the comparison proves nothing")
+	}
+
+	// Unset selects groups.
+	unset, byDefault := runGroupShardsKrit(t, bin, jar, project, "")
+	if !strings.Contains(byDefault, `"oracleJvmLaunched":0`) || strings.Contains(byDefault, "verbose: Running krit-fir (") {
+		t.Fatalf("unset KRIT_MODULE_SHARDS did not run the settings-group shards; stderr:\n%s", byDefault)
+	}
+	if !slices.Equal(unset, want) {
+		t.Fatalf("unset findings differ from the old default flow's\nKRIT_MODULE_SHARDS=0:\n%s\nunset:\n%s", strings.Join(want, "\n"), strings.Join(unset, "\n"))
 	}
 
 	// With no settings group of its own the mode does not apply, and the
@@ -254,10 +264,10 @@ func TestFirGroupShardsCoverResidualRootsAndPinKeptFiles(t *testing.T) {
 	// the default flow keeps the merged session's authoritative verdict.
 	kept := path("strict/src/main/kotlin/strict/Open.kt")
 
-	want, def := runGroupShardsKrit(t, bin, jar, project, "")
+	want, def := runGroupShardsKrit(t, bin, jar, project, "0")
 	for _, line := range []string{"verbose: Running krit-fir (", "1 kept the merged verdict"} {
 		if !strings.Contains(def, line) {
-			t.Fatalf("default flow: missing %q; stderr:\n%s", line, def)
+			t.Fatalf("KRIT_MODULE_SHARDS=0 flow: missing %q; stderr:\n%s", line, def)
 		}
 	}
 	got, groups := runGroupShardsKrit(t, bin, jar, project, "groups")
@@ -281,7 +291,7 @@ func TestFirGroupShardsCoverResidualRootsAndPinKeptFiles(t *testing.T) {
 		}
 	}
 	if strings.Contains(def, "verbose: FIR gated: "+kept) {
-		t.Fatalf("default flow gated %s; stderr:\n%s", kept, def)
+		t.Fatalf("KRIT_MODULE_SHARDS=0 flow gated %s; stderr:\n%s", kept, def)
 	}
 	// The oracle's facts say label() and name() are non-null.
 	for _, finding := range []string{
@@ -387,9 +397,9 @@ func TestFirGroupShardsResidualsUseTheRequestClasspath(t *testing.T) {
 	}
 	gated := "verbose: FIR gated: " + filepath.Join(project, filepath.FromSlash(name))
 
-	want, def := runGroupShardsKrit(t, bin, jar, project, "")
+	want, def := runGroupShardsKrit(t, bin, jar, project, "0")
 	if strings.Contains(def, gated) {
-		t.Fatalf("default flow gated %s; stderr:\n%s", name, def)
+		t.Fatalf("KRIT_MODULE_SHARDS=0 flow gated %s; stderr:\n%s", name, def)
 	}
 	got, groups := runGroupShardsKrit(t, bin, jar, project, "groups")
 	if !strings.Contains(groups, "verbose: fir check: reusing the settings-group shards' check of ") {
@@ -420,9 +430,9 @@ func TestFirGroupShardsOutsideFilesSeeTheFallbackSources(t *testing.T) {
 	})
 	gated := "verbose: FIR gated: " + filepath.Join(project, filepath.FromSlash(name))
 
-	want, def := runGroupShardsKrit(t, bin, jar, project, "")
+	want, def := runGroupShardsKrit(t, bin, jar, project, "0")
 	if strings.Contains(def, gated) {
-		t.Fatalf("default flow gated %s; stderr:\n%s", name, def)
+		t.Fatalf("KRIT_MODULE_SHARDS=0 flow gated %s; stderr:\n%s", name, def)
 	}
 	got, groups := runGroupShardsKrit(t, bin, jar, project, "groups")
 	if !strings.Contains(groups, "verbose: fir check: reusing the settings-group shards' check of ") {

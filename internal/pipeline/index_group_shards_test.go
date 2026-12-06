@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kaeawc/krit/internal/diag"
+	"github.com/kaeawc/krit/internal/firchecks"
 	"github.com/kaeawc/krit/internal/modshard"
 	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/perf"
@@ -179,5 +180,54 @@ func TestGroupShardsRefreshLeavesNoTempFiles(t *testing.T) {
 	noTemp("no marker")
 	if _, err := os.Stat(cached + ".merged"); !os.IsNotExist(err) {
 		t.Fatalf("stale marker kept: %v", err)
+	}
+}
+
+// With KRIT_MODULE_SHARDS unset, groups is the default (#2130): a --fir scan tries it and logs why it
+// did not apply, a scan without --fir keeps the whole-repository compile without a groups line or
+// perf entry, and "0" and "merged" opt out before groups is considered.
+func TestRunModuleShardsDefaultsToGroups(t *testing.T) {
+	if _, err := oracle.JavaPath(); err != nil {
+		t.Skipf("no java: %v", err)
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "settings.gradle.kts"), []byte("rootProject.name = \"r\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "src", "main", "kotlin")
+	fir := IndexInput{
+		SettingsGroups: SettingsGroupsInput{NoModel: true},
+		FIRCheckRider: func(string, []string, []string, firchecks.CompileTarget) *oracle.CheckRider {
+			return &oracle.CheckRider{}
+		},
+	}
+	for _, tc := range []struct {
+		name, env string
+		in        IndexInput
+		groups    bool
+	}{
+		{"unset with --fir", "", fir, true},
+		{"unset without --fir", "", IndexInput{SettingsGroups: SettingsGroupsInput{NoModel: true}}, false},
+		{"0 opts out", "0", fir, false},
+		{"merged opts out", "merged", fir, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KRIT_MODULE_SHARDS", tc.env)
+			var verbose bytes.Buffer
+			in := tc.in
+			in.Reporter = &diag.Reporter{Verbose: &verbose}
+			tracker := perf.New(true)
+			if got := (IndexPhase{}).runModuleShards(in, []string{root}, []string{src}, "/no/krit-fir.jar", filepath.Join(root, "types.json"), tracker); got != "" {
+				t.Fatalf("runModuleShards = %q; want the whole-repository compile", got)
+			}
+			var recorded bool
+			for _, e := range tracker.GetTimings() {
+				recorded = recorded || e.Name == "moduleShardsGroups"
+			}
+			tried := strings.Contains(verbose.String(), "settings-group shards not used (--no-gradle-model)")
+			if tried != tc.groups || recorded != tc.groups {
+				t.Fatalf("groups tried = %v, perf entry = %v; want %v (verbose %q)", tried, recorded, tc.groups, verbose.String())
+			}
+		})
 	}
 }

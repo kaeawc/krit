@@ -100,11 +100,10 @@ func (r *ModuleDeadCodeRule) check(ctx *api.Context) {
 			continue
 		}
 
-		consumers := pmi.Graph.ModuleUsers(modPath)
-		if targetGraph {
-			// Calls from those files still keep a declaration alive.
-			consumers = append(slices.Clone(consumers), module.RootBucket)
-		}
+		consumers := pmi.Graph.Consumers[modPath]
+		// Under a target graph the users depend on which targets compile
+		// the declaration's file (#2217).
+		fileUsers := map[string][]string{}
 
 		for _, sym := range idx.Symbols {
 			if isGradleBuildScript(sym.File) {
@@ -117,7 +116,18 @@ func (r *ModuleDeadCodeRule) check(ctx *api.Context) {
 				continue // handled by single-file rules
 			}
 
-			category := classifySymbol(sym, modPath, idx, consumers, pmi)
+			users := consumers
+			if targetGraph {
+				var ok bool
+				if users, ok = fileUsers[sym.File]; !ok {
+					// Calls from files no target lists still keep a
+					// declaration alive.
+					users = append(slices.Clone(pmi.Graph.FileUsers(sym.File)), module.RootBucket)
+					fileUsers[sym.File] = users
+				}
+			}
+
+			category := classifySymbol(sym, modPath, idx, users, pmi)
 			if category == "" {
 				continue // symbol is used, not dead
 			}

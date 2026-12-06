@@ -361,3 +361,64 @@ func TestModuleTemplateConformanceReportsAtBazelBuildFile(t *testing.T) {
 		t.Errorf("findings = %+v, want one at %s", findings, buildFile)
 	}
 }
+
+// //p:a and //p:b compile Shared.kt, and each has its own Impl.kt defining
+// backend(). //p:b's call to its own backend() is no use of //p:a's, which is
+// in a file //p:b does not compile: //p:a's backend() is reported (#2217).
+func TestModuleDeadCodeCoCompilerUseCountsOnlyForSharedFiles(t *testing.T) {
+	root := t.TempDir()
+	pDir := filepath.Join(root, "p")
+	shared := writeAndParse(t, pDir, "Shared.kt", "package p\n\nfun sharedApi(): Int = 1\n")
+	aImpl := writeAndParse(t, pDir, "AImpl.kt", "package p\n\nfun backend(): Int = 1\n")
+	bImpl := writeAndParse(t, pDir, "BImpl.kt", "package p\n\nfun backend(): Int = 2\n")
+	bUse := writeAndParse(t, pDir, "BUse.kt", "package p\n\nprivate fun b(): Int = backend() + sharedApi()\n")
+
+	graph := loadModelGraph(t, root, `{"schema": 2, "projects": [
+  {"path": "//p:a", "dir": "`+pDir+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared.Path+`", "`+aImpl.Path+`"]}]},
+  {"path": "//p:b", "dir": "`+pDir+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared.Path+`", "`+bImpl.Path+`", "`+bUse.Path+`"]}]}
+]}`)
+	pmi := module.BuildPerModuleIndex(graph, []*scanner.File{shared, aImpl, bImpl, bUse}, 1)
+
+	rule := &ModuleDeadCodeRule{BaseRule: BaseRule{RuleName: "ModuleDeadCode", RuleSetName: "dead-code", Sev: "warning"}}
+	ctx := &api.Context{ModuleIndex: pmi, Collector: scanner.NewFindingCollector(0)}
+	rule.check(ctx)
+	var aBackend, bBackend, sharedAPI string
+	for _, f := range api.ContextFindings(ctx) {
+		switch {
+		case f.File == aImpl.Path && strings.Contains(f.Message, "'backend'"):
+			aBackend = f.Message
+		case f.File == bImpl.Path && strings.Contains(f.Message, "'backend'"):
+			bBackend = f.Message
+		case strings.Contains(f.Message, "'sharedApi'"):
+			sharedAPI = f.Message
+		}
+	}
+	if !strings.Contains(aBackend, "in module //p:a is not used by any module") {
+		t.Errorf("//p:a's backend: %q, want a truly-dead finding", aBackend)
+	}
+	if !strings.Contains(bBackend, "in module //p:b is used only within the module") {
+		t.Errorf("//p:b's backend: %q, want could-be-internal", bBackend)
+	}
+	// The pin: a use of a shared file through the co-compiling target counts.
+	if !strings.Contains(sharedAPI, "is used only within the module") {
+		t.Errorf("sharedApi: %q, want could-be-internal, never not used", sharedAPI)
+	}
+}
+
+// Shared.kt is compiled by //p:a_test, a test target that sorts first, and by
+// //p:lib: //p:lib owns it, so its findings name the library (#2217).
+func TestModuleDeadCodeSharedFileOwnedByLibraryNotTest(t *testing.T) {
+	root := t.TempDir()
+	pDir := filepath.Join(root, "p")
+	shared := writeAndParse(t, pDir, "Shared.kt", "package p\n\nfun sharedUnused(): Int = 1\n")
+
+	graph := loadModelGraph(t, root, `{"schema": 2, "projects": [
+  {"path": "//p:a_test", "dir": "`+pDir+`", "sourceSets": [{"kind": "test", "sourceFiles": ["`+shared.Path+`"]}]},
+  {"path": "//p:lib", "dir": "`+pDir+`", "sourceSets": [{"kind": "main", "sourceFiles": ["`+shared.Path+`"]}]}
+]}`)
+	pmi := module.BuildPerModuleIndex(graph, []*scanner.File{shared}, 1)
+
+	if msg := moduleDeadCodeMessages(pmi, "sharedUnused")["sharedUnused"]; !strings.Contains(msg, "in module //p:lib is not used by any module") {
+		t.Errorf("sharedUnused: %q, want a truly-dead finding in //p:lib", msg)
+	}
+}

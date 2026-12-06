@@ -63,10 +63,10 @@ func LoadBazelModuleGraph(modelPath string) (*Graph, error) {
 		graph:   NewModuleGraph(root),
 		direct:  map[string][]modelEdge{},
 		exports: map[string][]string{},
+		mainSrc: map[string]map[string]bool{},
 	}
 	b.graph.BuildSystem = BuildSystemBazel
 	b.graph.files = map[string][]string{}
-	b.graph.coOwners = map[string][]string{}
 	b.graph.depsFromModel = true
 	projects := slices.Clone(file.Projects)
 	slices.SortStableFunc(projects, func(x, y modelProject) int { return strings.Compare(x.Path, y.Path) })
@@ -76,6 +76,7 @@ func LoadBazelModuleGraph(modelPath string) (*Graph, error) {
 	if len(b.graph.Modules) == 0 {
 		return nil, nil
 	}
+	b.orderFileOwners()
 	for _, label := range slices.Sorted(maps.Keys(b.direct)) {
 		b.link(label)
 	}
@@ -95,6 +96,8 @@ type modelGraphBuilder struct {
 	graph   *Graph
 	direct  map[string][]modelEdge // label -> its projectDeps
 	exports map[string][]string    // label -> the targets it exports
+	// mainSrc maps a file to the targets that list it in a main source set.
+	mainSrc map[string]map[string]bool
 }
 
 // addProject adds a main-repository target's module, files, deps and exports.
@@ -119,23 +122,34 @@ func (b *modelGraphBuilder) addProject(project modelProject) {
 				continue
 			}
 			m.SourceRoots = append(m.SourceRoots, abs)
-			// A file two targets compile belongs to the first by label.
-			// Each other target is recorded so the owner's declarations
-			// count its uses (ModuleUsers), and so the file's references
-			// count in its index too (BuildPerModuleIndex).
-			mods := b.graph.files[abs]
-			if slices.Contains(mods, label) {
-				continue
+			if set.Kind != "test" {
+				if b.mainSrc[abs] == nil {
+					b.mainSrc[abs] = map[string]bool{}
+				}
+				b.mainSrc[abs][label] = true
 			}
-			b.graph.files[abs] = append(mods, label)
-			if len(mods) > 0 && !slices.Contains(b.graph.coOwners[mods[0]], label) {
-				b.graph.coOwners[mods[0]] = append(b.graph.coOwners[mods[0]], label)
+			// Each target that compiles the file is recorded, so its
+			// declarations count the target's uses (FileUsers) and its
+			// references count in the target's index (BuildPerModuleIndex).
+			if !slices.Contains(b.graph.files[abs], label) {
+				b.graph.files[abs] = append(b.graph.files[abs], label)
 			}
 		}
 		for _, dep := range mainRepoLabels(set.ProjectDeps, label) {
 			b.direct[label] = append(b.direct[label], modelEdge{dep, set.Kind == "test"})
 		}
 		b.exports[label] = append(b.exports[label], mainRepoLabels(set.Exports, label)...)
+	}
+}
+
+// orderFileOwners puts the owner of each file first: the first target by
+// label that lists it in a main source set, else the first test target by
+// label. A library's declarations are then reported in the library, not in a
+// test that also compiles them.
+func (b *modelGraphBuilder) orderFileOwners() {
+	for abs, mods := range b.graph.files {
+		main := b.mainSrc[abs]
+		slices.SortStableFunc(mods, func(x, y string) int { return boolCompare(!main[x], !main[y]) })
 	}
 }
 

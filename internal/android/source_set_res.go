@@ -79,3 +79,113 @@ func ManifestModuleResDirs(manifestPath string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// ModuleResDirs lists the res directories AGP merges with resDir into one module's resources (#2186): src/main/res,
+// the res beside a flat-layout manifest, the directories the module build script declares with res.srcDirs, and the
+// res of every other non-test source set (src/debug/res, src/<flavor>/res), in that order, so the source sets that
+// override main come after it. Only existing directories are listed, and resDir always. A declared directory that
+// another module's folder holds (res.srcDirs("../lib/src/main/res")) is that module's, so each directory has one
+// module whichever module declares it. A directory that belongs to no Gradle module (a Bazel resource directory) is
+// its own group.
+func ModuleResDirs(resDir string) []string {
+	moduleDir, ok := ResDirModule(resDir)
+	if !ok {
+		return []string{resDir}
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(dir string) {
+		if !seen[dir] {
+			seen[dir] = true
+			out = append(out, dir)
+		}
+	}
+	main := filepath.Join(moduleDir, "src", "main", "res")
+	if info, err := os.Stat(main); main == resDir || (err == nil && info.IsDir()) {
+		add(main)
+	}
+	if flat := FlatLayoutResDir(filepath.Join(moduleDir, "AndroidManifest.xml")); flat != "" {
+		if _, err := os.Stat(filepath.Join(moduleDir, "AndroidManifest.xml")); err == nil {
+			add(flat)
+		}
+	}
+	for _, dir := range moduleDeclaredResDirs(moduleDir) {
+		if owner, ok := ResDirModule(dir); !ok || owner == moduleDir {
+			add(dir)
+		}
+	}
+	for _, dir := range SiblingSourceSetResDirs(main) {
+		add(dir)
+	}
+	add(resDir)
+	return out
+}
+
+// ResDirModule returns the module directory resDir belongs to: <module> for <module>/src/<set>/res, or the directory
+// of the nearest build script that declares resDir with res.srcDirs, at any depth below it
+// (src/main/res-screens/home), or keeps it beside a flat-layout manifest.
+func ResDirModule(resDir string) (string, bool) {
+	setDir := filepath.Dir(resDir)
+	if filepath.Base(resDir) == "res" && filepath.Base(filepath.Dir(setDir)) == "src" {
+		return filepath.Dir(filepath.Dir(setDir)), true
+	}
+	script := ModuleBuildScript(resDir)
+	if script == "" {
+		return "", false
+	}
+	moduleDir := filepath.Dir(script)
+	if resDir == filepath.Join(moduleDir, "res") {
+		return moduleDir, true
+	}
+	for _, dir := range moduleDeclaredResDirs(moduleDir) {
+		if dir == resDir {
+			return moduleDir, true
+		}
+	}
+	return "", false
+}
+
+// moduleDeclaredResDirs lists the res.srcDirs directories of the build script in moduleDir.
+func moduleDeclaredResDirs(moduleDir string) []string {
+	for _, name := range []string{"build.gradle.kts", "build.gradle"} {
+		script := filepath.Join(moduleDir, name)
+		content, err := os.ReadFile(script)
+		if err != nil {
+			continue
+		}
+		return ResSrcDirsFromBuildScript(script, string(content))
+	}
+	return nil
+}
+
+// ResDirGroup is one module's res directories, which the resource rules check together over their merged resources.
+type ResDirGroup struct {
+	// Dir is the listed directory that represents the group: its findings and cache entries are keyed on it.
+	Dir string
+	// Dirs are the group's directories in merge order (ModuleResDirs), listed in Project.ResDirs or not.
+	Dirs []string
+}
+
+// ResDirGroups groups resDirs by module (ModuleResDirs), so a debug-only translation or a debug override of a main
+// layout is checked as part of the module's merged resources rather than as a res directory of its own. A group is
+// represented by the first of its directories in resDirs order, and every listed directory is in exactly one group:
+// its own module's, whatever the order of resDirs.
+func ResDirGroups(resDirs []string) []ResDirGroup {
+	assigned := map[string]bool{}
+	var groups []ResDirGroup
+	for _, dir := range resDirs {
+		if assigned[dir] {
+			continue
+		}
+		group := ResDirGroup{Dir: dir}
+		for _, member := range ModuleResDirs(dir) {
+			if !assigned[member] {
+				assigned[member] = true
+				group.Dirs = append(group.Dirs, member)
+			}
+		}
+		assigned[dir] = true
+		groups = append(groups, group)
+	}
+	return groups
+}

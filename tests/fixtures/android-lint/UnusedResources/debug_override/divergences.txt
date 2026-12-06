@@ -1,0 +1,4 @@
+- src/main/res/values/strings.xml:3:13: UnusedResources: The resource `R.string.invoice_title` appears to be unused # krit reports a values resource at its element, Lint at its name attribute; the column predates #2186
++ src/main/res/values/strings.xml:3:5: UnusedResources: The resource `R.string.invoice_title` appears to be unused # the same finding at the element's column
+- src/main/res/values/strings.xml:4:13: UnusedResources: The resource `R.string.invoice_total` appears to be unused # krit reports a values resource at its element, Lint at its name attribute; the column predates #2186
++ src/main/res/values/strings.xml:4:5: UnusedResources: The resource `R.string.invoice_total` appears to be unused # the same finding at the element's column

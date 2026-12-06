@@ -276,3 +276,32 @@ func TestRootElementPosAfterComments(t *testing.T) {
 		}
 	}
 }
+
+// A res.srcDirs directory nested below the module (src/main/res-screens/home) is part of the module's resources
+// (#2186), so a translation kept there is checked against src/main/res and reports no ExtraTranslation.
+func TestTranslationNestedDeclaredResDirJoinsItsModule(t *testing.T) {
+	root := writeTranslationFiles(t, map[string]string{
+		"values/strings.xml": `<resources>
+  <string name="greeting">Hello</string>
+</resources>
+`,
+	})
+	module := filepath.Dir(filepath.Dir(filepath.Dir(root)))
+	nested := filepath.Join(module, "src", "main", "res-screens", "home")
+	if err := os.MkdirAll(filepath.Join(nested, "values-de"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "values-de", "strings.xml"), []byte(`<resources>
+  <string name="greeting">Hallo</string>
+</resources>
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := `android { sourceSets { getByName("main") { res.srcDirs("src/main/res-screens/home") } } }`
+	if err := os.WriteFile(filepath.Join(module, "build.gradle.kts"), []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range analyzeTranslations([]string{root, nested}) {
+		t.Errorf("unexpected %s at %s:%d: %s", f.issue, f.file, f.line, f.msg)
+	}
+}

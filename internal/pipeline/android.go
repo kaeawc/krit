@@ -391,19 +391,25 @@ type resourceCacheStats struct {
 	readsSources bool
 }
 
-// runResourceDir processes one resource directory: scans layout/values as
+// runResourceDir processes one resource directory: scans layout/values of
+// the module res directories it represents (dirs, its android.ResDirGroup) as
 // needed, merges the partial indexes, dispatches resource rules, and scans
-// icons when requested. Returns the merged ResourceIndex (nil on error) for
-// later source rule dispatch.
+// icons when requested. A directory another group holds has no dirs: only its
+// icons are checked. Returns the merged ResourceIndex (nil on error or without
+// dirs) for later source rule dispatch.
 //
 // The dispatcher's RunResource call (which dominates resourceAnalysis on
 // large projects) is cached by resDir-content fingerprint. On a cache hit,
 // scan + merge are skipped unless resource-source rules need the merged index
 // to loop over SourceFiles after this returns.
-func (p AndroidPhase) runResourceDir(in AndroidInput, resDir string, resDirFP string, resourceDeps rules.AndroidDataDependency, valueKinds android.ValuesScanKind, scanIcons bool, needResourceSource bool, providers *AndroidProjectProviders, collector *scanner.FindingCollector, resourceBundleCollector *scanner.FindingCollector, t *androidResourceTimings, stats *resourceCacheStats) (*android.ResourceIndex, bool) {
-	resourceCacheHit, resourceKey := p.loadCachedResourceFindings(in, resDir, resDirFP, resourceDeps, valueKinds, collector, resourceBundleCollector, stats)
-	partialIndexes, hadResourceErr := p.scanResourceIndexes(resDir, resourceDeps, valueKinds, needResourceSource, resourceCacheHit, providers, t)
-	mergedIdx, cacheable := p.mergeResourceIndexes(in, resDir, resDirFP, resourceDeps, valueKinds, resourceKey, resourceCacheHit, partialIndexes, hadResourceErr, stats, collector, resourceBundleCollector, t)
+func (p AndroidPhase) runResourceDir(in AndroidInput, resDir string, dirs []string, resDirFP string, resourceDeps rules.AndroidDataDependency, valueKinds android.ValuesScanKind, scanIcons bool, needResourceSource bool, providers *AndroidProjectProviders, collector *scanner.FindingCollector, resourceBundleCollector *scanner.FindingCollector, t *androidResourceTimings, stats *resourceCacheStats) (*android.ResourceIndex, bool) {
+	var mergedIdx *android.ResourceIndex
+	cacheable := true
+	if len(dirs) > 0 {
+		resourceCacheHit, resourceKey := p.loadCachedResourceFindings(in, resDir, resDirFP, resourceDeps, valueKinds, collector, resourceBundleCollector, stats)
+		partialIndexes, hadResourceErr := p.scanResourceIndexes(dirs, resourceDeps, valueKinds, needResourceSource, resourceCacheHit, providers, t)
+		mergedIdx, cacheable = p.mergeResourceIndexes(in, resDir, resDirFP, resourceDeps, valueKinds, resourceKey, resourceCacheHit, partialIndexes, hadResourceErr, stats, collector, resourceBundleCollector, t)
+	}
 	p.scanResourceIcons(in, resDir, scanIcons, providers, collector, t)
 	return mergedIdx, cacheable
 }
@@ -448,24 +454,28 @@ func (in AndroidInput) loadResourceDirFindings(resDir, resDirFP string, deps rul
 	return cached, true, ok
 }
 
-func (p AndroidPhase) scanResourceIndexes(resDir string, resourceDeps rules.AndroidDataDependency, valueKinds android.ValuesScanKind, needResourceSource bool, resourceCacheHit bool, providers *AndroidProjectProviders, t *androidResourceTimings) (partialIndexes []*android.ResourceIndex, hadResourceErr bool) {
+// scanResourceIndexes scans the layout and values resources of dirs, in merge
+// order, so a source set that overrides main replaces its entries.
+func (p AndroidPhase) scanResourceIndexes(dirs []string, resourceDeps rules.AndroidDataDependency, valueKinds android.ValuesScanKind, needResourceSource bool, resourceCacheHit bool, providers *AndroidProjectProviders, t *androidResourceTimings) (partialIndexes []*android.ResourceIndex, hadResourceErr bool) {
 	if resourceCacheHit && !needResourceSource {
 		return nil, false
 	}
-	if resourceDeps&rules.AndroidDepLayout != 0 {
-		idx, hadErr := p.scanLayoutDir(resDir, providers, t)
-		if hadErr {
-			hadResourceErr = true
-		} else {
-			partialIndexes = append(partialIndexes, idx)
+	for _, resDir := range dirs {
+		if resourceDeps&rules.AndroidDepLayout != 0 {
+			idx, hadErr := p.scanLayoutDir(resDir, providers, t)
+			if hadErr {
+				hadResourceErr = true
+			} else {
+				partialIndexes = append(partialIndexes, idx)
+			}
 		}
-	}
-	if resourceDeps&rules.AndroidDepValues != 0 {
-		idx, hadErr := p.scanValuesDir(resDir, providers, valueKinds, t)
-		if hadErr {
-			hadResourceErr = true
-		} else {
-			partialIndexes = append(partialIndexes, idx)
+		if resourceDeps&rules.AndroidDepValues != 0 {
+			idx, hadErr := p.scanValuesDir(resDir, providers, valueKinds, t)
+			if hadErr {
+				hadResourceErr = true
+			} else {
+				partialIndexes = append(partialIndexes, idx)
+			}
 		}
 	}
 	return partialIndexes, hadResourceErr
@@ -675,7 +685,7 @@ func (p AndroidPhase) runManifestPhase(in AndroidInput, manifests *parsedManifes
 	var bundleKey string
 	var bundleCollector *scanner.FindingCollector
 	var scope *manifestKeyScope
-	resDirFPs := newResDirFingerprints(in.CacheDir, len(in.Project.ResDirs))
+	resDirFPs := in.newResDirFingerprints()
 	if cacheable {
 		bundleFP = p.manifestBundleFingerprint(in.Project.ManifestPaths)
 		for _, path := range in.Project.ManifestPaths {
@@ -1300,7 +1310,7 @@ func (p AndroidPhase) runResourceSubphase(in AndroidInput, resourceDeps rules.An
 	var resourceStats resourceCacheStats
 	var resourceSourceIndexes []*android.ResourceIndex
 	var resourceBundleCollector *scanner.FindingCollector
-	resDirFPs := newResDirFingerprints(in.CacheDir, len(in.Project.ResDirs))
+	resDirFPs := in.newResDirFingerprints()
 	androidFindingsCacheable := in.CacheDir != "" && in.CacheWriter != nil && in.RuleHash != ""
 	needResourceSource := hasResourceSourceRules(in.ActiveRules) && (len(in.SourceFiles) > 0 || len(in.SourcePaths) > 0)
 	if p.tryWarmResourceSubphase(in, resourceDeps, valueKinds, needResources, needIcons, needResourceSource, androidFindingsCacheable, &resDirFPs, collector, resourceTracker) {
@@ -1359,10 +1369,22 @@ func (p AndroidPhase) runResourceDirs(in AndroidInput, resourceDeps rules.Androi
 	resourceBundleCacheable := true
 	var resourceSourceIndexes []*android.ResourceIndex
 	resDirs := in.Project.ResDirs
+	groupDirs := make([][]string, len(resDirs))
+	{
+		at := make(map[string]int, len(resDirs))
+		for i, resDir := range resDirs {
+			at[resDir] = i
+		}
+		for _, g := range resDirGroupsOf(resDirs).groups {
+			groupDirs[at[g.Dir]] = g.Dirs
+		}
+	}
 	fps := make([]string, len(resDirs))
 	if fingerprint {
 		for i, resDir := range resDirs {
-			fps[i] = resDirFPs.fingerprint(resDir)
+			if groupDirs[i] != nil {
+				fps[i] = resDirFPs.fingerprint(resDir)
+			}
 		}
 	}
 	results := make([]resourceDirResult, len(resDirs))
@@ -1372,7 +1394,7 @@ func (p AndroidPhase) runResourceDirs(in AndroidInput, resourceDeps rules.Androi
 		if resourceBundleCollector != nil {
 			r.bundle = scanner.NewFindingCollector(8)
 		}
-		r.idx, r.cacheable = p.runResourceDir(in, resDirs[i], fps[i], resourceDeps, valueKinds, needIcons, needResourceSource, providers, r.collector, r.bundle, &r.t, &r.stats)
+		r.idx, r.cacheable = p.runResourceDir(in, resDirs[i], groupDirs[i], fps[i], resourceDeps, valueKinds, needIcons, needResourceSource, providers, r.collector, r.bundle, &r.t, &r.stats)
 	}
 	forEachParallel(len(resDirs), sysres.CPUs(), runOne)
 	// Merge in resDir order so output matches the serial loop.
@@ -1457,8 +1479,8 @@ func (in AndroidInput) loadWarmResourceFindings(resourceDeps rules.AndroidDataDe
 	if !needResources || resourceDeps&(rules.AndroidDepLayout|rules.AndroidDepValues) == 0 {
 		return resourceStats, true
 	}
-	for _, resDir := range in.Project.ResDirs {
-		cached, _, ok := in.loadResourceDirFindings(resDir, resDirFPs.fingerprint(resDir), resourceDeps, valueKinds)
+	for _, g := range resDirGroupsOf(in.Project.ResDirs).groups {
+		cached, _, ok := in.loadResourceDirFindings(g.Dir, resDirFPs.fingerprint(g.Dir), resourceDeps, valueKinds)
 		if !ok {
 			return resourceStats, false
 		}
@@ -1515,8 +1537,8 @@ func (p AndroidPhase) tryWarmResourceIndexBundle(in AndroidInput, resourceDeps r
 			warmCollector.AppendColumns(&cached)
 			stats.hits = len(in.Project.ResDirs)
 		} else {
-			for _, resDir := range in.Project.ResDirs {
-				cached, _, ok := in.loadResourceDirFindings(resDir, resDirFPs.fingerprint(resDir), resourceDeps, valueKinds)
+			for _, g := range resDirGroupsOf(in.Project.ResDirs).groups {
+				cached, _, ok := in.loadResourceDirFindings(g.Dir, resDirFPs.fingerprint(g.Dir), resourceDeps, valueKinds)
 				if !ok {
 					return nil, stats, false
 				}
@@ -1897,7 +1919,8 @@ func (in AndroidInput) withResourceCodeRefs() AndroidInput {
 	}
 	refs := rules.ComputeResourceCodeRefs(sources)
 	if in.Project != nil {
-		refs.ResRoots = append([]string(nil), in.Project.ResDirs...)
+		// Every module's res directories, its other source sets' included (#2186), whichever module runs first.
+		refs.ResRoots = append([]string(nil), resDirGroupsOf(in.Project.ResDirs).dirs...)
 	}
 	in.Dispatcher.SetResourceCodeRefs(refs)
 	if in.RuleHash != "" {
@@ -1960,7 +1983,7 @@ func (p AndroidPhase) Run(ctx context.Context, in AndroidInput) (AndroidResult, 
 
 	projectBundleKey := ""
 	if in.CacheDir != "" && in.RuleHash != "" && len(in.SourceFiles) == 0 {
-		resDirFPs := newResDirFingerprints(in.CacheDir, len(in.Project.ResDirs))
+		resDirFPs := in.newResDirFingerprints()
 		if key, ok := in.androidProjectBundleKey(needs, resourceDeps, valueKinds, &resDirFPs); ok {
 			if cached, hit := scanner.LoadAndroidFindings(in.CacheDir, key); hit {
 				perf.AddEntryDetails(tracker, "androidProjectCache", 0, map[string]int64{
@@ -2051,14 +2074,19 @@ func NewAndroidProjectProviders(project *android.Project, deps rules.AndroidData
 	iconWorkers := androidIconProviderWorkerCount(maxWorkers)
 	resourceLimiter := make(chan struct{}, androidProviderStartConcurrency(maxWorkers))
 	iconLimiter := make(chan struct{}, androidIconProviderStartConcurrency(maxWorkers))
+	// The layout and values of every module's other source sets are scanned with its main ones (#2186).
+	var scanDirs []string
+	if deps&(rules.AndroidDepValues|rules.AndroidDepLayout) != 0 {
+		scanDirs = resDirGroupsOf(project.ResDirs).dirs
+	}
 	if deps&rules.AndroidDepValues != 0 {
 		valueKinds := androidValuesScanKinds(deps)
-		for _, resDir := range project.ResDirs {
+		for _, resDir := range scanDirs {
 			p.valuesFutures[resDir] = android.NewValuesScanFuture(resDir, resourceLimiter, valueKinds, resourceWorkers)
 		}
 	}
 	if deps&rules.AndroidDepLayout != 0 {
-		for _, resDir := range project.ResDirs {
+		for _, resDir := range scanDirs {
 			p.layoutFutures[resDir] = android.NewLayoutScanFuture(resDir, resourceLimiter, resourceWorkers)
 		}
 	}

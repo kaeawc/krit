@@ -41,3 +41,29 @@ func TestResDirFingerprintCoversSiblingSourceSets(t *testing.T) {
 		}
 	}
 }
+
+// A res.srcDirs directory is checked with its module's src/main/res (#2186), so its content keys that entry.
+func TestResDirFingerprintCoversDeclaredResSrcDirs(t *testing.T) {
+	module := filepath.Join(t.TempDir(), "app")
+	write := func(rel, body string) {
+		t.Helper()
+		path := filepath.Join(module, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("build.gradle.kts", `android { sourceSets { getByName("main") { res.srcDirs("res-extra") } } }`)
+	write("src/main/res/values/strings.xml", `<resources><string name="a">A</string></resources>`)
+	write("res-extra/values-de/strings.xml", `<resources></resources>`)
+	mainRes := filepath.Join(module, "src", "main", "res")
+	before := newResDirFingerprints("", 1)
+	fp := before.fingerprint(mainRes)
+	write("res-extra/values-de/strings.xml", `<resources><string name="a">A</string></resources>`)
+	after := newResDirFingerprints("", 1)
+	if after.fingerprint(mainRes) == fp {
+		t.Fatal("a change in a res.srcDirs directory kept the fingerprint of its module's src/main/res")
+	}
+}

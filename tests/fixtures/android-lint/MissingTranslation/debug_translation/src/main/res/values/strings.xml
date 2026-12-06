@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="invoice_title">Invoices</string>
+    <string name="invoice_total">Total</string>
+</resources>

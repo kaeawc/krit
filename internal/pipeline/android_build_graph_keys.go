@@ -114,6 +114,14 @@ type runScoped[T any] struct {
 	valid      bool
 }
 
+// reset drops the memoized value, so the next get computes it again.
+func (m *runScoped[T]) reset() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var zero T
+	m.value, m.valid = zero, false
+}
+
 func (m *runScoped[T]) get(identity string, compute func() T) T {
 	generation := hashutil.Default().Generation()
 	m.mu.Lock()

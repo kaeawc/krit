@@ -668,6 +668,8 @@ func RunProject(ctx context.Context, in ProjectInput) (ProjectResult, error) {
 // streaming it lets the daemon write directly into the response socket
 // without allocating an intermediate copy per call.
 func RunProjectStreaming(ctx context.Context, in ProjectInput, out io.Writer) (ProjectResult, error) {
+	// The res-dir groups decide what the resource phase scans, so a run never reuses an earlier run's (#2186).
+	resDirGroupsMemo.reset()
 	startTime, format, err := validateAndDefaultStreaming(ctx, in, out)
 	if err != nil {
 		return ProjectResult{}, err

@@ -2,10 +2,12 @@ package pipeline
 
 import (
 	"encoding/hex"
+	"hash"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/kaeawc/krit/internal/android"
 	"github.com/kaeawc/krit/internal/hashutil"
@@ -14,6 +16,8 @@ import (
 type resDirFingerprints struct {
 	values map[string]string
 	cache  *resDirFingerprintCache
+	// groups are the run's res directory groups; nil computes a directory's module (android.ModuleResDirs) per call.
+	groups *resDirGroupIndex
 }
 
 func (fps *resDirFingerprints) fingerprint(resDir string) string {
@@ -28,30 +32,39 @@ func (fps *resDirFingerprints) fingerprint(resDir string) string {
 		return fp
 	}
 	fp := fps.dirFingerprint(resDir)
-	// Resource rules such as the translation checks also read the module's other source-set res directories, so
-	// a change there must invalidate findings cached under this resDir.
-	if siblings := android.SiblingSourceSetResDirs(resDir); len(siblings) > 0 {
+	members := fps.groups.membersOf(resDir)
+	// The resource rules check resDir together with the rest of its module's res directories (other source sets,
+	// res.srcDirs), so a change in any of them must invalidate findings cached under this resDir (#2186).
+	if len(members) > 1 {
 		h := hashutil.Hasher().New()
 		h.Write([]byte(fp))
-		for _, sib := range siblings {
+		for _, dir := range members {
+			if dir == resDir {
+				continue
+			}
+			rel, err := filepath.Rel(resDir, dir)
+			if err != nil {
+				rel = dir
+			}
 			h.Write([]byte{0})
-			h.Write([]byte(filepath.Base(filepath.Dir(sib))))
+			h.Write([]byte(filepath.ToSlash(rel)))
 			h.Write([]byte{0})
-			h.Write([]byte(fps.dirFingerprint(sib)))
+			h.Write([]byte(fps.dirFingerprint(dir)))
 		}
 		fp = hex.EncodeToString(h.Sum(nil))
 	}
-	// UnsafeNativeCodeLocation also reads the files directly inside the source set's assets folder.
-	if assets := resDirAssetsFingerprint(resDir); assets != "" {
+	// UnsafeNativeCodeLocation also reads the files directly inside the assets folders of every member's source set.
+	if assets := groupAssetsFingerprint(resDir, members); assets != "" {
 		h := hashutil.Hasher().New()
 		h.Write([]byte(fp))
 		h.Write([]byte("\x00assets\x00"))
 		h.Write([]byte(assets))
 		fp = hex.EncodeToString(h.Sum(nil))
 	}
-	// Wear resource checks (WearBackNavigation, WearPasswordInput) decide from the module manifest whether the res
-	// directory belongs to a Wear app, so adding or removing the watch feature must invalidate them too.
-	if manifests := resDirManifestFingerprint(resDir); manifests != "" {
+	// Wear resource checks (WearBackNavigation, WearPasswordInput) decide from the manifest beside each member, or its
+	// module's main one, whether the res directory belongs to a Wear app, so adding or removing the watch feature in
+	// any of them, src/debug/AndroidManifest.xml included, must invalidate them too.
+	if manifests := groupManifestFingerprint(resDir, members); manifests != "" {
 		h := hashutil.Hasher().New()
 		h.Write([]byte(fp))
 		h.Write([]byte("\x00manifest\x00"))
@@ -62,6 +75,61 @@ func (fps *resDirFingerprints) fingerprint(resDir string) string {
 	// (rules.ResourceBuildInfoReader), and the resource keys fold that in only when such a rule is active (#1883).
 	fps.values[resDir] = fp
 	return fp
+}
+
+// groupManifestFingerprint is resDirManifestFingerprint of resDir and of every other member, or "" when none has a
+// manifest. With resDir alone it is resDirManifestFingerprint(resDir).
+func groupManifestFingerprint(resDir string, members []string) string {
+	return groupSideFingerprint(resDir, members, resDirManifestFingerprint)
+}
+
+// groupAssetsFingerprint is resDirAssetsFingerprint of resDir and of every other member whose assets folders differ
+// from resDir's (a res.srcDirs directory at the module root reads <module>/assets), or "" when none holds an ELF
+// binary. With resDir alone it is resDirAssetsFingerprint(resDir).
+func groupAssetsFingerprint(resDir string, members []string) string {
+	seen := map[string]bool{strings.Join(android.SourceSetAssetDirs(resDir), "\x00"): true}
+	return groupSideFingerprint(resDir, members, func(dir string) string {
+		if dir != resDir {
+			key := strings.Join(android.SourceSetAssetDirs(dir), "\x00")
+			if seen[key] {
+				return ""
+			}
+			seen[key] = true
+		}
+		return resDirAssetsFingerprint(dir)
+	})
+}
+
+// groupSideFingerprint folds part(dir) of resDir and of each other member into one fingerprint, or "" when every part
+// is "". With no other non-empty part it is part(resDir), so a directory without members keeps its key.
+func groupSideFingerprint(resDir string, members []string, part func(string) string) string {
+	own := part(resDir)
+	var h hash.Hash
+	for _, dir := range members {
+		if dir == resDir {
+			continue
+		}
+		p := part(dir)
+		if p == "" {
+			continue
+		}
+		if h == nil {
+			h = hashutil.Hasher().New()
+			h.Write([]byte(own))
+		}
+		rel, err := filepath.Rel(resDir, dir)
+		if err != nil {
+			rel = dir
+		}
+		h.Write([]byte{0})
+		h.Write([]byte(filepath.ToSlash(rel)))
+		h.Write([]byte{0})
+		h.Write([]byte(p))
+	}
+	if h == nil {
+		return own
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // resDirManifestFingerprint fingerprints the manifests a resource check reads for resDir: the AndroidManifest.xml of
@@ -138,6 +206,14 @@ func newResDirFingerprints(cacheDir string, capacity int) resDirFingerprints {
 	}
 }
 
+// newResDirFingerprints returns the run's res-dir fingerprints, which key each directory on its group
+// (resDirGroupsOf).
+func (in AndroidInput) newResDirFingerprints() resDirFingerprints {
+	fps := newResDirFingerprints(in.CacheDir, len(in.Project.ResDirs))
+	fps.groups = resDirGroupsOf(in.Project.ResDirs)
+	return fps
+}
+
 // resDirContentFingerprint computes a stable fingerprint of a resource
 // directory's content. It walks every regular file under resDir,
 // sorts paths, and hashes (relPath, contentHash) for each. Reads land
@@ -201,7 +277,7 @@ func iconManifestFingerprint(resDir string) string {
 // order-independent; including each dir's path prevents two identical-content
 // dirs at different paths from colliding.
 func mergedResourceIndexFingerprint(resDirs []string) string {
-	return mergedResourceIndexFingerprintWith(resDirs, nil)
+	return mergedResourceIndexFingerprintWith(resDirs, &resDirFingerprints{groups: resDirGroupsOf(resDirs)})
 }
 
 func mergedResourceIndexFingerprintWith(resDirs []string, fps *resDirFingerprints) string {

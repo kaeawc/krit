@@ -1,0 +1,1 @@
+src/debug/res/layout/activity_invoice.xml:14:9: InconsistentLayout: The id "invoice_total" in layout "activity_invoice" is missing from the following layout configurations: layout-land (present in layout)

@@ -322,7 +322,8 @@ func rawPathHeuristicFindings(t *testing.T, root string, requireHelpers bool) []
 			}
 			return nil
 		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+		// Fixtures are named .go.txt so that tools loading ./... (gosec, go vet) skip them.
+		if !strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, ".go.txt") || strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
 		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution|parser.ParseComments)

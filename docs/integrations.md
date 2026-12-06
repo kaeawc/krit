@@ -449,7 +449,10 @@ when the jar's bytes change; each action names the jars it runs, so targets
 with different `custom_rules` share the host. A target with other Kotlin
 compiler settings, another JDK, a different krit-fir jar, or a classpath where
 the previous target had none (or the reverse) replaces it, so a worker holds
-at most one and a build mixing such targets switches hosts. Rule instances
+at most one and a build mixing such targets switches hosts. The host's
+compiler keeps each classpath jar it read open by path, so an action naming a
+classpath jar the host already read that has since been rebuilt at the same
+path replaces the host too; actions with other classpath jars share it. Rule instances
 live as long as the host and serve many actions and targets, so a rule must
 not keep state between `check` calls, or its findings can differ with and
 without workers.

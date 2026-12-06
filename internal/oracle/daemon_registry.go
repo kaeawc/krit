@@ -452,6 +452,9 @@ func removeDaemonRegistryFiles(sourcesHash string, slot int) {
 	os.Remove(daemonPIDPathForSlot(sourcesHash, slot))
 	os.Remove(daemonPortPathForSlot(sourcesHash, slot))
 	os.Remove(daemonMetaPathForSlot(sourcesHash, slot))
+	if path, ok := pooledJarsPath(sourcesHash); ok && slot <= 0 {
+		os.Remove(path)
+	}
 }
 
 // removePIDFile removes the PID and port files for the daemon
@@ -1204,6 +1207,26 @@ func StopRegisteredDaemons(verbose bool) (stopped, left int) {
 		}
 	}
 	return stopped, left
+}
+
+// StopRegisteredDaemonIf stops the daemon that pidFile, a PID file of the registry (KRIT_DAEMON_REGISTRY_DIR, else
+// ~/.krit/cache/daemons), names and removes its record through stopDaemonSlotIf: only under the record's lock, only
+// while it still names expect (0 for any PID), and signalling the PID only when its recorded start time proves it is
+// the daemon. A file outside the registry, or a krit-fir one, is left alone. It reports whether it acted.
+func StopRegisteredDaemonIf(pidFile string, expect int, verbose bool) bool {
+	dir, err := daemonsDir()
+	if err != nil || filepath.Clean(filepath.Dir(pidFile)) != filepath.Clean(dir) {
+		return false
+	}
+	name := filepath.Base(pidFile)
+	if strings.HasSuffix(name, ".krit-fir.pid") {
+		return false
+	}
+	hash, slot, ok := parseDaemonPIDFileName(name)
+	if !ok {
+		return false
+	}
+	return stopDaemonSlotIf(hash, slot, expect, verbose)
 }
 
 // parseDaemonPIDFileName inverts daemonPIDFileName: "<hash>.pid" is slot 0,

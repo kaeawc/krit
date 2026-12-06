@@ -1313,6 +1313,23 @@ func connectExistingFirDaemon(hash string, verbose bool) (*FirDaemon, error) {
 	return d, nil
 }
 
+// StopRegisteredDaemonIf stops the krit-fir daemon that pidFile, a `.krit-fir.pid` file of the registry
+// (KRIT_DAEMON_REGISTRY_DIR, else ~/.krit/cache/daemons), names and removes its record through stopFirDaemonIf: only
+// under the record's lock, only while it still names expect (0 for any PID), and signalling the PID only when its
+// recorded start time proves it is the daemon. A file outside the registry is left alone. It reports whether it
+// acted.
+func StopRegisteredDaemonIf(pidFile string, expect int, verbose bool) bool {
+	dir, err := firDaemonsDir()
+	if err != nil || filepath.Clean(filepath.Dir(pidFile)) != filepath.Clean(dir) {
+		return false
+	}
+	hash, ok := strings.CutSuffix(filepath.Base(pidFile), ".krit-fir.pid")
+	if !ok || hash == "" {
+		return false
+	}
+	return stopFirDaemonIf(hash, expect, verbose)
+}
+
 // stopFirDaemon kills whatever daemon is registered under hash and removes
 // its record. See stopFirDaemonIf.
 func stopFirDaemon(hash string, verbose bool) bool { return stopFirDaemonIf(hash, 0, verbose) }

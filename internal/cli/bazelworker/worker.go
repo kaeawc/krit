@@ -25,7 +25,10 @@
 // when its bytes change, and one host holds the jars of every target. Each
 // request names its jars and carries its sources and classpath. The host is
 // keyed on the Kotlin settings, the JDK and the krit-fir jar; the worker
-// keeps only the newest one, as it does the check daemon.
+// keeps only the newest one, as it does the check daemon. The host's compiler
+// keeps each classpath jar it read open by path, so a request naming a jar the
+// host read that has since been rewritten in place retires the host and
+// starts a new one; other classpaths share it.
 //
 // Without --persistent_worker (workers disabled, remote execution), the
 // verb runs one request from its arguments, which end in Bazel's @flagfile,
@@ -123,6 +126,17 @@ func serve(in io.Reader, out, logs io.Writer, scan scanFunc) int {
 		return 2
 	}
 	defer scratch.remove()
+	// The registry's stop functions read this process's registry dir; point them at the worker's own. The scans
+	// never inherit it (env).
+	prevRegistry, hadRegistry := os.LookupEnv(registryDirEnv)
+	_ = os.Setenv(registryDirEnv, scratch.registry())
+	defer func() {
+		if hadRegistry {
+			_ = os.Setenv(registryDirEnv, prevRegistry)
+		} else {
+			_ = os.Unsetenv(registryDirEnv)
+		}
+	}()
 	defer scratch.stopDaemons(logs)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM, os.Interrupt)
@@ -156,13 +170,22 @@ func serve(in io.Reader, out, logs io.Writer, scan scanFunc) int {
 		before := scratch.daemons(checkDaemons)
 		beforeRules := scratch.daemons(ruleDaemons)
 		code, output := handle(req.Arguments, req.SandboxDir, scratch, true, scan)
-		scratch.keepNewestDaemon(checkDaemons, before, logs)
-		for _, pid := range scratch.keepNewestDaemon(ruleDaemons, beforeRules, logs) {
+		checks := scratch.supersede(checkDaemons, before)
+		rules := scratch.supersede(ruleDaemons, beforeRules)
+		for _, pid := range rules.started {
 			// One line per JVM the worker starts for custom rules; the Bazel e2e counts them.
 			fmt.Fprintf(logs, "krit bazel-worker: started custom-rule host, krit-fir PID %d\n", pid)
 		}
-		if err := enc.Encode(WorkResponse{ExitCode: code, Output: output, RequestID: req.RequestID}); err != nil {
-			fmt.Fprintf(logs, "krit bazel-worker: write response: %v\n", err)
+		for _, pid := range keptDaemons(beforeRules, rules.after) {
+			// The host outlived the request; the Bazel e2e checks that an edited rule jar ran on it.
+			fmt.Fprintf(logs, "krit bazel-worker: kept custom-rule host, krit-fir PID %d\n", pid)
+		}
+		encErr := enc.Encode(WorkResponse{ExitCode: code, Output: output, RequestID: req.RequestID})
+		// Stopping an old JVM can wait seconds for it to exit, so it runs after the reply and before the next request.
+		checks.retire(logs)
+		rules.retire(logs)
+		if encErr != nil {
+			fmt.Fprintf(logs, "krit bazel-worker: write response: %v\n", encErr)
 			return 2
 		}
 	}
@@ -282,7 +305,7 @@ func (s *scratch) env(state string, persistent bool) []string {
 		"KRIT_FIR_INCREMENTAL": true, "KRIT_DAEMON_PARENT_PID": true,
 		// The registry must be the worker's own (under its KRIT_HOME), or
 		// workers sharing one would reuse each other's pooled JVM.
-		"KRIT_DAEMON_REGISTRY_DIR":     true,
+		registryDirEnv:                 true,
 		firchecks.FirDaemonPoolEnv:     true,
 		oracle.CustomRuleDaemonPoolEnv: true,
 	}
@@ -327,15 +350,20 @@ func (s *scratch) env(state string, persistent bool) []string {
 // the warm JVMs the worker bounds. Other daemons (a type oracle) are left to
 // stop with the worker.
 const (
+	registryDirEnv = "KRIT_DAEMON_REGISTRY_DIR"
+
 	allDaemons   = "*.pid"
 	checkDaemons = "check-*.krit-fir.pid"
 	ruleDaemons  = oracle.CustomRuleDaemonPoolPrefix + "*.pid"
 )
 
+// registry is the worker's daemon registry, under its scans' KRIT_HOME.
+func (s *scratch) registry() string { return filepath.Join(s.dir, "krit-home", "cache", "daemons") }
+
 // daemons lists the worker's daemons whose PID files match pattern, from
-// their registry under KRIT_HOME/cache/daemons.
+// their registry.
 func (s *scratch) daemons(pattern string) map[string]int {
-	files, _ := filepath.Glob(filepath.Join(s.dir, "krit-home", "cache", "daemons", pattern))
+	files, _ := filepath.Glob(filepath.Join(s.registry(), pattern))
 	out := map[string]int{}
 	for _, file := range files {
 		data, err := os.ReadFile(file)
@@ -352,50 +380,92 @@ func (s *scratch) daemons(pattern string) map[string]int {
 
 // keepNewestDaemon bounds the worker to one JVM of the kind pattern names
 // (checkDaemons, ruleDaemons), given the PID files before the request, and
-// returns the PIDs the request started. The pooled daemon serves every
-// target with the same compiler settings, JDK and jar, so a request starts a
-// new one only for a target with other settings; when it did, the older
-// daemons of that kind are stopped. A request that started none reused the
-// one there is. Only that kind is counted: stopping the warm JVM because a
-// request started some other daemon would defeat it.
+// returns the PIDs the request started. See supersede.
 func (s *scratch) keepNewestDaemon(pattern string, before map[string]int, logs io.Writer) []int {
+	sup := s.supersede(pattern, before)
+	sup.retire(logs)
+	return sup.started
+}
+
+// superseded is what a request changed among the daemons of one kind: the PIDs
+// it started, the PID files after it, and the older daemons to stop.
+type superseded struct {
+	started []int
+	after   map[string]int
+	old     map[string]int
+}
+
+// supersede compares the daemons of the kind pattern names before and after a
+// request. The pooled daemon serves every target with the same compiler
+// settings, JDK and jar, so a request starts a new one only for a target with
+// other settings; when it did, the older daemons of that kind are to be
+// stopped. A request that started none reused the one there is. Only that kind
+// is counted: stopping the warm JVM because a request started some other
+// daemon would defeat it.
+func (s *scratch) supersede(pattern string, before map[string]int) superseded {
 	after := s.daemons(pattern)
 	newest := map[int]bool{}
-	var started []int
+	sup := superseded{after: after, old: map[string]int{}}
 	for file, pid := range after {
 		// A new PID file, or a daemon restarted under the same key.
 		if before[file] != pid && !newest[pid] {
 			newest[pid] = true
-			started = append(started, pid)
+			sup.started = append(sup.started, pid)
 		}
 	}
-	if len(started) == 0 {
-		return nil
+	if len(sup.started) == 0 {
+		return sup
 	}
 	for file, pid := range before {
 		if after[file] == pid && !newest[pid] {
-			stopDaemon(pid, logs)
+			sup.old[file] = pid
 		}
 	}
-	sort.Ints(started)
-	return started
+	sort.Ints(sup.started)
+	return sup
 }
 
-// stopDaemons terminates all of the worker's krit-fir daemons.
+// retire stops the superseded daemons and removes their records (stopDaemon).
+func (sup superseded) retire(logs io.Writer) {
+	for file, pid := range sup.old {
+		stopDaemon(file, pid, logs)
+	}
+}
+
+// keptDaemons is the PIDs registered under the same PID file before and after a request, sorted.
+func keptDaemons(before, after map[string]int) []int {
+	var kept []int
+	for file, pid := range after {
+		if before[file] == pid {
+			kept = append(kept, pid)
+		}
+	}
+	sort.Ints(kept)
+	return kept
+}
+
+// stopDaemons terminates all of the worker's daemons.
 func (s *scratch) stopDaemons(logs io.Writer) {
-	for _, pid := range s.daemons(allDaemons) {
-		stopDaemon(pid, logs)
+	for file, pid := range s.daemons(allDaemons) {
+		stopDaemon(file, pid, logs)
 	}
 }
 
-func stopDaemon(pid int, logs io.Writer) {
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return
+// stopDaemon stops the daemon the PID file names and removes its record, through the registry that wrote it: only
+// while the record still names pid, and signalling pid only when its recorded start time proves it is that daemon,
+// so a PID the OS gave to another process is never signalled. A record locked by another process is left.
+func stopDaemon(file string, pid int, logs io.Writer) {
+	if !stopRegisteredDaemon(file, pid) {
+		fmt.Fprintf(logs, "krit bazel-worker: left krit-fir daemon %d: its registry record is locked or names another PID\n", pid)
 	}
-	if err := p.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		fmt.Fprintf(logs, "krit bazel-worker: stop krit-fir daemon %d: %v\n", pid, err)
+}
+
+// stopRegisteredDaemon is the registry's stop for the PID file's kind.
+func stopRegisteredDaemon(file string, pid int) bool {
+	if strings.HasSuffix(file, ".krit-fir.pid") {
+		return firchecks.StopRegisteredDaemonIf(file, pid, false)
 	}
+	return oracle.StopRegisteredDaemonIf(file, pid, false)
 }
 
 func (s *scratch) remove() { _ = os.RemoveAll(s.dir) }

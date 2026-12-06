@@ -17,7 +17,8 @@ import (
 // target, and each request names the jars it runs. Each plugin request carries its scan's source roots and
 // classpath, and krit-fir rebuilds its session when they differ, so a NEEDS_RESOLVER rule sees the current
 // target's compile. The Kotlin settings, the JDK and the krit-fir jar stay in the pooled key, since krit-fir keeps
-// the session's values for those when a request leaves them empty.
+// the session's values for those when a request leaves them empty. A classpath jar the host was sent and that has
+// since been rewritten at the same path retires the host (pooledHostJarsRewritten).
 const CustomRuleDaemonPoolEnv = "KRIT_CUSTOM_RULE_DAEMON_POOL"
 
 // CustomRuleDaemonPoolPrefix starts the registry key, and so the PID file name, of every pooled custom-rule daemon.
@@ -74,9 +75,16 @@ func ConnectOrStartPooledDaemon(pool, jarPath string, sourceDirs, classpath []st
 	rejected, _ := registeredDaemonPID(key, 0)
 	d, err := connectPooledDaemon(key, sourceDirs, cfg.kotlin, verbose, 0)
 	if err == nil {
-		d.backend = cfg.backend
-		d.retargetTo(sourceDirs, classpath)
-		return d, nil
+		if !pooledHostJarsRewritten(key, rejected, classpath, verbose) {
+			d.backend = cfg.backend
+			d.retargetTo(sourceDirs, classpath)
+			recordPooledHostJars(key, rejected, classpath)
+			return d, nil
+		}
+		// The host's compiler caches a jar it loaded by path, so a jar rewritten in place needs a new JVM, as an
+		// unpooled daemon's does (retireSupersededDaemonsKT).
+		_ = d.Release()
+		err = errors.New("a classpath jar the pooled host loaded was rewritten")
 	}
 	if errors.Is(err, errDaemonBusy) {
 		rejected = 0
@@ -89,6 +97,9 @@ func ConnectOrStartPooledDaemon(pool, jarPath string, sourceDirs, classpath []st
 		return nil, fmt.Errorf("start pooled custom-rule daemon: %w", err)
 	}
 	d.retargetTo(sourceDirs, classpath)
+	if pid, ok := registeredDaemonPID(key, 0); ok && (d.cmd == nil || d.cmd.Process == nil || d.cmd.Process.Pid == pid) {
+		recordPooledHostJars(key, pid, classpath)
+	}
 	return d, nil
 }
 

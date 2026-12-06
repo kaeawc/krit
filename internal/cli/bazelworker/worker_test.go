@@ -3,7 +3,6 @@ package bazelworker
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -12,11 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
+	"time"
 
 	"github.com/kaeawc/krit/internal/firchecks"
 	"github.com/kaeawc/krit/internal/oracle"
+	"github.com/kaeawc/krit/internal/procstart"
 )
 
 // fakeScan records each scan and exits with the code its first argument names.
@@ -267,113 +267,163 @@ func scanEnv(t *testing.T, s *scratch, persistent bool) map[string]string {
 	return env
 }
 
-// sleeper starts a process that stands in for a krit-fir daemon.
-func sleeper(t *testing.T) *exec.Cmd {
+// daemonProc is a process that stands in for a krit-fir daemon. It is reaped as soon as it exits, so a stopped one
+// is gone at once instead of lingering as a zombie the registry's stop would wait on.
+type daemonProc struct {
+	pid  int
+	done chan struct{}
+}
+
+func (p *daemonProc) alive() bool {
+	select {
+	case <-p.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// waitStopped fails the test unless the process exits soon.
+func (p *daemonProc) waitStopped(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case <-p.done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s (PID %d) was not stopped", what, p.pid)
+	}
+}
+
+func sleeper(t *testing.T) *daemonProc {
 	t.Helper()
 	cmd := exec.Command("sleep", "60")
 	if err := cmd.Start(); err != nil {
 		t.Skipf("sleep: %v", err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
-	return cmd
+	p := &daemonProc{pid: cmd.Process.Pid, done: make(chan struct{})}
+	go func() { _ = cmd.Wait(); close(p.done) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-p.done })
+	return p
 }
 
-func registerDaemon(t *testing.T, s *scratch, name string, pid int) {
+// workerScratch is a scratch whose registry the registry's stop functions read, as serve arranges.
+func workerScratch(t *testing.T) *scratch {
 	t.Helper()
-	dir := filepath.Join(s.dir, "krit-home", "cache", "daemons")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, name+".pid"), []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestKeepNewestDaemonBoundsTheWorkerToOneJVM(t *testing.T) {
 	s, err := newScratch()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.remove()
+	t.Cleanup(s.remove)
+	if err := os.MkdirAll(s.registry(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(registryDirEnv, s.registry())
+	return s
+}
+
+// registerDaemon publishes pid under name the way its registry does: PID, port and the identity record holding the
+// process's start time (firchecks' .aot for a .krit-fir name, oracle's .meta otherwise). startTime "" records the
+// live one.
+func registerDaemon(t *testing.T, s *scratch, name string, pid int, startTime ...string) {
+	t.Helper()
+	dir := s.registry()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	started := procstart.Of(pid)
+	if len(startTime) > 0 {
+		started = startTime[0]
+	}
+	meta, _ := json.Marshal(map[string]any{"pid": pid, "startTime": started})
+	metaFile := name + ".meta"
+	if strings.HasSuffix(name, ".krit-fir") {
+		metaFile = name + ".aot"
+	}
+	for file, data := range map[string]string{
+		name + ".pid": strconv.Itoa(pid) + "\n", name + ".port": "40000\n", metaFile: string(meta),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func registered(s *scratch, name string) bool {
+	_, err := os.Stat(filepath.Join(s.registry(), name+".pid"))
+	return err == nil
+}
+
+func TestKeepNewestDaemonBoundsTheWorkerToOneJVM(t *testing.T) {
+	s := workerScratch(t)
 	old := sleeper(t)
-	registerDaemon(t, s, "check-old.krit-fir", old.Process.Pid)
+	registerDaemon(t, s, "check-old.krit-fir", old.pid)
 
 	// A request that reused the daemon stops nothing.
 	before := s.daemons(checkDaemons)
 	s.keepNewestDaemon(checkDaemons, before, io.Discard)
-	if err := old.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("a reused daemon was stopped: %v", err)
+	if !old.alive() {
+		t.Fatal("a reused daemon was stopped")
 	}
 
 	// A request that started some other daemon (a type oracle) keeps the
 	// warm check JVM: only check daemons are bounded.
 	before = s.daemons(checkDaemons)
 	types := sleeper(t)
-	registerDaemon(t, s, "types-abc", types.Process.Pid)
+	registerDaemon(t, s, "types-abc", types.pid)
 	s.keepNewestDaemon(checkDaemons, before, io.Discard)
-	if err := old.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("a new non-check daemon stopped the warm check JVM: %v", err)
+	if !old.alive() {
+		t.Fatal("a new non-check daemon stopped the warm check JVM")
 	}
-	if err := types.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("the non-check daemon was stopped: %v", err)
+	if !types.alive() {
+		t.Fatal("the non-check daemon was stopped")
 	}
 
-	// A request that started a daemon for another target stops the old one.
+	// A request that started a daemon for another target stops the old one
+	// and removes its record.
 	before = s.daemons(checkDaemons)
 	newer := sleeper(t)
-	registerDaemon(t, s, "check-new.krit-fir", newer.Process.Pid)
+	registerDaemon(t, s, "check-new.krit-fir", newer.pid)
 	s.keepNewestDaemon(checkDaemons, before, io.Discard)
-	if _, err := old.Process.Wait(); err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			t.Fatalf("wait old daemon: %v", err)
-		}
+	old.waitStopped(t, "the old check daemon")
+	if registered(s, "check-old.krit-fir") {
+		t.Fatal("the retired daemon's record was kept")
 	}
-	if err := newer.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("the newest daemon was stopped: %v", err)
+	if !newer.alive() {
+		t.Fatal("the newest daemon was stopped")
 	}
 
 	// A daemon restarted under an existing key (same PID file, new PID)
 	// counts as new too: the other daemon is stopped, the restarted one kept.
 	other := sleeper(t)
-	registerDaemon(t, s, "check-other.krit-fir", other.Process.Pid)
+	registerDaemon(t, s, "check-other.krit-fir", other.pid)
 	before = s.daemons(checkDaemons)
 	restarted := sleeper(t)
-	registerDaemon(t, s, "check-new.krit-fir", restarted.Process.Pid)
+	registerDaemon(t, s, "check-new.krit-fir", restarted.pid)
 	s.keepNewestDaemon(checkDaemons, before, io.Discard)
-	if _, err := other.Process.Wait(); err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			t.Fatalf("wait other daemon: %v", err)
-		}
-	}
-	if err := restarted.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("the restarted daemon was stopped: %v", err)
+	other.waitStopped(t, "the other check daemon")
+	if !restarted.alive() {
+		t.Fatal("the restarted daemon was stopped")
 	}
 }
 
 // The custom-rule host is bounded like the check daemon, and on its own: starting one never stops the warm check
-// JVM, and a new host (other Kotlin settings, say) stops the older host.
+// JVM, and a new host (other Kotlin settings, say) stops the older host and removes its record.
 func TestKeepNewestDaemonBoundsCustomRuleHosts(t *testing.T) {
-	s, err := newScratch()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.remove()
+	s := workerScratch(t)
 	check := sleeper(t)
-	registerDaemon(t, s, "check-pool.krit-fir", check.Process.Pid)
+	registerDaemon(t, s, "check-pool.krit-fir", check.pid)
 
 	beforeChecks, beforeRules := s.daemons(checkDaemons), s.daemons(ruleDaemons)
 	host := sleeper(t)
-	registerDaemon(t, s, oracle.CustomRuleDaemonPoolPrefix+"a@00000000", host.Process.Pid)
+	hostName := oracle.CustomRuleDaemonPoolPrefix + "a@00000000"
+	registerDaemon(t, s, hostName, host.pid)
 	if started := s.keepNewestDaemon(checkDaemons, beforeChecks, io.Discard); started != nil {
 		t.Fatalf("a custom-rule host counted as a check daemon: %v", started)
 	}
-	if started := s.keepNewestDaemon(ruleDaemons, beforeRules, io.Discard); len(started) != 1 || started[0] != host.Process.Pid {
-		t.Fatalf("started = %v, want the host %d", started, host.Process.Pid)
+	if started := s.keepNewestDaemon(ruleDaemons, beforeRules, io.Discard); len(started) != 1 || started[0] != host.pid {
+		t.Fatalf("started = %v, want the host %d", started, host.pid)
 	}
-	if err := check.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("a new custom-rule host stopped the check JVM: %v", err)
+	if !check.alive() {
+		t.Fatal("a new custom-rule host stopped the check JVM")
 	}
 
 	// A reused host is not reported as started.
@@ -383,19 +433,55 @@ func TestKeepNewestDaemonBoundsCustomRuleHosts(t *testing.T) {
 
 	beforeRules = s.daemons(ruleDaemons)
 	newer := sleeper(t)
-	registerDaemon(t, s, oracle.CustomRuleDaemonPoolPrefix+"b@00000000", newer.Process.Pid)
+	registerDaemon(t, s, oracle.CustomRuleDaemonPoolPrefix+"b@00000000", newer.pid)
 	s.keepNewestDaemon(ruleDaemons, beforeRules, io.Discard)
-	if _, err := host.Process.Wait(); err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			t.Fatalf("wait old host: %v", err)
-		}
+	host.waitStopped(t, "the old host")
+	if registered(s, hostName) {
+		t.Fatal("the retired host's record was kept, so a later request would signal its PID again")
 	}
-	if err := newer.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("the newest host was stopped: %v", err)
+	if !newer.alive() {
+		t.Fatal("the newest host was stopped")
 	}
-	if err := check.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("replacing the host stopped the check JVM: %v", err)
+	if !check.alive() {
+		t.Fatal("replacing the host stopped the check JVM")
+	}
+}
+
+// A record whose PID the OS has since given to another process (its start time differs from the recorded one) is
+// removed without signalling that process, both when a host is retired and when the worker stops.
+func TestStopNeverSignalsAReusedPID(t *testing.T) {
+	s := workerScratch(t)
+	hostName := oracle.CustomRuleDaemonPoolPrefix + "a@00000000"
+	stranger := sleeper(t)
+	registerDaemon(t, s, hostName, stranger.pid, "an earlier process")
+	checkStranger := sleeper(t)
+	registerDaemon(t, s, "check-old.krit-fir", checkStranger.pid, "an earlier process")
+
+	beforeRules, beforeChecks := s.daemons(ruleDaemons), s.daemons(checkDaemons)
+	newer := sleeper(t)
+	registerDaemon(t, s, oracle.CustomRuleDaemonPoolPrefix+"b@00000000", newer.pid)
+	newCheck := sleeper(t)
+	registerDaemon(t, s, "check-new.krit-fir", newCheck.pid)
+	s.keepNewestDaemon(ruleDaemons, beforeRules, io.Discard)
+	s.keepNewestDaemon(checkDaemons, beforeChecks, io.Discard)
+	if !stranger.alive() || !checkStranger.alive() {
+		t.Fatal("a process that reused a retired daemon's PID was signalled")
+	}
+	if registered(s, hostName) || registered(s, "check-old.krit-fir") {
+		t.Fatal("the stale records were kept")
+	}
+
+	// Shutdown: the same check for every record.
+	reused := sleeper(t)
+	registerDaemon(t, s, "types-abc", reused.pid, "an earlier process")
+	s.stopDaemons(io.Discard)
+	newer.waitStopped(t, "the current host")
+	newCheck.waitStopped(t, "the current check daemon")
+	if !reused.alive() {
+		t.Fatal("stopDaemons signalled a reused PID")
+	}
+	if left, _ := filepath.Glob(filepath.Join(s.registry(), "*.pid")); len(left) != 0 {
+		t.Fatalf("records left after stopDaemons: %v", left)
 	}
 }
 
@@ -411,7 +497,7 @@ func TestServeLogsEachCustomRuleHostStart(t *testing.T) {
 				if home, ok := strings.CutPrefix(kv, "KRIT_HOME="); ok {
 					daemons := filepath.Join(home, "cache", "daemons")
 					_ = os.MkdirAll(daemons, 0o755)
-					_ = os.WriteFile(filepath.Join(daemons, oracle.CustomRuleDaemonPoolPrefix+"a@00000000.pid"), []byte(strconv.Itoa(host.Process.Pid)+"\n"), 0o644)
+					_ = os.WriteFile(filepath.Join(daemons, oracle.CustomRuleDaemonPoolPrefix+"a@00000000.pid"), []byte(strconv.Itoa(host.pid)+"\n"), 0o644)
 				}
 			}
 		}
@@ -430,7 +516,10 @@ func TestServeLogsEachCustomRuleHostStart(t *testing.T) {
 	if n := strings.Count(logs.String(), "started custom-rule host"); n != 1 {
 		t.Fatalf("%d host start lines for three requests on one host, want 1: %s", n, logs.String())
 	}
-	if !strings.Contains(logs.String(), "krit-fir PID "+strconv.Itoa(host.Process.Pid)) {
+	if !strings.Contains(logs.String(), "started custom-rule host, krit-fir PID "+strconv.Itoa(host.pid)) {
 		t.Fatalf("the log does not name the host's PID: %s", logs.String())
+	}
+	if n := strings.Count(logs.String(), "kept custom-rule host, krit-fir PID "+strconv.Itoa(host.pid)); n != 2 {
+		t.Fatalf("%d kept-host lines for the two requests that reused the host, want 2: %s", n, logs.String())
 	}
 }

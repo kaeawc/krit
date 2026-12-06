@@ -3,8 +3,9 @@
   inside another marked checkout), caches whose location does not follow the root no longer replay findings whose rule
   excludes matched paths relative to the earlier root (#1855). These caches changed:
   - An explicit `--cache-dir` file: its name now also hashes the marked root, spelled relative to the enclosing
-    repository when the directory is that repository's `.krit/cache` and absolute otherwise. After upgrading, a
-    `--cache-dir` used under a marked root misses once and leaves its old `krit-<hash>.cache` file behind.
+    repository when the directory is that repository's `.krit/cache` and absolute otherwise; a `--cache-dir` inside
+    the marked root's own state directory keeps its name. After upgrading, a `--cache-dir` outside that directory
+    misses once and leaves its old `krit-<hash>.cache` file behind.
   - The unified store's incremental entries: each key now folds in the file's path relative to the marked root, so
     workspaces at different absolute paths sharing a `--store-dir`, and a checkout moved whole, still hit. Existing
     entries under a marked root miss once.

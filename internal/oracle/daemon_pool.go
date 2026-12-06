@@ -74,17 +74,31 @@ func ConnectOrStartPooledDaemon(pool, jarPath string, sourceDirs, classpath []st
 	key := pooledDaemonKey(pool, jarPath, cfg, len(classpath) > 0)
 	rejected, _ := registeredDaemonPID(key, 0)
 	d, err := connectPooledDaemon(key, sourceDirs, cfg.kotlin, verbose, 0)
+	var read map[string]jarStamp
 	if err == nil {
-		if !pooledHostJarsRewritten(key, rejected, classpath, verbose) {
+		var rewritten bool
+		rewritten, read = pooledHostJarsRewritten(key, rejected, classpath, verbose)
+		switch {
+		case rewritten:
+			// The host's compiler caches a jar it loaded by path, so a jar rewritten in place needs a new JVM, as an
+			// unpooled daemon's does (retireSupersededDaemonsKT).
+			err = errors.New("a classpath jar the pooled host loaded was rewritten")
+		default:
+			// The record is written before the host is sent this classpath: a host that would load paths its record
+			// lacks could not detect their rewrite later.
+			if recErr := recordPooledHostJars(key, rejected, classpath, read); recErr != nil {
+				err = fmt.Errorf("record the pooled host's classpath: %w", recErr)
+			}
+		}
+		if err == nil {
 			d.backend = cfg.backend
 			d.retargetTo(sourceDirs, classpath)
-			recordPooledHostJars(key, rejected, classpath)
 			return d, nil
 		}
-		// The host's compiler caches a jar it loaded by path, so a jar rewritten in place needs a new JVM, as an
-		// unpooled daemon's does (retireSupersededDaemonsKT).
+		if verbose {
+			reporter().Verbosef("verbose: retiring pooled custom-rule host PID %d: %v\n", rejected, err)
+		}
 		_ = d.Release()
-		err = errors.New("a classpath jar the pooled host loaded was rewritten")
 	}
 	if errors.Is(err, errDaemonBusy) {
 		rejected = 0
@@ -98,7 +112,16 @@ func ConnectOrStartPooledDaemon(pool, jarPath string, sourceDirs, classpath []st
 	}
 	d.retargetTo(sourceDirs, classpath)
 	if pid, ok := registeredDaemonPID(key, 0); ok && (d.cmd == nil || d.cmd.Process == nil || d.cmd.Process.Pid == pid) {
-		recordPooledHostJars(key, pid, classpath)
+		if recErr := recordPooledHostJars(key, pid, classpath, read); recErr != nil {
+			// The host loaded classpath at launch, so without its record a later rewrite would go unseen: it serves
+			// this run only, and Release stops it.
+			if verbose {
+				reporter().Verbosef("verbose: pooled custom-rule host PID %d serves this run only: record its classpath: %v\n", pid, recErr)
+			}
+			d.mu.Lock()
+			d.retireOnRelease = true
+			d.mu.Unlock()
+		}
 	}
 	return d, nil
 }

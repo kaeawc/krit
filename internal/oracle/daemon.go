@@ -80,6 +80,9 @@ type Daemon struct {
 	// and retarget holds the source roots and classpath its plugin requests carry.
 	pooled   bool
 	retarget map[string]interface{}
+	// retireOnRelease marks a pooled host started by this run whose classpath record could not be written: Release
+	// shuts it down instead of leaving it to serve a run whose jar rewrite it could not detect.
+	retireOnRelease bool
 }
 
 // Backend reports which oracle backend this daemon serves, as recorded by
@@ -692,7 +695,10 @@ func waitForCmdExit(cmd *exec.Cmd) error {
 // shuts the daemon down on exit (losing all the warmup benefit),
 // Release() leaves it alive.
 func (d *Daemon) Release() error {
-	if d.cmd != nil && !d.shared && (d.unpublished || jvmaot.IsRecording(d.jvmArgs())) {
+	d.mu.Lock()
+	retire := d.retireOnRelease
+	d.mu.Unlock()
+	if d.cmd != nil && !d.shared && (d.unpublished || retire || jvmaot.IsRecording(d.jvmArgs())) {
 		return d.Close()
 	}
 	d.mu.Lock()

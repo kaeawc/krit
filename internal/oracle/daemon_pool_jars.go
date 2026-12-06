@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/kaeawc/krit/internal/fsutil"
 	"github.com/kaeawc/krit/internal/hashutil"
 )
 
@@ -12,6 +13,13 @@ import (
 // system, so a jar rewritten at the same path would still resolve to the old classes. The registry therefore keeps,
 // beside the host's record, the content of each classpath path the host was sent (pooledJarsFileName). A run naming
 // a path whose content has changed since retires the host; new paths and other path sets keep sharing it (#2140).
+
+// hashJarFile, hashJarDir and writePooledJarsFile read classpath content and write the sidecar; tests replace them.
+var (
+	hashJarFile         = func(path string) (string, error) { return hashutil.Default().HashFile(path, nil) }
+	hashJarDir          = hashutil.DirTreeHash
+	writePooledJarsFile = func(path string, data []byte) error { return fsutil.WriteFileAtomicNoSync(path, data, 0o644) }
+)
 
 // pooledJarsFileName is the sidecar listing the classpath content a pooled host was sent.
 func pooledJarsFileName(key string) string { return key + ".jars" }
@@ -50,7 +58,7 @@ func stampJar(path string) jarStamp {
 	}
 	stamp := jarStamp{Size: info.Size(), ModNano: info.ModTime().UnixNano(), Inode: fileInode(info)}
 	if info.IsDir() {
-		hx, err := hashutil.DirTreeHash(path)
+		hx, err := hashJarDir(path)
 		if err != nil {
 			hx = "unreadable"
 		}
@@ -58,7 +66,7 @@ func stampJar(path string) jarStamp {
 		return stamp
 	}
 	stamp.Trusted = hashutil.StatTrustedNow(info)
-	hx, err := hashutil.Default().HashFile(path, nil)
+	hx, err := hashJarFile(path)
 	if err != nil {
 		hx = "unreadable"
 	}
@@ -95,30 +103,35 @@ func readPooledJars(key string, pid int) pooledJars {
 }
 
 // pooledHostJarsRewritten reports whether a classpath path the host pid (registered under key) was sent before now
-// has other content. Paths the host was never sent do not count.
-func pooledHostJarsRewritten(key string, pid int, classpath []string, verbose bool) bool {
+// has other content. Paths the host was never sent do not count. It returns the stamps it read, so the run's record
+// (recordPooledHostJars) does not read the same content again.
+func pooledHostJarsRewritten(key string, pid int, classpath []string, verbose bool) (bool, map[string]jarStamp) {
 	rec := readPooledJars(key, pid)
+	read := map[string]jarStamp{}
 	for _, path := range AbsolutePaths(classpath) {
 		was, ok := rec.Jars[path]
 		if !ok || was.sameStat(path) {
 			continue
 		}
-		if now := stampJar(path); now.Digest != was.Digest {
+		now := stampJar(path)
+		read[path] = now
+		if now.Digest != was.Digest {
 			if verbose {
 				reporter().Verbosef("verbose: classpath entry %s changed since pooled host PID %d loaded it; retiring the host\n", path, pid)
 			}
-			return true
+			return true, read
 		}
 	}
-	return false
+	return false, read
 }
 
 // recordPooledHostJars adds classpath's content to the sidecar of the host pid registered under key. An entry whose
-// stat is already trusted is kept as is, so a stable classpath is not read again.
-func recordPooledHostJars(key string, pid int, classpath []string) {
+// stat is already trusted is kept as is, so a stable classpath is not read again, and an entry in read (stamps this
+// run already took) is not read twice. It fails only when the sidecar needed a write that failed.
+func recordPooledHostJars(key string, pid int, classpath []string, read map[string]jarStamp) error {
 	path, ok := pooledJarsPath(key)
 	if !ok || pid <= 0 || len(classpath) == 0 {
-		return
+		return nil
 	}
 	rec := readPooledJars(key, pid)
 	changed := false
@@ -126,22 +139,19 @@ func recordPooledHostJars(key string, pid int, classpath []string) {
 		if was, ok := rec.Jars[entry]; ok && was.sameStat(entry) {
 			continue
 		}
-		rec.Jars[entry] = stampJar(entry)
+		stamp, ok := read[entry]
+		if !ok {
+			stamp = stampJar(entry)
+		}
+		rec.Jars[entry] = stamp
 		changed = true
 	}
 	if !changed {
-		return
+		return nil
 	}
 	data, err := json.Marshal(rec)
 	if err != nil {
-		return
+		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp.")
-	if err != nil {
-		return
-	}
-	_, werr := tmp.Write(data)
-	if cerr := tmp.Close(); werr != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
-		_ = os.Remove(tmp.Name())
-	}
+	return writePooledJarsFile(path, data)
 }

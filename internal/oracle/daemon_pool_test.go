@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kaeawc/krit/internal/fsutil"
 	"github.com/kaeawc/krit/internal/gradlemodel"
 )
 
@@ -255,5 +256,151 @@ func TestConnectOrStartPooledDaemon(t *testing.T) {
 	}
 	if d != reused || !d.Pooled() || fmt.Sprint(d.sourceDirs) != "[b]" {
 		t.Fatalf("reused daemon: %p pooled=%v sourceDirs=%v", d, d.Pooled(), d.sourceDirs)
+	}
+}
+
+// pooledHostFixture registers a fake pooled host under the key of a classpath run and replaces the registry's connect
+// and start; startPooledDaemon registers the replacement PID and counts the starts.
+type pooledHostFixture struct {
+	key, firJar, dir  string
+	host, replacement int
+	starts            int
+}
+
+func newPooledHostFixture(t *testing.T) *pooledHostFixture {
+	t.Helper()
+	t.Setenv("KRIT_DAEMON_REGISTRY_DIR", t.TempDir())
+	f := &pooledHostFixture{dir: t.TempDir(), host: os.Getpid(), replacement: os.Getppid()}
+	f.firJar = filepath.Join(f.dir, "krit-fir.jar")
+	if err := os.WriteFile(f.firJar, []byte("fir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.key = pooledDaemonKey("bazel-worker", f.firJar, daemonConfig{}, true)
+	f.register(t, f.host)
+	connectPooledDaemon = func(key string, _ []string, _ gradlemodel.KotlinSettings, _ bool, _ int) (*Daemon, error) {
+		if _, ok := registeredDaemonPID(key, 0); !ok {
+			return nil, errors.New("no existing daemon")
+		}
+		return &Daemon{shared: true}, nil
+	}
+	startPooledDaemon = func(string, []string, []string, bool, int, ...DaemonOption) (*Daemon, error) {
+		f.starts++
+		f.register(t, f.replacement)
+		return &Daemon{}, nil
+	}
+	t.Cleanup(func() {
+		connectPooledDaemon = connectExistingDaemonKey
+		startPooledDaemon = StartDaemonWithPortSlot
+	})
+	return f
+}
+
+// register publishes only a PID file: a retired host's record is dropped without a port to prove it, so nothing is
+// signalled.
+func (f *pooledHostFixture) register(t *testing.T, pid int) {
+	t.Helper()
+	registry, err := daemonsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(registry, daemonPIDFileName(f.key, 0)), []byte(fmt.Sprintf("%d\n", pid)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *pooledHostFixture) run(t *testing.T, classpath ...string) *Daemon {
+	t.Helper()
+	d, err := ConnectOrStartPooledDaemon("bazel-worker", f.firJar, []string{f.dir}, classpath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// A host whose classpath record cannot be written could not detect a later rewrite of a jar it loads, so it never
+// serves with that classpath: a found host is retired before it is sent the classpath, and a started host serves only
+// the run that started it. A host whose record was written is kept.
+func TestPooledHostRetiredWhenItsRecordWriteFails(t *testing.T) {
+	f := newPooledHostFixture(t)
+	lib, other := filepath.Join(f.dir, "lib.jar"), filepath.Join(f.dir, "other.jar")
+	for path, data := range map[string]string{lib: "lib", other: "other"} {
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failWrites := false
+	writePooledJarsFile = func(path string, data []byte) error {
+		if failWrites {
+			return errors.New("disk full")
+		}
+		return fsutil.WriteFileAtomicNoSync(path, data, 0o644)
+	}
+	t.Cleanup(func() {
+		writePooledJarsFile = func(path string, data []byte) error { return fsutil.WriteFileAtomicNoSync(path, data, 0o644) }
+	})
+
+	if d := f.run(t, lib); f.starts != 0 || d.retireOnRelease {
+		t.Fatalf("starts = %d, retireOnRelease = %v; want the recorded host kept", f.starts, d.retireOnRelease)
+	}
+
+	failWrites = true
+	d := f.run(t, lib, other)
+	if f.starts != 1 {
+		t.Fatalf("%d hosts started after the found host's record write failed, want 1", f.starts)
+	}
+	if pid, _ := registeredDaemonPID(f.key, 0); pid != f.replacement {
+		t.Fatalf("registry names PID %d, want the replacement %d", pid, f.replacement)
+	}
+	if !d.retireOnRelease {
+		t.Fatal("a started host whose record write failed is left to serve later runs")
+	}
+
+	// Release stops that host and removes its registry record. The next start writes its first record, so the run
+	// after it keeps the host.
+	removeDaemonRegistryFiles(f.key, 0)
+	failWrites = false
+	if d := f.run(t, lib, other); f.starts != 2 || d.retireOnRelease {
+		t.Fatalf("starts = %d, retireOnRelease = %v after a start with a working record", f.starts, d.retireOnRelease)
+	}
+	if d := f.run(t, lib, other); f.starts != 2 || d.retireOnRelease {
+		t.Fatalf("starts = %d, retireOnRelease = %v; a host with its first record was retired", f.starts, d.retireOnRelease)
+	}
+}
+
+// The connect check and the record share the stamps they take, so a run reads each classpath entry that needs reading
+// (a directory, or a jar inside the racy window) once.
+func TestPooledHostClasspathHashedOncePerRun(t *testing.T) {
+	f := newPooledHostFixture(t)
+	lib, classes := filepath.Join(f.dir, "lib.jar"), filepath.Join(f.dir, "classes")
+	if err := os.WriteFile(lib, []byte("lib"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(classes, "A.class"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hashes := map[string]int{}
+	prevFile, prevDir := hashJarFile, hashJarDir
+	hashJarFile = func(path string) (string, error) { hashes[path]++; return prevFile(path) }
+	hashJarDir = func(path string) (string, error) { hashes[path]++; return prevDir(path) }
+	t.Cleanup(func() { hashJarFile, hashJarDir = prevFile, prevDir })
+
+	f.run(t, lib, classes)
+	for _, path := range []string{lib, classes} {
+		if hashes[path] != 1 {
+			t.Fatalf("first run hashed %s %d times, want 1 (%v)", path, hashes[path], hashes)
+		}
+	}
+	clear(hashes)
+	f.run(t, lib, classes)
+	for _, path := range []string{lib, classes} {
+		if hashes[path] != 1 {
+			t.Fatalf("a run on a recorded host hashed %s %d times, want 1 (%v)", path, hashes[path], hashes)
+		}
+	}
+	if f.starts != 0 {
+		t.Fatalf("%d hosts started for an unchanged classpath", f.starts)
 	}
 }

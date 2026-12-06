@@ -523,3 +523,95 @@ func TestServeLogsEachCustomRuleHostStart(t *testing.T) {
 		t.Fatalf("%d kept-host lines for the two requests that reused the host, want 2: %s", n, logs.String())
 	}
 }
+
+// orderedRequests hands serve one request per Read and runs onRead before each, so a test sees what serve did between
+// writing a response and reading the next request.
+type orderedRequests struct {
+	reqs   [][]byte
+	reads  int
+	onRead func(read int)
+}
+
+func (r *orderedRequests) Read(p []byte) (int, error) {
+	r.reads++
+	r.onRead(r.reads)
+	if len(r.reqs) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.reqs[0])
+	r.reqs[0] = r.reqs[0][n:]
+	if len(r.reqs[0]) == 0 {
+		r.reqs = r.reqs[1:]
+	}
+	return n, nil
+}
+
+// responseWriter runs onWrite before each response serve writes.
+type responseWriter struct{ onWrite func() }
+
+func (w responseWriter) Write(p []byte) (int, error) {
+	w.onWrite()
+	return len(p), nil
+}
+
+// A request that starts a new custom-rule host gets its response before the superseded host is stopped, since
+// stopping a JVM can take seconds, and the old host is stopped before the worker reads the next request.
+func TestServeRepliesThenStopsSupersededHostThenReadsNext(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	old, newer := sleeper(t), sleeper(t)
+	scans := 0
+	scan := func(args []string, dir string, env []string) (int, string) {
+		scans++
+		for _, kv := range env {
+			home, ok := strings.CutPrefix(kv, "KRIT_HOME=")
+			if !ok {
+				continue
+			}
+			s := &scratch{dir: filepath.Dir(home)}
+			switch scans {
+			case 1:
+				registerDaemon(t, s, oracle.CustomRuleDaemonPoolPrefix+"a@00000000", old.pid)
+			case 2:
+				// Other Kotlin settings: another key, so the old host is superseded.
+				registerDaemon(t, s, oracle.CustomRuleDaemonPoolPrefix+"b@00000000", newer.pid)
+			}
+		}
+		return 0, ""
+	}
+	status := filepath.Join(t.TempDir(), "status")
+	in := &orderedRequests{}
+	for id := 1; id <= 2; id++ {
+		data, _ := json.Marshal(WorkRequest{Arguments: []string{"--status-file", status}, RequestID: id})
+		in.reqs = append(in.reqs, append(data, '\n'))
+	}
+	var events []string
+	writes := 0
+	out := responseWriter{onWrite: func() {
+		writes++
+		events = append(events, "reply "+strconv.Itoa(writes))
+		if writes == 2 && !old.alive() {
+			t.Error("the superseded host was stopped before the response was written")
+		}
+	}}
+	in.onRead = func(read int) {
+		events = append(events, "read "+strconv.Itoa(read))
+		if read == 3 {
+			// serve is blocked in this Read, so the host can only stop now if serve stopped it before reading.
+			select {
+			case <-old.done:
+			case <-time.After(2 * time.Second):
+				t.Error("the worker read the next request before stopping the superseded host")
+			}
+			if !newer.alive() {
+				t.Error("the new host was stopped")
+			}
+		}
+	}
+	var logs bytes.Buffer
+	if code := serve(in, out, &logs, scan); code != 0 {
+		t.Fatalf("serve = %d, logs: %s", code, logs.String())
+	}
+	if want := "read 1,reply 1,read 2,reply 2,read 3"; strings.Join(events, ",") != want {
+		t.Fatalf("events = %v, want %s", events, want)
+	}
+}

@@ -317,6 +317,12 @@ type ProjectHostState struct {
 	// cross-rule findings cache. RunProject can replay it on fully warm
 	// analysis-cache runs without parsing source files.
 	CrossFindingsCacheDir string
+	// CrossFindingsCacheRepoDir is the repository whose state directory
+	// holds CrossFindingsCacheDir. The daemon sets it to its fixed repo so a
+	// scan whose marked root differs keys the cross-file findings cache on
+	// that root (crossFindingsRuleHash); "" means the cache follows the
+	// scan's root.
+	CrossFindingsCacheRepoDir string
 	// TypeIndexCacheDir, when non-empty, enables the per-file
 	// FileTypeInfo on-disk cache so warm runs skip per-file
 	// extraction for unchanged files. Empty disables the cache (the
@@ -1193,6 +1199,7 @@ func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHos
 		AndroidProjectCache:      host.AndroidProjectCache,
 		CrossFileCacheDir:        host.CrossFileCacheDir,
 		CrossFindingsCacheDir:    host.CrossFindingsCacheDir,
+		CrossFindingsRootKey:     cacheRootKey(host.CrossFindingsCacheRepoDir, args.Paths),
 		TypeIndexCacheDir:        host.TypeIndexCacheDir,
 		ResidentFileTypeInfo:     host.ResidentFileTypeInfo,
 		Reporter:                 host.Reporter,
@@ -1600,6 +1607,7 @@ func loadWarmCrossFindings(args ProjectArgs, host ProjectHostState, warm warmAna
 	if host.CrossFileCacheDir == "" || host.CrossFindingsCacheDir == "" || warm.ruleHash == "" {
 		return false, nil
 	}
+	crossRuleHash := crossFindingsRuleHash(warm.ruleHash, cacheRootKey(host.CrossFindingsCacheRepoDir, args.Paths))
 	meta, ok := scanner.LoadCurrentCrossFileCacheMeta(host.CrossFileCacheDir)
 	if !ok {
 		return false, nil
@@ -1624,12 +1632,12 @@ func loadWarmCrossFindings(args ProjectArgs, host ProjectHostState, warm warmAna
 		missPaths := CacheMissPaths(warm.filePaths, warm.result)
 		// The last-value slot is read without its key, so its reuse key must
 		// show the same rules and tag meaning (#1893).
-		if cols, tags, reuseKey, ok := scanner.LoadLastCrossFindings(host.CrossFindingsCacheDir); ok && warm.ruleHash != "" && reuseKey == lexicalReuseKey(warm.ruleHash) && canReuseCrossFindingsForLexicallyIrrelevantMisses(args.ActiveRules, missPaths, tags) {
+		if cols, tags, reuseKey, ok := scanner.LoadLastCrossFindings(host.CrossFindingsCacheDir); ok && reuseKey == lexicalReuseKey(crossRuleHash) && canReuseCrossFindingsForLexicallyIrrelevantMisses(args.ActiveRules, missPaths, tags) {
 			return true, &cols
 		}
 		return false, nil
 	}
-	cols, ok := scanner.LoadCrossFindings(host.CrossFindingsCacheDir, scanner.CrossFindingsKey(meta.Fingerprint, warm.ruleHash))
+	cols, ok := scanner.LoadCrossFindings(host.CrossFindingsCacheDir, scanner.CrossFindingsKey(meta.Fingerprint, crossRuleHash))
 	if !ok {
 		return false, nil
 	}
@@ -1766,10 +1774,22 @@ func cacheRootKey(repo string, scanPaths []string) string {
 // root when AndroidCacheDir lives under another repo (cacheRootKey). Every
 // Android disk entry, the project and Gradle bundles included, keys on it.
 func androidDiskRuleHash(ruleHash string, args ProjectArgs, host ProjectHostState) string {
-	if key := cacheRootKey(host.AndroidCacheRepoDir, args.Paths); key != "" && ruleHash != "" {
-		return hashutil.HashHex([]byte(ruleHash + "|cacheroot=" + key))[:16]
+	return withCacheRootKey(ruleHash, cacheRootKey(host.AndroidCacheRepoDir, args.Paths))
+}
+
+// withCacheRootKey folds a cacheRootKey into ruleHash; an empty key or rule
+// hash leaves it unchanged.
+func withCacheRootKey(ruleHash, rootKey string) string {
+	if rootKey == "" || ruleHash == "" {
+		return ruleHash
 	}
-	return ruleHash
+	return hashutil.HashHex([]byte(ruleHash + "|cacheroot=" + rootKey))[:16]
+}
+
+// crossFindingsRuleHash is the cross-file findings cache's rule hash, keyed
+// on the marked root when that cache lives under another repo (#2238).
+func crossFindingsRuleHash(ruleHash, rootKey string) string {
+	return withCacheRootKey(ruleHash, rootKey)
 }
 
 // bundleRulesHash is the findings-bundle RunFingerprint's rule hash, keyed

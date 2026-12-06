@@ -206,7 +206,7 @@ func (p CrossFilePhase) runCrossPhase(ctx context.Context, in DispatchResult, co
 		buildJavaSourceIndex()
 	}
 
-	crossFindingsKey, crossFindingsCacheable := crossFindingsCacheKey(codeIndex, parsedFiles, in.RuleHash)
+	crossFindingsKey, crossFindingsCacheable := crossFindingsCacheKey(codeIndex, parsedFiles, crossFindingsRuleHash(in.RuleHash, in.CrossFindingsRootKey))
 	var crossFindingsCacheHit bool
 	if in.WarmCrossFindings != nil {
 		appendWarm := func() {
@@ -455,7 +455,7 @@ func (p CrossFilePhase) saveCrossFindingsCache(in DispatchResult, crossFindingsK
 	crossOnlySuppressed := applySuppressionColumns(&crossOnlyCols, in.SourceFiles())
 	snapshot := crossOnlySuppressed.Clone()
 	tags := lexicalTags(in.ActiveRules, in.KotlinFiles, in.JavaFiles)
-	if err := scanner.SaveCrossFindingsTagged(in.CrossFindingsCacheDir, crossFindingsKey, snapshot, tags, lexicalReuseKey(in.RuleHash)); err != nil {
+	if err := scanner.SaveCrossFindingsTagged(in.CrossFindingsCacheDir, crossFindingsKey, snapshot, tags, lexicalReuseKey(crossFindingsRuleHash(in.RuleHash, in.CrossFindingsRootKey))); err != nil {
 		if in.Reporter != nil {
 			in.Reporter.Verbosef("verbose: Cross-file findings cache: save failed: %v\n", err)
 		}

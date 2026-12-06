@@ -2,6 +2,7 @@ package cache
 
 import (
 	"bufio"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/printer"
@@ -266,19 +267,57 @@ func TestRulePathMarkersCoverRules(t *testing.T) {
 // folder literal, or a rules function whose body runs either on a string
 // parameter.
 func TestRulePathHeuristicsReadProjectPath(t *testing.T) {
+	for _, f := range rawPathHeuristicFindings(t, filepath.Join("..", "rules"), true) {
+		t.Error(f)
+	}
+}
+
+// Each fixture under testdata/pathguard holds one raw-path pattern the scan
+// must catch, and clean holds the root-relative and opted-out forms it must
+// leave alone (#2242).
+func TestRawPathHeuristicScanCatchesEachPattern(t *testing.T) {
+	cases := map[string]int{
+		"regexp":     2, // generatedDirRe.MatchString(file.Path), regexp.MatchString(`/build/`, file.Path)
+		"split":      1, // strings.Split(file.Path, "/") then parts[i-1] == "src"
+		"basedir":    1, // filepath.Base(filepath.Dir(file.Path)) == "values"
+		"locallit":   1, // marker := "/fixtures/"; strings.Contains(file.Path, marker)
+		"unanchored": 1, // strings.Contains(path, "sample")
+		"srcpath":    1, // src.Path
+		"separator":  1, // string(filepath.Separator) + "mocks" + ...
+		"clean":      0,
+	}
+	for name, want := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := rawPathHeuristicFindings(t, filepath.Join("testdata", "pathguard", name), false)
+			if len(got) != want {
+				t.Errorf("got %d findings, want %d:\n%s", len(got), want, strings.Join(got, "\n"))
+			}
+		})
+	}
+}
+
+// rawPathHeuristicFindings runs the raw-path scan over the Go sources under
+// root and returns one message per call that reads a raw path. requireHelpers
+// fails the test when the scan finds no heuristic helper, which only the
+// real rules are sure to hold.
+func rawPathHeuristicFindings(t *testing.T, root string, requireHelpers bool) []string {
+	t.Helper()
+	var findings []string
 	fset := token.NewFileSet()
 	type parsed struct {
 		dir  string
 		file *ast.File
 	}
 	var files []parsed
-	consts := map[string]string{} // package-level string constants, by package dir + "." + name
-	err := filepath.WalkDir(filepath.Join("..", "rules"), func(p string, d fs.DirEntry, err error) error {
+	consts := map[string]string{}  // package-level string constants, by package dir + "." + name
+	regexps := map[string]string{} // package-level compiled patterns, by package dir + "." + name
+	optOuts := map[string]bool{}   // file:line of each rawPathOptOut comment
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if name := d.Name(); name == "testdata" || name == "ruletest" {
+			if name := d.Name(); p != root && name == "testdata" || name == "ruletest" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -286,15 +325,23 @@ func TestRulePathHeuristicsReadProjectPath(t *testing.T) {
 		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
-		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return err
 		}
 		dir := filepath.Dir(p)
 		files = append(files, parsed{dir, f})
+		for _, cg := range f.Comments {
+			for _, c := range cg.List {
+				if reason, ok := strings.CutPrefix(c.Text, "// "+rawPathOptOut); ok && strings.TrimSpace(reason) != "" {
+					pos := fset.Position(c.Pos())
+					optOuts[fmt.Sprintf("%s:%d", pos.Filename, pos.Line)] = true
+				}
+			}
+		}
 		for _, decl := range f.Decls {
 			gd, ok := decl.(*ast.GenDecl)
-			if !ok || gd.Tok != token.CONST {
+			if !ok || gd.Tok != token.CONST && gd.Tok != token.VAR {
 				continue
 			}
 			for _, spec := range gd.Specs {
@@ -303,10 +350,11 @@ func TestRulePathHeuristicsReadProjectPath(t *testing.T) {
 					if i >= len(vs.Values) {
 						continue
 					}
-					if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						if s, err := strconv.Unquote(lit.Value); err == nil {
-							consts[dir+"."+name.Name] = s
-						}
+					if s, ok := stringLiteral(vs.Values[i]); ok && gd.Tok == token.CONST {
+						consts[dir+"."+name.Name] = s
+					}
+					if s, ok := compiledPattern(vs.Values[i]); ok {
+						regexps[dir+"."+name.Name] = s
 					}
 				}
 			}
@@ -317,31 +365,59 @@ func TestRulePathHeuristicsReadProjectPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(files) == 0 {
-		t.Fatal("found no internal/rules sources")
+		t.Fatalf("found no Go sources under %s", root)
 	}
 
-	// folderLiteral reports whether e is a string naming a folder
-	// ("/debug/", "-test", "/src/test/", "/spotless/"), not a file name,
-	// an extension or a bare separator.
-	folderLiteral := func(dir string, e ast.Expr) bool {
-		var s string
+	// scope holds what a function body's locals carry: a raw path (vals),
+	// a raw path's directory (dirs), one folder name (segs), or a string
+	// constant (lits).
+	type scope struct {
+		vals, dirs, segs map[string]bool
+		lits             map[string]string
+	}
+	newScope := func(vals map[string]bool) *scope {
+		return &scope{vals: vals, dirs: map[string]bool{}, segs: map[string]bool{}, lits: map[string]string{}}
+	}
+	// stringValue evaluates e when it is a string built from literals,
+	// constants, locals holding one, and filepath.Separator.
+	var stringValue func(dir string, e ast.Expr, sc *scope) (string, bool)
+	stringValue = func(dir string, e ast.Expr, sc *scope) (string, bool) {
 		switch v := e.(type) {
 		case *ast.BasicLit:
-			if v.Kind != token.STRING {
-				return false
-			}
-			u, err := strconv.Unquote(v.Value)
-			if err != nil {
-				return false
-			}
-			s = u
+			return stringLiteral(v)
+		case *ast.ParenExpr:
+			return stringValue(dir, v.X, sc)
 		case *ast.Ident:
-			c, ok := consts[dir+"."+v.Name]
-			if !ok {
-				return false
+			if s, ok := sc.lits[v.Name]; ok {
+				return s, true
 			}
-			s = c
-		default:
+			s, ok := consts[dir+"."+v.Name]
+			return s, ok
+		case *ast.SelectorExpr: // filepath.Separator, os.PathSeparator
+			if v.Sel.Name == "Separator" || v.Sel.Name == "PathSeparator" {
+				return "/", true
+			}
+		case *ast.BinaryExpr:
+			if v.Op == token.ADD {
+				x, okX := stringValue(dir, v.X, sc)
+				y, okY := stringValue(dir, v.Y, sc)
+				return x + y, okX && okY
+			}
+		case *ast.CallExpr:
+			name := callName(v)
+			if (name == "string" || name == "filepath.FromSlash" || name == "filepath.ToSlash") && len(v.Args) == 1 {
+				return stringValue(dir, v.Args[0], sc)
+			}
+		}
+		return "", false
+	}
+	// folderLiteral reports whether e is a string naming a folder
+	// ("/debug/", "-test", "/src/test/", "/spotless/"), not a file name,
+	// an extension or a bare separator. bare also accepts an unanchored
+	// word ("sample"), which a substring test finds in any folder name.
+	folderLiteral := func(dir string, e ast.Expr, sc *scope, bare bool) bool {
+		s, ok := stringValue(dir, e, sc)
+		if !ok {
 			return false
 		}
 		lit := strings.ToLower(s)
@@ -349,21 +425,10 @@ func TestRulePathHeuristicsReadProjectPath(t *testing.T) {
 			return false
 		}
 		if !strings.HasPrefix(lit, "/") && !strings.HasPrefix(lit, "-") && !strings.HasSuffix(lit, "/") {
-			return false
+			return bare && folderName(lit)
 		}
 		// A file name or extension is matched against a path's end.
 		return strings.HasSuffix(lit, "/") || strings.HasPrefix(lit, "/.") || filepath.Ext(lit) == ""
-	}
-	calleeName := func(call *ast.CallExpr) string {
-		switch fn := call.Fun.(type) {
-		case *ast.Ident:
-			return fn.Name
-		case *ast.SelectorExpr:
-			if x, ok := fn.X.(*ast.Ident); ok {
-				return x.Name + "." + fn.Sel.Name
-			}
-		}
-		return ""
 	}
 	methodName := func(call *ast.CallExpr) string {
 		if fn, ok := call.Fun.(*ast.SelectorExpr); ok {
@@ -375,82 +440,218 @@ func TestRulePathHeuristicsReadProjectPath(t *testing.T) {
 		"strings.Contains": true, "strings.HasPrefix": true, "strings.HasSuffix": true,
 		"strings.Index": true, "strings.LastIndex": true, "strings.Count": true,
 	}
+	// Substring tests find an unanchored word anywhere in the path.
+	substringTests := map[string]bool{"strings.Contains": true, "strings.Index": true, "strings.Count": true}
+	regexpMatches := map[string]bool{
+		"MatchString": true, "FindString": true, "FindStringIndex": true, "FindStringSubmatch": true,
+		"FindStringSubmatchIndex": true, "FindAllString": true, "FindAllStringIndex": true, "FindAllStringSubmatch": true,
+	}
 	// Wrappers keep their argument's folders.
 	wrappers := map[string]bool{
 		"filepath.ToSlash": true, "filepath.FromSlash": true, "filepath.Clean": true, "filepath.Dir": true,
 		"filepath.Abs": true, "strings.ToLower": true, "strings.ReplaceAll": true, "strings.TrimPrefix": true,
 		"path.Clean": true, "path.Dir": true, "scanner.LowerPath": true, "scanner.LowerSlashPath": true,
-		"strings.Split": true, "strings.Fields": true,
+		"strings.Split": true, "strings.Fields": true, "strings.Join": true,
 	}
+	dirCalls := map[string]bool{"filepath.Dir": true, "path.Dir": true}
 	external := map[string]bool{
 		"scanner.IsTestFile": true, "fileignore.DocSamplePath": true, "fileignore.TestDataPath": true,
 		"fileignore.DefaultPrunedWithinRepo": true,
 	}
-	// funcs and methods hold the rules functions that test folder names,
-	// by package dir + "." + name.
-	funcs, methods := map[string]bool{}, map[string]bool{}
-	isHeuristicCall := func(dir string, call *ast.CallExpr) bool {
-		name := calleeName(call)
-		if external[name] || funcs[dir+"."+name] || methods[dir+"."+methodName(call)] {
+	// funcs and methods hold the rules functions that test folder names
+	// on a string parameter, by package dir + "." + name, with the indexes
+	// of those parameters.
+	funcs, methods := map[string]map[int]bool{}, map[string]map[int]bool{}
+	// pathPattern reports whether a regular expression can match a folder
+	// name: it holds a separator, or it could not be read.
+	pathPattern := func(dir string, call *ast.CallExpr, sc *scope) bool {
+		if callName(call) == "regexp.MatchString" {
+			if len(call.Args) == 0 {
+				return false
+			}
+			s, ok := stringValue(dir, call.Args[0], sc)
+			return !ok || strings.Contains(s, "/")
+		}
+		fn := call.Fun.(*ast.SelectorExpr)
+		recv, ok := fn.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		s, ok := regexps[dir+"."+recv.Name]
+		return !ok || strings.Contains(s, "/")
+	}
+	// heuristicParams returns the argument indexes of a call to a rules
+	// helper that test folder names, or nil.
+	heuristicParams := func(dir string, call *ast.CallExpr) map[int]bool {
+		if idx := funcs[dir+"."+callName(call)]; idx != nil {
+			return idx
+		}
+		if _, ok := call.Fun.(*ast.SelectorExpr); ok {
+			return methods[dir+"."+methodName(call)]
+		}
+		return nil
+	}
+	isHeuristicCall := func(dir string, call *ast.CallExpr, sc *scope) bool {
+		name := callName(call)
+		if external[name] {
 			return true
 		}
 		if stringsTests[name] {
 			for _, a := range call.Args {
-				if folderLiteral(dir, a) {
+				if folderLiteral(dir, a, sc, substringTests[name]) {
 					return true
 				}
 			}
 		}
+		if name == "regexp.MatchString" || regexpMatches[methodName(call)] && !strings.HasPrefix(name, "strings.") {
+			return pathPattern(dir, call, sc)
+		}
 		return false
 	}
-	// carries reports whether e holds a value of locals, or one isSource
-	// accepts, possibly lowered, slash-converted or trimmed.
-	var carries func(e ast.Expr, locals map[string]bool, isSource func(ast.Expr) bool) bool
-	carries = func(e ast.Expr, locals map[string]bool, isSource func(ast.Expr) bool) bool {
+	// carries reports whether e holds a value of sc, or one isSource
+	// accepts, possibly lowered, slash-converted, split or trimmed.
+	// filepath.Base of a raw path is the file's own name, which the
+	// folders above the root cannot change, so Base carries only a
+	// directory (filepath.Base(filepath.Dir(file.Path))).
+	var carries, carriesDir func(e ast.Expr, sc *scope, isSource func(ast.Expr) bool) bool
+	carries = func(e ast.Expr, sc *scope, isSource func(ast.Expr) bool) bool {
 		if isSource(e) {
 			return true
 		}
 		switch v := e.(type) {
 		case *ast.ParenExpr:
-			return carries(v.X, locals, isSource)
+			return carries(v.X, sc, isSource)
 		case *ast.Ident:
-			return locals[v.Name]
+			return sc.vals[v.Name]
 		case *ast.BinaryExpr: // "/" + path
-			return v.Op == token.ADD && (carries(v.X, locals, isSource) || carries(v.Y, locals, isSource))
+			return v.Op == token.ADD && (carries(v.X, sc, isSource) || carries(v.Y, sc, isSource))
 		case *ast.IndexExpr: // segments[i]
-			return carries(v.X, locals, isSource)
+			return carries(v.X, sc, isSource)
 		case *ast.SliceExpr: // path[idx+5:]
-			return carries(v.X, locals, isSource)
+			return carries(v.X, sc, isSource)
 		case *ast.CallExpr:
-			if wrappers[calleeName(v)] && len(v.Args) > 0 {
-				return carries(v.Args[0], locals, isSource)
+			name := callName(v)
+			if wrappers[name] && len(v.Args) > 0 {
+				return carries(v.Args[0], sc, isSource)
+			}
+			if (name == "filepath.Base" || name == "path.Base") && len(v.Args) > 0 {
+				return carriesDir(v.Args[0], sc, isSource)
+			}
+		}
+		return false
+	}
+	// carriesDir reports whether e holds the directory of a value carries accepts.
+	carriesDir = func(e ast.Expr, sc *scope, isSource func(ast.Expr) bool) bool {
+		switch v := e.(type) {
+		case *ast.ParenExpr:
+			return carriesDir(v.X, sc, isSource)
+		case *ast.Ident:
+			return sc.dirs[v.Name]
+		case *ast.CallExpr:
+			name := callName(v)
+			if dirCalls[name] && len(v.Args) > 0 {
+				return carries(v.Args[0], sc, isSource)
+			}
+			if wrappers[name] && len(v.Args) > 0 {
+				return carriesDir(v.Args[0], sc, isSource)
 			}
 		}
 		return false
 	}
 	// heuristicArgs calls report for every argument of a heuristic call in
-	// body that carries a value of locals (updated through assignments) or
-	// one isSource accepts.
-	heuristicArgs := func(dir string, body *ast.BlockStmt, locals map[string]bool, isSource func(ast.Expr) bool, report func(call *ast.CallExpr, arg ast.Expr)) {
+	// body, and every operand compared with a folder name, that carries a
+	// value of sc (updated through assignments) or one isSource accepts.
+	heuristicArgs := func(dir string, body *ast.BlockStmt, sc *scope, isSource func(ast.Expr) bool, report func(what ast.Expr, testFile bool, arg ast.Expr)) {
+		// segment reports whether e is one folder name: an element of a
+		// split path, a filepath.Base, or a local holding one, possibly lowered.
+		var segment func(e ast.Expr, sc *scope) bool
+		segment = func(e ast.Expr, sc *scope) bool {
+			switch v := e.(type) {
+			case *ast.ParenExpr:
+				return segment(v.X, sc)
+			case *ast.IndexExpr:
+				return true
+			case *ast.Ident:
+				return sc.segs[v.Name]
+			case *ast.CallExpr:
+				name := callName(v)
+				if name == "filepath.Base" || name == "path.Base" {
+					return true
+				}
+				return wrappers[name] && name != "strings.Split" && name != "strings.Fields" && len(v.Args) > 0 && segment(v.Args[0], sc)
+			}
+			return false
+		}
+		assign := func(name string, rhs ast.Expr) {
+			sc.vals[name] = carries(rhs, sc, isSource)
+			sc.dirs[name] = carriesDir(rhs, sc, isSource)
+			sc.segs[name] = segment(rhs, sc)
+			delete(sc.lits, name)
+			if s, ok := stringValue(dir, rhs, sc); ok {
+				sc.lits[name] = s
+			}
+			// markers := []string{"/test/", ...} holds the first folder name.
+			if cl, ok := rhs.(*ast.CompositeLit); ok {
+				for _, elt := range cl.Elts {
+					if folderLiteral(dir, elt, sc, true) {
+						sc.lits[name], _ = stringValue(dir, elt, sc)
+						break
+					}
+				}
+			}
+		}
+		// compared reports a path segment compared with a folder name
+		// (parts[i] == "src").
+		compared := func(what, x, y ast.Expr) {
+			for _, pair := range [][2]ast.Expr{{x, y}, {y, x}} {
+				if s, ok := stringValue(dir, pair[1], sc); ok && folderName(strings.Trim(strings.ToLower(s), "/")) && segment(pair[0], sc) && carries(pair[0], sc, isSource) {
+					report(what, false, pair[0])
+				}
+			}
+		}
 		ast.Inspect(body, func(n ast.Node) bool {
 			switch v := n.(type) {
 			case *ast.RangeStmt: // for _, seg := range segments
 				if id, ok := v.Value.(*ast.Ident); ok {
-					locals[id.Name] = carries(v.X, locals, isSource)
+					assign(id.Name, &ast.IndexExpr{X: v.X})
+					if x, ok := v.X.(*ast.Ident); ok {
+						if s, ok := sc.lits[x.Name]; ok {
+							sc.lits[id.Name] = s
+						}
+					}
 				}
 			case *ast.AssignStmt:
 				if len(v.Rhs) == len(v.Lhs) {
 					for i, lhs := range v.Lhs {
 						if id, ok := lhs.(*ast.Ident); ok {
-							locals[id.Name] = carries(v.Rhs[i], locals, isSource)
+							assign(id.Name, v.Rhs[i])
+						}
+					}
+				}
+			case *ast.ValueSpec: // var marker = "/test/" or const marker = ...
+				for i, id := range v.Names {
+					if i < len(v.Values) {
+						assign(id.Name, v.Values[i])
+					}
+				}
+			case *ast.BinaryExpr:
+				if v.Op == token.EQL || v.Op == token.NEQ {
+					compared(v, v.X, v.Y)
+				}
+			case *ast.SwitchStmt: // switch parts[i] { case "src": }
+				if v.Tag != nil {
+					for _, stmt := range v.Body.List {
+						for _, e := range stmt.(*ast.CaseClause).List {
+							compared(v.Tag, v.Tag, e)
 						}
 					}
 				}
 			case *ast.CallExpr:
-				if isHeuristicCall(dir, v) {
-					for _, a := range v.Args {
-						if carries(a, locals, isSource) {
-							report(v, a)
+				params := heuristicParams(dir, v)
+				if params != nil || isHeuristicCall(dir, v, sc) {
+					for i, a := range v.Args {
+						if (params == nil || params[i]) && carries(a, sc, isSource) {
+							report(v.Fun, callName(v) == "scanner.IsTestFile", a)
 						}
 					}
 				}
@@ -480,19 +681,25 @@ func TestRulePathHeuristicsReadProjectPath(t *testing.T) {
 					set = methods
 				}
 				key := pf.dir + "." + fd.Name.Name
-				if set[key] {
-					continue
-				}
-				heuristicArgs(pf.dir, fd.Body, params, noSource, func(*ast.CallExpr, ast.Expr) {
-					if !set[key] {
-						set[key] = true
-						changed = true
+				for name, idx := range params {
+					if set[key][idx] {
+						continue
 					}
-				})
+					heuristicArgs(pf.dir, fd.Body, newScope(map[string]bool{name: true}), noSource, func(_ ast.Expr, _ bool, arg ast.Expr) {
+						if optedOut(fset, optOuts, arg) || set[key][idx] {
+							return
+						}
+						if set[key] == nil {
+							set[key] = map[int]bool{}
+						}
+						set[key][idx] = true
+						changed = true
+					})
+				}
 			}
 		}
 	}
-	if len(funcs) == 0 {
+	if requireHelpers && len(funcs) == 0 {
 		t.Fatal("found no path heuristic helpers: the scan no longer recognizes them")
 	}
 
@@ -512,8 +719,9 @@ func TestRulePathHeuristicsReadProjectPath(t *testing.T) {
 		}
 		owner = strings.ToLower(owner)
 		switch v.Sel.Name {
-		case "Path": // file.Path, ctx.File.Path, cls.file.Path, m.Path
-			return strings.HasSuffix(owner, "file") || owner == "f" || owner == "m" || strings.HasSuffix(owner, "manifest")
+		case "Path": // file.Path, ctx.File.Path, cls.file.Path, m.Path, src.Path
+			return strings.HasSuffix(owner, "file") || owner == "f" || owner == "m" || strings.HasSuffix(owner, "manifest") ||
+				owner == "src" || owner == "source"
 		case "File": // an index symbol's or finding's path (sym.File); ctx.File is the parsed file
 			return owner != "ctx"
 		}
@@ -525,27 +733,94 @@ func TestRulePathHeuristicsReadProjectPath(t *testing.T) {
 			if !ok || fd.Body == nil {
 				continue
 			}
-			heuristicArgs(pf.dir, fd.Body, map[string]bool{}, rawPath, func(call *ast.CallExpr, arg ast.Expr) {
+			heuristicArgs(pf.dir, fd.Body, newScope(map[string]bool{}), rawPath, func(what ast.Expr, testFile bool, arg ast.Expr) {
+				if optedOut(fset, optOuts, arg) {
+					return
+				}
 				fix := "pass projectPath(ctx, file.Path) instead"
-				if calleeName(call) == "scanner.IsTestFile" {
+				if testFile {
 					// isProjectTestFile also keeps configured absolute markers matching.
 					fix = "call isProjectTestFile(ctx, file.Path) instead"
 				}
-				t.Errorf("%s: %s reads folder names from the raw path %s, which holds the folders above the project root; %s, threading ctx into the helper if it lacks one",
-					fset.Position(arg.Pos()), exprString(fset, call.Fun), exprString(fset, arg), fix)
+				findings = append(findings, fmt.Sprintf("%s: %s reads folder names from the raw path %s, which holds the folders above the project root; %s, threading ctx into the helper if it lacks one, or mark a deliberate absolute-path read with a // %s<reason> comment",
+					fset.Position(arg.Pos()), exprString(fset, what), exprString(fset, arg), fix, rawPathOptOut))
 			})
 		}
 	}
+	return findings
 }
 
-// stringParams returns the names of fd's string parameters.
-func stringParams(fd *ast.FuncDecl) map[string]bool {
-	params := map[string]bool{}
+// rawPathOptOut starts a comment, on the line of a path heuristic or the
+// line above it, that keeps the raw-path scan from flagging it; the reason
+// after it must say why the absolute path is needed.
+const rawPathOptOut = "rawpath-ok: "
+
+// optedOut reports whether arg sits on, or right below, a rawPathOptOut comment.
+func optedOut(fset *token.FileSet, optOuts map[string]bool, arg ast.Expr) bool {
+	pos := fset.Position(arg.Pos())
+	return optOuts[fmt.Sprintf("%s:%d", pos.Filename, pos.Line)] || optOuts[fmt.Sprintf("%s:%d", pos.Filename, pos.Line-1)]
+}
+
+// callName returns a call's function as written: "f", "pkg.F" or "x.M".
+func callName(call *ast.CallExpr) string {
+	switch fn := call.Fun.(type) {
+	case *ast.Ident:
+		return fn.Name
+	case *ast.SelectorExpr:
+		if x, ok := fn.X.(*ast.Ident); ok {
+			return x.Name + "." + fn.Sel.Name
+		}
+	}
+	return ""
+}
+
+// stringLiteral returns the value of a string literal.
+func stringLiteral(e ast.Expr) (string, bool) {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	s, err := strconv.Unquote(lit.Value)
+	return s, err == nil
+}
+
+// compiledPattern returns the pattern of regexp.MustCompile("..."),
+// regexp.Compile or lazyre.New.
+func compiledPattern(e ast.Expr) (string, bool) {
+	call, ok := e.(*ast.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return "", false
+	}
+	switch callName(call) {
+	case "regexp.MustCompile", "regexp.Compile", "lazyre.New", "lazyre.MustCompile":
+		return stringLiteral(call.Args[0])
+	}
+	return "", false
+}
+
+// folderName reports whether s, lower-cased, could name a folder: it holds
+// a letter and has no file extension.
+func folderName(s string) bool {
+	if s == "" || strings.HasPrefix(s, ".") || filepath.Ext(s) != "" {
+		return false
+	}
+	return strings.ContainsFunc(s, func(r rune) bool { return r >= 'a' && r <= 'z' })
+}
+
+// stringParams returns the indexes of fd's string parameters, by name.
+func stringParams(fd *ast.FuncDecl) map[string]int {
+	params := map[string]int{}
+	idx := 0
 	for _, field := range fd.Type.Params.List {
-		if id, ok := field.Type.(*ast.Ident); ok && id.Name == "string" {
-			for _, name := range field.Names {
-				params[name.Name] = true
+		id, ok := field.Type.(*ast.Ident)
+		for _, name := range field.Names {
+			if ok && id.Name == "string" {
+				params[name.Name] = idx
 			}
+			idx++
+		}
+		if len(field.Names) == 0 {
+			idx++
 		}
 	}
 	return params

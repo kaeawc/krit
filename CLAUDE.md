@@ -110,7 +110,9 @@ porting, or broadening a rule:
   the scanned project's root, never directory names above it. The per-file
   cache moves verdicts to checkouts at other absolute paths (#1662, #1814);
   `TestFindingsIgnoreFoldersAboveTheProjectRoot` scans one tree at two roots
-  and fails when a rule's findings differ.
+  and fails when a rule's findings differ, and `TestRulePathHeuristicsReadProjectPath`
+  flags raw-path reads; a deliberate absolute-path read takes a
+  `// rawpath-ok: <reason>` comment.
 - Stop body walks at real scope boundaries such as nested functions, lambdas,
   anonymous functions, classes/objects, and local declarations that can shadow
   names.

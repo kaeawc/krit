@@ -53,7 +53,7 @@ func (r *ExportedWithoutPermissionRule) check(ctx *api.Context) {
 		// A filterless exported activity in a library or playground module is a test/demo entry
 		// point; only application modules ship it as a real external surface.
 		if c.Tag == "activity" && !c.HasIntentFilter && len(c.IntentFilterActions) == 0 &&
-			(isLibraryOrTestModuleManifest(m.Path) || isPlaygroundManifestPath(m.Path)) {
+			(isLibraryOrTestModuleManifest(m.Path) || isPlaygroundManifestPath(projectPath(ctx, m.Path))) {
 			continue
 		}
 		// Skip components with BROWSABLE intent-filter — deep link entry points
@@ -122,7 +122,8 @@ func isTestSupportModuleManifestPath(path string) bool {
 		strings.HasSuffix(module, "-testing") || strings.HasSuffix(module, "-tests")
 }
 
-// isPlaygroundManifestPath reports whether the manifest sits under a playground or sample directory.
+// isPlaygroundManifestPath reports whether the manifest sits under a playground or sample directory. Pass it
+// projectPath, so a checkout under a samples/ folder is not one.
 func isPlaygroundManifestPath(path string) bool {
 	for _, segment := range strings.Split(filepath.ToSlash(path), "/") {
 		switch strings.ToLower(segment) {

@@ -440,10 +440,10 @@ func nscDecodeBase64(s string) ([]byte, bool) {
 }
 
 // nscConfigFiles lists the res/xml files next to a manifest; the main manifest also covers source sets without a manifest.
-func nscConfigFiles(manifestPath string) []string {
+func nscConfigFiles(ctx *api.Context, manifestPath string) []string {
 	dir := filepath.Dir(manifestPath)
 	roots := []string{dir}
-	if filepath.Base(dir) == "main" && filepath.Base(filepath.Dir(dir)) == "src" {
+	if projectFolderName(ctx, dir) == "main" && projectFolderName(ctx, filepath.Dir(dir)) == "src" {
 		siblings, _ := os.ReadDir(filepath.Dir(dir))
 		for _, e := range siblings {
 			other := filepath.Join(filepath.Dir(dir), e.Name())
@@ -475,7 +475,7 @@ func nscRun(ctx *api.Context, issue string) {
 	if m == nil || m.Path == "" {
 		return
 	}
-	for _, path := range nscConfigFiles(m.Path) {
+	for _, path := range nscConfigFiles(ctx, m.Path) {
 		data, err := os.ReadFile(path)
 		if err != nil || !strings.Contains(string(data), "network-security-config") {
 			continue

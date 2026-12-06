@@ -630,6 +630,8 @@ func (s *Server) loadConfigAndBuildDispatcher() {
 
 	// Load config if found
 	var loaded *config.Config
+	// A reload with no krit.yml left in the workspace root clears the stale config.
+	noConfigFile := configPath == ""
 	if configPath != "" {
 		cfg, err := config.LoadConfig(configPath)
 		if err != nil {
@@ -657,6 +659,8 @@ func (s *Server) loadConfigAndBuildDispatcher() {
 	s.analyzeMu.Lock()
 	if loaded != nil {
 		s.cfg = loaded
+	} else if noConfigFile {
+		s.cfg = nil
 	}
 	// The active rule set below reads the workspace config's rule state.
 	s.applyConfigLocked(s.cfg)
@@ -836,6 +840,18 @@ func (s *Server) rootAnalyzerLocked(path string) (*pipeline.SingleFileAnalyzer, 
 	s.rootAnalyzers[root] = a
 	s.rootCfgs[root] = cfg
 	return a, cfg
+}
+
+// configForPath returns the config the diagnostics of the document at path
+// run under, so hover shows the severity the diagnostic used.
+func (s *Server) configForPath(path string) *config.Config {
+	s.analyzeMu.Lock()
+	defer s.analyzeMu.Unlock()
+	if s.analyzer == nil {
+		return s.cfg
+	}
+	_, cfg := s.rootAnalyzerLocked(path)
+	return cfg
 }
 
 // rootConfigLocked loads the krit.yml of a marked root other than the
@@ -1187,7 +1203,7 @@ func (s *Server) handleHover(req *Request) {
 	var sections []string
 	matched := hoverFindingRows(&columns, doc.Content, params.Position)
 	if len(matched) > 0 {
-		sections = append(sections, formatHoverColumns(&columns, matched, s.cfg))
+		sections = append(sections, formatHoverColumns(&columns, matched, s.configForPath(uriToPath(uri))))
 	}
 
 	if section := s.oracleHoverSection(uri, params.Position); section != "" {

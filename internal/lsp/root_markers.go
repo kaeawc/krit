@@ -105,6 +105,11 @@ func (s *Server) rootsChanged(dirs map[string]bool) {
 	}
 	s.docsMu.Unlock()
 
+	// The workspace folder's own krit.yml or marker changed: reload its config before the analyzers are rebuilt.
+	if s.rootURI != "" && dirs[filepath.Clean(uriToPath(s.rootURI))] {
+		s.loadConfigAndBuildDispatcher()
+	}
+
 	s.analyzeMu.Lock()
 	before := make(map[string]*pipeline.SingleFileAnalyzer, len(docs))
 	for _, d := range docs {

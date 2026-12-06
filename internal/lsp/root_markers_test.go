@@ -316,3 +316,76 @@ func TestRegistryReadersDoNotRaceConfigReapply(t *testing.T) {
 	close(stop)
 	wg.Wait()
 }
+
+// hoverAt returns the hover text of the first line of the open document uri.
+func hoverAt(t *testing.T, s *Server, out *syncBuffer, uri string) string {
+	t.Helper()
+	before := len(out.Bytes())
+	params, _ := json.Marshal(HoverParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: Position{Line: 0, Character: 9}})
+	s.handleMessage(&Request{JSONRPC: "2.0", ID: 7, Method: "textDocument/hover", Params: params})
+	return string(out.Bytes()[before:])
+}
+
+// Hover shows the severity of the document's own root config, as its
+// diagnostic does, not the workspace config's.
+func TestHoverSeverityUsesDocumentRootConfig(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "ws")
+	wsPath, wsContent := writeRootedProject(t, workspace)
+	writeKritYML(t, workspace, "naming:\n  InvalidPackageDeclaration:\n    severity: warning\n")
+	// A document outside the workspace folder, in a root with its own krit.yml.
+	alphaDir := filepath.Join(t.TempDir(), "alpha")
+	alphaPath, alphaContent := writeRootedProject(t, alphaDir)
+	writeKritYML(t, alphaDir, "naming:\n  InvalidPackageDeclaration:\n    severity: error\n")
+
+	s := newRootTestServer(t, workspace)
+	out := newSyncBuffer()
+	s.writer = out
+	alphaURI := openRootTestDoc(s, alphaPath, alphaContent)
+	wsURI := openRootTestDoc(s, wsPath, wsContent)
+	s.analyzeAndPublish(alphaURI, alphaContent)
+	s.analyzeAndPublish(wsURI, wsContent)
+
+	if got := hoverAt(t, s, out, alphaURI); !strings.Contains(got, "current: error") {
+		t.Fatalf("alpha hover = %s, want current: error", got)
+	}
+	if got := hoverAt(t, s, out, wsURI); !strings.Contains(got, "current: warning") {
+		t.Fatalf("workspace document hover = %s, want current: warning", got)
+	}
+}
+
+// Saving the workspace folder's own krit.yml reloads it before re-publishing.
+func TestDidSaveWorkspaceKritYMLReloadsWorkspaceConfig(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "ws")
+	path, content := writeRootedProject(t, workspace)
+	cfgPath := writeKritYML(t, workspace, disableInvalidPackage)
+
+	s := newRootTestServer(t, workspace)
+	out := newSyncBuffer()
+	s.writer = out
+	uri := openRootTestDoc(s, path, content)
+	if _, cols, ok := s.analyzeGo(uri, content); !ok || hasRule(cols, "InvalidPackageDeclaration") {
+		t.Fatal("fixture: the workspace krit.yml turns InvalidPackageDeclaration off")
+	}
+
+	writeKritYML(t, workspace, "naming:\n  InvalidPackageDeclaration:\n    active: true\n")
+	params, _ := json.Marshal(DidSaveTextDocumentParams{TextDocument: TextDocumentIdentifier{URI: pathToURI(cfgPath)}})
+	s.handleMessage(&Request{JSONRPC: "2.0", Method: "textDocument/didSave", Params: params})
+	if r, ok := publishedRules(t, out.Bytes(), uri); !ok || !containsRule(r, "InvalidPackageDeclaration") {
+		t.Fatalf("re-published rules = %v (sent %v), want InvalidPackageDeclaration after re-enabling it", r, ok)
+	}
+
+	// Removing the file returns to the defaults.
+	if err := os.Remove(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	s.handleMessage(watchedFilesRequest(t, FileEvent{URI: pathToURI(cfgPath), Type: FileChangeDeleted}))
+	s.analyzeMu.Lock()
+	stale := s.cfg != nil
+	s.analyzeMu.Unlock()
+	if stale {
+		t.Fatal("after deleting the workspace krit.yml its config is still loaded")
+	}
+	if _, cols, ok := s.analyzeGo(uri, content); !ok || !hasRule(cols, "InvalidPackageDeclaration") {
+		t.Fatal("after deleting the workspace krit.yml the default rules should apply")
+	}
+}

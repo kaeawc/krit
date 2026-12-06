@@ -379,6 +379,12 @@ func TestDidSaveWorkspaceKritYMLReloadsWorkspaceConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.handleMessage(watchedFilesRequest(t, FileEvent{URI: pathToURI(cfgPath), Type: FileChangeDeleted}))
+	s.analyzeMu.Lock()
+	stale := s.cfg != nil
+	s.analyzeMu.Unlock()
+	if stale {
+		t.Fatal("after deleting the workspace krit.yml its config is still loaded")
+	}
 	if _, cols, ok := s.analyzeGo(uri, content); !ok || !hasRule(cols, "InvalidPackageDeclaration") {
 		t.Fatal("after deleting the workspace krit.yml the default rules should apply")
 	}

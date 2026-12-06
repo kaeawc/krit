@@ -112,7 +112,8 @@ porting, or broadening a rule:
   `TestFindingsIgnoreFoldersAboveTheProjectRoot` scans one tree at two roots
   and fails when a rule's findings differ, and `TestRulePathHeuristicsReadProjectPath`
   flags raw-path reads; a deliberate absolute-path read takes a
-  `// rawpath-ok: <reason>` comment.
+  `// rawpath-ok: <reason>` comment on the raw-path argument's line or the
+  line directly above it.
 - Stop body walks at real scope boundaries such as nested functions, lambdas,
   anonymous functions, classes/objects, and local declarations that can shadow
   names.

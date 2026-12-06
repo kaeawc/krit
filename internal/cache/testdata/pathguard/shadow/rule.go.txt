@@ -1,0 +1,14 @@
+package rules
+
+import "strings"
+
+// An inner declaration that shadows p ends with its block, so the outer p,
+// which holds the raw path, is still read by the final check.
+func shadowedRawPath(file *File, enabled bool) bool {
+	p := file.Path
+	if enabled {
+		var p = ""
+		_ = p
+	}
+	return strings.Contains(p, "/test/")
+}

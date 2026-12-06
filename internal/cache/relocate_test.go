@@ -284,6 +284,7 @@ func TestRawPathHeuristicScanCatchesEachPattern(t *testing.T) {
 		"unanchored": 1, // strings.Contains(path, "sample")
 		"srcpath":    1, // src.Path
 		"separator":  1, // string(filepath.Separator) + "mocks" + ...
+		"shadow":     1, // p := file.Path; { var p = "" }; strings.Contains(p, "/test/")
 		"clean":      0,
 	}
 	for name, want := range cases {
@@ -610,10 +611,60 @@ func rawPathHeuristicFindings(t *testing.T, root string, requireHelpers bool) []
 				}
 			}
 		}
+		// binding is a local's state before a nested scope declared a name
+		// that shadows it; frames restore it when the scope ends, so an
+		// inner `p := ""` or `marker := "/fixtures/"` does not leak out.
+		type binding struct {
+			val, dir, seg, hasLit bool
+			lit                   string
+		}
+		type frame struct {
+			node  ast.Node
+			saved map[string]binding
+		}
+		var nodes []ast.Node
+		var frames []*frame
+		declare := func(name string) {
+			if len(frames) == 0 {
+				return
+			}
+			top := frames[len(frames)-1]
+			if _, ok := top.saved[name]; ok {
+				return
+			}
+			lit, hasLit := sc.lits[name]
+			top.saved[name] = binding{val: sc.vals[name], dir: sc.dirs[name], seg: sc.segs[name], lit: lit, hasLit: hasLit}
+		}
 		ast.Inspect(body, func(n ast.Node) bool {
+			if n == nil {
+				ended := nodes[len(nodes)-1]
+				nodes = nodes[:len(nodes)-1]
+				if len(frames) > 0 && frames[len(frames)-1].node == ended {
+					for name, b := range frames[len(frames)-1].saved {
+						sc.vals[name], sc.dirs[name], sc.segs[name] = b.val, b.dir, b.seg
+						if b.hasLit {
+							sc.lits[name] = b.lit
+						} else {
+							delete(sc.lits, name)
+						}
+					}
+					frames = frames[:len(frames)-1]
+				}
+				return true
+			}
+			nodes = append(nodes, n)
+			switch n.(type) {
+			case *ast.BlockStmt, *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.CaseClause, *ast.FuncLit:
+				if n != body {
+					frames = append(frames, &frame{node: n, saved: map[string]binding{}})
+				}
+			}
 			switch v := n.(type) {
 			case *ast.RangeStmt: // for _, seg := range segments
 				if id, ok := v.Value.(*ast.Ident); ok {
+					if v.Tok == token.DEFINE {
+						declare(id.Name)
+					}
 					assign(id.Name, &ast.IndexExpr{X: v.X})
 					if x, ok := v.X.(*ast.Ident); ok {
 						if s, ok := sc.lits[x.Name]; ok {
@@ -625,14 +676,20 @@ func rawPathHeuristicFindings(t *testing.T, root string, requireHelpers bool) []
 				if len(v.Rhs) == len(v.Lhs) {
 					for i, lhs := range v.Lhs {
 						if id, ok := lhs.(*ast.Ident); ok {
+							if v.Tok == token.DEFINE {
+								declare(id.Name)
+							}
 							assign(id.Name, v.Rhs[i])
 						}
 					}
 				}
 			case *ast.ValueSpec: // var marker = "/test/" or const marker = ...
 				for i, id := range v.Names {
+					declare(id.Name)
 					if i < len(v.Values) {
 						assign(id.Name, v.Values[i])
+					} else {
+						assign(id.Name, &ast.BasicLit{Kind: token.STRING, Value: `""`})
 					}
 				}
 			case *ast.BinaryExpr:

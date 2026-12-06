@@ -29,3 +29,14 @@ func cleanChecks(ctx *Context, file *File, root string) bool {
 	absolute := strings.Contains(file.Path, "/configured/")
 	return inSrc || inSample || values || fixture || sep || script || kotlin || todo || empty || absolute
 }
+
+// The nested marker shadows the outer one only inside its block, so the
+// extension check below reads ".kt", not a folder name.
+func nestedMarker(file *File, enabled bool) bool {
+	marker := ".kt"
+	if enabled {
+		marker := "/fixtures/"
+		_ = marker
+	}
+	return strings.HasSuffix(file.Path, marker)
+}

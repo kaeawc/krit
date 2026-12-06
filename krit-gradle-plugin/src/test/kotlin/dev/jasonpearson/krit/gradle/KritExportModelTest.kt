@@ -725,6 +725,125 @@ class KritExportModelTest {
         assertFalse(File(root, "build/classes/kotlin/jvm/main").exists())
     }
 
+    // #2049: a file dependency mapped from a task's output cannot be listed before the task ran. The
+    // KMP test classpath leaves the project's own outputs out before resolution, so building the task
+    // graph lists no files, and the jar is built and exported, as on the main classpath.
+    @Test
+    fun `KMP test classpath exports a file dependency mapped from a task output`() {
+        val root = File(directory, "kmp-listed-jar").also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"kmp-listed-jar\"\n")
+        File(root, "build.gradle.kts").writeText("plugins { id(\"org.jetbrains.kotlin.multiplatform\"); id(\"dev.jasonpearson.krit\") }\n")
+        File(root, "libs/local.jar").also { it.parentFile.mkdirs() }.writeBytes(byteArrayOf())
+        // The runs delete outputs between them, which a file-system watcher can miss.
+        val args = arrayOf("-PfakeOwnOutputs", "-PfakeListedJar", "--no-watch-fs")
+        val graph = runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
+            "kritExportModel", "--dry-run", *args)
+        assertFalse(Regex(":compile\\w* SKIPPED").containsMatchIn(graph.output), graph.output)
+        assertTrue(graph.output.contains(":listedJar SKIPPED"), graph.output)
+        assertTrue(graph.output.contains(":vendorJar SKIPPED"), graph.output)
+        for (run in listOf("plain", "store", "reuse", "isolated")) {
+            File(root, ".krit/gradle-model").deleteRecursively()
+            File(root, "build/listed").deleteRecursively()
+            val cc = when (run) {
+                "plain" -> emptyArray()
+                "isolated" -> arrayOf("--configuration-cache", "-Dorg.gradle.isolated-projects=true")
+                else -> arrayOf("--configuration-cache")
+            }
+            val result = runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
+                "kritExportModel", *args, *cc)
+            assertEquals(run == "reuse", result.output.contains("Reusing configuration cache."), result.output)
+            assertFalse(Regex("> Task :compile\\w*").containsMatchIn(result.output), result.output)
+            assertTrue(File(root, ".krit/gradle-model/_root.json").isFile, "$run: ${result.output}")
+            val sets = sourceSets(File(root, ".krit/gradle-model/_root.json"))
+            val listed = File(root, "build/listed/listed.jar").canonicalPath
+            for (name in listOf("jvmTest", "jvmMain")) {
+                val classpath = sets.single { it["name"] == name }["classpath"] as List<*>
+                assertTrue(classpath.contains(listed), "$run $name: $classpath")
+            }
+            assertTrue(File(listed).isFile, run)
+        }
+        assertFalse(File(root, "build/classes/kotlin/jvm/main").exists())
+    }
+
+    // #2049 review: KGP adds the stdlib through withDependencies on a parent of the test compile
+    // classpath. The copy without own outputs must run that action, or the export misses the stdlib.
+    @Test
+    fun `KMP test classpath keeps a dependency a parent configuration adds through withDependencies`() {
+        val root = File(directory, "kmp-parent-action").also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"kmp-parent-action\"\n")
+        File(root, "build.gradle.kts").writeText(
+            "plugins { id(\"org.jetbrains.kotlin.multiplatform\"); id(\"dev.jasonpearson.krit\") }\n" +
+                "repositories { maven { url = uri(\"repo\") } }\n")
+        val dir = File(root, "repo/ex/stdlib/1.0").also { it.mkdirs() }
+        File(dir, "stdlib-1.0.pom").writeText("<project><modelVersion>4.0.0</modelVersion><groupId>ex</groupId>" +
+            "<artifactId>stdlib</artifactId><version>1.0</version></project>")
+        File(dir, "stdlib-1.0.jar").writeBytes(byteArrayOf())
+        File(root, "libs/local.jar").also { it.parentFile.mkdirs() }.writeBytes(byteArrayOf())
+        val stdlib = File(dir, "stdlib-1.0.jar").canonicalPath
+        for (cc in listOf(emptyArray(), arrayOf("--configuration-cache"))) {
+            File(root, ".krit/gradle-model").deleteRecursively()
+            val result = runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
+                "kritExportModel", "-PfakeOwnOutputs", "-PfakeStdlib", "--no-watch-fs", *cc)
+            val sets = sourceSets(File(root, ".krit/gradle-model/_root.json"))
+            val classpath = sets.single { it["name"] == "jvmTest" }["classpath"] as List<*>
+            assertTrue(classpath.contains(stdlib), "${cc.toList()}: $classpath\n${result.output}")
+        }
+    }
+
+    // #2049: leaving own outputs out before resolution exports the same classpaths, in the same order,
+    // as leaving them out of the resolved files did. Main classpaths keep their own-output entries.
+    @Test
+    fun `KMP classpaths match the export from before own outputs were filtered before resolution`() {
+        fun export(name: String, vararg args: String): Map<String, List<String>> {
+            val root = File(directory, name).also { it.mkdirs() }
+            File(root, "settings.gradle.kts").writeText("rootProject.name = \"$name\"\n")
+            File(root, "build.gradle.kts").writeText(
+                if ("-PfakeAndroidKmpLibrary" in args)
+                    "plugins { id(\"org.jetbrains.kotlin.multiplatform\"); id(\"com.android.kotlin.multiplatform.library\"); id(\"dev.jasonpearson.krit\") }\n"
+                else "plugins { id(\"org.jetbrains.kotlin.multiplatform\"); id(\"dev.jasonpearson.krit\") }\n")
+            // Module dependencies whose versions a forced version and a constraint decide, so the
+            // copy must resolve with the configuration's strategy and constraints.
+            File(root, "build.gradle.kts").appendText("""
+                repositories { maven { url = uri("repo") } }
+                dependencies {
+                    "jvmTestCompileClasspath"("ex:alpha:1.0")
+                    "jvmTestCompileClasspath"("ex:beta:1.0")
+                    constraints { "jvmTestCompileClasspath"("ex:beta:2.0") }
+                    "jvmMainCompileClasspath"("ex:alpha:1.0")
+                }
+                configurations.named("jvmTestCompileClasspath") { resolutionStrategy.force("ex:alpha:2.0") }
+            """.trimIndent())
+            for (module in listOf("alpha", "beta")) for (version in listOf("1.0", "2.0")) {
+                val dir = File(root, "repo/ex/$module/$version").also { it.mkdirs() }
+                File(dir, "$module-$version.pom").writeText("<project><modelVersion>4.0.0</modelVersion><groupId>ex</groupId>" +
+                    "<artifactId>$module</artifactId><version>$version</version></project>")
+                File(dir, "$module-$version.jar").writeBytes(byteArrayOf())
+            }
+            File(root, "android.jar").writeBytes(byteArrayOf())
+            File(root, "libs/local.jar").also { it.parentFile.mkdirs() }.writeBytes(byteArrayOf())
+            File(root, "libs/mixed.jar").writeBytes(byteArrayOf())
+            runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform", "kritExportModel", *args)
+            val prefix = root.canonicalPath + File.separator
+            return sourceSets(File(root, ".krit/gradle-model/_root.json")).associate { set ->
+                "${set["platform"]}:${set["name"]}" to (set["classpath"] as List<*>).map { it.toString().removePrefix(prefix) }
+            }
+        }
+        // Captured from the export at 025902928, which removed own outputs after resolution.
+        val main = "jvm:jvmMain" to listOf("repo/ex/alpha/1.0/alpha-1.0.jar")
+        val modules = listOf("repo/ex/alpha/2.0/alpha-2.0.jar", "repo/ex/beta/2.0/beta-2.0.jar")
+        val test = listOf("build/vendor/vendor.jar", "libs/local.jar") + modules
+        assertEquals(mapOf(
+            "own" to mapOf(main, "jvm:jvmTest" to test),
+            "mixed" to mapOf(main, "jvm:jvmTest" to listOf("build/vendor/vendor.jar", "libs/local.jar", "libs/mixed.jar") + modules),
+            "android" to mapOf(main, "jvm:jvmTest" to test,
+                "android:androidMain" to emptyList(), "android:androidHostTest" to emptyList(), "android:androidDeviceTest" to emptyList()),
+        ), mapOf(
+            "own" to export("parity-own", "-PfakeOwnOutputs"),
+            "mixed" to export("parity-mixed", "-PfakeOwnOutputs", "-PfakeMixedOwnOutputs"),
+            "android" to export("parity-android", "-PfakeAndroidKmpLibrary", "-PfakeAndroidKmpTests", "-PfakeOwnOutputs"),
+        ))
+    }
+
     @Test
     fun `KMP Android compilations keep Android model facts without duplicate variants`() {
         val root = File(directory, "kmp-android").also { it.mkdirs() }

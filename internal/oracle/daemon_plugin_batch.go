@@ -40,7 +40,10 @@ type PluginPayloads struct {
 
 // PluginSessionRequest is what OpenPluginSession uploads once per run.
 type PluginSessionRequest struct {
-	Jars        []string
+	Jars []string
+	// JarDigests is the SHA-256 of each jar the caller keyed its results on, "" to skip one. krit-fir fails the
+	// request when a jar's bytes differ; an older krit-fir ignores it.
+	JarDigests  []string
 	RuleIDs     []string
 	RuleConfigs map[string]map[string]interface{}
 	Payloads    PluginPayloads
@@ -74,6 +77,9 @@ func (d *Daemon) OpenPluginSession(req PluginSessionRequest) (string, error) {
 	params := map[string]interface{}{
 		"jars":    AbsolutePaths(req.Jars),
 		"ruleIds": req.RuleIDs,
+	}
+	if len(req.JarDigests) > 0 {
+		params["jarDigests"] = req.JarDigests
 	}
 	if len(req.RuleConfigs) > 0 {
 		params["ruleConfigs"] = req.RuleConfigs

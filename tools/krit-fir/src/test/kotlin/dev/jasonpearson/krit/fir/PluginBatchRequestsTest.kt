@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.jar.Attributes
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
@@ -141,15 +142,63 @@ class PluginBatchRequestsTest {
         assertEquals(1, PluginRuleRegistry.descriptorsForJars(listOf(jar.absolutePath)).size)
     }
 
+    @Test
+    fun duplicateRuleIdGoesToTheLastRequestedJarAfterAReload() {
+        val a = buildJar("DupRule", messageRule("DupRule", "from A1"), jarName = "a")
+        val b = buildJar("DupRule", messageRule("DupRule", "from B"), jarName = "b")
+        val first = open(listOf(a, b), payloads = "")
+        assertTrue(""""message":"from B"""" in batch(first, listOf("/src/A.kt" to "val a = 1\n")))
+
+        buildJar("DupRule", messageRule("DupRule", "from A2"), jarName = "a")
+        val reloaded = batch(open(listOf(a, b), payloads = ""), listOf("/src/A.kt" to "val a = 1\n"))
+        assertTrue(""""message":"from B"""" in reloaded, reloaded)
+
+        PluginRuleRegistry.resetForTesting()
+        val cold = batch(open(listOf(a, b), payloads = ""), listOf("/src/A.kt" to "val a = 1\n"))
+        assertTrue(""""message":"from B"""" in cold, cold)
+        assertEquals(findingMessages(cold), findingMessages(reloaded))
+    }
+
+    @Test
+    fun jarMatchingTheExpectedDigestOpensASession() {
+        val jar = buildJar("VersionRule", messageRule("VersionRule", "rules v1"))
+        val sessionId = open(listOf(jar), payloads = "", digests = listOf(sha256(jar)))
+        assertTrue(""""message":"rules v1"""" in batch(sessionId, listOf("/src/A.kt" to "val a = 1\n")))
+    }
+
+    @Test
+    fun jarChangedSinceItWasFingerprintedFailsTheSession() {
+        val jar = buildJar("VersionRule", messageRule("VersionRule", "rules v1"))
+        val fingerprinted = sha256(jar)
+        buildJar("VersionRule", messageRule("VersionRule", "rules v2"))
+
+        val response = respond(openRequest(listOf(jar), payloads = "", digests = listOf(fingerprinted)))
+
+        assertTrue(""""error":"plugin jar changed after krit fingerprinted it""" in response, response)
+        assertFalse(""""sessionId"""" in response, response)
+        assertEquals(emptyList(), PluginRuleRegistry.descriptorsForJars(listOf(jar.absolutePath)))
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────
 
-    private fun open(jars: List<File>, payloads: String): String {
-        val jarList = jars.joinToString(",") { "\"${it.absolutePath}\"" }
-        val response = respond("""{"id":1,"method":"openPluginSession","params":{"jars":[$jarList]$payloads}}""")
+    private fun open(jars: List<File>, payloads: String, digests: List<String>? = null): String {
+        val response = respond(openRequest(jars, payloads, digests))
         val id = Regex(""""sessionId":"([^"]+)"""").find(response)?.groupValues?.get(1)
         assertNotNull(id, response)
         return id
     }
+
+    private fun openRequest(jars: List<File>, payloads: String, digests: List<String>? = null): String {
+        val jarList = jars.joinToString(",") { "\"${it.absolutePath}\"" }
+        val digestList = digests?.let { list -> ""","jarDigests":[${list.joinToString(",") { "\"$it\"" }}]""" }.orEmpty()
+        return """{"id":1,"method":"openPluginSession","params":{"jars":[$jarList]$digestList$payloads}}"""
+    }
+
+    private fun sha256(file: File): String =
+        MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+
+    private fun findingMessages(response: String): List<String> =
+        Regex(""""message":"([^"]+)"""").findAll(response).map { it.groupValues[1] }.toList()
 
     private fun batch(sessionId: String, files: List<Pair<String, String>>, threads: Int = 2): String {
         val body = files.joinToString(",") { (path, source) -> """{"path":${jsonStr(path)},"source":${jsonStr(source)}}""" }
@@ -224,7 +273,7 @@ class PluginBatchRequestsTest {
         }
     """.trimIndent()
 
-    private fun buildJar(ruleId: String, source: String): File {
+    private fun buildJar(ruleId: String, source: String, jarName: String = ruleId): File {
         val srcDir = tmp.resolve("gen-$ruleId-src").toFile().apply { mkdirs() }
         val outDir = tmp.resolve("gen-$ruleId-out").toFile().apply { mkdirs() }
         val sourceFile = srcDir.resolve("$ruleId.kt").apply { writeText(source) }
@@ -242,7 +291,7 @@ class PluginBatchRequestsTest {
         )
         check(exit.code == 0) { "K2 compilation failed for $ruleId: $exit" }
         val classPath = "dev/jasonpearson/krit/fir/batchrules/$ruleId.class"
-        val jarFile = tmp.resolve("$ruleId.jar").toFile()
+        val jarFile = tmp.resolve("$jarName.jar").toFile()
         val manifest = Manifest().apply {
             mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
             mainAttributes.putValue("Krit-SDK-Version", SdkCompatibility.DAEMON_SDK_VERSION)

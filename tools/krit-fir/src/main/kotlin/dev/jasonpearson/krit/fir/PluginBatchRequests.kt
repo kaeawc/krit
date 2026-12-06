@@ -25,7 +25,7 @@ private const val MAX_PLUGIN_BATCH_THREADS = 16
  * options and project payloads for the scan's `analyzePluginFiles` batches.
  */
 internal fun handleOpenPluginSession(request: CheckRequest): String = try {
-    PluginRuleRegistry.load(request.pluginJars)
+    PluginRuleRegistry.load(request.pluginJars, request.pluginJarDigests)
     val contexts = PluginRuleRunner.ProjectContexts.of(request.projectPayloads)
     val id = PluginSessions.open(PluginSession(request.ruleIds, request.ruleConfigs, contexts))
     PluginResponse.buildOpenSession(request.id, id)

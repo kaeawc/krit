@@ -9,6 +9,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/experiment"
 	"github.com/kaeawc/krit/internal/firchecks"
+	"github.com/kaeawc/krit/internal/gradlemodel"
 	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/pipeline"
 	"github.com/kaeawc/krit/internal/rules"
@@ -86,10 +87,12 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 	onlyScope, excludeScope, _ := parseScopeFlags(r.f)
 	customJars := parseCustomRuleJars(*r.f.CustomRuleJars)
 	var customClasspath, customSourceDirs []string
+	var customKotlin gradlemodel.KotlinSettings
 	if len(customJars) > 0 {
 		// What the custom-rule daemon compiles with (runOracleIndex starts it with these).
 		customClasspath = effectiveOracleClasspath(r.f.modelClasspath, r.cfg)
 		customSourceDirs = customRuleSourceDirs(r.f.modelSourceDirs, r.paths)
+		customKotlin = r.f.modelKotlin
 	}
 	return pipeline.ProjectInput{
 		Args: pipeline.ProjectArgs{
@@ -118,6 +121,7 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 			CustomRuleJars:       customJars,
 			CustomRuleClasspath:  customClasspath,
 			CustomRuleSourceDirs: customSourceDirs,
+			CustomRuleKotlin:     customKotlin,
 			OnlyScope:            onlyScope,
 			ExcludeScope:         excludeScope,
 			TargetedResolution:   r.depthPreset == DepthThorough,

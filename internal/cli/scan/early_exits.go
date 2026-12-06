@@ -574,7 +574,7 @@ func listPluginRuleDescriptors(customRuleJars []string, paths []string) []oracle
 		os.Exit(2)
 	}
 	defer d.Close()
-	list, err := d.ListPlugins(customRuleJars)
+	list, err := d.ListPlugins(customRuleJars, nil)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: custom-rule plugins: %v\n", err)
 		os.Exit(2)

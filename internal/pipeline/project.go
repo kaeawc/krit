@@ -133,6 +133,11 @@ type ProjectArgs struct {
 	// findings bundle when CustomRuleJars is set; nothing else reads them.
 	CustomRuleClasspath  []string
 	CustomRuleSourceDirs []string
+	// CustomRuleKotlin is the Kotlin compiler settings of that compile, read the same way.
+	CustomRuleKotlin gradlemodel.KotlinSettings
+	// customRuleJarTokens pins the jars' content hashes for one run, so the findings bundle key and the digests
+	// krit-fir checks name the same bytes.
+	customRuleJarTokens []string
 	// OnlyScope and ExcludeScope mirror --only-scope and --exclude-scope for
 	// the custom rules (rules.PluginRuleScope); ActiveRules is already
 	// filtered by them. Nil sets filter nothing.
@@ -850,6 +855,7 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 	api.ResetXMLLineCache()
 	in.Args.ActiveRules = api.ResolveActiveRulesAtDepth(in.Args.ActiveRules, in.Args.TargetedResolution)
 	args := in.Args
+	args.customRuleJarTokens = customRuleJarTokens(args.CustomRuleJars)
 	if in.Host.PreparseBundleShortcut {
 		if res, ok := preparseBundleAnalysis(args, in.Host); ok {
 			return res, nil
@@ -962,7 +968,7 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 	}
 	emitProjectAnalysisDiagnostics(host.Reporter, crossFileResult.Stats.Errors, dispatchResult.Stats.Errors, parseResult.ParseErrors)
 	kotlinPluginStart := time.Now()
-	pluginCacheable, err := runKotlinPluginRulesAndMerge(ctx, args, host, indexResult, &crossFileResult, bundleHit)
+	pluginSkip, err := runKotlinPluginRulesAndMerge(ctx, args, host, indexResult, &crossFileResult, bundleHit)
 	if err != nil {
 		return ProjectAnalysisResult{}, err
 	}
@@ -989,7 +995,7 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 			return loadBundleManifest(host, key)
 		})
 		manifest := buildDeltaManifest(manifestData, runFP)
-		skipReason := bundleSaveSkipReason(len(crossFileResult.Stats.Errors), pluginCacheable)
+		skipReason := bundleSaveSkipReason(len(crossFileResult.Stats.Errors), pluginSkip)
 		findingsCacheable := skipReason == ""
 		// Update the in-memory mirrors synchronously so the next analyze
 		// reuses them no matter when the disk write lands. The disk write
@@ -1046,15 +1052,12 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 }
 
 // bundleSaveSkipReason names why a run's findings must not be saved to the findings bundle, "" when they may be:
-// a recovered rule panic or a custom rule that could not check a file leaves them partial.
-func bundleSaveSkipReason(ruleErrors int, pluginCacheable bool) string {
-	switch {
-	case ruleErrors > 0:
+// a recovered rule panic leaves them partial, and pluginSkip is runKotlinPluginRulesAndMerge's reason.
+func bundleSaveSkipReason(ruleErrors int, pluginSkip string) string {
+	if ruleErrors > 0 {
 		return "recovered rule panic"
-	case !pluginCacheable:
-		return "custom rule file error"
 	}
-	return ""
+	return pluginSkip
 }
 
 func startPendingFindingsPass(ctx context.Context, start func(context.Context, ParseResult) (PendingFindingsPass, error), parsed ParseResult) (PendingFindingsPass, error) {

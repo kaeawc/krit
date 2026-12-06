@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kaeawc/krit/internal/buildid"
 	"github.com/kaeawc/krit/internal/config"
+	"github.com/kaeawc/krit/internal/gradlemodel"
 	"github.com/kaeawc/krit/internal/hashutil"
 	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/rules"
@@ -18,15 +21,34 @@ import (
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
-// fakeRuleDaemon is a krit-fir daemon serving one custom rule, Team/Picky, through fakePluginHost.
+// fakeRuleDaemon is a krit-fir daemon serving one custom rule, Team/Picky, through fakePluginHost. Like a krit-fir
+// that predates expected digests, it records them and runs whatever bytes are on disk.
 type fakeRuleDaemon struct {
 	*fakePluginHost
-	listCalls int
+	listCalls   int
+	listDigests [][]string
+	listErr     error
+	beforeList  func() // runs at the start of each listPlugins request
+	duringBatch func() // runs inside each analyzePluginFiles request
 }
 
-func (d *fakeRuleDaemon) ListPlugins([]string) (oracle.ListPluginsResult, error) {
+func (d *fakeRuleDaemon) ListPlugins(_, digests []string) (oracle.ListPluginsResult, error) {
+	if d.beforeList != nil {
+		d.beforeList()
+	}
 	d.listCalls++
+	d.listDigests = append(d.listDigests, digests)
+	if d.listErr != nil {
+		return oracle.ListPluginsResult{}, d.listErr
+	}
 	return oracle.ListPluginsResult{Rules: []oracle.PluginRuleDescriptor{{RuleID: "Team/Picky"}}}, nil
+}
+
+func (d *fakeRuleDaemon) AnalyzePluginFiles(sessionID string, files []oracle.PluginSourceFile, threads int) (oracle.AnalyzePluginFilesResult, error) {
+	if d.duringBatch != nil {
+		d.duringBatch()
+	}
+	return d.fakePluginHost.AnalyzePluginFiles(sessionID, files, threads)
 }
 
 // customRulesProject is a project scanned with one built-in rule and one custom rule jar, run the way the CLI runs
@@ -37,8 +59,10 @@ type customRulesProject struct {
 	cacheRoot string
 	jar       string
 	firJar    string
-	libJar    string // a classpath entry of the custom-rule compile
-	modelSrc  string // a model source root outside the scan path
+	libJar    string   // a classpath entry of the custom-rule compile
+	modelSrc  string   // a model source root outside the scan path
+	extraSrc  []string // more source roots of the custom-rule compile
+	kotlin    gradlemodel.KotlinSettings
 	daemon    *fakeRuleDaemon
 	builtins  *int64
 	rule      *api.Rule
@@ -71,6 +95,9 @@ func newCustomRulesProject(t *testing.T) *customRulesProject {
 	p.writeFile(p.firJar, "krit-fir v1")
 	p.writeFile(p.libJar, "lib v1")
 	p.writeFile(filepath.Join(p.modelSrc, "Shared.kt"), "package shared\n\nfun shared() = 1\n")
+	p.kotlin = gradlemodel.KotlinSettings{Plugins: gradlemodel.CompilerPlugins{
+		Classpath: []string{p.libJar}, Options: []string{"plugin:sample.plugin:mode=a"},
+	}}
 	t.Setenv(oracle.BackendFIR.JarEnvVar(), p.firJar)
 	daemon := p.daemon
 	prev := customRuleDaemonFor
@@ -115,7 +142,8 @@ func (p *customRulesProject) args() ProjectArgs {
 		CustomRuleJars: []string{p.jar},
 		// The scan path is also a source root, so only modelSrc is outside the scan.
 		CustomRuleClasspath:  []string{p.libJar},
-		CustomRuleSourceDirs: []string{filepath.Join(p.dir, "src/main/kotlin"), p.modelSrc},
+		CustomRuleSourceDirs: append([]string{filepath.Join(p.dir, "src/main/kotlin"), p.modelSrc}, p.extraSrc...),
+		CustomRuleKotlin:     p.kotlin,
 		OnlyScope:            p.only,
 		Format:               "json",
 		Version:              "test",
@@ -248,6 +276,14 @@ func TestCustomRuleJars_FingerprintInputsMissTheBundle(t *testing.T) {
 		{"out-of-scan source", func(p *customRulesProject) {
 			p.writeFile(filepath.Join(p.modelSrc, "Shared.kt"), "package shared\n\nfun shared() = 2\n")
 		}},
+		// The custom-rule daemon compiles with the model's Kotlin settings even with the type oracle off.
+		{"model compiler-plugin option", func(p *customRulesProject) {
+			p.kotlin.Plugins.Options = []string{"plugin:sample.plugin:mode=b"}
+		}},
+		// A NEEDS_RESOLVER rule sees the declarations of a root the compile adds, though no file changed.
+		{"in-scan source root added", func(p *customRulesProject) {
+			p.extraSrc = []string{filepath.Join(p.dir, "src/main/kotlin/p")}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -366,5 +402,74 @@ func TestCustomRulesFingerprint_InScanSourceIsNotHashed(t *testing.T) {
 	p.write("src/main/kotlin/A.kt", "package p\n\nclass A2\n")
 	if p.customFingerprint() != before {
 		t.Fatal("editing a source under the scan path moved RunFingerprint.CustomRules")
+	}
+}
+
+// Each jar's SHA-256, the bytes the bundle key hashes, goes to krit-fir with both the load and the session request.
+func TestCustomRuleJars_SendExpectedJarDigests(t *testing.T) {
+	p := newCustomRulesProject(t)
+	p.run()
+	want := []string{buildid.JarToken(p.jar)}
+	if !isSHA256Hex(want[0]) {
+		t.Fatalf("JarToken = %q, want a SHA-256", want[0])
+	}
+	if len(p.daemon.listDigests) != 1 || !reflect.DeepEqual(p.daemon.listDigests[0], want) {
+		t.Fatalf("listPlugins digests = %v, want [%v]", p.daemon.listDigests, want)
+	}
+	if len(p.daemon.opened) != 1 || !reflect.DeepEqual(p.daemon.opened[0].JarDigests, want) {
+		t.Fatalf("openPluginSession digests = %+v, want %v", p.daemon.opened, want)
+	}
+}
+
+// krit-fir refuses a jar whose bytes differ from the expected digest. The run fails and saves nothing.
+func TestCustomRuleJars_KritFirDigestMismatchFailsTheRun(t *testing.T) {
+	p := newCustomRulesProject(t)
+	p.daemon.listErr = errors.New("daemon error: plugin jar changed after krit fingerprinted it")
+	hashutil.ResetDefault()
+	host := ProjectHostState{FindingsBundleStore: scanner.DiskFindingsBundleStore{}, FindingsBundleCacheRoot: p.cacheRoot}
+	if _, err := RunProjectAnalysis(context.Background(), ProjectInput{Args: p.args(), Host: host}); err == nil {
+		t.Fatal("a digest mismatch must fail the run")
+	}
+	p.daemon.listErr = nil
+	if next, ran := p.run(); next.FindingsBundleHit || !ran {
+		t.Fatalf("after a mismatch: hit=%v customRan=%v, want a miss that runs the custom rules", next.FindingsBundleHit, ran)
+	}
+}
+
+// A krit-fir that ignores expected digests runs whatever bytes it reads. A jar replaced after the run was
+// fingerprinted would save those findings under the old bytes' key, which a later run with the old jar would load.
+func TestCustomRuleJars_JarReplacedAfterFingerprintingIsNotCached(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hook func(d *fakeRuleDaemon) *func()
+	}{
+		{"before the rules load", func(d *fakeRuleDaemon) *func() { return &d.beforeList }},
+		{"while the rules run", func(d *fakeRuleDaemon) *func() { return &d.duringBatch }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newCustomRulesProject(t)
+			hook := tc.hook(p.daemon)
+			*hook = func() {
+				p.writeFile(p.jar, "rules v2")
+				*hook = nil
+			}
+			if first, ran := p.run(); first.FindingsBundleHit || !ran {
+				t.Fatalf("first run: hit=%v customRan=%v, want a miss", first.FindingsBundleHit, ran)
+			}
+			p.writeFile(p.jar, "rules v1")
+			if back, ran := p.run(); back.FindingsBundleHit || !ran {
+				t.Fatalf("jar restored after a mid-run swap: hit=%v customRan=%v, want the custom rules to run again", back.FindingsBundleHit, ran)
+			}
+			if warm, ran := p.run(); !warm.FindingsBundleHit || ran {
+				t.Fatalf("warm after a clean run: hit=%v customRan=%v, want a bundle hit", warm.FindingsBundleHit, ran)
+			}
+		})
+	}
+}
+
+func TestSHA256Digests_BlanksTokensThatAreNotDigests(t *testing.T) {
+	tokens := customRuleJarTokens([]string{filepath.Join(t.TempDir(), "missing.jar")})
+	if got := sha256Digests(tokens); !reflect.DeepEqual(got, []string{""}) {
+		t.Fatalf("sha256Digests(%q) = %q, want [\"\"]", tokens, got)
 	}
 }

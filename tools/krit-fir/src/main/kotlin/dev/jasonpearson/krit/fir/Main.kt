@@ -577,7 +577,7 @@ fun handleRequestLine(trimmed: String, session: AnalysisSession, startTime: Long
             }
             "listPlugins" -> {
                 val response = try {
-                    PluginRuleRegistry.load(request.pluginJars)
+                    PluginRuleRegistry.load(request.pluginJars, request.pluginJarDigests)
                     PluginResponse.buildListPlugins(
                         id = request.id,
                         descriptors = PluginRuleRegistry.descriptorsForJars(request.pluginJars),
@@ -683,6 +683,8 @@ data class CheckRequest(
     // Plugin-rule jar paths, from the `"jars"` array in
     // `listPlugins` / `analyzeFile` requests.
     val pluginJars: List<String> = emptyList(),
+    // SHA-256 of each plugin jar as the Go side fingerprinted it, from `"jarDigests"`; "" or absent skips the check.
+    val pluginJarDigests: List<String> = emptyList(),
     // analyzeFile (plugin-rule execution) payload.
     val path: String? = null,
     val source: String? = null,
@@ -831,6 +833,7 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
     val incrementalDir = extractString(json, "incrementalDir")?.takeIf { it.isNotBlank() }
     val rules = extractStringArray(json, "rules") ?: emptyList()
     val pluginJars = extractStringArray(json, "jars") ?: emptyList()
+    val pluginJarDigests = extractStringArray(json, "jarDigests").orEmpty()
     val ruleIds = extractStringArray(json, "ruleIds")
     val path = extractString(json, "path")
     val source = extractString(json, "source")
@@ -843,7 +846,8 @@ fun parseRequest(request: String, liftEmbedded: Boolean = true): CheckRequest {
         jvmTarget = jvmTarget, kotlinArgs = kotlinArgs, compilerPluginClasspath = compilerPluginClasspath,
         compilerPluginOptions = compilerPluginOptions, compilerPluginClasspathPlain = compilerPluginClasspathPlain,
         friendPaths = friendPaths, rules = rules, ruleConfigs = ruleConfigs, testFiles = testFiles,
-        scanPaths = scanPaths, sdkLevels = sdkLevels, pluginJars = pluginJars, path = path, source = source,
+        scanPaths = scanPaths, sdkLevels = sdkLevels, pluginJars = pluginJars, pluginJarDigests = pluginJarDigests,
+        path = path, source = source,
         ruleIds = ruleIds, projectPayloads = payloads, incrementalDir = incrementalDir,
     )
 }
@@ -879,7 +883,7 @@ internal fun handleAnalyzeFile(request: CheckRequest, session: AnalysisSession):
         return """{"id":${request.id},"error":"analyzeFile requires path"}"""
     }
     return try {
-        PluginRuleRegistry.load(request.pluginJars)
+        PluginRuleRegistry.load(request.pluginJars, request.pluginJarDigests)
         val text = request.source ?: try {
             JavaFile(path).readText()
         } catch (t: Throwable) {

@@ -207,27 +207,52 @@ internal object PluginCapabilities {
  */
 internal object PluginRuleRegistry {
 
-    /** One loaded jar: its digest, its class loader (null when it was rejected) and the rule ids it registered. */
-    private class LoadedJar(val digest: String, val loader: URLClassLoader?, val ruleIds: List<String>)
+    /** One loaded jar: its digest, its class loader (null when it was rejected) and the rules it exports. */
+    private class LoadedJar(val digest: String, val loader: URLClassLoader?, val rules: List<LoadedPluginRule>) {
+        val ruleIds: List<String> get() = rules.map { it.descriptor.ruleId }
+    }
 
     private val loadedJars = linkedMapOf<String, LoadedJar>()
     private val rules = linkedMapOf<String, LoadedPluginRule>()
-    private val ruleJar = hashMapOf<String, String>()
     private val diagnostics: MutableList<PluginLoadDiagnostic> = mutableListOf()
 
+    /**
+     * Loads [jars] in order and resolves duplicate rule ids from that order: the last jar that exports an id runs
+     * it, whichever jars were already loaded. An entry of [expectedDigests] is the SHA-256 the caller keyed its
+     * results on; a jar whose bytes differ fails the load with [IllegalStateException]. "" or a missing entry
+     * skips the check.
+     */
     @Synchronized
-    fun load(jars: List<String>) {
-        for (jar in jars) {
-            val file = File(jar).canonicalFile
-            if (!file.isFile) {
-                throw IllegalArgumentException("plugin jar not found: ${file.path}")
+    fun load(jars: List<String>, expectedDigests: List<String> = emptyList()) {
+        val requested = mutableListOf<String>()
+        try {
+            for ((i, jar) in jars.withIndex()) {
+                val file = File(jar).canonicalFile
+                require(file.isFile) { "plugin jar not found: ${file.path}" }
+                val digest = contentDigest(file)
+                val expected = expectedDigests.getOrNull(i).orEmpty()
+                check(expected.isEmpty() || expected.equals(digest, ignoreCase = true)) {
+                    "plugin jar changed after krit fingerprinted it: ${file.path} (sha256 $digest, expected $expected)"
+                }
+                requested.add(file.path)
+                if (loadedJars[file.path]?.digest != digest) {
+                    unload(file.path)
+                    loadedJars[file.path] = loadJar(file, digest)
+                }
             }
-            val digest = contentDigest(file)
-            if (loadedJars[file.path]?.digest == digest) {
-                continue
+        } finally {
+            assignRuleOwners(requested)
+        }
+    }
+
+    /** Registers every loaded jar's rules, the requested jars last and in request order, as a fresh load would. */
+    private fun assignRuleOwners(requested: List<String>) {
+        rules.clear()
+        val order = loadedJars.keys.filter { it !in requested } + requested.distinct()
+        for (path in order) {
+            for (loaded in loadedJars[path]?.rules.orEmpty()) {
+                rules[loaded.descriptor.ruleId] = loaded
             }
-            unload(file.path)
-            loadedJars[file.path] = loadJar(file, digest)
         }
     }
 
@@ -242,7 +267,8 @@ internal object PluginRuleRegistry {
         val staged: List<LoadedPluginRule>
         try {
             staged = stageRules(loader, sdkVersion)
-        } catch (t: Throwable) {
+        } catch (@Suppress("TooGenericExceptionCaught") t: Throwable) {
+            // Rule code can throw any Error (ServiceConfigurationError, LinkageError); close the loader, then rethrow.
             loader.closeQuietly()
             throw t
         }
@@ -262,22 +288,12 @@ internal object PluginRuleRegistry {
             loader.closeQuietly()
             return LoadedJar(digest, null, emptyList())
         }
-        for (loaded in staged) {
-            rules[loaded.descriptor.ruleId] = loaded
-            ruleJar[loaded.descriptor.ruleId] = file.path
-        }
-        return LoadedJar(digest, loader, staged.map { it.descriptor.ruleId })
+        return LoadedJar(digest, loader, staged)
     }
 
-    /** Forget a jar's rules and diagnostics and close its class loader. A rule id another jar now owns is kept. */
+    /** Forget a jar and its diagnostics and close its class loader. [assignRuleOwners] then drops its rules. */
     private fun unload(path: String) {
         val old = loadedJars.remove(path) ?: return
-        for (ruleId in old.ruleIds) {
-            if (ruleJar[ruleId] == path) {
-                rules.remove(ruleId)
-                ruleJar.remove(ruleId)
-            }
-        }
         diagnostics.removeAll { it.jar == path }
         // Closing releases the old jar's zip handle, so the new loader cannot read a cached copy of the old bytes.
         old.loader?.closeQuietly()
@@ -382,7 +398,6 @@ internal object PluginRuleRegistry {
     internal fun resetForTesting() {
         for (jar in loadedJars.values) jar.loader?.closeQuietly()
         loadedJars.clear()
-        ruleJar.clear()
         rules.clear()
         diagnostics.clear()
     }

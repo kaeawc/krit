@@ -343,15 +343,18 @@ type PluginFix struct {
 	Safety      string `json:"safety,omitempty"`
 }
 
-// ListPlugins loads plugin jars into the daemon and returns their descriptors.
-func (d *Daemon) ListPlugins(jars []string) (ListPluginsResult, error) {
+// ListPlugins loads plugin jars into the daemon and returns their descriptors. digests, when set, holds the SHA-256
+// each jar must have (see PluginSessionRequest.JarDigests).
+func (d *Daemon) ListPlugins(jars, digests []string) (ListPluginsResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	requested, spelling := AbsoluteRequestPaths(jars)
-	result, err := d.sendResult("listPlugins", map[string]interface{}{
-		"jars": requested,
-	})
+	params := map[string]interface{}{"jars": requested}
+	if len(digests) > 0 {
+		params["jarDigests"] = digests
+	}
+	result, err := d.sendResult("listPlugins", params)
 	if err != nil {
 		return ListPluginsResult{}, err
 	}

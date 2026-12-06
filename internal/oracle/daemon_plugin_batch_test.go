@@ -94,3 +94,34 @@ func TestAnalyzePluginFilesReportsALostSession(t *testing.T) {
 		t.Fatalf("err = %v, want ErrPluginSessionLost", err)
 	}
 }
+
+// The expected jar digests go with the load and the session request, and are left out when there are none.
+func TestPluginRequestsSendExpectedJarDigests(t *testing.T) {
+	var got []daemonRequest
+	d := pipeDaemon(t, func(req daemonRequest) string {
+		got = append(got, req)
+		if req.Method == openPluginSessionMethod {
+			return fmt.Sprintf(`{"id":%d,"result":{"sessionId":"s"}}`, req.ID)
+		}
+		return fmt.Sprintf(`{"id":%d,"result":{"rules":[]}}`, req.ID)
+	})
+	jar := filepath.Join(t.TempDir(), "rules.jar")
+	if _, err := d.ListPlugins([]string{jar}, []string{"abc"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.OpenPluginSession(PluginSessionRequest{Jars: []string{jar}, JarDigests: []string{"abc"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ListPlugins([]string{jar}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{true, true, false} {
+		digests, ok := got[i].Params["jarDigests"]
+		if ok != want {
+			t.Fatalf("request %d (%s) params = %v, want jarDigests=%v", i, got[i].Method, got[i].Params, want)
+		}
+		if ok && fmt.Sprint(digests) != "[abc]" {
+			t.Errorf("request %d jarDigests = %v, want [abc]", i, digests)
+		}
+	}
+}

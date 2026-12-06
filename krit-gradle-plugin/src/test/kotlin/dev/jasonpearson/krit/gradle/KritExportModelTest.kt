@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.jar.JarOutputStream
 import java.util.jar.JarEntry
@@ -82,13 +83,26 @@ class KritExportModelTest {
     @Test
     fun `model records the Gradle user home its jars come from`() {
         val root = fixture()
-        val home = File(directory, "custom-gradle-home")
-        GradleRunner.create().withProjectDir(root).withPluginClasspath()
-            .withTestKitDir(home)
-            .withArguments(":lib:kritExportModel", "--offline", "--stacktrace").build()
-        @Suppress("UNCHECKED_CAST")
-        val model = JsonSlurper().parse(File(root, ".krit/gradle-model/lib.json")) as Map<String, Any>
-        assertEquals(home.canonicalPath, File(model["gradleUserHome"] as String).canonicalPath)
+        // Keep the home outside @TempDir: its daemon can still write lock files when JUnit cleans up.
+        val home = Files.createTempDirectory("krit-gradle-home").toFile()
+        try {
+            GradleRunner.create().withProjectDir(root).withPluginClasspath()
+                .withTestKitDir(home)
+                .withArguments(":lib:kritExportModel", "--offline", "--stacktrace").build()
+            @Suppress("UNCHECKED_CAST")
+            val model = JsonSlurper().parse(File(root, ".krit/gradle-model/lib.json")) as Map<String, Any>
+            assertEquals(home.canonicalPath, File(model["gradleUserHome"] as String).canonicalPath)
+        } finally {
+            deleteWithRetries(home)
+        }
+    }
+
+    private fun deleteWithRetries(dir: File) {
+        repeat(DELETE_ATTEMPTS) {
+            if (dir.deleteRecursively() || !dir.exists()) return
+            Thread.sleep(DELETE_RETRY_MILLIS)
+        }
+        assertFalse(dir.exists(), "could not delete $dir")
     }
 
     @Test
@@ -1724,3 +1738,6 @@ class KritExportModelTest {
         assertTrue(large.length <= small.length + 3, large)
     }
 }
+
+private const val DELETE_ATTEMPTS = 20
+private const val DELETE_RETRY_MILLIS = 500L

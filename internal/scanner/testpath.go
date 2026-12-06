@@ -110,6 +110,30 @@ func IsTestFileAt(root, path, rel string) bool {
 	return false
 }
 
+// IsConfiguredTestPath reports whether rel = RootRelativePath(root, path)
+// matches a test path marker the config set (the additions or the
+// override), not one of the default markers.
+func IsConfiguredTestPath(root, path, rel string) bool {
+	if !hasConfiguredTestPaths.Load() {
+		return false
+	}
+	slashRel := filepath.ToSlash(rel)
+	testPathMu.RLock()
+	defer testPathMu.RUnlock()
+	for _, marker := range configuredTestPaths {
+		if marker != "" && strings.Contains(slashRel, marker) {
+			return true
+		}
+		if rel == path {
+			continue
+		}
+		if inRoot := RootRelativeMarker(root, marker); inRoot != marker && strings.Contains(slashRel, inRoot) {
+			return true
+		}
+	}
+	return false
+}
+
 // RootRelativeMarker returns a configured path marker spelled as an
 // absolute path inside root in the form RootRelativePath gives paths
 // ("/work/repo/tools/" under root /work/repo is "/tools/"), so the marker

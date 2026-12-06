@@ -207,6 +207,7 @@ func (d DispatchPhase) Run(ctx context.Context, in IndexResult) (DispatchResult,
 	SetDispatcherProjectRoot(dispatcher, in.Paths)
 	dispatcher.SetLibraryFacts(in.LibraryFacts)
 	dispatcher.SetJavaSemanticFacts(in.JavaSemanticFacts)
+	setPerFileModuleGraph(dispatcher, in.ActiveRules, in.Graph)
 	dispatcher.SetRuleTiming(!in.SkipRuleTiming)
 
 	if in.Reporter.VerboseEnabled() {

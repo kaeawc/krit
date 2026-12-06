@@ -12,9 +12,9 @@ import (
 	"github.com/kaeawc/krit/internal/config"
 )
 
-// A project scan records the scanned project's marked root on the shared
-// dispatcher, so rules read the paths relative to it as a CLI scan does, and
-// a later scan of an unmarked tree does not inherit that root (#1834).
+// A project scan uses an analyzer rooted at the scanned project's marked root,
+// so rules read the paths relative to it as a CLI scan does, and a later scan
+// of an unmarked tree does not inherit that root (#1834, #2246).
 func TestAnalyzeProjectSetsDispatcherProjectRoot(t *testing.T) {
 	base := t.TempDir()
 	marked := filepath.Join(base, "marked")
@@ -36,18 +36,18 @@ func TestAnalyzeProjectSetsDispatcherProjectRoot(t *testing.T) {
 	if res := s.analyzeProject(analyzeArgs{Paths: []string{marked}}); res.IsError {
 		t.Fatalf("marked project scan failed: %+v", res)
 	}
-	if got := s.analyzer.Dispatcher.ProjectRoot(); got != marked {
-		t.Fatalf("dispatcher root after a marked project scan = %q, want %q", got, marked)
+	if got := s.analyzerFor([]string{marked}).Dispatcher.ProjectRoot(); got != marked {
+		t.Fatalf("dispatcher root for a marked project scan = %q, want %q", got, marked)
 	}
 	if res := s.analyzeProject(analyzeArgs{Paths: []string{unmarked}}); res.IsError {
 		t.Fatalf("unmarked project scan failed: %+v", res)
 	}
-	if got := s.analyzer.Dispatcher.ProjectRoot(); got != "" {
-		t.Fatalf("dispatcher root after an unmarked project scan = %q, want none", got)
+	if got := s.analyzerFor([]string{unmarked}).Dispatcher.ProjectRoot(); got != "" {
+		t.Fatalf("dispatcher root for an unmarked project scan = %q, want none", got)
 	}
 }
 
-// Code mode records the buffer's marked root too, so on a fresh server a file
+// Code mode uses the buffer's marked root too, so on a fresh server a file
 // of a project checked out under a test/ folder is not taken for a test
 // source, and the result does not depend on whether a project scan ran first
 // (#1834).
@@ -81,11 +81,11 @@ func TestAnalyzeCodeSetsDispatcherProjectRoot(t *testing.T) {
 	if got := analyze(s, path); !strings.Contains(got, "MagicNumber") {
 		t.Fatalf("fresh server, code mode under a test/ ancestor: no MagicNumber finding:\n%s", got)
 	}
-	if got := s.analyzer.Dispatcher.ProjectRoot(); got != root {
-		t.Fatalf("dispatcher root after code mode = %q, want %q", got, root)
+	if got := s.analyzerFor([]string{path}).Dispatcher.ProjectRoot(); got != root {
+		t.Fatalf("dispatcher root for code mode = %q, want %q", got, root)
 	}
 	analyze(s, "")
-	if got := s.analyzer.Dispatcher.ProjectRoot(); got != "" {
-		t.Fatalf("dispatcher root after code mode without a path = %q, want none", got)
+	if got := s.analyzerFor(bufferPaths("")).Dispatcher.ProjectRoot(); got != "" {
+		t.Fatalf("dispatcher root for code mode without a path = %q, want none", got)
 	}
 }

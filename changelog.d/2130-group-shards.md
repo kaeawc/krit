@@ -1,5 +1,5 @@
 ### Added
-- `KRIT_MODULE_SHARDS=groups`, an opt-in mode for `--fir` scans of Gradle builds whose source sets compile with
+- `KRIT_MODULE_SHARDS=groups`, a mode for `--fir` scans of Gradle builds whose source sets compile with
   different settings. Each settings group compiles once on the module worker JVMs, plus one unit with the merged
   session's settings for every other source set. Those compiles produce the type oracle and the FIR check, so no
   whole-repository compile runs, the settings split does not recheck the groups, and each file is FIR-compiled once

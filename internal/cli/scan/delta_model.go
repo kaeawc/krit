@@ -60,6 +60,8 @@ func forwardModelToBase(f *scanFlags, paths []string, repoRoot, tmp, scratch str
 	if err != nil {
 		return baseModel{}, err
 	}
+	// The model's paths are rebased from repoRoot, so src is spelled like it (#2261).
+	src = repoSpelling(repoRoot, src)
 	if *f.GradleModel != "" {
 		dest := filepath.Join(scratch, "model", filepath.Base(src))
 		if err := copyModelForWorktree(src, dest, repoRoot, tmp); err != nil {
@@ -356,4 +358,54 @@ func moduleGraphModelForBase(src, dest, repoRoot, tmp string) error {
 		return err
 	}
 	return os.WriteFile(dest, out, 0o600)
+}
+
+// repoRelativePath is abs relative to repoRoot, or an error when abs is not
+// under it. git spells repoRoot by its physical path, while abs keeps the
+// user's spelling, which can pass through a symlink (macOS /tmp is one). So
+// abs is also compared with its directory resolved, which keeps a symlink it
+// names at its place in the repository, and then fully resolved (#2261).
+func repoRelativePath(repoRoot, abs string) (string, error) {
+	root := physicalPath(repoRoot)
+	for _, candidate := range []struct{ root, path string }{
+		{repoRoot, abs},
+		{root, physicalParent(abs)},
+		{root, physicalPath(abs)},
+	} {
+		if rel, err := filepath.Rel(candidate.root, candidate.path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return rel, nil
+		}
+	}
+	return "", fmt.Errorf("%s is outside the git repository %s", abs, repoRoot)
+}
+
+// repoSpelling is abs spelled under repoRoot when it is in the repository,
+// and abs unchanged when it is not.
+func repoSpelling(repoRoot, abs string) string {
+	if rel, err := repoRelativePath(repoRoot, abs); err == nil {
+		return filepath.Join(repoRoot, rel)
+	}
+	return abs
+}
+
+// physicalParent resolves symlinks in path's directory and keeps its last
+// element as spelled.
+func physicalParent(path string) string {
+	return filepath.Join(physicalPath(filepath.Dir(path)), filepath.Base(path))
+}
+
+// checkDeltaScanPaths fails when a scan path is outside repoRoot. The base
+// scan would scan it in this checkout, so every finding there would be in the
+// base too and --delta would report none of them (#2261).
+func checkDeltaScanPaths(repoRoot string, paths []string) error {
+	for _, path := range paths {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return fmt.Errorf("--delta: %w", err)
+		}
+		if _, err := repoRelativePath(repoRoot, abs); err != nil {
+			return fmt.Errorf("--delta: scan path %s is outside the git repository %s, so the base-ref scan cannot map it into the base worktree", path, repoRoot)
+		}
+	}
+	return nil
 }

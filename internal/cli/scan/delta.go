@@ -103,6 +103,9 @@ func deltaBaseFindingIDsForFlags(ref string, f *scanFlags, paths []string, prFil
 	if err != nil {
 		return nil, err
 	}
+	if err := checkDeltaScanPaths(repoRoot, paths); err != nil {
+		return nil, err
+	}
 	// Deferred first, so signals stay caught until the cleanup below is done.
 	ctx, stop := deltaInterruptContext()
 	defer stop()
@@ -364,7 +367,7 @@ func mapPathToWorktree(repoRoot, tmp, path string) string {
 	if err != nil {
 		return filepath.Join(tmp, path)
 	}
-	rel, err := filepath.Rel(repoRoot, abs)
+	rel, err := repoRelativePath(repoRoot, abs)
 	if err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 		return filepath.Join(tmp, rel)
 	}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -71,6 +72,9 @@ type customRulesProject struct {
 	preparse  bool
 	prior     bool // seed the host with the prior manifest's facts, as the daemon does
 	tick      int
+	connects  int // customRuleDaemonFor calls: each one starts or connects to krit-fir
+	// startDaemon is the host's StartCustomRuleDaemon.
+	startDaemon func() (*oracle.Daemon, error)
 }
 
 func newCustomRulesProject(t *testing.T) *customRulesProject {
@@ -101,7 +105,10 @@ func newCustomRulesProject(t *testing.T) *customRulesProject {
 	t.Setenv(oracle.BackendFIR.JarEnvVar(), p.firJar)
 	daemon := p.daemon
 	prev := customRuleDaemonFor
-	customRuleDaemonFor = func(IndexResult, ProjectHostState) customRuleDaemon { return daemon }
+	customRuleDaemonFor = func(IndexResult, ProjectHostState) (customRuleDaemon, error) {
+		p.connects++
+		return daemon, nil
+	}
 	t.Cleanup(func() { customRuleDaemonFor = prev })
 	return p
 }
@@ -154,7 +161,7 @@ func (p *customRulesProject) analyze(store bool) ProjectAnalysisResult {
 	p.t.Helper()
 	// Each CLI scan starts with a fresh hash memo.
 	hashutil.ResetDefault()
-	var host ProjectHostState
+	host := ProjectHostState{StartCustomRuleDaemon: p.startDaemon}
 	if store {
 		host.FindingsBundleStore = scanner.DiskFindingsBundleStore{}
 		host.FindingsBundleCacheRoot = p.cacheRoot
@@ -471,5 +478,105 @@ func TestSHA256Digests_BlanksTokensThatAreNotDigests(t *testing.T) {
 	tokens := customRuleJarTokens([]string{filepath.Join(t.TempDir(), "missing.jar")})
 	if got := sha256Digests(tokens); !reflect.DeepEqual(got, []string{""}) {
 		t.Fatalf("sha256Digests(%q) = %q, want [\"\"]", tokens, got)
+	}
+}
+
+// realCustomRuleDaemonFor is the production seam, kept before newCustomRulesProject replaces it.
+var realCustomRuleDaemonFor = customRuleDaemonFor
+
+// A findings bundle hit with custom jars starts and connects to no krit-fir daemon (#2236); a miss still does.
+func TestCustomRuleJars_BundleHitStartsNoDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		preparse, prior bool
+	}{
+		{name: "post-parse"},
+		{name: "post-parse preview", prior: true},
+		{name: "pre-parse", preparse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newCustomRulesProject(t)
+			p.preparse, p.prior = tc.preparse, tc.prior
+			if cold, ran := p.run(); cold.FindingsBundleHit || !ran || p.connects != 1 {
+				t.Fatalf("cold: hit=%v customRan=%v connects=%d, want a miss that connects once", cold.FindingsBundleHit, ran, p.connects)
+			}
+			if warm, ran := p.run(); !warm.FindingsBundleHit || ran || p.connects != 1 {
+				t.Fatalf("warm: hit=%v customRan=%v connects=%d, want a bundle hit that connects to no daemon", warm.FindingsBundleHit, ran, p.connects)
+			}
+
+			// The production seam with no running daemon: only StartCustomRuleDaemon can reach krit-fir.
+			fake := customRuleDaemonFor
+			customRuleDaemonFor = realCustomRuleDaemonFor
+			starts := 0
+			p.startDaemon = func() (*oracle.Daemon, error) {
+				starts++
+				return nil, errors.New("no JVM in this test")
+			}
+			if warm, _ := p.run(); !warm.FindingsBundleHit || starts != 0 {
+				t.Fatalf("warm with a lazy starter: hit=%v starts=%d, want a bundle hit that starts no daemon", warm.FindingsBundleHit, starts)
+			}
+			p.writeFile(p.jar, "rules v2")
+			hashutil.ResetDefault()
+			_, err := RunProjectAnalysis(context.Background(), ProjectInput{Args: p.args(), Host: ProjectHostState{StartCustomRuleDaemon: p.startDaemon}})
+			if err == nil || !strings.Contains(err.Error(), "custom-rule daemon: no JVM in this test") || starts != 1 {
+				t.Fatalf("miss with a lazy starter: err=%v starts=%d, want the start error after one start", err, starts)
+			}
+
+			customRuleDaemonFor = fake
+			if miss, ran := p.run(); miss.FindingsBundleHit || !ran || p.connects != 2 {
+				t.Fatalf("miss: hit=%v customRan=%v connects=%d, want the custom rules to run", miss.FindingsBundleHit, ran, p.connects)
+			}
+		})
+	}
+}
+
+func TestCustomRuleDaemonFor_StartsOnlyWithoutARunningDaemon(t *testing.T) {
+	starts := 0
+	start := func(d *oracle.Daemon, err error) func() (*oracle.Daemon, error) {
+		return func() (*oracle.Daemon, error) {
+			starts++
+			return d, err
+		}
+	}
+	running := &oracle.Daemon{}
+	if d, err := realCustomRuleDaemonFor(IndexResult{}, ProjectHostState{OracleDaemon: running, StartCustomRuleDaemon: start(nil, nil)}); err != nil || d != customRuleDaemon(running) || starts != 0 {
+		t.Fatalf("running daemon: d=%v err=%v starts=%d, want it without a start", d, err, starts)
+	}
+	if d, err := realCustomRuleDaemonFor(IndexResult{}, ProjectHostState{StartCustomRuleDaemon: start(running, nil)}); err != nil || d != customRuleDaemon(running) || starts != 1 {
+		t.Fatalf("lazy start: d=%v err=%v starts=%d, want the started daemon", d, err, starts)
+	}
+	if d, err := realCustomRuleDaemonFor(IndexResult{}, ProjectHostState{StartCustomRuleDaemon: start(nil, nil)}); err != nil || d != nil {
+		t.Fatalf("starter without a daemon: d=%v err=%v, want a nil interface", d, err)
+	}
+	if d, err := realCustomRuleDaemonFor(IndexResult{}, ProjectHostState{}); err != nil || d != nil {
+		t.Fatalf("no daemon and no starter: d=%v err=%v, want nil", d, err)
+	}
+}
+
+// One run walks the out-of-scan source roots once, though the pre-parse, preview and final fingerprints all key
+// on them (#2236).
+func TestCustomRulesFingerprint_SourceRootsHashedOncePerRun(t *testing.T) {
+	p := newCustomRulesProject(t)
+	walks := 0
+	prev := hashCompiledSources
+	hashCompiledSources = func(dirs, scanPaths []string) string {
+		walks++
+		return prev(dirs, scanPaths)
+	}
+	t.Cleanup(func() { hashCompiledSources = prev })
+	p.run()
+	p.preparse, p.prior = true, true
+	for _, name := range []string{"cold", "warm"} {
+		walks = 0
+		p.run()
+		if walks != 1 {
+			t.Fatalf("%s run hashed the source roots %d times, want once", name, walks)
+		}
+	}
+	// A changed tree misses the pre-parse shortcut and computes the preview and final fingerprints too.
+	p.write("src/main/kotlin/A.kt", "package p\n\nclass A2\n")
+	walks = 0
+	if miss, ran := p.run(); miss.FindingsBundleHit || !ran || walks != 1 {
+		t.Fatalf("changed run: hit=%v customRan=%v walks=%d, want a miss that hashes the source roots once", miss.FindingsBundleHit, ran, walks)
 	}
 }

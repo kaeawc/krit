@@ -48,6 +48,9 @@ func customRulesFingerprint(args ProjectArgs) string {
 	if len(args.CustomRuleJars) == 0 {
 		return ""
 	}
+	if args.customRulesFP != "" {
+		return args.customRulesFP
+	}
 	h := hashutil.Hasher().New()
 	_, _ = h.Write([]byte("custom-rules/v1\x00"))
 	// Jar order is kept: it decides which jar wins a duplicate rule id.
@@ -66,9 +69,12 @@ func customRulesFingerprint(args ProjectArgs) string {
 	_, _ = h.Write([]byte("\x00fir\x00" + oracle.JarIdentity(oracle.FindBackendJar(oracle.BackendFIR, args.Paths))))
 	_, _ = h.Write([]byte("\x00classpath\x00" + gradlemodel.ClasspathFingerprint(args.CustomRuleClasspath)))
 	_, _ = h.Write([]byte("\x00kotlin\x00" + args.CustomRuleKotlin.Identity()))
-	_, _ = h.Write([]byte("\x00sources\x00" + compiledSourcesFingerprint(args.CustomRuleSourceDirs, args.Paths)))
+	_, _ = h.Write([]byte("\x00sources\x00" + hashCompiledSources(args.CustomRuleSourceDirs, args.Paths)))
 	return hex.EncodeToString(h.Sum(nil))
 }
+
+// hashCompiledSources is compiledSourcesFingerprint. Tests count its calls.
+var hashCompiledSources = compiledSourcesFingerprint
 
 // compiledSourcesFingerprint hashes the list of source roots the resolver compile reads and the contents of the
 // roots outside the scan paths. SourceSet covers the contents of the sources under the scan paths, but not which
@@ -137,15 +143,26 @@ type customRuleDaemon interface {
 	ListPlugins(jars, digests []string) (oracle.ListPluginsResult, error)
 }
 
-// customRuleDaemonFor returns the daemon that runs custom rules, nil when none is running. Tests replace it.
-var customRuleDaemonFor = func(indexResult IndexResult, host ProjectHostState) customRuleDaemon {
+// customRuleDaemonFor returns the daemon that runs custom rules: the running one, else the one
+// host.StartCustomRuleDaemon starts. It is nil when there is neither. Tests replace it.
+var customRuleDaemonFor = func(indexResult IndexResult, host ProjectHostState) (customRuleDaemon, error) {
 	if indexResult.Daemon != nil {
-		return indexResult.Daemon
+		return indexResult.Daemon, nil
 	}
 	if host.OracleDaemon != nil {
-		return host.OracleDaemon
+		return host.OracleDaemon, nil
 	}
-	return nil
+	if host.StartCustomRuleDaemon == nil {
+		return nil, nil
+	}
+	daemon, err := host.StartCustomRuleDaemon()
+	if err != nil {
+		return nil, fmt.Errorf("custom-rule daemon: %w", err)
+	}
+	if daemon == nil {
+		return nil, nil
+	}
+	return daemon, nil
 }
 
 // runKotlinPluginRulesAndMerge runs the selected custom rules and merges their findings into crossFileResult. It
@@ -155,7 +172,10 @@ func runKotlinPluginRulesAndMerge(ctx context.Context, args ProjectArgs, host Pr
 	if len(args.CustomRuleJars) == 0 || bundleHit || !hasKtFile(indexResult.KotlinFiles) {
 		return "", nil
 	}
-	daemon := customRuleDaemonFor(indexResult, host)
+	daemon, err := customRuleDaemonFor(indexResult, host)
+	if err != nil {
+		return "", err
+	}
 	if daemon == nil {
 		return "", fmt.Errorf("kotlin custom rules require the krit-fir daemon; pass --daemon. Released krit binaries auto-download the matching krit-fir.jar into ~/.krit/jars/ on first use; for dev builds run: make fir-jar (or set KRIT_FIR_JAR to an existing jar)")
 	}

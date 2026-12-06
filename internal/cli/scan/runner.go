@@ -58,6 +58,7 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 		Oracle:                r.typeOracle,
 		OracleBlobHash:        r.oracleBlobHash,
 		OracleDaemon:          r.sess.OracleDaemon,
+		StartCustomRuleDaemon: r.customRuleDaemonStarter(),
 		AndroidProviders:      r.androidProviders,
 		AndroidCacheDir:       r.androidCacheDir,
 		AndroidCacheWriter:    r.androidCacheWriter,
@@ -89,7 +90,7 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 	var customClasspath, customSourceDirs []string
 	var customKotlin gradlemodel.KotlinSettings
 	if len(customJars) > 0 {
-		// What the custom-rule daemon compiles with (runOracleIndex starts it with these).
+		// What the custom-rule daemon compiles with (customRuleDaemonStarter starts it with these).
 		customClasspath = effectiveOracleClasspath(r.f.modelClasspath, r.cfg)
 		customSourceDirs = customRuleSourceDirs(r.f.modelSourceDirs, r.paths)
 		customKotlin = r.f.modelKotlin

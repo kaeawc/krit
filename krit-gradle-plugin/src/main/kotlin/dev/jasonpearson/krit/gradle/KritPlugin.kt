@@ -825,6 +825,46 @@ class KritPlugin : Plugin<Project> {
     }
 
     /**
+     * Whether [configuration] resolves with dependency locking. Lock state is stored under the
+     * configuration's name, so a copy of a locked configuration has none (#2049). Read through
+     * Gradle's internal ResolutionStrategy; when that fails, the configuration counts as locked.
+     */
+    private fun isDependencyLockingEnabled(configuration: Configuration): Boolean = runCatching {
+        val strategy = configuration.resolutionStrategy
+        strategy.javaClass.getMethod("isDependencyLockingEnabled").invoke(strategy) as Boolean
+    }.getOrElse { e ->
+        if (lockingProbeFailureLogged.compareAndSet(false, true)) {
+            org.gradle.api.logging.Logging.getLogger(KritPlugin::class.java).info(
+                "krit: cannot read dependency locking from Gradle ({}); KMP test export classpaths take the eager path",
+                e.toString(),
+            )
+        }
+        true
+    }
+
+    /**
+     * A locked KMP test configuration's classpath: [view]'s files, built by its build dependencies
+     * minus the producers of this project's own classes directories, so the export does not compile
+     * main code (#1752). Building the task graph lists the configuration's file dependencies, so a
+     * file dependency mapped from a task's output fails it there (#2049).
+     */
+    private fun lockedClasspathWithoutOwnProducers(
+        project: Project,
+        configuration: Configuration,
+        view: FileCollection,
+        ownBuild: java.nio.file.Path,
+    ): FileCollection {
+        val ownOutputs = project.files(Callable {
+            configuration.allDependencies.withType(FileCollectionDependency::class.java)
+                .map { it.files }
+                .filter { files -> files.files.any { f -> isOwnClassesDir(f, ownBuild) } }
+        })
+        return project.files(Callable { view.files }).builtBy(Callable {
+            view.buildDependencies.getDependencies(null) - ownOutputs.buildDependencies.getDependencies(null)
+        })
+    }
+
+    /**
      * Removes from [dependencies], in place and in order, each file dependency holding one of this
      * project's classes directories. One files() call may add a local jar to those directories
      * (#1998): its other files stay, as plain files, so a task-built jar in that call is not built.
@@ -1219,6 +1259,10 @@ class KritPlugin : Plugin<Project> {
                 // task-built dependency is still built (#1987). Gradle visits the copy lazily, as it
                 // does a main classpath: building the task graph lists no files (#2049). The copy is
                 // made when the graph is built, after every plugin declared its dependencies.
+                //
+                // An artifact view's componentFilter cannot replace the copy: Gradle lists a file
+                // dependency's files to name its components, and the view's build dependencies keep
+                // every file dependency's producer, filtered or not.
                 if (ownBuild != null) {
                     val withoutOwnOutputs = lazy {
                         // copyRecursive() skips parents' withDependencies actions (KGP adds kotlin-stdlib
@@ -1228,7 +1272,13 @@ class KritPlugin : Plugin<Project> {
                             withDependencies { withoutOwnOutputs(project, this, ownBuild) }
                         }
                     }
-                    classpath.from(project.files(Callable { externalArtifacts(withoutOwnOutputs.value) }))
+                    val locked = externalArtifacts(spec.configuration).let { view ->
+                        lockedClasspathWithoutOwnProducers(project, spec.configuration, view, ownBuild)
+                    }
+                    classpath.from(project.files(Callable {
+                        if (isDependencyLockingEnabled(spec.configuration)) locked
+                        else externalArtifacts(withoutOwnOutputs.value)
+                    }))
                 } else {
                     classpath.from(externalArtifacts(spec.configuration))
                 }
@@ -1607,3 +1657,6 @@ class KritPlugin : Plugin<Project> {
         ) + ANDROID_PLUGIN_IDS
     }
 }
+
+// lockingProbeFailureLogged keeps the dependency-locking probe failure to one log line per build (#2049).
+private val lockingProbeFailureLogged = java.util.concurrent.atomic.AtomicBoolean(false)

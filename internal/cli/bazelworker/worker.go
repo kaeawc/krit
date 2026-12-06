@@ -19,6 +19,14 @@
 // exits, however it exits; the worker also stops it on EOF, SIGTERM and
 // SIGINT.
 //
+// Kotlin custom rules run in a second warm JVM, the worker's custom-rule host
+// (oracle.CustomRuleDaemonPoolEnv): krit-fir keeps every rule jar it loaded,
+// keyed on path and SHA-256, so a jar loads once per worker and reloads only
+// when its bytes change, and one host holds the jars of every target. Each
+// request names its jars and carries its sources and classpath. The host is
+// keyed on the Kotlin settings, the JDK and the krit-fir jar; the worker
+// keeps only the newest one, as it does the check daemon.
+//
 // Without --persistent_worker (workers disabled, remote execution), the
 // verb runs one request from its arguments, which end in Bazel's @flagfile,
 // with a one-shot krit-fir JVM that does not outlive the action.
@@ -41,11 +49,13 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/kaeawc/krit/internal/firchecks"
+	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/selfexec"
 )
 
@@ -144,8 +154,13 @@ func serve(in io.Reader, out, logs io.Writer, scan scanFunc) int {
 		// daemon a running scan uses. Bazel runs one worker per concurrent
 		// action instead.
 		before := scratch.daemons(checkDaemons)
+		beforeRules := scratch.daemons(ruleDaemons)
 		code, output := handle(req.Arguments, req.SandboxDir, scratch, true, scan)
-		scratch.keepNewestDaemon(before, logs)
+		scratch.keepNewestDaemon(checkDaemons, before, logs)
+		for _, pid := range scratch.keepNewestDaemon(ruleDaemons, beforeRules, logs) {
+			// One line per JVM the worker starts for custom rules; the Bazel e2e counts them.
+			fmt.Fprintf(logs, "krit bazel-worker: started custom-rule host, krit-fir PID %d\n", pid)
+		}
 		if err := enc.Encode(WorkResponse{ExitCode: code, Output: output, RequestID: req.RequestID}); err != nil {
 			fmt.Fprintf(logs, "krit bazel-worker: write response: %v\n", err)
 			return 2
@@ -170,7 +185,7 @@ func handle(args []string, sandboxDir string, scratch *scratch, persistent bool,
 		kritArgs = append([]string{"--no-fir-daemon"}, kritArgs...)
 	}
 	dir := sandboxDir
-	code, output := scan(kritArgs, dir, scratch.env(state))
+	code, output := scan(kritArgs, dir, scratch.env(state, persistent))
 	if code != 0 && code != 1 {
 		return code, output
 	}
@@ -258,16 +273,18 @@ func absPath(p string) string {
 
 // env is the environment of one krit scan: the worker's environment without
 // krit's per-user and per-run state variables, which point into the scratch
-// directory instead, plus state, the request's own state directory.
-func (s *scratch) env(state string) []string {
+// directory instead, plus state, the request's own state directory. Only a
+// persistent worker's scans share a custom-rule host.
+func (s *scratch) env(state string, persistent bool) []string {
 	drop := map[string]bool{
 		"HOME": true, "TMPDIR": true, "KRIT_HOME": true, "KRIT_STATE_DIR": true,
 		"KRIT_BUILDID_CACHE_BASE": true, "JAVA_HOME": true, "KRIT_FIR_JAR": true,
 		"KRIT_FIR_INCREMENTAL": true, "KRIT_DAEMON_PARENT_PID": true,
 		// The registry must be the worker's own (under its KRIT_HOME), or
 		// workers sharing one would reuse each other's pooled JVM.
-		"KRIT_DAEMON_REGISTRY_DIR": true,
-		firchecks.FirDaemonPoolEnv: true,
+		"KRIT_DAEMON_REGISTRY_DIR":     true,
+		firchecks.FirDaemonPoolEnv:     true,
+		oracle.CustomRuleDaemonPoolEnv: true,
 	}
 	var env []string
 	for _, kv := range os.Environ() {
@@ -298,15 +315,21 @@ func (s *scratch) env(state string) []string {
 	if s.firJar != "" {
 		env = append(env, "KRIT_FIR_JAR="+s.firJar)
 	}
+	if persistent {
+		// One custom-rule host for every action: the jars load once per worker.
+		env = append(env, oracle.CustomRuleDaemonPoolEnv+"=bazel-worker")
+	}
 	return env
 }
 
-// PID-file patterns in the worker's daemon registry: every daemon, and the
-// krit-fir check daemons (firchecks' "check" role), the warm JVM the worker
-// bounds. Other daemons (a type oracle) are left to stop with the worker.
+// PID-file patterns in the worker's daemon registry: every daemon, the
+// krit-fir check daemons (firchecks' "check" role) and the custom-rule hosts,
+// the warm JVMs the worker bounds. Other daemons (a type oracle) are left to
+// stop with the worker.
 const (
 	allDaemons   = "*.pid"
 	checkDaemons = "check-*.krit-fir.pid"
+	ruleDaemons  = oracle.CustomRuleDaemonPoolPrefix + "*.pid"
 )
 
 // daemons lists the worker's daemons whose PID files match pattern, from
@@ -327,35 +350,35 @@ func (s *scratch) daemons(pattern string) map[string]int {
 	return out
 }
 
-// keepNewestDaemon bounds the worker to one krit-fir check JVM. The pooled
-// daemon serves every target with the same compiler settings, JDK and jar,
-// so a request starts a new one only for a target with other settings;
-// when it did, the older check daemons are stopped. A request that started
-// none reused the one there is. Only check daemons are counted: stopping
-// the warm JVM because a request started some other daemon would defeat it.
-func (s *scratch) keepNewestDaemon(before map[string]int, logs io.Writer) {
-	after := s.daemons(checkDaemons)
-	started := false
+// keepNewestDaemon bounds the worker to one JVM of the kind pattern names
+// (checkDaemons, ruleDaemons), given the PID files before the request, and
+// returns the PIDs the request started. The pooled daemon serves every
+// target with the same compiler settings, JDK and jar, so a request starts a
+// new one only for a target with other settings; when it did, the older
+// daemons of that kind are stopped. A request that started none reused the
+// one there is. Only that kind is counted: stopping the warm JVM because a
+// request started some other daemon would defeat it.
+func (s *scratch) keepNewestDaemon(pattern string, before map[string]int, logs io.Writer) []int {
+	after := s.daemons(pattern)
+	newest := map[int]bool{}
+	var started []int
 	for file, pid := range after {
 		// A new PID file, or a daemon restarted under the same key.
-		if before[file] != pid {
-			started = true
-		}
-	}
-	if !started {
-		return
-	}
-	newest := map[int]bool{}
-	for file, pid := range after {
-		if before[file] != pid {
+		if before[file] != pid && !newest[pid] {
 			newest[pid] = true
+			started = append(started, pid)
 		}
+	}
+	if len(started) == 0 {
+		return nil
 	}
 	for file, pid := range before {
 		if after[file] == pid && !newest[pid] {
 			stopDaemon(pid, logs)
 		}
 	}
+	sort.Ints(started)
+	return started
 }
 
 // stopDaemons terminates all of the worker's krit-fir daemons.

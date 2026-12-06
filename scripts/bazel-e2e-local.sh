@@ -616,6 +616,80 @@ if not runners or any("worker" not in r for r in runners):
 print("OK: persistent worker (%s)" % ", ".join(runners))
 PY
 
+# Custom rules on a persistent worker (#2140): every action a worker serves
+# runs its custom rules in one custom-rule host, which loads the rule jar once
+# and reloads it when its bytes change. A fresh server with one Krit worker
+# builds several targets with the rules, then the same targets after an edit
+# of a rule; the worker log names each host it starts.
+echo "== persistent worker: one custom-rule JVM per worker, reloaded when the rule jar changes"
+rule_src="$repo_root/bazel/e2e/custom_rules/rules/NoFixmeRule.kt"
+cp "$rule_src" "$work/NoFixmeRule.kt.orig"
+restore_rule() { cp "$work/NoFixmeRule.kt.orig" "$rule_src"; }
+trap 'restore_rule; rm -rf "$work"' EXIT
+rules=(--@krit//:custom_rules=//custom_rules:rules --worker_max_instances=Krit=1 --disk_cache=)
+rules_targets=(//custom_rules:app //custom_rules:lib //typed/...)
+# shellcheck disable=SC2086
+$BAZEL shutdown
+rules_build() {
+  build ${extra[@]+"${extra[@]}"} "${rules[@]}" --execution_log_json_file="$1" "${rules_targets[@]}" > /dev/null 2>&1 || {
+    build ${extra[@]+"${extra[@]}"} "${rules[@]}" "${rules_targets[@]}"
+    exit 1
+  }
+}
+rules_report() {
+  # shellcheck disable=SC2086
+  cat "$($BAZEL info ${extra[@]+"${extra[@]}"} "${rules[@]}" bazel-bin 2> /dev/null)/custom_rules/app.krit.txt"
+}
+rules_build "$work/rules-1.json"
+first_rule="$(rules_report)"
+if ! printf '%s\n' "$first_rule" | grep -q "FIXME left in source" || printf '%s\n' "$first_rule" | grep -q "edited rule"; then
+  printf '%s\n' "$first_rule" >&2
+  echo "ERROR: the worker did not run e2e.NoFixme on //custom_rules:app" >&2
+  exit 1
+fi
+sed -i.bak 's/"FIXME left in source"/"FIXME left in source, edited rule"/' "$rule_src" && rm -f "$rule_src.bak"
+rules_build "$work/rules-2.json"
+edited_rule="$(rules_report)"
+restore_rule
+printf '%s\n' "$edited_rule" | grep -q "FIXME left in source, edited rule" || {
+  printf '%s\n' "$edited_rule" >&2
+  echo "ERROR: the worker ran the old rule after the rule jar changed" >&2
+  exit 1
+}
+# shellcheck disable=SC2086
+worker_logs="$($BAZEL info ${extra[@]+"${extra[@]}"} output_base 2> /dev/null)/bazel-workers"
+python3 - "$work/rules-1.json" "$work/rules-2.json" "$worker_logs" << 'PY'
+import glob, json, os, sys
+def krit_spawns(path):
+    text = open(path).read()
+    decoder, pos, out = json.JSONDecoder(), 0, []
+    while pos < len(text):
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos >= len(text):
+            break
+        entry, pos = decoder.raw_decode(text, pos)
+        if entry.get("mnemonic") == "Krit" and not (entry.get("cacheHit") or entry.get("remoteCacheHit")):
+            out.append((entry.get("targetLabel", "?"), entry.get("runner", "")))
+    return out
+first, second = krit_spawns(sys.argv[1]), krit_spawns(sys.argv[2])
+if len(first) < 3:
+    sys.exit("ERROR: want at least 3 Krit actions with custom rules in the first build, got %s" % first)
+if not second:
+    sys.exit("ERROR: no Krit action re-ran after the rule jar changed")
+if any("worker" not in runner for _, runner in first + second):
+    sys.exit("ERROR: Krit actions did not run on the persistent worker: %s" % (first + second))
+logs = glob.glob(os.path.join(sys.argv[3], "*Krit*.log"))
+starts = {log: open(log, errors="replace").read().count("started custom-rule host") for log in logs}
+if not starts or sum(starts.values()) == 0:
+    sys.exit("ERROR: no Krit worker log names a custom-rule host: %s" % starts)
+if any(n > 1 for n in starts.values()):
+    sys.exit("ERROR: a worker started more than one custom-rule JVM: %s" % starts)
+print("OK: %d + %d Krit actions with custom rules, custom-rule JVMs per worker: %s" % (
+    len(first), len(second), ", ".join(str(n) for n in starts.values())))
+PY
+trap 'rm -rf "$work"' EXIT
+
 # One worker JVM serves every target (#1666): its reports must match one
 # JVM per action on targets that share file and declaration names.
 echo "== persistent worker: one JVM for every target, the same reports as one-shot"

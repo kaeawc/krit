@@ -218,9 +218,10 @@ def _krit_aspect_impl(target, ctx):
     # Kotlin custom rules run in krit-fir, so they need its jar and a JDK
     # even with --@krit//:fir=false. krit runs only the file-scope ones here
     # (--only-scope applies to them too); krit_project_report runs the
-    # cross-file and module-index ones. Each request starts its own krit-fir
-    # host for them, so a persistent worker never serves a rule jar it
-    # loaded for an earlier request.
+    # cross-file and module-index ones. A persistent worker runs them in one
+    # krit-fir host for every action, which loads each rule jar once and
+    # reloads it when its SHA-256 changes; without workers each action
+    # starts its own host.
     rule_jars = custom_rule_jars([ctx.attr._custom_rules], ctx.label)
     jvm = _flag(ctx, "_fir") or bool(rule_jars)
     if rule_jars:

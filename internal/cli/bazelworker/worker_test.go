@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/kaeawc/krit/internal/firchecks"
+	"github.com/kaeawc/krit/internal/oracle"
 )
 
 // fakeScan records each scan and exits with the code its first argument names.
@@ -207,19 +208,17 @@ func TestScanEnvPointsStateIntoScratch(t *testing.T) {
 	t.Setenv("KRIT_FIR_JAR", "rel/krit-fir.jar")
 	t.Setenv("KRIT_STATE_DIR", "/elsewhere")
 	t.Setenv(firchecks.FirDaemonPoolEnv, "gradle-0")
+	t.Setenv(oracle.CustomRuleDaemonPoolEnv, "elsewhere")
 	t.Setenv("KRIT_DAEMON_REGISTRY_DIR", "/shared/registry")
 	s, err := newScratch()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.remove()
-	env := map[string]string{}
-	for _, kv := range s.env("/state") {
-		name, value, _ := strings.Cut(kv, "=")
-		if _, dup := env[name]; dup {
-			t.Fatalf("%s set twice", name)
-		}
-		env[name] = value
+	env := scanEnv(t, s, true)
+	// The worker's actions share one custom-rule host (#2140).
+	if env[oracle.CustomRuleDaemonPoolEnv] != "bazel-worker" {
+		t.Fatalf("%s = %q, want the worker's slot", oracle.CustomRuleDaemonPoolEnv, env[oracle.CustomRuleDaemonPoolEnv])
 	}
 	if env["KRIT_STATE_DIR"] != "/state" || env["KRIT_FIR_INCREMENTAL"] != "0" || env["KRIT_NO_JAR_DOWNLOAD"] != "1" ||
 		env["KRIT_DAEMON_PARENT_PID"] != strconv.Itoa(os.Getpid()) {
@@ -240,6 +239,32 @@ func TestScanEnvPointsStateIntoScratch(t *testing.T) {
 	if !filepath.IsAbs(env["JAVA_HOME"]) || !filepath.IsAbs(env["KRIT_FIR_JAR"]) {
 		t.Fatalf("JAVA_HOME/KRIT_FIR_JAR must be absolute: %q %q", env["JAVA_HOME"], env["KRIT_FIR_JAR"])
 	}
+}
+
+// Without a persistent worker each action keeps a custom-rule host of its own, and an inherited slot is dropped.
+func TestOneShotScanEnvHasNoCustomRulePool(t *testing.T) {
+	t.Setenv(oracle.CustomRuleDaemonPoolEnv, "elsewhere")
+	s, err := newScratch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.remove()
+	if value, ok := scanEnv(t, s, false)[oracle.CustomRuleDaemonPoolEnv]; ok {
+		t.Fatalf("%s = %q reached a one-shot scan", oracle.CustomRuleDaemonPoolEnv, value)
+	}
+}
+
+func scanEnv(t *testing.T, s *scratch, persistent bool) map[string]string {
+	t.Helper()
+	env := map[string]string{}
+	for _, kv := range s.env("/state", persistent) {
+		name, value, _ := strings.Cut(kv, "=")
+		if _, dup := env[name]; dup {
+			t.Fatalf("%s set twice", name)
+		}
+		env[name] = value
+	}
+	return env
 }
 
 // sleeper starts a process that stands in for a krit-fir daemon.
@@ -275,7 +300,7 @@ func TestKeepNewestDaemonBoundsTheWorkerToOneJVM(t *testing.T) {
 
 	// A request that reused the daemon stops nothing.
 	before := s.daemons(checkDaemons)
-	s.keepNewestDaemon(before, io.Discard)
+	s.keepNewestDaemon(checkDaemons, before, io.Discard)
 	if err := old.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("a reused daemon was stopped: %v", err)
 	}
@@ -283,13 +308,13 @@ func TestKeepNewestDaemonBoundsTheWorkerToOneJVM(t *testing.T) {
 	// A request that started some other daemon (a type oracle) keeps the
 	// warm check JVM: only check daemons are bounded.
 	before = s.daemons(checkDaemons)
-	oracle := sleeper(t)
-	registerDaemon(t, s, "types-abc", oracle.Process.Pid)
-	s.keepNewestDaemon(before, io.Discard)
+	types := sleeper(t)
+	registerDaemon(t, s, "types-abc", types.Process.Pid)
+	s.keepNewestDaemon(checkDaemons, before, io.Discard)
 	if err := old.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("a new non-check daemon stopped the warm check JVM: %v", err)
 	}
-	if err := oracle.Process.Signal(syscall.Signal(0)); err != nil {
+	if err := types.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("the non-check daemon was stopped: %v", err)
 	}
 
@@ -297,7 +322,7 @@ func TestKeepNewestDaemonBoundsTheWorkerToOneJVM(t *testing.T) {
 	before = s.daemons(checkDaemons)
 	newer := sleeper(t)
 	registerDaemon(t, s, "check-new.krit-fir", newer.Process.Pid)
-	s.keepNewestDaemon(before, io.Discard)
+	s.keepNewestDaemon(checkDaemons, before, io.Discard)
 	if _, err := old.Process.Wait(); err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {
@@ -315,7 +340,7 @@ func TestKeepNewestDaemonBoundsTheWorkerToOneJVM(t *testing.T) {
 	before = s.daemons(checkDaemons)
 	restarted := sleeper(t)
 	registerDaemon(t, s, "check-new.krit-fir", restarted.Process.Pid)
-	s.keepNewestDaemon(before, io.Discard)
+	s.keepNewestDaemon(checkDaemons, before, io.Discard)
 	if _, err := other.Process.Wait(); err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {
@@ -324,5 +349,88 @@ func TestKeepNewestDaemonBoundsTheWorkerToOneJVM(t *testing.T) {
 	}
 	if err := restarted.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("the restarted daemon was stopped: %v", err)
+	}
+}
+
+// The custom-rule host is bounded like the check daemon, and on its own: starting one never stops the warm check
+// JVM, and a new host (other Kotlin settings, say) stops the older host.
+func TestKeepNewestDaemonBoundsCustomRuleHosts(t *testing.T) {
+	s, err := newScratch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.remove()
+	check := sleeper(t)
+	registerDaemon(t, s, "check-pool.krit-fir", check.Process.Pid)
+
+	beforeChecks, beforeRules := s.daemons(checkDaemons), s.daemons(ruleDaemons)
+	host := sleeper(t)
+	registerDaemon(t, s, oracle.CustomRuleDaemonPoolPrefix+"a@00000000", host.Process.Pid)
+	if started := s.keepNewestDaemon(checkDaemons, beforeChecks, io.Discard); started != nil {
+		t.Fatalf("a custom-rule host counted as a check daemon: %v", started)
+	}
+	if started := s.keepNewestDaemon(ruleDaemons, beforeRules, io.Discard); len(started) != 1 || started[0] != host.Process.Pid {
+		t.Fatalf("started = %v, want the host %d", started, host.Process.Pid)
+	}
+	if err := check.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("a new custom-rule host stopped the check JVM: %v", err)
+	}
+
+	// A reused host is not reported as started.
+	if started := s.keepNewestDaemon(ruleDaemons, s.daemons(ruleDaemons), io.Discard); started != nil {
+		t.Fatalf("a reused host was reported as started: %v", started)
+	}
+
+	beforeRules = s.daemons(ruleDaemons)
+	newer := sleeper(t)
+	registerDaemon(t, s, oracle.CustomRuleDaemonPoolPrefix+"b@00000000", newer.Process.Pid)
+	s.keepNewestDaemon(ruleDaemons, beforeRules, io.Discard)
+	if _, err := host.Process.Wait(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("wait old host: %v", err)
+		}
+	}
+	if err := newer.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("the newest host was stopped: %v", err)
+	}
+	if err := check.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("replacing the host stopped the check JVM: %v", err)
+	}
+}
+
+// serve logs one line per custom-rule host a request starts, and none for a request that reuses it.
+func TestServeLogsEachCustomRuleHostStart(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	host := sleeper(t)
+	var registered bool
+	scan := func(args []string, dir string, env []string) (int, string) {
+		if !registered {
+			registered = true
+			for _, kv := range env {
+				if home, ok := strings.CutPrefix(kv, "KRIT_HOME="); ok {
+					daemons := filepath.Join(home, "cache", "daemons")
+					_ = os.MkdirAll(daemons, 0o755)
+					_ = os.WriteFile(filepath.Join(daemons, oracle.CustomRuleDaemonPoolPrefix+"a@00000000.pid"), []byte(strconv.Itoa(host.Process.Pid)+"\n"), 0o644)
+				}
+			}
+		}
+		return 0, ""
+	}
+	status := filepath.Join(t.TempDir(), "status")
+	var in bytes.Buffer
+	for id := 1; id <= 3; id++ {
+		data, _ := json.Marshal(WorkRequest{Arguments: []string{"--status-file", status}, RequestID: id})
+		in.Write(data)
+	}
+	var out, logs bytes.Buffer
+	if code := serve(&in, &out, &logs, scan); code != 0 {
+		t.Fatalf("serve = %d, logs: %s", code, logs.String())
+	}
+	if n := strings.Count(logs.String(), "started custom-rule host"); n != 1 {
+		t.Fatalf("%d host start lines for three requests on one host, want 1: %s", n, logs.String())
+	}
+	if !strings.Contains(logs.String(), "krit-fir PID "+strconv.Itoa(host.Process.Pid)) {
+		t.Fatalf("the log does not name the host's PID: %s", logs.String())
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/kaeawc/krit/internal/logger"
 	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/pipeline"
+	"github.com/kaeawc/krit/internal/projectroot"
 	"github.com/kaeawc/krit/internal/rules"
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/typeinfer"
@@ -55,8 +56,15 @@ type Server struct {
 	docsMu sync.Mutex           // protects docs map
 	docs   map[string]*Document // URI -> Document
 
-	// Analysis: pipeline-driven single-file analyzer shared with MCP + CLI.
-	analyzer         *pipeline.SingleFileAnalyzer
+	// Analysis: pipeline-driven single-file analyzer shared with MCP + CLI,
+	// rooted at the workspace folder's marked project root.
+	analyzer *pipeline.SingleFileAnalyzer
+	// rootAnalyzers holds one analyzer per marked project root a document
+	// lives under, so a dispatcher's root is set once and never changes
+	// under a running analysis (#2242). dirRoots memoizes the root of each
+	// document directory. Both are guarded by analyzeMu.
+	rootAnalyzers    map[string]*pipeline.SingleFileAnalyzer
+	dirRoots         map[string]string
 	resolver         typeinfer.TypeResolver
 	cfg              *config.Config
 	firPreflightOnce sync.Once
@@ -630,6 +638,8 @@ func (s *Server) loadConfigAndBuildDispatcher() {
 	if s.rootURI != "" {
 		s.analyzer.SetProjectRootFor([]string{uriToPath(s.rootURI)})
 	}
+	s.rootAnalyzers = nil
+	s.dirRoots = nil
 	s.analyzeMu.Unlock()
 	s.logInfo("dispatcher: %d active rules", len(s.analyzer.ActiveRules))
 }
@@ -741,8 +751,42 @@ func (s *Server) analyzeGo(uri string, content []byte) (*scanner.File, scanner.F
 		indexer.IndexFilesParallel([]*scanner.File{file}, 1)
 	}
 
-	// Run per-file rules through the shared pipeline analyzer.
-	return file, s.analyzer.AnalyzeFileColumns(file), true
+	// Run per-file rules through the pipeline analyzer of the document's root.
+	return file, s.analyzerForLocked(file.Path).AnalyzeFileColumns(file), true
+}
+
+// analyzerForLocked returns the analyzer for the document at path. A marked
+// workspace root serves every document under it, as `krit .` uses one root for
+// every file, so excludes such as `**/build-logic/**` keep matching inside a
+// nested marker. Otherwise the document's own marked root is found as the CLI
+// finds it, so a workspace opened at an unmarked parent folder still reads
+// root-relative paths (#2242); another root gets its own analyzer rather than a
+// new root on a shared one. The caller holds analyzeMu.
+func (s *Server) analyzerForLocked(path string) *pipeline.SingleFileAnalyzer {
+	if ws := s.analyzer.Dispatcher.ProjectRoot(); ws != "" && projectroot.IsMarked(ws) {
+		if rel, err := filepath.Rel(ws, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return s.analyzer
+		}
+	}
+	dir := filepath.Dir(path)
+	root, ok := s.dirRoots[dir]
+	if !ok {
+		root, _ = projectroot.FindMarked([]string{dir})
+		if s.dirRoots == nil {
+			s.dirRoots = map[string]string{}
+		}
+		s.dirRoots[dir] = root
+	}
+	if s.rootAnalyzers == nil {
+		s.rootAnalyzers = map[string]*pipeline.SingleFileAnalyzer{s.analyzer.Dispatcher.ProjectRoot(): s.analyzer}
+	}
+	if a, ok := s.rootAnalyzers[root]; ok {
+		return a
+	}
+	a := pipeline.NewSingleFileAnalyzer(s.analyzer.ActiveRules, s.resolver)
+	a.SetProjectRootFor([]string{root})
+	s.rootAnalyzers[root] = a
+	return a
 }
 
 func (s *Server) noticeFIRPreflight(path string) {
@@ -971,7 +1015,7 @@ func (s *Server) formattingColumns(uri string) (content []byte, columns scanner.
 			}
 			if file != nil {
 				s.analyzeMu.Lock()
-				columns = s.analyzer.AnalyzeFileColumns(file)
+				columns = s.analyzerForLocked(path).AnalyzeFileColumns(file)
 				s.analyzeMu.Unlock()
 			}
 		}

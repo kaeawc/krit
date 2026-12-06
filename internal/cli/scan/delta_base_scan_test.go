@@ -382,23 +382,31 @@ func TestDeltaFailsWhenTheModuleGraphModelCannotBeRewritten(t *testing.T) {
 	}
 }
 
-// The base scan reads the head's --module-graph-model, so a finding the
-// change causes by removing a file or a deps edge is in the base scan too and
-// is subtracted: --delta warns once, and only when it forwards a model and a
-// module-aware rule is active (#2217).
+// The base scan reads the head's --module-graph-model unless
+// --base-module-graph-model names the base revision's. A file the change
+// deletes keeps its uses there (it is in no target, and such a file's calls
+// count), but a BUILD change can remove a deps edge the head model lacks:
+// --delta warns once, and only when it forwards the head model, a module-aware
+// rule is active and a build file changed (#2217).
 func TestDeltaWarnsThatTheBaseScanUsesTheHeadModuleGraph(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	repo := filepath.Join(root, "repo")
-	gitRepo(t, repo, map[string]string{"a/A.kt": "package a\n"})
+	gitRepo(t, repo, map[string]string{"a/A.kt": "package a\n", "a/BUILD.bazel": "kt_jvm_library(name = \"a\")\n"})
 	model := filepath.Join(root, "out", "module-graph.json")
 	writeFile(t, model, `{"schema": 2, "projects": [
   {"path": "//a:a", "dir": "a", "sourceSets": [{"kind": "main", "sourceFiles": ["a/A.kt"]}]}
 ]}`)
+	baseModel := filepath.Join(root, "out", "base-graph.json")
+	writeFile(t, baseModel, `{"schema": 2, "projects": [
+  {"path": "//a:base", "dir": "a", "sourceSets": [{"kind": "main", "sourceFiles": ["a/A.kt"]}]}
+]}`)
+	// The fake base scan records the module graph model it was given.
+	got := filepath.Join(root, "base-scan-graph.json")
 	fake := filepath.Join(root, "krit")
-	writeFile(t, fake, "#!/bin/sh\necho '{\"findings\":[]}'\n")
+	writeFile(t, fake, "#!/bin/sh\nrm -f "+got+"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --module-graph-model ]; then cp \"$2\" "+got+"; fi\n  shift\ndone\necho '{\"findings\":[]}'\n")
 	if err := os.Chmod(fake, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -409,16 +417,27 @@ func TestDeltaWarnsThatTheBaseScanUsesTheHeadModuleGraph(t *testing.T) {
 
 	const warning = "base-ref scan reads this checkout's --module-graph-model"
 	for _, tc := range []struct {
-		withModel, moduleAware bool
-		want                   int
+		withModel, withBaseModel, moduleAware, buildChange bool
+		want                                               int
+		wantTarget                                         string
 	}{
-		{false, true, 0},
-		{true, false, 0},
-		{true, true, 1},
+		{withModel: false, moduleAware: true, buildChange: true, want: 0},
+		{withModel: true, moduleAware: false, buildChange: true, want: 0, wantTarget: "//a:a"},
+		{withModel: true, moduleAware: true, buildChange: false, want: 0, wantTarget: "//a:a"},
+		{withModel: true, moduleAware: true, buildChange: true, want: 1, wantTarget: "//a:a"},
+		{withModel: true, withBaseModel: true, moduleAware: true, buildChange: true, want: 0, wantTarget: "//a:base"},
 	} {
+		build := "kt_jvm_library(name = \"a\")\n"
+		if tc.buildChange {
+			build = "kt_jvm_library(name = \"a\", deps = [])\n"
+		}
+		writeFile(t, filepath.Join(repo, "a", "BUILD.bazel"), build)
 		f := freshScanFlags(t)
 		if tc.withModel {
 			*f.ModuleGraphModel = model
+		}
+		if tc.withBaseModel {
+			*f.BaseModuleGraphModel = baseModel
 		}
 		var runErr error
 		stderr := captureStderr(t, func() {
@@ -430,5 +449,51 @@ func TestDeltaWarnsThatTheBaseScanUsesTheHeadModuleGraph(t *testing.T) {
 		if got := strings.Count(stderr, warning); got != tc.want {
 			t.Errorf("%+v: %d warnings in %q", tc, got, stderr)
 		}
+		if tc.want == 1 && !strings.Contains(stderr, "a/BUILD.bazel") {
+			t.Errorf("%+v: the warning does not name the changed build file: %q", tc, stderr)
+		}
+		data, err := os.ReadFile(got)
+		switch {
+		case tc.wantTarget == "" && err == nil:
+			t.Errorf("%+v: the base scan got a module graph model: %s", tc, data)
+		case tc.wantTarget != "" && err != nil:
+			t.Errorf("%+v: the base scan got no module graph model: %v", tc, err)
+		case tc.wantTarget != "" && !strings.Contains(string(data), `"path":"`+tc.wantTarget+`"`):
+			t.Errorf("%+v: the base scan's model is not the one with %s: %s", tc, tc.wantTarget, data)
+		}
+	}
+}
+
+// --base-module-graph-model replaces the head model in the base scan, so it
+// means nothing without --module-graph-model: the head scan would discover
+// modules from build files while the base scan reads targets.
+func TestDeltaBaseModuleGraphModelNeedsModuleGraphModel(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "repo")
+	gitRepo(t, repo, map[string]string{"a/A.kt": "package a\n"})
+	baseModel := filepath.Join(root, "out", "base-graph.json")
+	writeFile(t, baseModel, `{"schema": 2, "projects": []}`)
+	ran := filepath.Join(root, "ran")
+	fake := filepath.Join(root, "krit")
+	writeFile(t, fake, "#!/bin/sh\ntouch "+ran+"\necho '{\"findings\":[]}'\n")
+	if err := os.Chmod(fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldExe := deltaBaseExecutable
+	t.Cleanup(func() { deltaBaseExecutable = oldExe })
+	deltaBaseExecutable = func() (string, error) { return fake, nil }
+	t.Chdir(repo)
+
+	f := freshScanFlags(t)
+	*f.BaseModuleGraphModel = baseModel
+	_, err = deltaBaseFindingIDsForFlags("HEAD", f, []string{repo}, nil, nil, true)
+	if err == nil || !strings.Contains(err.Error(), "--base-module-graph-model needs --module-graph-model") {
+		t.Errorf("err = %v, want the missing --module-graph-model error", err)
+	}
+	if _, statErr := os.Stat(ran); statErr == nil {
+		t.Error("the base scan ran")
 	}
 }

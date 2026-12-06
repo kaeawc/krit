@@ -90,6 +90,7 @@ in-process) and a row here.
 | `--delta` | forwarded | `include_columns`; the CLI filters against the base scan. In PR mode the scan runs in-process |
 | `--no-pr-mode` | not needed | without it a PR-mode scan runs in-process; with it the scan is delegated as usual |
 | `--pr-files` | not needed | PR mode of `--delta`'s base scan, which runs in-process when there is JVM work |
+| `--base-module-graph-model` | not needed | read by `--delta`'s base scan, which runs in the CLI process, next to `--module-graph-model`, which runs in-process |
 | `--depth` | forwarded | the preset's flags (`fast` sets `no_type_oracle`) |
 | `--sample-rule`, `--sample-count`, `--sample-context` | not needed | the CLI samples the daemon's JSON findings |
 | `--rule-audit`, `--baseline-audit` | forwarded | `include_columns`; the CLI runs the audit |

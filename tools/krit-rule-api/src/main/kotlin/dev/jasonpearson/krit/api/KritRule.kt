@@ -11,6 +11,12 @@ import org.jetbrains.kotlin.psi.KtLambdaExpression
 interface KritRule {
     /**
      * Analyze one Kotlin source file and return findings in source order.
+     *
+     * Krit may call `check` on one rule instance for several files at once, on
+     * different threads, and reuses the instance across scans in a long-lived
+     * host such as a Bazel persistent worker. A rule must be thread-safe: keep
+     * per-file state in locals, and keep no mutable state in fields or
+     * companion objects. `KRIT_CUSTOM_RULE_THREADS=1` checks one file at a time.
      */
     fun check(file: KritFile, ctx: RuleContext): List<Finding>
 }

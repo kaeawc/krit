@@ -85,6 +85,39 @@ class PluginBatchRequestsTest {
     }
 
     @Test
+    fun severalThreadsAnswerExactlyAsOneThread() {
+        val jars = listOf(
+            buildJar("WordScanRule", wordScanRule("WordScanRule")),
+            buildJar("PickyRule", pickyRule("PickyRule")),
+            buildJar("VersionRule", messageRule("VersionRule", "rules v1")),
+        )
+        val sessionId = open(jars, payloads = "")
+        val files = (1..60).map { i ->
+            val name = if (i % 7 == 0) "Broken$i" else "F$i"
+            "/src/$name.kt" to (1..i % 5).joinToString("") { "val v$it = WIDGET\n" }
+        }
+
+        val serial = batch(sessionId, files, threads = 1)
+        val parallel = batch(sessionId, files, threads = 4)
+
+        assertTrue(""""ruleErrors":{"/src/Broken7.kt"""" in serial, serial)
+        assertEquals(serial, parallel)
+    }
+
+    @Test
+    fun ruleSharingMutableStateRacesOnlyWhenFilesRunTogether() {
+        val jar = buildJar("SharedStateRule", sharedStateRule("SharedStateRule"))
+        val sessionId = open(listOf(jar), payloads = "")
+        val files = listOf("/src/A.kt" to "val a = 1\n", "/src/B.kt" to "val b = 1\n")
+
+        // Both checks pass the barrier after both wrote the shared field, so both read the last write.
+        val messages = findingMessages(batch(sessionId, files, threads = 2))
+
+        assertEquals(2, messages.size, messages.toString())
+        assertEquals(messages[0], messages[1])
+    }
+
+    @Test
     fun unknownOrClosedSessionAnswersUnknownPluginSession() {
         val jar = buildJar("WordScanRule", wordScanRule("WordScanRule"))
         val sessionId = open(listOf(jar), payloads = "")
@@ -237,6 +270,22 @@ class PluginBatchRequestsTest {
         """,
     )
 
+    // Not thread-safe on purpose: one field shared by every check, and a barrier that holds two checks together.
+    private fun sharedStateRule(id: String) = rule(
+        id, needs = "",
+        body = """
+            current = file.path
+            barrier.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            return listOf(Finding(message = "saw " + current, line = 1))
+        """,
+        members = """
+            companion object {
+                @Volatile var current = ""
+                val barrier = java.util.concurrent.CyclicBarrier(2)
+            }
+        """,
+    )
+
     private fun sdkRule(id: String) = rule(
         id, needs = "Capability.NEEDS_GRADLE",
         body = """
@@ -245,7 +294,7 @@ class PluginBatchRequestsTest {
         """,
     )
 
-    private fun rule(id: String, needs: String, body: String) = """
+    private fun rule(id: String, needs: String, body: String, members: String = "") = """
         package dev.jasonpearson.krit.fir.batchrules
 
         import dev.jasonpearson.krit.api.Capability
@@ -270,6 +319,7 @@ class PluginBatchRequestsTest {
             override fun check(file: KritFile, ctx: RuleContext): List<Finding> {
                 $body
             }
+            $members
         }
     """.trimIndent()
 
@@ -290,7 +340,6 @@ class PluginBatchRequestsTest {
             args,
         )
         check(exit.code == 0) { "K2 compilation failed for $ruleId: $exit" }
-        val classPath = "dev/jasonpearson/krit/fir/batchrules/$ruleId.class"
         val jarFile = tmp.resolve("$jarName.jar").toFile()
         val manifest = Manifest().apply {
             mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
@@ -300,9 +349,12 @@ class PluginBatchRequestsTest {
             jar.putNextEntry(ZipEntry("META-INF/services/dev.jasonpearson.krit.api.KritRule"))
             jar.write("dev.jasonpearson.krit.fir.batchrules.$ruleId".toByteArray())
             jar.closeEntry()
-            jar.putNextEntry(ZipEntry(classPath))
-            jar.write(outDir.resolve(classPath).readBytes())
-            jar.closeEntry()
+            // Every class, so a rule's companion object ships with it.
+            outDir.walkTopDown().filter { it.isFile && it.extension == "class" }.forEach { cls ->
+                jar.putNextEntry(ZipEntry(cls.relativeTo(outDir).invariantSeparatorsPath))
+                jar.write(cls.readBytes())
+                jar.closeEntry()
+            }
         }
         return jarFile
     }

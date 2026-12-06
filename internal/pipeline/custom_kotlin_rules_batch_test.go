@@ -27,6 +27,7 @@ type fakePluginHost struct {
 	closed     []string
 	batches    [][]string
 	perFile    []string
+	threads    []int
 	batchCalls int
 }
 
@@ -38,8 +39,9 @@ func (f *fakePluginHost) OpenPluginSession(req oracle.PluginSessionRequest) (str
 	return fmt.Sprintf("s%d", len(f.opened)), nil
 }
 
-func (f *fakePluginHost) AnalyzePluginFiles(sessionID string, files []oracle.PluginSourceFile, _ int) (oracle.AnalyzePluginFilesResult, error) {
+func (f *fakePluginHost) AnalyzePluginFiles(sessionID string, files []oracle.PluginSourceFile, threads int) (oracle.AnalyzePluginFilesResult, error) {
 	f.batchCalls++
+	f.threads = append(f.threads, threads)
 	if f.batchCalls == f.loseOnBatch {
 		return oracle.AnalyzePluginFilesResult{}, fmt.Errorf("%w: daemon error: Unknown plugin session: %s", oracle.ErrPluginSessionLost, sessionID)
 	}
@@ -271,5 +273,47 @@ func TestRecordPluginPerfShowsOnePayloadUpload(t *testing.T) {
 	}
 	if got := entries[0].Attributes["mode"]; got != "batch" {
 		t.Errorf("mode = %q, want batch", got)
+	}
+}
+
+func TestPluginBatchThreadsIsTheCapOrTheCPUCount(t *testing.T) {
+	cases := []struct {
+		cpus int
+		want int
+	}{
+		{cpus: 1, want: 1},
+		{cpus: 2, want: 2},
+		{cpus: maxPluginBatchThreads, want: maxPluginBatchThreads},
+		{cpus: 64, want: maxPluginBatchThreads},
+	}
+	for _, c := range cases {
+		if got := pluginBatchThreadsFor("", c.cpus); got != c.want {
+			t.Errorf("pluginBatchThreadsFor(\"\", %d) = %d, want %d", c.cpus, got, c.want)
+		}
+	}
+	if maxPluginBatchThreads < 2 {
+		t.Errorf("maxPluginBatchThreads = %d; custom rules run in parallel by default", maxPluginBatchThreads)
+	}
+}
+
+func TestPluginBatchThreadsEnvOverride(t *testing.T) {
+	for override, want := range map[string]int{"1": 1, " 1 ": 1, "8": 8, "0": maxPluginBatchThreads, "-2": maxPluginBatchThreads, "many": maxPluginBatchThreads} {
+		if got := pluginBatchThreadsFor(override, 64); got != want {
+			t.Errorf("pluginBatchThreadsFor(%q, 64) = %d, want %d", override, got, want)
+		}
+	}
+	t.Setenv(pluginThreadsEnv, "1")
+	if got := pluginBatchThreads(); got != 1 {
+		t.Errorf("pluginBatchThreads() with %s=1 = %d, want 1", pluginThreadsEnv, got)
+	}
+}
+
+func TestRunPluginRulesSendsTheThreadCountWithEveryBatch(t *testing.T) {
+	host := &fakePluginHost{}
+	if _, err := runPluginRules(context.Background(), host, nil, pluginTestRequest(), pluginTestFiles(5), 2, 3); err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{3, 3, 3}; !reflect.DeepEqual(host.threads, want) {
+		t.Errorf("threads sent = %v, want %v", host.threads, want)
 	}
 }

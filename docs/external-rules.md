@@ -377,14 +377,39 @@ megabyte-sized `NEEDS_CROSS_FILE` payload is serialised once per scan.
 daemon drops the session (it keeps the newest eight), krit uploads it once
 more and continues.
 
-Krit-fir checks the files of a batch one at a time, so a rule's `check`
-never runs on two files at once.
-
 A rule that throws on one file is reported on stderr
 (`warning: custom rule <id> failed on <file>: <message>`) and the other
 files still run. A failed request, such as the daemon exiting, still fails
 the scan. An older krit-fir without sessions gets one `analyzeFile` request
 per file, with a warning once per scan.
+
+### Rules must be thread-safe
+
+Krit-fir checks the files of a batch on several threads, so one rule
+instance's `check` can run for several files at once. A rule must keep its
+per-file state in locals and keep no mutable state in fields, companion
+objects or top-level properties: a rule that writes such state can report
+one file's finding against another, or different findings from one run to
+the next. The project contexts on `RuleContext` are read-only and safe to
+share. Findings come back in the order of the scanned files whatever the
+thread count.
+
+Krit sends the smaller of 4 and the CPU count as the thread count per batch.
+Set `KRIT_CUSTOM_RULE_THREADS` to a positive number to override it;
+`KRIT_CUSTOM_RULE_THREADS=1` checks one file at a time, which tells a
+thread-safety bug in a rule apart from a bug in its logic. Krit-fir accepts
+at most 16.
+
+The same contract covers a long-lived host: a Bazel persistent worker keeps
+one krit-fir host and its rule instances across actions and targets (see
+[Kotlin custom rules in Bazel](integrations.md#kotlin-custom-rules-in-bazel)),
+so state a rule keeps between `check` calls can also change findings between
+builds. Bazel's krit actions set their own environment and do not read
+`KRIT_CUSTOM_RULE_THREADS`; debug a rule's thread-safety with the CLI.
+
+Until #2141 krit-fir checked one file at a time, so a rule that kept state
+between calls still gave correct findings. Fix such a rule, or run it with
+`KRIT_CUSTOM_RULE_THREADS=1` until it is fixed.
 
 ### Project facts can be null
 

@@ -333,6 +333,10 @@ func moduleGraphModelForBase(src, dest, repoRoot, tmp string) error {
 		}
 		dir, _ := project["dir"].(string)
 		project["dir"] = toBase(dir)
+		// Module findings are reported at the build file, so the base scan's must name the base worktree's.
+		if buildFile, ok := project["buildFile"].(string); ok && buildFile != "" {
+			project["buildFile"] = toBase(buildFile)
+		}
 		sets, _ := project["sourceSets"].([]any)
 		for _, s := range sets {
 			set, ok := s.(map[string]any)

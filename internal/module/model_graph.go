@@ -18,8 +18,11 @@ type modelFile struct {
 }
 
 type modelProject struct {
-	Path       string           `json:"path"`
-	Dir        string           `json:"dir"`
+	Path string `json:"path"`
+	Dir  string `json:"dir"`
+	// BuildFile is the target's BUILD file (krit_aspect and
+	// krit_project_report write it).
+	BuildFile  string           `json:"buildFile"`
 	SourceSets []modelSourceSet `json:"sourceSets"`
 }
 
@@ -106,7 +109,7 @@ func (b *modelGraphBuilder) addProject(project modelProject) {
 		if err != nil {
 			return
 		}
-		m = &Module{Path: label, Dir: dir}
+		m = &Module{Path: label, Dir: dir, BuildFile: bazelBuildFile(dir, project.BuildFile)}
 		b.graph.Modules[label] = m
 	}
 	for _, set := range project.SourceSets {
@@ -164,6 +167,24 @@ func (b *modelGraphBuilder) link(label string) {
 	for _, dep := range m.Dependencies {
 		b.graph.Consumers[dep.ModulePath] = append(b.graph.Consumers[dep.ModulePath], label)
 	}
+}
+
+// bazelBuildFile is the absolute path of a target's BUILD file: the model's,
+// else BUILD.bazel or BUILD in its package directory, else BUILD.bazel there.
+// An action sees no BUILD files, so only the model's is certain.
+func bazelBuildFile(dir, fromModel string) string {
+	if fromModel != "" {
+		if abs, err := filepath.Abs(fromModel); err == nil {
+			return abs
+		}
+	}
+	for _, name := range []string{"BUILD.bazel", "BUILD"} {
+		path := filepath.Join(dir, name)
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path
+		}
+	}
+	return filepath.Join(dir, "BUILD.bazel")
 }
 
 // mainRepoLabels is the main-repository labels of labels other than self.

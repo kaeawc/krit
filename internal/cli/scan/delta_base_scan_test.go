@@ -305,7 +305,7 @@ func TestDeltaBaseScanGetsTheModuleGraphModel(t *testing.T) {
 	repo, tmp, list := filepath.Join(root, "repo"), filepath.Join(root, "base"), filepath.Join(root, "list")
 	src := filepath.Join(repo, "out", "module-graph.json")
 	writeFile(t, src, `{"schema": 2, "projects": [
-  {"path": "//a:a", "dir": "a", "sourceSets": [{"kind": "main", "sourceFiles": ["a/A.kt", "`+filepath.Join(repo, "a", "B.kt")+`"], "projectDeps": ["//b:b"]}]},
+  {"path": "//a:a", "dir": "a", "buildFile": "a/BUILD.bazel", "sourceSets": [{"kind": "main", "sourceFiles": ["a/A.kt", "`+filepath.Join(repo, "a", "B.kt")+`"], "projectDeps": ["//b:b"]}]},
   {"path": "//b:b", "dir": "", "sourceSets": [{"kind": "main", "sourceFiles": ["/elsewhere/C.kt"]}]}
 ]}`)
 	t.Chdir(repo)
@@ -324,6 +324,7 @@ func TestDeltaBaseScanGetsTheModuleGraphModel(t *testing.T) {
 	got := string(data)
 	for _, want := range []string{
 		`"dir":"` + filepath.Join(tmp, "a") + `"`,
+		`"buildFile":"` + filepath.Join(tmp, "a", "BUILD.bazel") + `"`,
 		`"sourceFiles":["` + filepath.Join(tmp, "a", "A.kt") + `","` + filepath.Join(tmp, "a", "B.kt") + `"]`,
 		`"dir":"` + tmp + `"`,
 		`"/elsewhere/C.kt"`,

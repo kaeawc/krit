@@ -18,6 +18,7 @@ kt_jvm_library(
     deps = [
         ":base",
         "//modules/b",
-        "//modules/c:api",
+        "//modules/c:facade",
+        "//modules/c:generated",
     ],
 )

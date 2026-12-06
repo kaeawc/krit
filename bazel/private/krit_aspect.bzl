@@ -13,7 +13,7 @@ load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 load(":android.bzl", "android_inputs", "krit_android_sdk_aspect", "resource_dirs_build_file", "sdk_level_args")
 load(":custom_rules.bzl", "custom_rule_jars", "custom_rule_jars_arg")
 load(":kotlin.bzl", "KT_TOOLCHAIN")
-load(":model.bzl", "krit_model_json", "label_name", "module_graph_json", "module_graph_project", "project_labels", "target_source_set")
+load(":model.bzl", "build_file", "krit_exports_aspect", "krit_model_json", "label_name", "module_graph_edges", "module_graph_json", "module_graph_project", "project_labels", "target_source_set")
 load(":toolchain.bzl", "KRIT_TOOLCHAIN_TYPE")
 
 _SOURCE_EXTENSIONS = ["kt", "kts", "java"]
@@ -129,34 +129,22 @@ _WHOLE_GRAPH_RULES = [
     "VersionCatalogUnused",
 ]
 
-_EDGE_ATTRS = ["deps", "exports", "associates"]
-
 def _module_graph(target, ctx, srcs):
     """The --module-graph-model of one target, as krit_project_report writes it.
 
-    The target is the only module: its edges are its deps, exports and
-    associates plus what those export, read from their compile jars, since
-    the aspect does not propagate. Leaving the deps out as modules keeps
-    their own findings in their own actions.
+    The target is the only module, with the edges krit_project_report gives
+    it (module_graph_edges): its deps, exports and associates and what those
+    export, transitively, from krit_exports_aspect, which runs no actions.
+    Leaving the deps out as modules keeps their own findings in their own
+    actions.
     """
-    edges = {label: True for label in project_labels(ctx.rule.attr, _EDGE_ATTRS)}
-    for attr in _EDGE_ATTRS:
-        for dep in getattr(ctx.rule.attr, attr, None) or []:
-            if type(dep) != "Target" or JavaInfo not in dep or dep.label.workspace_root:
-                continue
-
-            # A dep's compile jars are its own and those of what it exports,
-            # transitively; each generated jar's owner is its target.
-            for jar in dep[JavaInfo].compile_jars.to_list():
-                if not jar.is_source and not jar.owner.workspace_root:
-                    edges[label_name(jar.owner)] = True
-    edges.pop(label_name(target.label), None)
     return module_graph_json([module_graph_project(
         target.label,
         testonly = getattr(ctx.rule.attr, "testonly", False),
         srcs = srcs,
-        project_deps = sorted(edges.keys()),
+        project_deps = module_graph_edges(target, ctx.rule.attr),
         exports = project_labels(ctx.rule.attr, ["exports"]),
+        build_file = build_file(ctx),
     )])
 
 def _string(ctx, attr):
@@ -384,7 +372,7 @@ Flags:
 """,
     toolchains = [KT_TOOLCHAIN, KRIT_TOOLCHAIN_TYPE],
     exec_groups = {_LARGE_EXEC_GROUP: exec_group(toolchains = [KRIT_TOOLCHAIN_TYPE])},
-    requires = [krit_android_sdk_aspect],
+    requires = [krit_android_sdk_aspect, krit_exports_aspect],
     attrs = {
         "_krit_fir_jar": attr.label(
             default = Label("//:krit_fir_jar"),

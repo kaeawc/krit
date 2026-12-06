@@ -27,6 +27,15 @@ if grep -q "'extraUnused'" "$plain"; then
   echo "the project report checks Extra.kt, which no target lists and so belongs to no module" >&2
   exit 1
 fi
+# A Bazel target's module-level finding is at its BUILD file (#2232).
+grep -q "^modules/a/BUILD.bazel:1:1:.*LayerDependencyViolation.*//modules/a:top .* must not depend on //modules/c:impl" "$plain" || {
+  echo "the project report misses //modules/a:top's LayerDependencyViolation at modules/a/BUILD.bazel" >&2
+  exit 1
+}
+if grep -q "build.gradle" "$plain"; then
+  echo "the project report names a Gradle build file, which a Bazel build does not have" >&2
+  exit 1
+fi
 if grep -q "ModuleDependencyCycle" "$plain"; then
   echo "ModuleDependencyCycle reported on a Bazel graph; it skips Bazel graphs (#1067)" >&2
   exit 1

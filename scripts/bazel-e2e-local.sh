@@ -230,11 +230,20 @@ grep -q "srcjar/src/main/kotlin/d/UsesGen.kt:5:.*UnnecessarySafeCall" \
 # unknown and krit reports nothing.
 echo "== --@krit//:min_sdk_version reaches krit_aspect's actions"
 sdk_report() {
-  build ${extra[@]+"${extra[@]}"} "$@" //sdk > /dev/null 2>&1 || build ${extra[@]+"${extra[@]}"} "$@" //sdk
+  build ${extra[@]+"${extra[@]}"} "$@" //sdk > /dev/null 2>&1 || {
+    build ${extra[@]+"${extra[@]}"} "$@" //sdk
+    return 1
+  }
   # shellcheck disable=SC2086
   cat "$($BAZEL info ${extra[@]+"${extra[@]}"} bazel-bin 2> /dev/null)/sdk/sdk.krit.txt"
 }
-if sdk_report | grep -q ObsoleteSdkInt; then
+# Capture first: a failed build must fail the check, not pass it with no
+# report (#2232).
+sdk_default="$(sdk_report)" || {
+  echo "ERROR: building //sdk's report without a minSdk failed" >&2
+  exit 1
+}
+if printf '%s\n' "$sdk_default" | grep -q ObsoleteSdkInt; then
   echo "ERROR: //sdk reported ObsoleteSdkInt without a minSdk" >&2
   exit 1
 fi
@@ -448,15 +457,22 @@ lib_report --@krit//:scope=all | grep -q "DeadCode.*'usedApi'" || {
   echo "ERROR: --@krit//:scope=all did not run DeadCode per target" >&2
   exit 1
 }
-if lib_report | grep -q DeadCode; then
+lib_default="$(lib_report)" || {
+  echo "ERROR: building //project/lib's report with the default scope failed" >&2
+  exit 1
+}
+if printf '%s\n' "$lib_default" | grep -q DeadCode; then
   echo "ERROR: the default per-target action ran the project-scope DeadCode rule" >&2
   exit 1
 fi
 
 # Module-aware rules per target (#2217): with --@krit//:scope=all each
 # action gets the module graph of its target and the targets it compiles
-# against. //modules/a:top reaches //modules/c:impl only through
-# //modules/c:api's exports, and scope_all.krit.yml forbids that edge.
+# against. //modules/a:top reaches //modules/c:api only through
+# //modules/c:facade's exports, and //modules/c:impl only through :api's,
+# and scope_all.krit.yml forbids both edges. Neither facade has a compile
+# jar, so only their export labels give the edge to :api (#2232). The
+# findings are at modules/a/BUILD.bazel, not a Gradle build file.
 # ModuleDeadCode needs a module's consumers, which one target's action does
 # not see, so it stays in krit_project_report: //modules/a:base's
 # siblingOnly, used by :top, would be reported here otherwise.
@@ -477,6 +493,44 @@ printf '%s\n' "$top_all" | grep -q "LayerDependencyViolation.*//modules/a:top .*
   echo "ERROR: --@krit//:scope=all gave //modules/a:top's action no module graph with its export edges" >&2
   exit 1
 }
+printf '%s\n' "$top_all" | grep -q "LayerDependencyViolation.*//modules/a:top .* must not depend on //modules/c:api" || {
+  printf '%s\n' "$top_all" >&2
+  echo "ERROR: //modules/a:top's graph lost //modules/c:api, which it reaches through the exports-only //modules/c:facade" >&2
+  exit 1
+}
+if printf '%s\n' "$top_all" | grep "LayerDependencyViolation" | grep -qv "^modules/a/BUILD.bazel:1:1:"; then
+  printf '%s\n' "$top_all" >&2
+  echo "ERROR: //modules/a:top's LayerDependencyViolation is not at modules/a/BUILD.bazel" >&2
+  exit 1
+fi
+# The per-target and project graphs give //modules/a:top the same edges
+# (#2232): the JVM targets of its deps and their exports, so
+# //modules/c:generated, not :jar, the genrule that builds its jar.
+build ${extra[@]+"${extra[@]}"} --@krit//:config=//modules:scope_all.krit.yml --@krit//:scope=all //modules/a:top //modules:modules_report > /dev/null 2>&1 || {
+  build ${extra[@]+"${extra[@]}"} --@krit//:config=//modules:scope_all.krit.yml --@krit//:scope=all //modules/a:top //modules:modules_report
+  exit 1
+}
+# shellcheck disable=SC2086
+modules_bin="$($BAZEL info ${extra[@]+"${extra[@]}"} --@krit//:config=//modules:scope_all.krit.yml --@krit//:scope=all bazel-bin 2> /dev/null)/modules"
+python3 - "$modules_bin/a/top.krit-graph/module-graph.json" "$modules_bin/modules_report.krit-project/module-graph.json" << 'PY'
+import json, sys
+def top(path):
+    for project in json.load(open(path))["projects"]:
+        if project["path"] == "//modules/a:top":
+            return project
+    sys.exit("ERROR: %s has no //modules/a:top" % path)
+per_target, report = top(sys.argv[1]), top(sys.argv[2])
+edges = per_target["sourceSets"][0]["projectDeps"]
+if edges != report["sourceSets"][0]["projectDeps"]:
+    sys.exit("ERROR: //modules/a:top's edges differ: per target %s, project report %s" % (edges, report["sourceSets"][0]["projectDeps"]))
+want = ["//modules/a:base", "//modules/b:b", "//modules/c:api", "//modules/c:facade", "//modules/c:generated", "//modules/c:impl"]
+if edges != want:
+    sys.exit("ERROR: //modules/a:top's edges are %s, want %s" % (edges, want))
+for project in (per_target, report):
+    if project.get("buildFile") != "modules/a/BUILD.bazel":
+        sys.exit("ERROR: //modules/a:top's buildFile is %r, want modules/a/BUILD.bazel" % project.get("buildFile"))
+print("OK: //modules/a:top has the same edges in both graphs: %s" % ", ".join(edges))
+PY
 base_all="$(modules_report base --@krit//:scope=all)"
 if printf '%s\n' "$base_all" | grep -q ModuleDeadCode; then
   printf '%s\n' "$base_all" >&2

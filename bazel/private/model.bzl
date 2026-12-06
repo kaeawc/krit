@@ -125,7 +125,72 @@ def project_labels(rule_attr, attrs):
                 labels[label_name(dep.label)] = True
     return sorted(labels.keys())
 
-def module_graph_project(label, testonly, srcs, project_deps, exports):
+_EDGE_ATTRS = ["deps", "exports", "associates"]
+
+KritExportsInfo = provider(
+    doc = "A target's label and those of the targets it exports, transitively: what a dependent compiles against through it.",
+    fields = {
+        "labels": "depset of string: the main-repository JVM targets, as label_name writes them",
+    },
+)
+
+def _krit_exports_aspect_impl(target, ctx):
+    own = []
+    if JavaInfo in target and not target.label.workspace_root:
+        own = [label_name(target.label)]
+    exports = [
+        dep[KritExportsInfo].labels
+        for dep in getattr(ctx.rule.attr, "exports", None) or []
+        if type(dep) == "Target" and KritExportsInfo in dep
+    ]
+    return [KritExportsInfo(labels = depset(own, transitive = exports))]
+
+# Analysis only: it registers no actions, so applying it to a target's deps
+# runs nothing on them. It follows deps and associates too, only so that it
+# reaches the targets whose exports it then follows.
+krit_exports_aspect = aspect(
+    implementation = _krit_exports_aspect_impl,
+    attr_aspects = _EDGE_ATTRS,
+    doc = "Provides KritExportsInfo: each JVM target's label and its exports', transitively.",
+)
+
+def module_graph_edges(target, rule_attr):
+    """Returns the edges of a target in a --module-graph-model file.
+
+    They are its main-repository JVM `deps`, `exports` and `associates` and
+    what those export, transitively, from krit_exports_aspect (which the
+    calling aspect must require). Both krit_aspect and krit_project_report
+    use this, so a target has the same edges in both. They are labels of JVM
+    targets, the graph's nodes: the owners of a dependency's compile jars
+    would add the proto_library behind a java_proto_library, which is no
+    module, and miss an exports-only target, which has no jar.
+
+    Args:
+      target: the analyzed Target; it is not its own edge.
+      rule_attr: ctx.rule.attr of the analyzed target.
+
+    Returns:
+      sorted list of string, as label_name writes them.
+    """
+    edges = {}
+    for attr in _EDGE_ATTRS:
+        for dep in getattr(rule_attr, attr, None) or []:
+            if type(dep) == "Target" and KritExportsInfo in dep:
+                for label in dep[KritExportsInfo].labels.to_list():
+                    edges[label] = True
+    edges.pop(label_name(target.label), None)
+    return sorted(edges.keys())
+
+def build_file(ctx):
+    """Returns the path of the analyzed target's BUILD file, relative to the execroot, or None.
+
+    Module-level findings, such as LayerDependencyViolation's, are reported
+    at it; the action does not read it. Without ctx.build_file_path the
+    model leaves it out, and krit finds BUILD.bazel or BUILD in the package.
+    """
+    return getattr(ctx, "build_file_path", None) or None
+
+def module_graph_project(label, testonly, srcs, project_deps, exports, build_file = None):
     """Returns one target of a --module-graph-model file, as JSON.
 
     krit's module-aware rules read the file (internal/module/model_graph.go):
@@ -137,11 +202,13 @@ def module_graph_project(label, testonly, srcs, project_deps, exports):
       srcs: list of File, the target's own sources.
       project_deps: list of string, the labels of the targets it depends on.
       exports: list of string, the labels of the targets it exports.
+      build_file: the path of the target's BUILD file, where krit reports
+        module-level findings; None leaves it out.
 
     Returns:
       string.
     """
-    return json.encode({
+    project = {
         "path": label_name(label),
         "dir": label.package or ".",
         "sourceSets": [{
@@ -151,7 +218,10 @@ def module_graph_project(label, testonly, srcs, project_deps, exports):
             "projectDeps": project_deps,
             "exports": exports,
         }],
-    })
+    }
+    if build_file:
+        project["buildFile"] = build_file
+    return json.encode(project)
 
 def module_graph_json(projects):
     """Returns a --module-graph-model file of module_graph_project entries."""

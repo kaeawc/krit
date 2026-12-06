@@ -54,7 +54,7 @@ func (r *EasterEggRule) check(ctx *api.Context) {
 		}
 	}
 	seen := map[string]bool{}
-	for _, sourceSet := range easterEggSourceSets(ctx.ParsedFiles) {
+	for _, sourceSet := range easterEggSourceSets(ctx, ctx.ParsedFiles) {
 		r.checkXMLFile(ctx, filepath.Join(sourceSet, "AndroidManifest.xml"), seen)
 		dirs, err := os.ReadDir(filepath.Join(sourceSet, "res"))
 		if err != nil {
@@ -79,18 +79,19 @@ func (r *EasterEggRule) check(ctx *api.Context) {
 }
 
 // easterEggSourceSets returns the Gradle source-set directories (.../src/main and the like) that hold the parsed
-// files, in sorted order. The manifest and res/ folder of a source set sit beside its code.
-func easterEggSourceSets(files []*scanner.File) []string {
+// files, in sorted order. The manifest and res/ folder of a source set sit beside its code. Only a src/ inside the
+// project root counts.
+func easterEggSourceSets(ctx *api.Context, files []*scanner.File) []string {
 	seen := map[string]bool{}
 	var sets []string
 	for _, file := range files {
 		if file == nil {
 			continue
 		}
-		parts := strings.Split(filepath.ToSlash(file.Path), "/")
+		prefix, parts := projectSegments(ctx, file.Path)
 		for i := len(parts) - 2; i > 0; i-- {
 			if parts[i-1] == "src" {
-				dir := filepath.FromSlash(strings.Join(parts[:i+1], "/"))
+				dir := joinProjectSegments(prefix, parts[:i+1])
 				if !seen[dir] {
 					seen[dir] = true
 					sets = append(sets, dir)

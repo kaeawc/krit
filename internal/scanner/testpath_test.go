@@ -118,3 +118,27 @@ func TestIsTestFile_VariantQualifiedTestSourceSets(t *testing.T) {
 		}
 	}
 }
+
+// IsConfiguredTestPath matches only the markers the config set, not the defaults (#2229).
+func TestIsConfiguredTestPath(t *testing.T) {
+	InitTestPaths([]string{"/spec/", "/work/repo/fixtures/"}, nil)
+	t.Cleanup(func() { InitTestPaths(nil, nil) })
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"/work/repo/alpha/spec/Foo.kt", true},
+		{"/work/repo/fixtures/Foo.kt", true},
+		{"/work/repo/test-utils/src/main/Foo.kt", false},
+		{"/work/repo/alpha/test/Foo.kt", false},
+	} {
+		root := "/work/repo"
+		if got := IsConfiguredTestPath(root, tc.path, RootRelativePath(root, tc.path)); got != tc.want {
+			t.Errorf("IsConfiguredTestPath(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+	InitTestPaths(nil, nil)
+	if IsConfiguredTestPath("", "/work/repo/alpha/spec/Foo.kt", "/work/repo/alpha/spec/Foo.kt") {
+		t.Error("no configured markers: want false")
+	}
+}

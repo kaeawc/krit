@@ -535,16 +535,26 @@ func denyAnyVisible(ctx *api.Context, paths []string) bool {
 	return false
 }
 
+// PerFileModuleGraphRuleIDs lists the per-file rules that read api.Context.ResourceModulesFor. The pipeline hands
+// the per-file dispatcher the module graph, and keys their cached findings on it, only when one of them is active.
+func PerFileModuleGraphRuleIDs() []string { return []string{"DenyListedApi"} }
+
 // denyDeclarationVisible reports whether code in the file being checked can see a public top-level declaration in
-// path (#2153). Code in a main source set sees neither a test source set nor a module its module does not depend on;
-// a test source set's view is not narrowed, since its test-only dependencies are not in the module graph. Without
-// a module graph, or for a file in no module, only the source set counts.
+// path (#2153). Code in a main source set sees neither test code nor a module its module does not depend on; test
+// code's view is not narrowed, since its test-only dependencies are not in the module graph. Without a module graph,
+// or for a file in no module, only the source set counts.
 func denyDeclarationVisible(ctx *api.Context, path string) bool {
 	caller := ctx.File.Path
-	if path == caller || denyInTestSourceSet(ctx, caller) {
+	if path == caller {
 		return true
 	}
-	if denyInTestSourceSet(ctx, path) {
+	// rawpath-ok: denyTestRoot and denyIsTestCode read the paths relative to the project root themselves.
+	root := denyTestRoot(ctx, caller, path)
+	// rawpath-ok: denyIsTestCode reads the path relative to root.
+	if denyIsTestCode(ctx, root, caller) {
+		return true
+	}
+	if denyIsTestCode(ctx, root, path) {
 		return false
 	}
 	if ctx.ResourceModulesFor == nil {
@@ -558,16 +568,79 @@ func denyDeclarationVisible(ctx *api.Context, path string) bool {
 	return declMod == "" || declMod == mod || deps[declMod]
 }
 
-// denyInTestSourceSet reports whether path is under a Gradle test source set (src/test, src/androidTest,
-// src/testDebug, ...) inside the project.
-func denyInTestSourceSet(ctx *api.Context, path string) bool {
-	parts := strings.Split(strings.TrimPrefix(filepath.ToSlash(projectPath(ctx, path)), "/"), "/")
-	for i := 0; i+2 < len(parts); i++ {
-		if parts[i] == "src" && scanner.IsTestSourceSetName(parts[i+1]) {
+// denyTestRoot returns the folder whose relative paths decide whether a and b are test code: the project root the
+// run recorded or, without one, the deepest folder holding both absolute paths, so a folder above the project named
+// like a test source set marks neither (#2229). A src folder gives way to its parent, which keeps the source set
+// names in the relative paths.
+func denyTestRoot(ctx *api.Context, a, b string) string {
+	if root := projectRoot(ctx); root != "" {
+		return root
+	}
+	if !filepath.IsAbs(a) || !filepath.IsAbs(b) {
+		return ""
+	}
+	dir := filepath.Dir(a)
+	for other := filepath.Dir(b); dir != other && !strings.HasPrefix(other, dir+string(filepath.Separator)); {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+	if filepath.Base(dir) == "src" {
+		dir = filepath.Dir(dir)
+	}
+	return dir
+}
+
+// denyIsTestCode reports whether path, read below root, is test code that main code cannot see: a Gradle test
+// source set (src/test, src/androidTest, src/testFixtures, ...), a Bazel test folder (javatests/, kotlintests/,
+// javatest/, kotlintest/), a test/ folder directly under its module's folder, or a test path the config adds
+// (#2229). Default test markers such as test-utils/ or benchmark/ name modules whose main code others depend on, so
+// they do not count.
+func denyIsTestCode(ctx *api.Context, root, path string) bool {
+	var rel string
+	if root != "" && root == projectRoot(ctx) {
+		rel = projectPath(ctx, path)
+	} else {
+		rel = scanner.RootRelativePath(root, path)
+	}
+	parts := strings.Split(strings.TrimPrefix(filepath.ToSlash(rel), "/"), "/")
+	for i := 0; i+1 < len(parts); i++ {
+		switch {
+		case parts[i] == "src" && i+2 < len(parts) && scanner.IsTestSourceSetName(parts[i+1]):
+			return true
+		case parts[i] == "javatests" || parts[i] == "kotlintests" || parts[i] == "javatest" || parts[i] == "kotlintest":
 			return true
 		}
 	}
-	return false
+	return denyInModuleRootTestFolder(ctx, path) || scanner.IsConfiguredTestPath(root, path, rel)
+}
+
+// denyInModuleRootTestFolder reports whether path is under a test/ folder whose parent is the folder of the module
+// that owns path. It needs a module graph that maps folders to modules; without one it reports false.
+func denyInModuleRootTestFolder(ctx *api.Context, path string) bool {
+	if ctx.ResourceModulesFor == nil {
+		return false
+	}
+	mod, _, ok := ctx.ResourceModulesFor(path)
+	if !ok || mod == "" {
+		return false
+	}
+	for dir := filepath.Dir(path); ; {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		if filepath.Base(dir) == "test" {
+			// parent is the module folder when it is in the module and the folder above it is not.
+			owner, _, _ := ctx.ResourceModulesFor(parent)
+			if above, _, _ := ctx.ResourceModulesFor(filepath.Dir(parent)); owner == mod && above != mod {
+				return true
+			}
+		}
+		dir = parent
+	}
 }
 
 // denyExtensionOwners returns the packages of the listed Kotlin extension functions a qualified call can be: through

@@ -280,7 +280,7 @@ func (r *ConfigurationScreenWidthHeightRule) check(ctx *api.Context) {
 		}
 		for _, f := range m.UsesFeatures {
 			if f.Name == acuiWatchFeature {
-				watchRoots = append(watchRoots, acuiManifestModuleRoot(m.Path))
+				watchRoots = append(watchRoots, acuiManifestModuleRoot(ctx, m.Path))
 				break
 			}
 		}
@@ -312,10 +312,10 @@ func (r *ConfigurationScreenWidthHeightRule) check(ctx *api.Context) {
 }
 
 // acuiManifestModuleRoot returns the module directory of a manifest: the directory above `src/<set>/`, or the
-// manifest's own directory.
-func acuiManifestModuleRoot(path string) string {
+// manifest's own directory. A src/ above the project root does not count.
+func acuiManifestModuleRoot(ctx *api.Context, path string) string {
 	dir := filepath.Dir(path)
-	if parent := filepath.Dir(dir); filepath.Base(parent) == "src" {
+	if parent := filepath.Dir(dir); projectFolderName(ctx, parent) == "src" {
 		return filepath.Dir(parent)
 	}
 	return dir

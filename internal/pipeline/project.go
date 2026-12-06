@@ -872,7 +872,7 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 	in.Args.ActiveRules = api.ResolveActiveRulesAtDepth(in.Args.ActiveRules, in.Args.TargetedResolution)
 	args := in.Args
 	args.customRuleJarTokens = customRuleJarTokens(args.CustomRuleJars)
-	args.customRulesFP = customRulesFingerprint(args)
+	args.customRulesFP = pinnedCustomRulesFingerprint(args, in.Host)
 	if in.Host.PreparseBundleShortcut {
 		if res, ok := preparseBundleAnalysis(args, in.Host); ok {
 			return res, nil
@@ -4916,4 +4916,13 @@ func previewBundleUnlessRepair(args ProjectArgs, host ProjectHostState, parseRes
 		return nil
 	}
 	return bundle
+}
+
+// pinnedCustomRulesFingerprint is the run's custom-rules fingerprint, or "" when no findings bundle is wired: only the
+// bundle keys on it, so an uncached scan skips its walk of the source roots (#2236).
+func pinnedCustomRulesFingerprint(args ProjectArgs, host ProjectHostState) string {
+	if host.FindingsBundleStore == nil || host.FindingsBundleCacheRoot == "" {
+		return ""
+	}
+	return customRulesFingerprint(args)
 }

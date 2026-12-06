@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -441,9 +442,10 @@ func startKritServe(t *testing.T, bin, root string) string {
 	socket := filepath.Join(socketDir, "d.sock")
 	cmd := exec.Command(bin, "serve", "--root", root, "--socket", socket, "--idle-timeout", "10m")
 	cmd.Env = append(os.Environ(), "KRIT_STATE_DIR="+t.TempDir())
-	var log bytes.Buffer
-	cmd.Stdout = &log
-	cmd.Stderr = &log
+	// exec copies output into log on its own goroutine, so reads lock it too.
+	log := &lockedBuffer{}
+	cmd.Stdout = log
+	cmd.Stderr = log
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start krit serve: %v", err)
 	}
@@ -816,4 +818,22 @@ func touchJar(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	writeFile(t, path, buf.String())
+}
+
+// lockedBuffer is a bytes.Buffer safe for one writer goroutine and concurrent readers.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

@@ -316,6 +316,7 @@ func (p CrossFilePhase) runOnDemandModuleIndex(ctx context.Context, in DispatchR
 		}
 	}
 	if moduleNeeds.NeedsDependencies {
+		// A graph the index phase already parsed is left as is.
 		_ = module.ParseAllDependencies(in.Graph)
 	}
 	pmi := &module.PerModuleIndex{Graph: in.Graph}

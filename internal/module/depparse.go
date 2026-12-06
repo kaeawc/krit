@@ -48,7 +48,13 @@ func ParseDependencies(graph *Graph, module *Module) error {
 // ParseAllDependencies parses dependencies for every module in the graph, in
 // module-path order so Consumers is deterministic. A module whose build file
 // cannot be read is skipped and reported in the joined error; the rest still parse.
+// The graph is parsed once: a later call returns nil and changes nothing, so
+// phases that each need the edges can share one graph.
 func ParseAllDependencies(graph *Graph) error {
+	if graph == nil || graph.depsParsed {
+		return nil
+	}
+	graph.depsParsed = true
 	var errs []error
 	for _, path := range slices.Sorted(maps.Keys(graph.Modules)) {
 		if err := ParseDependencies(graph, graph.Modules[path]); err != nil {

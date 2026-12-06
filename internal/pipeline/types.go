@@ -336,6 +336,9 @@ type IndexResult struct {
 	// normally and writes the result back; hit appends cached findings
 	// to the run's collector and skips rule execution.
 	CrossFindingsCacheDir string
+	// CrossFindingsRootKey keys the cross-rule findings cache on the marked
+	// root when it lives under another repo (crossFindingsRuleHash).
+	CrossFindingsRootKey string
 	// CrossFileCacheDir, when non-empty, enables the on-disk cross-file
 	// CodeIndex cache used by CrossFilePhase.buildOrReuseCodeIndex when
 	// in.CodeIndex is nil. Empty forces an uncached BuildIndex on every

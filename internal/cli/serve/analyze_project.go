@@ -698,6 +698,7 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 			AndroidCacheRepoDir:          repoDir,
 			CrossFileCacheDir:            diskCache.crossFileCacheDir,
 			CrossFindingsCacheDir:        diskCache.crossFindingsCacheDir,
+			CrossFindingsCacheRepoDir:    repoDir,
 			TypeIndexCacheDir:            diskCache.typeIndexCacheDir,
 			ResidentFileTypeInfo:         s.workspace,
 			AnalysisCache:                analysisCache,

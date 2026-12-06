@@ -165,14 +165,14 @@ type translationModule struct {
 	cycles       *cycleModule // resource references, read along with the values files
 }
 
-// moduleResRoots groups res directories by module: <module>/src/<set>/res share one module.
+// moduleResRoots groups res directories by module (android.ResDirModule): <module>/src/<set>/res and the res.srcDirs
+// directories of a module, at any depth, share one module. A directory of no module is grouped by its parent.
 func moduleResRoots(roots []string) map[string][]string {
 	out := map[string][]string{}
 	for _, root := range roots {
-		setDir := filepath.Dir(root)
-		module := setDir
-		if filepath.Base(filepath.Dir(setDir)) == "src" {
-			module = filepath.Dir(filepath.Dir(setDir))
+		module, ok := android.ResDirModule(root)
+		if !ok {
+			module = filepath.Dir(root)
 		}
 		out[module] = append(out[module], root)
 	}

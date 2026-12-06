@@ -1,0 +1,7 @@
+<resources>
+    <string-array name="servers">
+        <item>api.example.com</item>
+        <item>backup.example.com</item>
+        <item>staging.example.com</item>
+    </string-array>
+</resources>

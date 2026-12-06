@@ -79,7 +79,8 @@ func gradleInfoFingerprint(project *android.Project, reads buildFileReaders) str
 	}
 	identity := reads.resources.ids + "\x01" + strings.Join(project.ManifestPaths, "\x00") + "\x01" + strings.Join(project.ResDirs, "\x00")
 	return gradleInfoMemo.get(identity, func() string {
-		lookups, files := reads.resources.reads(project.ResDirs)
+		// Every module's res directories, its other source sets' included (#2186), are read for.
+		lookups, files := reads.resources.reads(resDirGroupsOf(project.ResDirs).dirs)
 		owners := append(append([]string(nil), project.ManifestPaths...), lookups...)
 		sort.Strings(owners)
 		return buildInfoReadsFingerprint(newGradleInfoResolver(), sysres.CPUs(), compactSorted(owners), files)
@@ -167,8 +168,8 @@ func (k *resourceBuildInfoKeys) wholeKey() string {
 }
 
 // dirKey is the part of a res directory's resource key that covers the build files the active resource rules read
-// for its findings: what each local reader reads for that directory, and what each other reader reads for every res
-// directory of the project. With only local readers active, an edit of one module's build script moves the keys of
+// for its findings: what each local reader reads for each directory of its group (resDirGroupsOf, #2186), and what each
+// other reader reads for every res directory of the project. With only local readers active, an edit of one module's build script moves the keys of
 // that module's res directories alone, while a file several modules read, such as a version catalog their aliases
 // resolve through or the settings script, moves the key of each that reads it (#1943). "" when no active resource
 // rule reads build files.
@@ -188,14 +189,15 @@ func (k *resourceBuildInfoKeys) dirKey(resDir string) string {
 	}
 	k.projectOnce.Do(func() {
 		if len(r.project) > 0 {
-			lookups, files := buildInfoReadsOf(r.project, k.project.ResDirs)
+			lookups, files := buildInfoReadsOf(r.project, resDirGroupsOf(k.project.ResDirs).dirs)
 			k.projectFP = buildInfoReadsFingerprint(k.resolver, sysres.CPUs(), lookups, files)
 		}
 	})
 	var local string
 	if len(r.local) > 0 {
-		// A res directory's reads are a few paths, resolved on the calling res-dir worker.
-		lookups, files := buildInfoReadsOf(r.local, []string{resDir})
+		// A res directory's reads are a few paths per directory of its group (#2186), resolved on the calling res-dir
+		// worker.
+		lookups, files := buildInfoReadsOf(r.local, resDirGroupsOf(k.project.ResDirs).membersOf(resDir))
 		local = buildInfoReadsFingerprint(k.resolver, 1, lookups, files)
 	}
 	key = "\x00build-info-dir\x00" + k.projectFP + "\x00" + local

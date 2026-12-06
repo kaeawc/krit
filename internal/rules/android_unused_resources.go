@@ -184,12 +184,20 @@ func toolsIgnoresUnused(node *android.XMLNode, issue string) bool {
 	return false
 }
 
-func declOrder(folder, file string) string {
+// declOrder sorts the declarations of one resource the way Lint picks the one it reports: default config first, then
+// main before the other source sets that override it (src/debug/res), then by folder and file.
+func declOrder(path string) string {
+	folder, file := filepath.Base(filepath.Dir(path)), filepath.Base(path)
 	qualified := "0"
 	if strings.Contains(folder, "-") {
 		qualified = "1"
 	}
-	return qualified + folder + "/" + file
+	sourceSet := "0"
+	if resRoot := filepath.Dir(filepath.Dir(path)); filepath.Base(resRoot) == "res" &&
+		filepath.Base(filepath.Dir(filepath.Dir(resRoot))) == "src" && filepath.Base(filepath.Dir(resRoot)) != "main" {
+		sourceSet = "1"
+	}
+	return qualified + sourceSet + folder + "/" + file
 }
 
 // projectResourceGraph returns the graph of every res directory the project has, built once per scan.
@@ -251,10 +259,10 @@ func buildResourceGraph(ctx *api.Context, ignoreID string) *resourceGraph {
 				path := filepath.Join(resRoot, folder, fileEntry.Name())
 				switch {
 				case folderType == "values" && strings.HasSuffix(fileEntry.Name(), ".xml"):
-					scanValuesFile(path, folder, g, addEdges, ignoreID)
+					scanValuesFile(path, g, addEdges, ignoreID)
 				case fileResourceFolders[folderType]:
 					name, _, _ := strings.Cut(fileEntry.Name(), ".")
-					decl := &unusedDecl{typ: folderType, name: name, path: path, line: 1, order: declOrder(folder, fileEntry.Name())}
+					decl := &unusedDecl{typ: folderType, name: name, path: path, line: 1, order: declOrder(path)}
 					key := resKey(folderType, name)
 					refs := map[string]bool{}
 					if strings.HasSuffix(fileEntry.Name(), ".xml") {
@@ -308,7 +316,7 @@ func markKept(g *resourceGraph, pattern string) {
 	}
 }
 
-func scanValuesFile(path, folder string, g *resourceGraph, addEdges func(string, map[string]bool), ignoreID string) {
+func scanValuesFile(path string, g *resourceGraph, addEdges func(string, map[string]bool), ignoreID string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -347,11 +355,11 @@ func scanValuesFile(path, folder string, g *resourceGraph, addEdges func(string,
 			}
 		}
 		if typ == "id" {
-			decl := &unusedDecl{typ: "id", name: name, path: path, line: child.Line, ignored: toolsIgnoresUnused(child, ignoreID), order: declOrder(folder, filepath.Base(path))}
+			decl := &unusedDecl{typ: "id", name: name, path: path, line: child.Line, ignored: toolsIgnoresUnused(child, ignoreID), order: declOrder(path)}
 			g.ids[key] = append(g.ids[key], decl)
 			continue
 		}
-		decl := &unusedDecl{typ: typ, name: name, path: path, line: child.Line, ignored: toolsIgnoresUnused(child, "UnusedResources"), order: declOrder(folder, filepath.Base(path))}
+		decl := &unusedDecl{typ: typ, name: name, path: path, line: child.Line, ignored: toolsIgnoresUnused(child, "UnusedResources"), order: declOrder(path)}
 		g.decls[key] = append(g.decls[key], decl)
 		addEdges(key, refs)
 	}
@@ -368,7 +376,7 @@ func collectIDDecls(node *android.XMLNode, path string, g *resourceGraph, ignore
 		key := resKey("id", name)
 		// Lint reports the id at the attribute, which can be below the element's first line.
 		g.ids[key] = append(g.ids[key], &unusedDecl{typ: "id", name: name, path: path, line: attr.Line,
-			ignored: toolsIgnoresUnused(node, ignoreID), order: declOrder(filepath.Base(filepath.Dir(path)), filepath.Base(path))})
+			ignored: toolsIgnoresUnused(node, ignoreID), order: declOrder(path)})
 	}
 	for _, child := range node.Children {
 		collectIDDecls(child, path, g, ignoreID)

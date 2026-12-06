@@ -1,0 +1,7 @@
+<resources>
+    <string-array name="plans">
+        <item>Basic</item>
+        <item>Plus</item>
+        <item>Team</item>
+    </string-array>
+</resources>

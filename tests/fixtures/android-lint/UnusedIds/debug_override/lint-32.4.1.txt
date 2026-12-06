@@ -1,0 +1,2 @@
+src/debug/res/layout/activity_invoice.xml:14:9: UnusedIds: The resource `R.id.invoice_total` appears to be unused
+src/main/res/layout/activity_invoice.xml:8:9: UnusedIds: The resource `R.id.invoice_title` appears to be unused

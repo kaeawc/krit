@@ -253,36 +253,84 @@ func (r *InconsistentArraysResourceRule) check(ctx *api.Context) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		variants := idx.StringArrayVariants[name]
-		if len(variants) < 2 {
-			continue
-		}
-		// Lint walks the files in path order: the first file is the reference and the first
-		// file with another count is named in the message, once per array.
-		byPath := append([]android.StringArrayVariant(nil), variants...)
-		sort.SliceStable(byPath, func(i, j int) bool { return byPath[i].FilePath < byPath[j].FilePath })
-		base := byPath[0]
-		var other *android.StringArrayVariant
-		for i := range byPath {
-			if byPath[i].Count != base.Count {
-				other = &byPath[i]
+		for _, variants := range arrayVariantChains(idx.StringArrayVariants[name]) {
+			if r.checkArray(ctx, name, variants) {
 				break
 			}
 		}
-		if other == nil {
+	}
+}
+
+// arrayVariantChains splits the declarations of one array into the sets a single build variant merges (#2186): main
+// with each other source set on its own, so two flavors that no variant combines are never compared, as Lint checks
+// one variant. Declarations of main alone form one chain.
+func arrayVariantChains(variants []android.StringArrayVariant) [][]android.StringArrayVariant {
+	var main []android.StringArrayVariant
+	others := map[string][]android.StringArrayVariant{}
+	var sets []string
+	for _, v := range variants {
+		set := resSourceSet(v.FilePath)
+		if set == "main" {
+			main = append(main, v)
 			continue
 		}
-		// The finding sits on the first declaration in folder order, so `values` comes first.
-		primary := variants[0]
-		for _, v := range variants[1:] {
-			if v.Dir < primary.Dir {
-				primary = v
-			}
+		if _, ok := others[set]; !ok {
+			sets = append(sets, set)
 		}
-		ctx.Emit(baseFinding(primary.FilePath, primary.Line, r.BaseRule,
-			fmt.Sprintf("Array `%s` has an inconsistent number of items (%d in `%s`, %d in `%s`)",
-				name, other.Count, fileNameWithParent(other.FilePath), base.Count, fileNameWithParent(base.FilePath))))
+		others[set] = append(others[set], v)
 	}
+	if len(sets) == 0 {
+		return [][]android.StringArrayVariant{main}
+	}
+	sort.Strings(sets)
+	chains := make([][]android.StringArrayVariant, 0, len(sets))
+	for _, set := range sets {
+		chains = append(chains, append(append([]android.StringArrayVariant(nil), main...), others[set]...))
+	}
+	return chains
+}
+
+// resSourceSet names the source set of a resource file under <module>/src/<set>/res, or "main" for any other res
+// directory (src/main/res, res.srcDirs, a Bazel res directory).
+func resSourceSet(path string) string {
+	resRoot := filepath.Dir(filepath.Dir(path))
+	if filepath.Base(resRoot) == "res" && filepath.Base(filepath.Dir(filepath.Dir(resRoot))) == "src" {
+		return filepath.Base(filepath.Dir(resRoot))
+	}
+	return "main"
+}
+
+// checkArray reports name when variants disagree on its item count, and returns whether it did.
+func (r *InconsistentArraysResourceRule) checkArray(ctx *api.Context, name string, variants []android.StringArrayVariant) bool {
+	if len(variants) < 2 {
+		return false
+	}
+	// Lint walks the files in path order: the first file is the reference and the first
+	// file with another count is named in the message, once per array.
+	byPath := append([]android.StringArrayVariant(nil), variants...)
+	sort.SliceStable(byPath, func(i, j int) bool { return byPath[i].FilePath < byPath[j].FilePath })
+	base := byPath[0]
+	var other *android.StringArrayVariant
+	for i := range byPath {
+		if byPath[i].Count != base.Count {
+			other = &byPath[i]
+			break
+		}
+	}
+	if other == nil {
+		return false
+	}
+	// The finding sits on the first declaration in folder order, so `values` comes first.
+	primary := variants[0]
+	for _, v := range variants[1:] {
+		if v.Dir < primary.Dir {
+			primary = v
+		}
+	}
+	ctx.Emit(baseFinding(primary.FilePath, primary.Line, r.BaseRule,
+		fmt.Sprintf("Array `%s` has an inconsistent number of items (%d in `%s`, %d in `%s`)",
+			name, other.Count, fileNameWithParent(other.FilePath), base.Count, fileNameWithParent(base.FilePath))))
+	return true
 }
 
 // fileNameWithParent returns "folder/file.xml" for a path, like Lint's getFileNameWithParent.

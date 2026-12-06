@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	api "github.com/kaeawc/krit/internal/rules/api"
 )
 
 // TestAndroidLintParityFixtures replays krit on every project fixture under
@@ -20,6 +22,8 @@ import (
 // not report. An empty lint-32.4.1.txt pins a case where Lint reports nothing.
 // An optional severity.txt names the severity Lint gave every finding of the
 // case (error, warning, ...), for checks whose severity depends on the project.
+// A <RuleID> that is a Lint issue ID but no krit rule ID (InconsistentArrays)
+// matches the krit rule that Lint ID aliases (InconsistentArraysResource).
 func TestAndroidLintParityFixtures(t *testing.T) {
 	root := filepath.Join("..", "..", "tests", "fixtures", "android-lint")
 	cases, err := filepath.Glob(filepath.Join(root, "*", "*", "lint-32.4.1.txt"))
@@ -35,6 +39,7 @@ func TestAndroidLintParityFixtures(t *testing.T) {
 		t.Run(rule+"/"+filepath.Base(src), func(t *testing.T) {
 			t.Parallel()
 			want := lintParityExpected(t, src, rule)
+			kritRules := lintParityKritRules(rule)
 			project := filepath.Join(t.TempDir(), "project")
 			copyDir(t, src, project)
 			stdout, stderr, _ := runKrit(t, "--no-daemon", "--no-cache", "--all-rules", "-f", "json", project)
@@ -57,7 +62,7 @@ func TestAndroidLintParityFixtures(t *testing.T) {
 			}
 			var got []string
 			for _, f := range report.Findings {
-				if f.Rule != rule {
+				if !kritRules[f.Rule] {
 					continue
 				}
 				if wantSeverity != "" && f.Severity != wantSeverity {
@@ -70,7 +75,7 @@ func TestAndroidLintParityFixtures(t *testing.T) {
 						rel = r
 					}
 				}
-				got = append(got, fmt.Sprintf("%s:%d:%d: %s: %s", filepath.ToSlash(rel), f.Line, f.Column, f.Rule, f.Message))
+				got = append(got, fmt.Sprintf("%s:%d:%d: %s: %s", filepath.ToSlash(rel), f.Line, f.Column, rule, f.Message))
 			}
 			sort.Strings(got)
 			if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -79,6 +84,26 @@ func TestAndroidLintParityFixtures(t *testing.T) {
 			}
 		})
 	}
+}
+
+// lintParityKritRules returns the krit rule IDs whose findings a fixture of id compares: id itself when a krit rule
+// has it, else every rule that reports under the Lint issue ID id.
+func lintParityKritRules(id string) map[string]bool {
+	out := map[string]bool{id: true}
+	for _, r := range api.Registry {
+		if r != nil && r.ID == id {
+			return out
+		}
+	}
+	for _, r := range api.Registry {
+		if r == nil {
+			continue
+		}
+		if withIssueID, ok := r.Implementation.(interface{ LintIssueID() string }); ok && withIssueID.LintIssueID() == id {
+			out[r.ID] = true
+		}
+	}
+	return out
 }
 
 // lintParityExpected reads lint-32.4.1.txt and applies divergences.txt.

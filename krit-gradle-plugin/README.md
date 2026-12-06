@@ -165,7 +165,13 @@ has a single variant, so its target exports `main`, `hostTest` and `deviceTest` 
 only when enabled, and told apart by AGP's compilation types) as `androidMain`,
 `androidHostTest` and `androidDeviceTest`, with the Android boot classpath. A KMP test
 compilation's `classpath` leaves out the project's own main outputs, which KGP adds as file
-dependencies, so the export compiles nothing. Android uses `debug` or the alphabetically first available
+dependencies, so the export compiles nothing. To do that it resolves a copy of the test compile classpath
+configuration, named `<configuration>Copy`, without those dependencies. Two limits follow. A repository
+restricted with `content { onlyForConfigurations(...) }` to the original configuration's name does not serve
+the copy, so the export fails to resolve the modules only that repository holds. With dependency locking on
+for the configuration, the export resolves the configuration itself, since the copy has no lock state; it
+then lists the configuration's file dependencies while Gradle builds the task graph, which fails for a file
+dependency mapped from a task's output. Android uses `debug` or the alphabetically first available
 production variant if it is absent.
 
 Each source-set entry retains `name`, `platform`, `variant`, `sourceDirs`, `classpath`,

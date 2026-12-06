@@ -151,7 +151,11 @@ class KritExportModelTest {
     }
 
     private fun runWithFakePlugin(root: File, pluginClass: Class<*>, descriptorName: String,
-                                  vararg args: String): org.gradle.testkit.runner.BuildResult {
+                                  vararg args: String): org.gradle.testkit.runner.BuildResult =
+        fakePluginRunner(root, pluginClass, descriptorName, *args).build()
+
+    private fun fakePluginRunner(root: File, pluginClass: Class<*>, descriptorName: String,
+                                 vararg args: String): GradleRunner {
         val runner = GradleRunner.create().withPluginClasspath()
         val classes = File(pluginClass.protectionDomain.codeSource.location.toURI())
         val descriptor = File(
@@ -163,7 +167,6 @@ class KritExportModelTest {
         return runner.withProjectDir(root)
             .withPluginClasspath(runner.pluginClasspath + listOf(classes, resources))
             .withArguments(*args, "--offline", "--stacktrace")
-            .build()
     }
 
     private fun runWithFakeAndroid(root: File, vararg args: String) =
@@ -842,6 +845,70 @@ class KritExportModelTest {
             "mixed" to export("parity-mixed", "-PfakeOwnOutputs", "-PfakeMixedOwnOutputs"),
             "android" to export("parity-android", "-PfakeAndroidKmpLibrary", "-PfakeAndroidKmpTests", "-PfakeOwnOutputs"),
         ))
+    }
+
+    // A KMP test project resolving a module from a local Maven repository, with [buildScript] appended.
+    private fun kmpModuleProject(name: String, buildScript: String): File {
+        val root = File(directory, name).also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"$name\"\n")
+        File(root, "build.gradle.kts").writeText(
+            "plugins { id(\"org.jetbrains.kotlin.multiplatform\"); id(\"dev.jasonpearson.krit\") }\n" + buildScript)
+        val dir = File(root, "repo/ex/alpha/1.0").also { it.mkdirs() }
+        File(dir, "alpha-1.0.pom").writeText("<project><modelVersion>4.0.0</modelVersion><groupId>ex</groupId>" +
+            "<artifactId>alpha</artifactId><version>1.0</version></project>")
+        File(dir, "alpha-1.0.jar").writeBytes(byteArrayOf())
+        File(root, "libs/local.jar").also { it.parentFile.mkdirs() }.writeBytes(byteArrayOf())
+        return root
+    }
+
+    // #2049 review: lock state is stored under the configuration's name, so a copy of a strictly
+    // locked test classpath has none. With locking on, the export resolves the configuration itself.
+    @Test
+    fun `KMP test classpath exports under strict dependency locking`() {
+        val root = kmpModuleProject("kmp-strict-locking", """
+            repositories { maven { url = uri("repo") } }
+            dependencyLocking { lockMode.set(LockMode.STRICT) }
+            dependencies { "jvmTestCompileClasspath"("ex:alpha:1.0") }
+            configurations.named("jvmTestCompileClasspath") { resolutionStrategy.activateDependencyLocking() }
+        """.trimIndent())
+        File(root, "gradle.lockfile").writeText("ex:alpha:1.0=jvmTestCompileClasspath\nempty=\n")
+        val alpha = File(root, "repo/ex/alpha/1.0/alpha-1.0.jar").canonicalPath
+        val own = File(root, "build/classes/kotlin/jvm/main").canonicalPath
+        for (cc in listOf(emptyArray(), arrayOf("--configuration-cache"))) {
+            File(root, ".krit/gradle-model").deleteRecursively()
+            val result = runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
+                "kritExportModel", "-PfakeOwnOutputs", "--no-watch-fs", *cc)
+            assertFalse(Regex("> Task :compile\\w*").containsMatchIn(result.output), result.output)
+            val classpath = sourceSets(File(root, ".krit/gradle-model/_root.json"))
+                .single { it["name"] == "jvmTest" }["classpath"] as List<*>
+            assertTrue(classpath.contains(alpha), "${cc.toList()}: $classpath\n${result.output}")
+            assertFalse(classpath.contains(own), "${cc.toList()}: $classpath")
+        }
+        assertFalse(File(root, "build/classes/kotlin/jvm/main").exists())
+    }
+
+    // #2049: known limit, documented in the README. Without locking, the KMP test export resolves a
+    // copy of the configuration under another name, which a repository limited to the original
+    // configuration's name does not serve.
+    @Test
+    fun `KMP test classpath copy is not served by a repository limited to the original configuration`() {
+        val root = kmpModuleProject("kmp-only-for-configurations", """
+            repositories { maven { url = uri("repo"); content { onlyForConfigurations("jvmTestCompileClasspath") } } }
+            dependencies { "jvmTestCompileClasspath"("ex:alpha:1.0") }
+        """.trimIndent())
+        val result = fakePluginRunner(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
+            "kritExportModel", "-PfakeOwnOutputs", "--no-watch-fs").buildAndFail()
+        assertTrue(result.output.contains("configuration ':jvmTestCompileClasspathCopy'"), result.output)
+        assertTrue(result.output.contains("Cannot resolve external dependency ex:alpha:1.0"), result.output)
+        // With locking on, the configuration itself resolves, and the repository serves it.
+        File(root, "build.gradle.kts").appendText(
+            "\nconfigurations.named(\"jvmTestCompileClasspath\") { resolutionStrategy.activateDependencyLocking() }\n")
+        File(root, "gradle.lockfile").writeText("ex:alpha:1.0=jvmTestCompileClasspath\nempty=\n")
+        runWithFakePlugin(root, FakeKmpPlugin::class.java, "org.jetbrains.kotlin.multiplatform",
+            "kritExportModel", "-PfakeOwnOutputs", "--no-watch-fs")
+        val classpath = sourceSets(File(root, ".krit/gradle-model/_root.json"))
+            .single { it["name"] == "jvmTest" }["classpath"] as List<*>
+        assertTrue(classpath.contains(File(root, "repo/ex/alpha/1.0/alpha-1.0.jar").canonicalPath), "$classpath")
     }
 
     @Test

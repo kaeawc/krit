@@ -246,6 +246,9 @@ type Cache struct {
 	// loading.
 	backingStore     *store.FileStore
 	storeRuleSetHash [16]byte
+	// storeRoot is the scan's marked project root, "" when unmarked. Store
+	// keys then fold each file's root-relative path (SetStoreRoot).
+	storeRoot string
 
 	// mutated flags any UpdateEntryColumns since the last MarkFlushed, as
 	// MutatedSinceFlush reports. Nothing in production reads it yet: every
@@ -286,6 +289,12 @@ type Stats struct {
 // and scan paths. When cacheDir is non-empty and scanPaths are provided, the
 // filename is derived from a hash of the scan paths to avoid collisions.
 func FilePath(cacheDir string, scanPaths []string) string {
+	return filePathKeyed(cacheDir, scanPaths, "")
+}
+
+// filePathKeyed is FilePath with rootKey (see MarkedRootKey) folded into the
+// file name when non-empty.
+func filePathKeyed(cacheDir string, scanPaths []string, rootKey string) string {
 	if cacheDir == "" {
 		return ""
 	}
@@ -305,16 +314,43 @@ func FilePath(cacheDir string, scanPaths []string) string {
 		sorted[i] = relocatePath(repo, abs)
 	}
 	sort.Strings(sorted)
-	hash := hashutil.HashHex([]byte(strings.Join(sorted, "\x00")))[:12]
+	key := strings.Join(sorted, "\x00")
+	if rootKey != "" {
+		key += "\x00root=" + rootKey
+	}
+	hash := hashutil.HashHex([]byte(key))[:12]
 	return filepath.Join(cacheDir, "krit-"+hash+".cache")
 }
 
+// MarkedRootKey returns the marked project root of scanPaths, spelled for a
+// cache stored in dir, or "" when the root is unmarked or dir lies under the
+// root's own state directory. Rule excludes match root-relative paths, so a
+// cache whose location does not follow the root must key on the root, or a
+// root that moves between nested markers replays stale verdicts (#1855). A
+// cache in some repository's default cache directory spells the root relative
+// to that repository so it still relocates (#1814); any other is absolute.
+// The root comes from the first scan path only, as in projectroot.Find.
+func MarkedRootKey(dir string, scanPaths []string) string {
+	root, marked := projectroot.FindMarked(scanPaths)
+	if !marked || dir == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if rel, err := filepath.Rel(fsutil.ProjectStateDir(root), dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return relocatePath(repoOfCacheDir(dir), root)
+}
+
 // ResolveCacheDir returns the cache directory and file path to use. If cacheDir
-// is set via --cache-dir, it is used with a hashed filename. Otherwise Krit
-// writes under the repo-local .krit/cache directory.
+// is set via --cache-dir, it is used with a hashed filename that also keys on
+// the marked project root (MarkedRootKey). Otherwise Krit writes under the
+// repo-local .krit/cache directory, whose location already follows the root.
 func ResolveCacheDir(cacheDir string, scanPaths []string) (dir string, filePath string) {
 	if cacheDir != "" {
-		return cacheDir, FilePath(cacheDir, scanPaths)
+		return cacheDir, filePathKeyed(cacheDir, scanPaths, MarkedRootKey(cacheDir, scanPaths))
 	}
 	dir = DefaultDir(projectroot.Find(scanPaths))
 	filePath = FilePath(dir, scanPaths)
@@ -636,6 +672,35 @@ func (c *Cache) AttachStore(s *store.FileStore, ruleSetHash [16]byte) {
 	c.storeRuleSetHash = ruleSetHash
 }
 
+// SetStoreRoot keys every store entry on its file's path relative to root,
+// the scan's marked project root ("" when unmarked keeps content-only keys).
+// Rule excludes match root-relative paths, so a root that moves between
+// nested markers must miss entries written under the earlier root, while a
+// checkout moved whole, or workspaces at different absolute paths sharing a
+// --store-dir, still hit (#1855, #1814).
+func (c *Cache) SetStoreRoot(root string) {
+	c.storeRoot = root
+}
+
+// storeFileHash returns the store-key FileHash for path's content hash,
+// folding in the root-relative path when a marked root is set.
+func (c *Cache) storeFileHash(contentHash [32]byte, path string) [32]byte {
+	if c.storeRoot == "" {
+		return contentHash
+	}
+	rel, err := filepath.Rel(c.storeRoot, absPath(path))
+	if err != nil {
+		rel = absPath(path)
+	}
+	h := hashutil.Hasher().New()
+	_, _ = h.Write(contentHash[:])
+	_, _ = h.Write([]byte("\x00rootrel="))
+	_, _ = h.Write([]byte(filepath.ToSlash(rel)))
+	var folded [32]byte
+	copy(folded[:], h.Sum(nil))
+	return folded
+}
+
 // SetHeader updates the cache header fields (Version, RuleHash, and
 // optionally ScanPaths) atomically with respect to concurrent Save and
 // CheckFiles readers. If scanPaths is empty, ScanPaths is left
@@ -949,9 +1014,9 @@ func (c *Cache) checkFilesFromStore(filePaths []string, result *Result, collecto
 		if err != nil {
 			continue
 		}
-		keyHash := fh
+		keyHash := c.storeFileHash(fh, path)
 		if blobHash != nil {
-			keyHash = foldOracleBlobHash(fh, blobHash(path))
+			keyHash = foldOracleBlobHash(keyHash, blobHash(path))
 		}
 		key := store.Key{
 			FileHash:    keyHash,
@@ -1092,9 +1157,9 @@ func (c *Cache) updateEntry(path string, content []byte, columns scanner.Finding
 		if err != nil {
 			return
 		}
-		keyHash := analyzed
+		keyHash := c.storeFileHash(analyzed, path)
 		if len(blobHash) > 0 {
-			keyHash = foldOracleBlobHash(analyzed, blobHash[0])
+			keyHash = foldOracleBlobHash(keyHash, blobHash[0])
 		}
 		key := store.Key{
 			FileHash:    keyHash,

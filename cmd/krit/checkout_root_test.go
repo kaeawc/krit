@@ -271,3 +271,45 @@ func TestUnmarkedScanKeepsSourceFolderNames(t *testing.T) {
 		}
 	}
 }
+
+// A marked root that moves between nested markers for the same scanned
+// directory changes which root-relative paths rule excludes match, so a
+// --cache-dir cache written under the outer root must not serve its verdicts
+// under the inner one (#1855). Only the marker moves: the config, the scan
+// path and the cache file name stay the same.
+func TestNestedMarkerMoveMissesAnalysisCache(t *testing.T) {
+	base := neutralTempDir(t)
+	repo := filepath.Join(base, "repo")
+	module := filepath.Join(repo, "module")
+	source := filepath.Join(module, "src", "main", "kotlin", "p", "Main.kt")
+	if err := os.MkdirAll(filepath.Dir(source), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, []byte("package p\n\nfun report() = Unit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(repo, ".hg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Under the outer root the file reads /module/src/..., which the exclude
+	// matches; under the inner root it reads /src/..., which it does not.
+	configPath := filepath.Join(base, "krit-config.yml")
+	if err := os.WriteFile(configPath, []byte("comments:\n  UndocumentedPublicFunction:\n    excludes: [\"**/module/**\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cacheDir := filepath.Join(base, "cache")
+	outer, _ := relativeFindings(t, module, "--config", configPath, "--cache-dir", cacheDir)
+
+	if err := os.Mkdir(filepath.Join(module, ".hg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _ := relativeFindings(t, module, "--config", configPath, "--no-cache")
+	if onlyOuter, onlyFresh := diffKeys(outer, fresh); len(onlyOuter)+len(onlyFresh) == 0 {
+		t.Fatal("moving the marker changed no finding; the project exercises nothing")
+	}
+	warm, _ := relativeFindings(t, module, "--config", configPath, "--cache-dir", cacheDir)
+	if onlyWarm, onlyFresh := diffKeys(warm, fresh); len(onlyWarm)+len(onlyFresh) > 0 {
+		t.Fatalf("a cache written under the outer root disagrees with a fresh scan under the inner one:\nonly warm:\n  %s\nonly fresh:\n  %s",
+			strings.Join(onlyWarm, "\n  "), strings.Join(onlyFresh, "\n  "))
+	}
+}

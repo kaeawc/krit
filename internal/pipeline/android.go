@@ -102,6 +102,10 @@ type AndroidInput struct {
 	// WorkspaceState-resident map; cache keys include the content
 	// hash + rule hash so config changes invalidate. CLI passes nil.
 	GradleFindingsCache func(key string, build func() (scanner.FindingColumns, bool)) (scanner.FindingColumns, bool)
+	// MarkedRoot is the scan's marked project root, "" when unmarked. It
+	// keys GradleFindingsCache, which outlives a root moving between nested
+	// markers while rule excludes match root-relative paths (#1855).
+	MarkedRoot string
 
 	// BackgroundSave, when non-nil, runs the resource-source bundle
 	// manifest disk write on the daemon's background-save worker instead
@@ -1163,7 +1167,7 @@ func (p AndroidPhase) runGradlePhase(in AndroidInput, collector *scanner.Finding
 		if in.GradleFindingsCache != nil {
 			contentHash, herr := memo.HashFile(path, nil)
 			if herr == nil {
-				key := path + "\x00" + contentHash + "\x00" + in.RuleHash + "\x00" + gradlePropertiesKey(path)
+				key := path + "\x00" + contentHash + "\x00" + in.RuleHash + "\x00" + gradlePropertiesKey(path) + "\x00" + in.MarkedRoot
 				var rpdur, rdur time.Duration
 				cols, resultCacheable := in.GradleFindingsCache(key, func() (scanner.FindingColumns, bool) {
 					c, ok, rp, rd := p.runGradleOne(in, path)

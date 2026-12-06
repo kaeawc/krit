@@ -327,6 +327,11 @@ type ProjectHostState struct {
 	AndroidProviders   *AndroidProjectProviders
 	AndroidCacheDir    string
 	AndroidCacheWriter *scanner.AndroidCacheWriter
+	// AndroidCacheRepoDir is the repository whose state directory holds
+	// AndroidCacheDir. The daemon sets it to its fixed repo so a scan whose
+	// marked root differs keys the Android findings cache on that root
+	// (androidDiskRuleHash); "" means the cache follows the scan's root.
+	AndroidCacheRepoDir string
 	// Oracle, when non-nil, is the resident type-oracle handle.
 	Oracle *oracle.Oracle
 	// OracleBlobHash returns the current run's canonical per-file fact hash.
@@ -1402,12 +1407,13 @@ func allowWarmResourceSourceDelta(args ProjectArgs, host ProjectHostState, warm 
 	if len(warm.result.CachedHashes) > 0 {
 		return true
 	}
+	ruleHash := androidDiskRuleHash(warm.ruleHash, args, host)
 	if EnsureWarmResourceSourceBundleWithHashes(
 		host.AndroidCacheDir,
 		warm.filePaths,
 		project.ResDirs,
 		warm.result.CachedHashes,
-		warm.ruleHash,
+		ruleHash,
 		libraryFactsFP,
 		host.JavaSemanticFacts.Fingerprint(),
 	) {
@@ -1417,7 +1423,7 @@ func allowWarmResourceSourceDelta(args ProjectArgs, host ProjectHostState, warm 
 		host.AndroidCacheDir,
 		warm.filePaths,
 		project.ResDirs,
-		warm.ruleHash,
+		ruleHash,
 		libraryFactsFP,
 		host.JavaSemanticFacts.Fingerprint(),
 	)
@@ -1702,6 +1708,56 @@ func withProjectRootIdentity(ruleHash string, scanPaths []string) string {
 		return hashutil.HashHex([]byte(ruleHash + "|root=marked"))[:16]
 	}
 	return ruleHash
+}
+
+// markedRoot returns the marked project root of scanPaths, or "" when it is
+// unmarked. Like projectroot.Find it looks at the first scan path only.
+func markedRoot(scanPaths []string) string {
+	root, _ := projectroot.FindMarked(scanPaths)
+	return root
+}
+
+// cacheRootKey spells the marked root of scanPaths for a disk cache kept in
+// repo's state directory: "" when the root is unmarked or is repo, otherwise
+// the root relative to repo (absolute outside it). The daemon keeps its
+// caches under a fixed repo while a nested marker can move the root that
+// rule excludes match against, so those caches must key on it (#1855); a
+// checkout moved whole keeps the relative spelling (#1814).
+func cacheRootKey(repo string, scanPaths []string) string {
+	root := markedRoot(scanPaths)
+	if root == "" || repo == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(repo); err == nil {
+		repo = abs
+	}
+	if root == repo {
+		return ""
+	}
+	if rel, err := filepath.Rel(repo, root); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(rel)
+	}
+	return root
+}
+
+// androidDiskRuleHash is the Android phase's rule hash, keyed on the marked
+// root when AndroidCacheDir lives under another repo (cacheRootKey). Every
+// Android disk entry, the project and Gradle bundles included, keys on it.
+func androidDiskRuleHash(ruleHash string, args ProjectArgs, host ProjectHostState) string {
+	if key := cacheRootKey(host.AndroidCacheRepoDir, args.Paths); key != "" && ruleHash != "" {
+		return hashutil.HashHex([]byte(ruleHash + "|cacheroot=" + key))[:16]
+	}
+	return ruleHash
+}
+
+// bundleRulesHash is the findings-bundle RunFingerprint's rule hash, keyed
+// on the marked root when the bundle lives under another repo (cacheRootKey).
+func bundleRulesHash(args ProjectArgs, host ProjectHostState) string {
+	rulesHash := projectRuleHashForArgs(args, false)
+	if key := cacheRootKey(host.FindingsBundleCacheRoot, args.Paths); key != "" {
+		return hashutil.HashHex([]byte(rulesHash + "|cacheroot=" + key))[:16]
+	}
+	return rulesHash
 }
 
 // noTypeOracleCacheMarker is folded into the rule-name list of a
@@ -2142,12 +2198,13 @@ func runAndroidPhase(ctx context.Context, args ProjectArgs, host ProjectHostStat
 		SourceHashes:        CachedHashesOrNil(indexResult.CacheResult),
 		ParseSources:        parseSources,
 		Providers:           host.AndroidProviders,
-		RuleHash:            indexResult.RuleHash,
+		RuleHash:            androidDiskRuleHash(indexResult.RuleHash, args, host),
 		LibraryFactsFP:      indexResult.LibraryFacts.Fingerprint(),
 		JavaSemanticFactsFP: indexResult.JavaSemanticFacts.Fingerprint(),
 		CacheDir:            host.AndroidCacheDir,
 		CacheWriter:         host.AndroidCacheWriter,
 		GradleFindingsCache: host.GradleFindingsCache,
+		MarkedRoot:          markedRoot(args.Paths),
 		BackgroundSave:      host.BackgroundSave,
 
 		ResidentResourceSourceManifest:      host.ResidentResourceSourceManifest,
@@ -2965,7 +3022,7 @@ func preparseBundleFingerprintWithPaths(
 	if host.MarkBundleStatsClean != nil {
 		host.MarkBundleStatsClean(key, preStatVersion)
 	}
-	rulesHash := projectRuleHashForArgs(args, false)
+	rulesHash := bundleRulesHash(args, host)
 	var androidFP, libraryFactsFP string
 	track("projectFingerprints", func() {
 		androidFP, libraryFactsFP = preparseProjectFingerprints(args, host)
@@ -4275,7 +4332,7 @@ func previewPostParseBundleHit(args ProjectArgs, host ProjectHostState, parseRes
 	if len(host.PriorContentHashes) == 0 {
 		return nil
 	}
-	rulesHash := projectRuleHashForArgs(args, false)
+	rulesHash := bundleRulesHash(args, host)
 	dirty := dirtyPathSet(host.SourceSetDirty)
 	androidFP, libraryFactsFP := preparseProjectFingerprints(args, host)
 	fp := scanner.RunFingerprint{
@@ -4392,7 +4449,7 @@ func computeRunFingerprint(args ProjectArgs, host ProjectHostState, parseResult 
 	if parseResult.PartialSources {
 		return scanner.RunFingerprint{}, false
 	}
-	rulesHash := projectRuleHashForArgs(args, false)
+	rulesHash := bundleRulesHash(args, host)
 	dirty := dirtyPathSet(host.SourceSetDirty)
 	fp := scanner.RunFingerprint{
 		Version:          args.Version,

@@ -1088,6 +1088,7 @@ func (p IndexPhase) runCacheLoad(in IndexInput, result *IndexResult) {
 	// entries are persisted per-file in the store instead of the JSON file.
 	if in.Store != nil {
 		analysisCache.AttachStore(in.Store, cache.ParseRuleSetHash(ruleHash))
+		analysisCache.SetStoreRoot(markedRoot(in.cacheIdentityPaths()))
 	}
 	loadDur := time.Since(loadStart).Milliseconds()
 

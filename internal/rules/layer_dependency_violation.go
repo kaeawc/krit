@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/kaeawc/krit/internal/arch"
+	"github.com/kaeawc/krit/internal/module"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
 )
@@ -39,7 +40,7 @@ func (r *LayerDependencyViolationRule) check(ctx *api.Context) {
 			continue
 		}
 		ctx.Emit(scanner.Finding{
-			File:     filepath.Join(mod.Dir, "build.gradle.kts"),
+			File:     moduleReportFile(mod),
 			Line:     1,
 			Col:      1,
 			RuleSet:  r.RuleSetName,
@@ -49,4 +50,13 @@ func (r *LayerDependencyViolationRule) check(ctx *api.Context) {
 				v.SourceModule, v.SourceLayer, v.TargetModule, v.TargetLayer, v.SourceLayer, v.TargetLayer),
 		})
 	}
+}
+
+// moduleReportFile is the file a module-level finding is reported at: a
+// Bazel target's BUILD file, else the module's build.gradle.kts.
+func moduleReportFile(mod *module.Module) string {
+	if mod.BuildFile != "" {
+		return mod.BuildFile
+	}
+	return filepath.Join(mod.Dir, "build.gradle.kts")
 }

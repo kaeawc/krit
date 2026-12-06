@@ -34,7 +34,7 @@ load("@rules_java//java/common:java_common.bzl", "java_common")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 load(":android.bzl", "resource_dirs_build_file", "sdk_level_args")
 load(":custom_rules.bzl", "custom_rule_jars", "custom_rule_jars_arg")
-load(":model.bzl", "module_graph_json", "module_graph_project", "project_labels")
+load(":model.bzl", "build_file", "krit_exports_aspect", "module_graph_edges", "module_graph_json", "module_graph_project", "project_labels")
 load(":toolchain.bzl", "KRIT_TOOLCHAIN_TYPE")
 
 _SOURCE_EXTENSIONS = ["kt", "kts", "java"]
@@ -67,16 +67,17 @@ def _project_sources_aspect_impl(target, ctx):
         # The target in the module graph model, so krit has the Bazel target
         # graph that the action's missing BUILD files would give it (#1694).
         # A target with no sources (an exports-only facade) is a node too, so
-        # the edges through it hold. projectDeps come from deps, exports and
-        # associates, as krit_model_aspect writes them; exports alone are the
-        # targets a dependent compiles against through this one.
+        # the edges through it hold. projectDeps are krit_aspect's edges for
+        # the target (module_graph_edges); exports alone are the targets a
+        # dependent compiles against through this one.
         if JavaInfo in target:
             projects = [module_graph_project(
                 target.label,
                 testonly = getattr(ctx.rule.attr, "testonly", False),
                 srcs = srcs,
-                project_deps = project_labels(ctx.rule.attr, ["deps", "exports", "associates"]),
+                project_deps = module_graph_edges(target, ctx.rule.attr),
                 exports = project_labels(ctx.rule.attr, ["exports"]),
+                build_file = build_file(ctx),
             )]
     deps = []
     for attr in _DEP_ATTRS:
@@ -93,6 +94,7 @@ def _project_sources_aspect_impl(target, ctx):
 _project_sources_aspect = aspect(
     implementation = _project_sources_aspect_impl,
     attr_aspects = _DEP_ATTRS,
+    requires = [krit_exports_aspect],
     doc = "Collects the main-repository sources, manifests and resources of a target and its dependencies.",
 )
 

@@ -4,3 +4,13 @@ dead-code:
 architecture:
   ModuleDependencyCycle:
     active: true
+  # Reported at //modules/a:top's BUILD.bazel (#2232).
+  LayerDependencyViolation:
+    active: true
+    layers:
+      - name: app
+        modules: ["//modules/a:top"]
+      - name: impl
+        modules: ["//modules/c:impl"]
+    allowed:
+      app: []

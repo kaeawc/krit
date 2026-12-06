@@ -1,5 +1,6 @@
 load("@rules_java//java:java_library.bzl", "java_library")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load(":generated_jar.bzl", "generated_jar")
 
 kt_jvm_library(
     name = "impl",
@@ -11,4 +12,29 @@ java_library(
     name = "api",
     visibility = ["//modules:__subpackages__"],
     exports = [":impl"],
+)
+
+# Exports only :api, which has no compile jar of its own: //modules/a:top
+# depends on :api through it, and only the export labels show that (#2232).
+java_library(
+    name = "facade",
+    visibility = ["//modules:__subpackages__"],
+    exports = [":api"],
+)
+
+# A JVM target whose jar another target builds, as a java_proto_library's
+# jar is built for its proto_library: //modules/a:top's edge is to
+# :generated, the JVM target, not to the jar's owner :jar (#2232).
+genrule(
+    name = "jar",
+    srcs = ["Impl.kt"],
+    outs = ["generated.jar"],
+    cmd = "$(execpath @bazel_tools//tools/zip:zipper) c $@ modules/c/Impl.kt=$(execpath Impl.kt)",
+    tools = ["@bazel_tools//tools/zip:zipper"],
+)
+
+generated_jar(
+    name = "generated",
+    jar = ":jar",
+    visibility = ["//modules:__subpackages__"],
 )

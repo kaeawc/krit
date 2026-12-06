@@ -17,6 +17,10 @@ type Module struct {
 	// module: empty for the root build, ":samples:app" style for a
 	// separate build nested under a root without a settings file.
 	BuildPath string
+	// BuildFile is the absolute path of the file that declares the module,
+	// where module-level findings are reported. Only a Bazel graph sets it
+	// (LoadBazelModuleGraph); Gradle rules look for build.gradle(.kts).
+	BuildFile string
 }
 
 // Dependency represents a module-to-module dependency.

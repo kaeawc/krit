@@ -270,8 +270,9 @@ DeadCode would report a function as unused when its only caller is in
 another target. `--@krit//:scope=all` runs the project-scope rules per target anyway,
 which suits a build with one target per module and no cross-target rules.
 Its actions also write a module graph of the target, with edges to its
-`deps`, `exports` and `associates` and to what those export, and pass it
-with `--module-graph-model`, so module-aware rules that read only a module's
+`deps`, `exports` and `associates` and to what those export, transitively
+(the same edges [krit_project_report](#krit_project_report) gives it), and
+pass it with `--module-graph-model`, so module-aware rules that read only a module's
 own files and dependencies run per target: `LayerDependencyViolation` and
 `PackageDependencyCycle`, say. Rules whose answer depends on a module's
 consumers or on every module of the build (`ModuleDeadCode`,
@@ -279,7 +280,9 @@ consumers or on every module of the build (`ModuleDeadCode`,
 `CompileSdkMismatchAcrossModules`, `KotlinVersionMismatchAcrossModules`,
 `ModuleTemplateConformance`) are skipped there and run in
 [krit_project_report](#krit_project_report). The default `file` scope writes
-no graph.
+no graph. To find export chains, `krit_aspect` also applies a small aspect
+that follows `exports` through the dependency graph, external repositories
+included; it registers no actions, so it adds analysis time only.
 
 #### Caching and remote execution
 
@@ -369,7 +372,9 @@ target's own `srcs`, with edges from its `deps`, `exports` and `associates`
 and through the `exports` of those targets, so a target with no sources that
 only exports others keeps the edges through it. It passes the file with
 `--module-graph-model`, and the file is an action input: changing a target's
-deps re-runs the action. Two targets in one package are two modules, as they
+deps re-runs the action. Module-level findings, such as
+`LayerDependencyViolation`'s, are reported at the target's `BUILD.bazel` or
+`BUILD`. Two targets in one package are two modules, as they
 are two Kotlin compilation units, so a declaration one of them uses from the
 other is not reported as could-be-internal. A file several targets compile
 belongs to one of them, and a use through any of those targets counts, except

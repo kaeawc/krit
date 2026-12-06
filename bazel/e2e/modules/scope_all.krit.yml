@@ -1,6 +1,8 @@
 # krit_aspect with --@krit//:scope=all (#2217): //modules/a:top must not
 # depend on //modules/c:impl, which it reaches only through //modules/c:api's
-# exports. ModuleDeadCode is on so the test sees the per-target actions skip it.
+# exports, nor on //modules/c:api, which it reaches only through
+# //modules/c:facade's exports (#2232). ModuleDeadCode is on so the test sees
+# the per-target actions skip it.
 dead-code:
   ModuleDeadCode:
     active: true
@@ -12,5 +14,7 @@ architecture:
         modules: ["//modules/a:*"]
       - name: impl
         modules: ["//modules/c:impl"]
+      - name: api
+        modules: ["//modules/c:api"]
     allowed:
       app: []

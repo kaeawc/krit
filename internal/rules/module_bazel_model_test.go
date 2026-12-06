@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kaeawc/krit/internal/arch"
+	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/module"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
@@ -263,5 +265,99 @@ func TestModuleDeadCodeSharedFileUseOfOwnerOnlyFile(t *testing.T) {
 	}
 	if msg := messages["sharedApi"]; !strings.Contains(msg, "is used only within the module") {
 		t.Errorf("sharedApi: %q, want could-be-internal, never not used", msg)
+	}
+}
+
+// layerViolationFiles runs LayerDependencyViolation, with //app:* barred
+// from //lib:*, and returns the file of each finding.
+func layerViolationFiles(graph *module.Graph) []string {
+	rule := &LayerDependencyViolationRule{
+		BaseRule: BaseRule{RuleName: "LayerDependencyViolation", RuleSetName: "architecture", Sev: "warning"},
+		LayerConfig: &arch.LayerConfig{
+			Layers:  []arch.Layer{{Name: "app", Modules: []string{"//app:*", ":app"}}, {Name: "lib", Modules: []string{"//lib:*", ":lib"}}},
+			Allowed: map[string][]string{"app": {}},
+		},
+	}
+	ctx := &api.Context{ModuleIndex: &module.PerModuleIndex{Graph: graph}, Collector: scanner.NewFindingCollector(0)}
+	rule.check(ctx)
+	var files []string
+	for _, f := range api.ContextFindings(ctx) {
+		files = append(files, f.File)
+	}
+	return files
+}
+
+// A Bazel target's module-level finding is at its BUILD file, which has no
+// build.gradle.kts beside it (#2232): the model's buildFile, else the
+// package's BUILD.bazel or BUILD.
+func TestLayerDependencyViolationReportsAtBazelBuildFile(t *testing.T) {
+	for _, tc := range []struct {
+		name, modelBuildFile, onDisk, want string
+	}{
+		{name: "from the model", modelBuildFile: "BUILD", onDisk: "BUILD.bazel", want: "BUILD"},
+		{name: "BUILD on disk", onDisk: "BUILD", want: "BUILD"},
+		{name: "BUILD.bazel on disk", onDisk: "BUILD.bazel", want: "BUILD.bazel"},
+		{name: "no BUILD file", want: "BUILD.bazel"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			appDir, libDir := filepath.Join(root, "app"), filepath.Join(root, "lib")
+			for _, dir := range []string{appDir, libDir} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.onDisk != "" {
+				if err := os.WriteFile(filepath.Join(appDir, tc.onDisk), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			buildFile := ""
+			if tc.modelBuildFile != "" {
+				buildFile = `"buildFile": "` + filepath.Join(appDir, tc.modelBuildFile) + `", `
+			}
+			graph := loadModelGraph(t, root, `{"schema": 2, "projects": [
+  {"path": "//app:app", "dir": "`+appDir+`", `+buildFile+`"sourceSets": [{"kind": "main", "projectDeps": ["//lib:lib"]}]},
+  {"path": "//lib:lib", "dir": "`+libDir+`", "sourceSets": [{"kind": "main"}]}
+]}`)
+			want := filepath.Join(appDir, tc.want)
+			if got := layerViolationFiles(graph); len(got) != 1 || got[0] != want {
+				t.Errorf("finding files = %v, want [%s]", got, want)
+			}
+		})
+	}
+}
+
+// A Gradle module's finding stays at its build.gradle.kts.
+func TestLayerDependencyViolationReportsAtGradleBuildFile(t *testing.T) {
+	root := t.TempDir()
+	appDir, libDir := filepath.Join(root, "app"), filepath.Join(root, "lib")
+	graph := buildGraph(root, map[string]*module.Module{
+		":app": {Path: ":app", Dir: appDir, Dependencies: []module.Dependency{{ModulePath: ":lib", Configuration: "implementation"}}},
+		":lib": {Path: ":lib", Dir: libDir},
+	})
+	want := filepath.Join(appDir, "build.gradle.kts")
+	if got := layerViolationFiles(graph); len(got) != 1 || got[0] != want {
+		t.Errorf("finding files = %v, want [%s]", got, want)
+	}
+}
+
+// ModuleTemplateConformance reports a Bazel target at its BUILD file too.
+func TestModuleTemplateConformanceReportsAtBazelBuildFile(t *testing.T) {
+	root := t.TempDir()
+	featureDir := filepath.Join(root, "feature")
+	buildFile := filepath.Join(featureDir, "BUILD.bazel")
+	graph := loadModelGraph(t, root, `{"schema": 2, "projects": [
+  {"path": "//feature:home", "dir": "`+featureDir+`", "buildFile": "`+buildFile+`", "sourceSets": [{"kind": "main"}]}
+]}`)
+	rule := &ModuleTemplateConformanceRule{
+		BaseRule: BaseRule{RuleName: "ModuleTemplateConformance", RuleSetName: "architecture", Sev: "warning"},
+		Template: config.ModuleTemplateConfig{FeatureRoot: "//feature:*", RequiredSubmodules: []string{"impl"}},
+	}
+	ctx := &api.Context{ModuleIndex: &module.PerModuleIndex{Graph: graph}, Collector: scanner.NewFindingCollector(0)}
+	rule.check(ctx)
+	findings := api.ContextFindings(ctx)
+	if len(findings) != 1 || findings[0].File != buildFile {
+		t.Errorf("findings = %+v, want one at %s", findings, buildFile)
 	}
 }

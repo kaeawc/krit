@@ -47,9 +47,12 @@ func (r *ModuleTemplateConformanceRule) check(ctx *api.Context) {
 		line := 1
 		col := 1
 		plugins := map[string]bool{}
-		if buildFile != "" {
+		switch {
+		case mod.BuildFile != "":
+			buildFile = mod.BuildFile
+		case buildFile != "":
 			plugins = appliedGradlePluginIDs(buildFile)
-		} else if mod.Dir != "" {
+		case mod.Dir != "":
 			buildFile = filepath.Join(mod.Dir, "build.gradle.kts")
 		}
 

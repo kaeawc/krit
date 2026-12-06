@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -20,9 +21,11 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/kaeawc/krit/internal/daemon"
 	"github.com/kaeawc/krit/internal/oracle"
 )
 
@@ -382,6 +385,177 @@ func TestExternalRuleExample_EndToEnd(t *testing.T) {
 			t.Fatalf("after deactivating %s: served=%v findings=%v, want a miss without it", ruleID, served, got)
 		}
 	})
+
+	t.Run("live krit serve loads a rule jar rebuilt at the same path", func(t *testing.T) {
+		// #2236: krit serve keeps one krit-fir JVM across scans. A jar rebuilt in place with a new rule
+		// must run that rule on the next scan, not the classes the JVM loaded first.
+		project := t.TempDir()
+		copyTree(t, samplesDir, project)
+		jar := filepath.Join(t.TempDir(), "rules.jar")
+		writeJarWithoutRule(t, jarPath, jar, "SuspendInNonSuspendLambdaRule")
+		socket := startKritServe(t, kritBin, project)
+		scan := func(extra ...string) (println, suspend int) {
+			t.Helper()
+			args := append([]string{
+				"--daemon-socket", socket,
+				"--custom-rule-jars", jar,
+				"-f", "json",
+				"--perf",
+				"--experimental",
+				"-q",
+			}, extra...)
+			stdout, stderr := runKritOutput(t, kritBin, repoRoot, append(args, project)...)
+			if !strings.Contains(stderr, kritDaemonServedMarker) {
+				t.Fatalf("the scan was not served by krit serve; stderr:\n%s", stderr)
+			}
+			return countRuleFindings(t, stdout, ruleID), countRuleFindings(t, stdout, suspendRuleID)
+		}
+
+		if p, s := scan(); p != 1 || s != 0 {
+			t.Fatalf("first jar: %s=%d %s=%d, want 1 and 0", ruleID, p, suspendRuleID, s)
+		}
+		copyFile(t, jarPath, jar)
+		if p, s := scan(); p != 1 || s != 1 {
+			t.Fatalf("jar rebuilt with %s: %s=%d %s=%d, want 1 and 1", suspendRuleID, ruleID, p, suspendRuleID, s)
+		}
+		writeJarWithoutRule(t, jarPath, jar, "SuspendInNonSuspendLambdaRule")
+		// This jar has the first one's bytes, so --no-cache keeps the first scan's findings bundle from serving it:
+		// the rules must reload in the running daemon.
+		if p, s := scan("--no-cache"); p != 1 || s != 0 {
+			t.Fatalf("jar rebuilt without %s: %s=%d %s=%d, want 1 and 0", suspendRuleID, ruleID, p, suspendRuleID, s)
+		}
+	})
+}
+
+// kritDaemonServedMarker is scan.DaemonServedPerfMarker, printed under --perf when krit serve ran the scan.
+const kritDaemonServedMarker = "perf: served by krit daemon"
+
+// startKritServe starts krit serve for root on a private socket and state directory, and stops it when t ends.
+func startKritServe(t *testing.T, bin, root string) string {
+	t.Helper()
+	// macOS caps a unix socket path at 104 bytes, which t.TempDir() can pass.
+	socketDir, err := os.MkdirTemp("/tmp", "krit-ext-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	socket := filepath.Join(socketDir, "d.sock")
+	cmd := exec.Command(bin, "serve", "--root", root, "--socket", socket, "--idle-timeout", "10m")
+	cmd.Env = append(os.Environ(), "KRIT_STATE_DIR="+t.TempDir())
+	// exec copies output into log on its own goroutine, so reads lock it too.
+	log := &lockedBuffer{}
+	cmd.Stdout = log
+	cmd.Stderr = log
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start krit serve: %v", err)
+	}
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		_ = exec.Command(bin, "serve", "--root", root, "--socket", socket, "--stop").Run()
+		select {
+		case <-exited:
+		case <-time.After(30 * time.Second):
+			_ = cmd.Process.Kill()
+			<-exited
+		}
+		if t.Failed() {
+			t.Logf("krit serve log:\n%s", log.String())
+		}
+	})
+	for deadline := time.Now().Add(30 * time.Second); !daemon.Available(socket); {
+		select {
+		case <-exited:
+			t.Fatalf("krit serve exited before it listened:\n%s", log.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("krit serve did not listen on %s:\n%s", socket, log.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return socket
+}
+
+// writeJarWithoutRule copies the rule jar src to dst without the rule class named rule in its service file, so
+// krit-fir loads every rule but that one.
+func writeJarWithoutRule(t *testing.T, src, dst, rule string) {
+	t.Helper()
+	r, err := zip.OpenReader(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	dropped := false
+	for _, f := range r.File {
+		if f.FileInfo().IsDir() {
+			// As in touchJar: Copy refuses a directory entry that records a size.
+			if _, err := w.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Store, Modified: f.Modified}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if f.Name != "META-INF/services/dev.jasonpearson.krit.api.KritRule" {
+			if err := w.Copy(f); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kept []string
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasSuffix(strings.TrimSpace(line), "."+rule) {
+				dropped = true
+				continue
+			}
+			kept = append(kept, line)
+		}
+		out, err := w.Create(f.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = out.Write([]byte(strings.Join(kept, "\n")))
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !dropped {
+		t.Fatalf("%s lists no rule %s", src, rule)
+	}
+	writeFile(t, dst, buf.String())
+}
+
+// countRuleFindings counts the findings of rule in a JSON report.
+func countRuleFindings(t *testing.T, stdout, rule string) int {
+	t.Helper()
+	var payload struct {
+		Findings []struct {
+			Rule string `json:"rule"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout)
+	}
+	n := 0
+	for _, f := range payload.Findings {
+		if f.Rule == rule {
+			n++
+		}
+	}
+	return n
 }
 
 // locateLocalKritRuleApi returns the version under
@@ -481,6 +655,13 @@ func buildExampleRuleJar(t *testing.T, exampleDir, kritRuleApiVersion string) st
 
 func runKrit(t *testing.T, bin, repoRoot string, args ...string) string {
 	t.Helper()
+	stdout, _ := runKritOutput(t, bin, repoRoot, args...)
+	return stdout
+}
+
+// runKritOutput is runKrit, returning stderr too.
+func runKritOutput(t *testing.T, bin, repoRoot string, args ...string) (stdout, stderrText string) {
+	t.Helper()
 	cmd := exec.Command(bin, append([]string{"--no-fir"}, args...)...)
 	cmd.Dir = repoRoot
 	cmd.Env = os.Environ()
@@ -499,12 +680,12 @@ func runKrit(t *testing.T, bin, repoRoot string, args ...string) string {
 		// Exit code 1 = findings present; surface stdout so the caller
 		// can assert on the JSON.
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return string(out)
+			return string(out), stderr.String()
 		}
 		t.Fatalf("krit %v: %v\nstderr: %s\nstdout: %s",
 			args, err, stderr.String(), string(out))
 	}
-	return string(out)
+	return string(out), stderr.String()
 }
 
 // customRuleFindings returns the ruleID findings of a JSON report as sorted "file:line" strings.
@@ -637,4 +818,22 @@ func touchJar(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	writeFile(t, path, buf.String())
+}
+
+// lockedBuffer is a bytes.Buffer safe for one writer goroutine and concurrent readers.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

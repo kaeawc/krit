@@ -748,16 +748,6 @@ func (r *runner) runOracleIndex() (int, error) {
 	if res.Daemon != nil {
 		r.sess.OracleDaemon = res.Daemon
 	}
-	if r.sess.OracleDaemon == nil && customRuleDaemonNeeded(parseCustomRuleJars(*r.f.CustomRuleJars), r.files) {
-		var daemonErr error
-		r.tracker.TrackVoid("customRuleDaemonStart", func() {
-			r.sess.OracleDaemon, daemonErr = oracle.InvokeDaemonWithClasspath(r.paths, effectiveOracleClasspath(r.f.modelClasspath, r.cfg), *r.f.Verbose, oracle.WithKotlinSettings(r.f.modelKotlin), oracle.WithExtraSourceDirs(customRuleSourceDirs(r.f.modelSourceDirs, r.paths)))
-		})
-		if daemonErr != nil {
-			fmt.Fprintf(os.Stderr, "error: custom-rule daemon: %v\n", daemonErr)
-			return 2, daemonErr
-		}
-	}
 	r.typeOracle = res.Oracle
 	r.oracleBlobHash = res.OracleBlobHash
 	if r.useCache {
@@ -767,6 +757,34 @@ func (r *runner) runOracleIndex() (int, error) {
 		}
 	}
 	return 0, nil
+}
+
+// invokeCustomRuleDaemon starts or connects to the krit-fir daemon custom rules run in. Tests replace it.
+var invokeCustomRuleDaemon = oracle.InvokeDaemonWithClasspath
+
+// ensureCustomRuleJar installs the krit-fir jar custom rules run in, without starting a JVM. Tests replace it.
+var ensureCustomRuleJar = oracle.EnsureJar
+
+// customRuleDaemonStarter is the pipeline's StartCustomRuleDaemon: nil when the scan needs no custom-rule daemon or
+// already has one. The pipeline calls it only when the custom rules run, so a findings bundle hit starts no JVM.
+// The session keeps the daemon it starts and closes it.
+func (r *runner) customRuleDaemonStarter() func() (*oracle.Daemon, error) {
+	if r.sess.OracleDaemon != nil || !customRuleDaemonNeeded(parseCustomRuleJars(*r.f.CustomRuleJars), r.files) {
+		return nil
+	}
+	// Install the krit-fir jar now (no JVM): the run fingerprint pins its identity before the custom rules start, so
+	// a lazy download would key the findings bundle on a missing jar. A failure is reported when the daemon starts.
+	_, _ = ensureCustomRuleJar(context.Background(), r.paths, *r.f.Verbose)
+	return func() (*oracle.Daemon, error) {
+		if r.sess.OracleDaemon != nil {
+			return r.sess.OracleDaemon, nil
+		}
+		var err error
+		r.tracker.TrackVoid("customRuleDaemonStart", func() {
+			r.sess.OracleDaemon, err = invokeCustomRuleDaemon(r.paths, effectiveOracleClasspath(r.f.modelClasspath, r.cfg), *r.f.Verbose, oracle.WithKotlinSettings(r.f.modelKotlin), oracle.WithExtraSourceDirs(customRuleSourceDirs(r.f.modelSourceDirs, r.paths)))
+		})
+		return r.sess.OracleDaemon, err
+	}
 }
 
 // customRuleDaemonNeeded reports whether custom rule jars are set and the

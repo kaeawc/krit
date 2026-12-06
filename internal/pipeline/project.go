@@ -138,6 +138,8 @@ type ProjectArgs struct {
 	// customRuleJarTokens pins the jars' content hashes for one run, so the findings bundle key and the digests
 	// krit-fir checks name the same bytes.
 	customRuleJarTokens []string
+	// customRulesFP pins customRulesFingerprint for one run, so its walk of the out-of-scan source roots runs once.
+	customRulesFP string
 	// OnlyScope and ExcludeScope mirror --only-scope and --exclude-scope for
 	// the custom rules (rules.PluginRuleScope); ActiveRules is already
 	// filtered by them. Nil sets filter nothing.
@@ -356,6 +358,9 @@ type ProjectHostState struct {
 	// OracleDaemon, when non-nil, is the long-lived krit-fir JVM
 	// daemon handle (used only when Oracle is also set).
 	OracleDaemon *oracle.Daemon
+	// StartCustomRuleDaemon starts or connects to the krit-fir daemon custom rules run in when no OracleDaemon is
+	// set. The pipeline calls it only when the custom rules run, so a findings bundle hit starts no JVM.
+	StartCustomRuleDaemon func() (*oracle.Daemon, error)
 	// AnalysisCache, when non-nil, drives the incremental findings
 	// cache. DispatchPhase merges new per-file findings into it and
 	// saves the result to AnalysisCacheFilePath after dispatch. Nil
@@ -869,6 +874,7 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 	in.Args.ActiveRules = api.ResolveActiveRulesAtDepth(in.Args.ActiveRules, in.Args.TargetedResolution)
 	args := in.Args
 	args.customRuleJarTokens = customRuleJarTokens(args.CustomRuleJars)
+	args.customRulesFP = pinnedCustomRulesFingerprint(args, in.Host)
 	if in.Host.PreparseBundleShortcut {
 		if res, ok := preparseBundleAnalysis(args, in.Host); ok {
 			return res, nil
@@ -4912,4 +4918,13 @@ func previewBundleUnlessRepair(args ProjectArgs, host ProjectHostState, parseRes
 		return nil
 	}
 	return bundle
+}
+
+// pinnedCustomRulesFingerprint is the run's custom-rules fingerprint, or "" when no findings bundle is wired: only the
+// bundle keys on it, so an uncached scan skips its walk of the source roots (#2236).
+func pinnedCustomRulesFingerprint(args ProjectArgs, host ProjectHostState) string {
+	if host.FindingsBundleStore == nil || host.FindingsBundleCacheRoot == "" {
+		return ""
+	}
+	return customRulesFingerprint(args)
 }

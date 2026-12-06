@@ -135,6 +135,7 @@ func (d *Daemon) AnalyzePluginFiles(sessionID string, files []PluginSourceFile, 
 	if threads > 0 {
 		params["threads"] = threads
 	}
+	d.addRetargetParams(params)
 	result, err := d.sendResult(analyzePluginFilesMethod, params)
 	if err != nil {
 		if strings.Contains(err.Error(), unknownPluginSession) {

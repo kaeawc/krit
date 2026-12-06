@@ -76,6 +76,10 @@ type Daemon struct {
 	// backend is the oracle backend the caller launched or connected this
 	// daemon for (WithBackend); empty when the caller did not say.
 	backend Backend
+	// pooled marks a custom-rule pool slot's daemon (ConnectOrStartPooledDaemon),
+	// and retarget holds the source roots and classpath its plugin requests carry.
+	pooled   bool
+	retarget map[string]interface{}
 }
 
 // Backend reports which oracle backend this daemon serves, as recorded by
@@ -480,6 +484,7 @@ func (d *Daemon) AnalyzePluginFile(
 	addPluginPayloadParams(params, PluginPayloads{
 		Gradle: gradle, Manifest: manifest, Resources: resources, Modules: modules, CrossFile: crossFile,
 	})
+	d.addRetargetParams(params)
 	result, err := d.sendResult("analyzeFile", params)
 	if err != nil {
 		return AnalyzePluginFileResult{}, err

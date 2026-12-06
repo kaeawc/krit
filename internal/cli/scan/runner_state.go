@@ -759,8 +759,12 @@ func (r *runner) runOracleIndex() (int, error) {
 	return 0, nil
 }
 
-// invokeCustomRuleDaemon starts or connects to the krit-fir daemon custom rules run in. Tests replace it.
+// invokeCustomRuleDaemon starts the krit-fir daemon custom rules run in. Tests replace it.
 var invokeCustomRuleDaemon = oracle.InvokeDaemonWithClasspath
+
+// invokePooledCustomRuleDaemon connects to or starts the custom-rule pool slot's daemon
+// (oracle.CustomRuleDaemonPoolEnv). Tests replace it.
+var invokePooledCustomRuleDaemon = oracle.InvokePooledDaemonWithClasspath
 
 // ensureCustomRuleJar installs the krit-fir jar custom rules run in, without starting a JVM. Tests replace it.
 var ensureCustomRuleJar = oracle.EnsureJar
@@ -780,8 +784,15 @@ func (r *runner) customRuleDaemonStarter() func() (*oracle.Daemon, error) {
 			return r.sess.OracleDaemon, nil
 		}
 		var err error
+		classpath := effectiveOracleClasspath(r.f.modelClasspath, r.cfg)
+		opts := []oracle.DaemonOption{oracle.WithKotlinSettings(r.f.modelKotlin), oracle.WithExtraSourceDirs(customRuleSourceDirs(r.f.modelSourceDirs, r.paths))}
 		r.tracker.TrackVoid("customRuleDaemonStart", func() {
-			r.sess.OracleDaemon, err = invokeCustomRuleDaemon(r.paths, effectiveOracleClasspath(r.f.modelClasspath, r.cfg), *r.f.Verbose, oracle.WithKotlinSettings(r.f.modelKotlin), oracle.WithExtraSourceDirs(customRuleSourceDirs(r.f.modelSourceDirs, r.paths)))
+			if pool := oracle.CustomRuleDaemonPool(); pool != "" {
+				// A persistent Bazel worker: the slot's JVM, and the rule jars it loaded, serve every action.
+				r.sess.OracleDaemon, err = invokePooledCustomRuleDaemon(pool, r.paths, classpath, *r.f.Verbose, opts...)
+				return
+			}
+			r.sess.OracleDaemon, err = invokeCustomRuleDaemon(r.paths, classpath, *r.f.Verbose, opts...)
 		})
 		return r.sess.OracleDaemon, err
 	}

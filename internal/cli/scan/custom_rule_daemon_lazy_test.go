@@ -88,3 +88,32 @@ func TestCustomRuleDaemonStarterNilWithoutCustomRules(t *testing.T) {
 		t.Fatal("a scan with a running daemon needs no custom-rule daemon starter")
 	}
 }
+
+// Under a persistent Bazel worker (oracle.CustomRuleDaemonPoolEnv) the custom rules run in the pool slot's daemon,
+// and only there (#2140).
+func TestCustomRuleDaemonUsesThePoolSlotWhenSet(t *testing.T) {
+	starts := stubInvokeCustomRuleDaemon(t)
+	var pools []string
+	prev := invokePooledCustomRuleDaemon
+	invokePooledCustomRuleDaemon = func(pool string, _ []string, _ []string, _ bool, _ ...oracle.DaemonOption) (*oracle.Daemon, error) {
+		pools = append(pools, pool)
+		return nil, errors.New("no JVM in this test")
+	}
+	t.Cleanup(func() { invokePooledCustomRuleDaemon = prev })
+
+	t.Setenv(oracle.CustomRuleDaemonPoolEnv, "bazel-worker")
+	if _, err := customRuleRunner(t, "rules.jar").customRuleDaemonStarter()(); err == nil {
+		t.Fatal("want the stub's error")
+	}
+	if len(pools) != 1 || pools[0] != "bazel-worker" || *starts != 0 {
+		t.Fatalf("pooled starts %v, own starts %d; want one pooled start in slot bazel-worker", pools, *starts)
+	}
+
+	t.Setenv(oracle.CustomRuleDaemonPoolEnv, "")
+	if _, err := customRuleRunner(t, "rules.jar").customRuleDaemonStarter()(); err == nil {
+		t.Fatal("want the stub's error")
+	}
+	if len(pools) != 1 || *starts != 1 {
+		t.Fatalf("without a slot: pooled starts %v, own starts %d; want one own start", pools, *starts)
+	}
+}

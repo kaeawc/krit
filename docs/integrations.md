@@ -449,9 +449,22 @@ The rule jars are inputs of every Krit action, so editing a rule re-runs
 them all and an unchanged one stays a cache hit. Custom rules run in
 krit-fir, so the actions need its jar and the Java runtime even with
 `--@krit//:fir=false`, and a `krit_project_report` with custom rules is no
-longer Go-only. Each krit request starts its own krit-fir host for the
-rules, so a persistent worker never runs a rule jar it loaded for an
-earlier action.
+longer Go-only. A persistent worker runs the custom rules of every action
+it serves in one krit-fir host of its own, besides the FIR check JVM. The
+host loads each rule jar once, keyed on its path and SHA-256, and reloads it
+when the jar's bytes change; each action names the jars it runs, so targets
+with different `custom_rules` share the host. A target with other Kotlin
+compiler settings, another JDK, a different krit-fir jar, or a classpath where
+the previous target had none (or the reverse) replaces it, so a worker holds
+at most one and a build mixing such targets switches hosts. The host's
+compiler keeps each classpath jar it read open by path, so an action naming a
+classpath jar the host already read that has since been rebuilt at the same
+path replaces the host too; actions with other classpath jars share it. Rule instances
+live as long as the host and serve many actions and targets, so a rule must
+not keep state between `check` calls, or its findings can differ with and
+without workers.
+Without workers (`--@krit//:worker=false`, remote execution) each action
+starts its own host.
 
 The scopes split like the built-in rules' (`--only-scope`): a custom rule
 declaring `NEEDS_CROSS_FILE` or `NEEDS_MODULE_INDEX` is project scope and

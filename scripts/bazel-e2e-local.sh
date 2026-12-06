@@ -616,6 +616,95 @@ if not runners or any("worker" not in r for r in runners):
 print("OK: persistent worker (%s)" % ", ".join(runners))
 PY
 
+# Custom rules on a persistent worker (#2140): every action a worker serves
+# runs its custom rules in one custom-rule host, which loads the rule jar once
+# and reloads it when its bytes change. A fresh server with one Krit worker
+# builds several targets with the rules, then the same targets after an edit
+# of a rule; the worker log names each host it starts.
+echo "== persistent worker: one custom-rule JVM per worker, reloaded when the rule jar changes"
+rule_src="$repo_root/bazel/e2e/custom_rules/rules/NoFixmeRule.kt"
+cp "$rule_src" "$work/NoFixmeRule.kt.orig"
+restore_rule() { cp "$work/NoFixmeRule.kt.orig" "$rule_src"; }
+trap 'restore_rule; rm -rf "$work"' EXIT
+rules=(--@krit//:custom_rules=//custom_rules:rules --worker_max_instances=Krit=1 --disk_cache=)
+rules_targets=(//custom_rules:app //custom_rules:lib //typed/...)
+# shellcheck disable=SC2086
+$BAZEL shutdown
+rules_build() {
+  build ${extra[@]+"${extra[@]}"} "${rules[@]}" --execution_log_json_file="$1" "${rules_targets[@]}" > /dev/null 2>&1 || {
+    build ${extra[@]+"${extra[@]}"} "${rules[@]}" "${rules_targets[@]}"
+    exit 1
+  }
+}
+rules_report() {
+  # shellcheck disable=SC2086
+  cat "$($BAZEL info ${extra[@]+"${extra[@]}"} "${rules[@]}" bazel-bin 2> /dev/null)/custom_rules/app.krit.txt"
+}
+rules_build "$work/rules-1.json"
+first_rule="$(rules_report)"
+if ! printf '%s\n' "$first_rule" | grep -q "FIXME left in source" || printf '%s\n' "$first_rule" | grep -q "edited rule"; then
+  printf '%s\n' "$first_rule" >&2
+  echo "ERROR: the worker did not run e2e.NoFixme on //custom_rules:app" >&2
+  exit 1
+fi
+# shellcheck disable=SC2086
+worker_logs="$($BAZEL info ${extra[@]+"${extra[@]}"} "${rules[@]}" output_base 2> /dev/null)/bazel-workers"
+# Where each worker log ends after the first build, so the second build's lines can be told apart.
+python3 - "$worker_logs" > "$work/rules-1-log-sizes.json" << 'PY'
+import glob, json, os, sys
+print(json.dumps({log: os.path.getsize(log) for log in glob.glob(os.path.join(sys.argv[1], "*Krit*.log"))}))
+PY
+sed -i.bak 's/"FIXME left in source"/"FIXME left in source, edited rule"/' "$rule_src" && rm -f "$rule_src.bak"
+rules_build "$work/rules-2.json"
+edited_rule="$(rules_report)"
+restore_rule
+printf '%s\n' "$edited_rule" | grep -q "FIXME left in source, edited rule" || {
+  printf '%s\n' "$edited_rule" >&2
+  echo "ERROR: the worker ran the old rule after the rule jar changed" >&2
+  exit 1
+}
+python3 - "$work/rules-1.json" "$work/rules-2.json" "$worker_logs" "$work/rules-1-log-sizes.json" << 'PY'
+import glob, json, os, re, sys
+def krit_spawns(path):
+    text = open(path).read()
+    decoder, pos, out = json.JSONDecoder(), 0, []
+    while pos < len(text):
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos >= len(text):
+            break
+        entry, pos = decoder.raw_decode(text, pos)
+        if entry.get("mnemonic") == "Krit" and not (entry.get("cacheHit") or entry.get("remoteCacheHit")):
+            out.append((entry.get("targetLabel", "?"), entry.get("runner", "")))
+    return out
+first, second = krit_spawns(sys.argv[1]), krit_spawns(sys.argv[2])
+if len(first) < 3:
+    sys.exit("ERROR: want at least 3 Krit actions with custom rules in the first build, got %s" % first)
+if not second:
+    sys.exit("ERROR: no Krit action re-ran after the rule jar changed")
+if any("worker" not in runner for _, runner in first + second):
+    sys.exit("ERROR: Krit actions did not run on the persistent worker: %s" % (first + second))
+# One worker serves both builds (--worker_max_instances=Krit=1), so exactly one host start in all of its logs: a
+# worker Bazel replaced between the builds would start a second host, which would load the edited jar fresh.
+sizes = json.load(open(sys.argv[4]))
+starts = []
+for log in sorted(glob.glob(os.path.join(sys.argv[3], "*Krit*.log"))):
+    text = open(log, "rb").read().decode(errors="replace")
+    for m in re.finditer(r"started custom-rule host, krit-fir PID (\d+)", text):
+        starts.append((log, m.start(), m.group(1)))
+if len(starts) != 1:
+    sys.exit("ERROR: want exactly one custom-rule host start across the Krit worker logs, got %s" % starts)
+log, offset, pid = starts[0]
+if offset >= sizes.get(log, 0):
+    sys.exit("ERROR: the custom-rule host started in the second build, not the first: %s" % log)
+second_part = open(log, "rb").read()[sizes[log]:].decode(errors="replace")
+if "kept custom-rule host, krit-fir PID %s\n" % pid not in second_part:
+    sys.exit("ERROR: the edited build's requests did not run on the first build's custom-rule host (PID %s)" % pid)
+print("OK: %d + %d Krit actions with custom rules, one custom-rule JVM (PID %s) for both builds" % (
+    len(first), len(second), pid))
+PY
+trap 'rm -rf "$work"' EXIT
+
 # One worker JVM serves every target (#1666): its reports must match one
 # JVM per action on targets that share file and declaration names.
 echo "== persistent worker: one JVM for every target, the same reports as one-shot"

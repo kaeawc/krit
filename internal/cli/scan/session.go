@@ -85,7 +85,12 @@ func (s *Session) Close() error {
 		}
 	}
 	if s.OracleDaemon != nil {
-		s.OracleDaemon.Close()
+		if s.OracleDaemon.Pooled() {
+			// A pool slot's daemon serves the next run (oracle.CustomRuleDaemonPoolEnv).
+			_ = s.OracleDaemon.Release()
+		} else {
+			s.OracleDaemon.Close()
+		}
 	}
 	return errors.Join(errs...)
 }

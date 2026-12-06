@@ -161,6 +161,9 @@ type daemonConfig struct {
 	kotlin          gradlemodel.KotlinSettings
 	backend         Backend
 	extraSourceDirs []string
+	// registryKey replaces the key derived from jar, sources and classpath (a pooled daemon's, see
+	// ConnectOrStartPooledDaemon).
+	registryKey string
 }
 
 // WithBackend records which oracle backend the daemon's jar serves. Callers
@@ -449,6 +452,9 @@ func removeDaemonRegistryFiles(sourcesHash string, slot int) {
 	os.Remove(daemonPIDPathForSlot(sourcesHash, slot))
 	os.Remove(daemonPortPathForSlot(sourcesHash, slot))
 	os.Remove(daemonMetaPathForSlot(sourcesHash, slot))
+	if path, ok := pooledJarsPath(sourcesHash); ok && slot <= 0 {
+		os.Remove(path)
+	}
 }
 
 // removePIDFile removes the PID and port files for the daemon
@@ -701,7 +707,11 @@ func startDaemonOnce(jarPath string, sourceDirs []string, classpath []string, ve
 // under ~/.krit/cache/daemons/{hash}.{pid,port}, so multiple daemons (one
 // per repo) can coexist under the same user cache hierarchy.
 func connectExistingDaemonSlotKT(jarPath string, sourceDirs []string, kt gradlemodel.KotlinSettings, verbose bool, slot int, classpath ...string) (*Daemon, error) {
-	hash := daemonRegistryKeyKT(jarPath, sourceDirs, kt, classpath...)
+	return connectExistingDaemonKey(daemonRegistryKeyKT(jarPath, sourceDirs, kt, classpath...), sourceDirs, kt, verbose, slot)
+}
+
+// connectExistingDaemonKey is connectExistingDaemonSlotKT for the daemon registered under hash.
+func connectExistingDaemonKey(hash string, sourceDirs []string, kt gradlemodel.KotlinSettings, verbose bool, slot int) (*Daemon, error) {
 	info, err := readPIDFileSlot(hash, slot)
 	if err != nil {
 		return nil, fmt.Errorf("no existing daemon: %w", err)
@@ -996,7 +1006,7 @@ func StartDaemonWithPortSlot(jarPath string, sourceDirs []string, classpath []st
 	cfg := resolveDaemonOptions(opts)
 	kt := cfg.kotlin
 	d, err := retryOnHandshakeNoise(jarPath, verbose, func() (*Daemon, error) {
-		return startDaemonWithPortSlotOnce(jarPath, sourceDirs, classpath, verbose, slot, kt)
+		return startDaemonWithPortSlotOnce(jarPath, sourceDirs, classpath, verbose, slot, kt, cfg.registryKey)
 	})
 	if d != nil {
 		d.backend = cfg.backend
@@ -1004,7 +1014,7 @@ func StartDaemonWithPortSlot(jarPath string, sourceDirs []string, classpath []st
 	return d, err
 }
 
-func startDaemonWithPortSlotOnce(jarPath string, sourceDirs []string, classpath []string, verbose bool, slot int, kt gradlemodel.KotlinSettings) (*Daemon, error) {
+func startDaemonWithPortSlotOnce(jarPath string, sourceDirs []string, classpath []string, verbose bool, slot int, kt gradlemodel.KotlinSettings, registryKey string) (*Daemon, error) {
 	// The daemon does not run in the caller's directory; the AOT/CDS
 	// startup-cache args and -jar must name the same absolute jar.
 	jarPath = AbsolutePath(jarPath)
@@ -1012,7 +1022,10 @@ func startDaemonWithPortSlotOnce(jarPath string, sourceDirs []string, classpath 
 	// replaced during startup, the daemon is registered under the identity
 	// observed first, so the next caller sees a mismatch and restarts rather
 	// than trusting a daemon that may be running the old artifact.
-	srcHash := daemonRegistryKeyKT(jarPath, sourceDirs, kt, classpath...)
+	srcHash := registryKey
+	if srcHash == "" {
+		srcHash = daemonRegistryKeyKT(jarPath, sourceDirs, kt, classpath...)
+	}
 
 	javaPath, err := JavaPath()
 	if err != nil {
@@ -1194,6 +1207,26 @@ func StopRegisteredDaemons(verbose bool) (stopped, left int) {
 		}
 	}
 	return stopped, left
+}
+
+// StopRegisteredDaemonIf stops the daemon that pidFile, a PID file of the registry (KRIT_DAEMON_REGISTRY_DIR, else
+// ~/.krit/cache/daemons), names and removes its record through stopDaemonSlotIf: only under the record's lock, only
+// while it still names expect (0 for any PID), and signalling the PID only when its recorded start time proves it is
+// the daemon. A file outside the registry, or a krit-fir one, is left alone. It reports whether it acted.
+func StopRegisteredDaemonIf(pidFile string, expect int, verbose bool) bool {
+	dir, err := daemonsDir()
+	if err != nil || filepath.Clean(filepath.Dir(pidFile)) != filepath.Clean(dir) {
+		return false
+	}
+	name := filepath.Base(pidFile)
+	if strings.HasSuffix(name, ".krit-fir.pid") {
+		return false
+	}
+	hash, slot, ok := parseDaemonPIDFileName(name)
+	if !ok {
+		return false
+	}
+	return stopDaemonSlotIf(hash, slot, expect, verbose)
 }
 
 // parseDaemonPIDFileName inverts daemonPIDFileName: "<hash>.pid" is slot 0,

@@ -151,6 +151,10 @@ type Document struct {
 	oracleDebounce *time.Timer // debounce timer for oracle re-analysis
 }
 
+// defaultUseOracleDaemon is the oracle daemon setting of a new server before
+// initializationOptions. Tests turn it off so they start no krit-fir JVM.
+var defaultUseOracleDaemon = true
+
 // NewServer creates a new LSP server reading from reader and writing to writer.
 func NewServer(reader *bufio.Reader, writer io.Writer) *Server {
 	return &Server{
@@ -161,7 +165,7 @@ func NewServer(reader *bufio.Reader, writer io.Writer) *Server {
 		workspace:         pipeline.NewWorkspaceState(""),
 		log:               logger.New(logger.Config{Format: logger.FormatText, Level: slog.LevelInfo}),
 		indexOnInitialize: true,
-		useOracleDaemon:   true,
+		useOracleDaemon:   defaultUseOracleDaemon,
 		workDoneProgress:  true,
 	}
 }

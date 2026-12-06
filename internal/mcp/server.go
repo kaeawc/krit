@@ -19,6 +19,7 @@ import (
 	"github.com/kaeawc/krit/internal/jsonrpc"
 	"github.com/kaeawc/krit/internal/logger"
 	"github.com/kaeawc/krit/internal/pipeline"
+	"github.com/kaeawc/krit/internal/projectroot"
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
@@ -68,6 +69,12 @@ type Server struct {
 	// per-file dispatch loop because DispatchPhase expects the full
 	// IndexResult state they don't need.
 	analyzer *pipeline.SingleFileAnalyzer
+
+	// rootAnalyzers holds one analyzer per marked project root, so a
+	// dispatcher's root is set once and no request reads another's (#2246).
+	// analyzer stays unrooted and serves requests under no marker.
+	rootAnalyzersMu sync.Mutex
+	rootAnalyzers   map[string]*pipeline.SingleFileAnalyzer
 
 	// workspace memoizes parsed files across tool invocations so repeated
 	// calls on identical content (a common pattern when a client chains
@@ -418,7 +425,37 @@ func (s *Server) parseAndAnalyzeColumns(code string, path string) (scanner.Findi
 	if err != nil {
 		return scanner.FindingColumns{}, err
 	}
-	return s.analyzer.AnalyzeFileColumns(file), nil
+	return s.analyzerFor(bufferPaths(path)).AnalyzeFileColumns(file), nil
+}
+
+// bufferPaths returns the root lookup paths of a buffer, none when it has no path.
+func bufferPaths(path string) []string {
+	if path == "" {
+		return nil
+	}
+	return []string{path}
+}
+
+// analyzerFor returns the analyzer for the marked project root of paths, found
+// as a CLI scan of them finds it. A root's analyzer is built on first use and
+// reused; paths under no marker get the shared unrooted analyzer.
+func (s *Server) analyzerFor(paths []string) *pipeline.SingleFileAnalyzer {
+	root, ok := projectroot.FindMarked(paths)
+	if !ok {
+		return s.analyzer
+	}
+	s.rootAnalyzersMu.Lock()
+	defer s.rootAnalyzersMu.Unlock()
+	if a, ok := s.rootAnalyzers[root]; ok {
+		return a
+	}
+	if s.rootAnalyzers == nil {
+		s.rootAnalyzers = make(map[string]*pipeline.SingleFileAnalyzer)
+	}
+	a := pipeline.NewSingleFileAnalyzer(s.analyzer.ActiveRules, nil)
+	a.Dispatcher.SetProjectRoot(root)
+	s.rootAnalyzers[root] = a
+	return a
 }
 
 // parseKotlinCode parses Kotlin source code string into a scanner.File via

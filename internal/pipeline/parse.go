@@ -201,14 +201,6 @@ func filterGeneratedSourceFilesWithAllowlist(files []*scanner.File, allowlist, r
 	return filtered, droppedGenerated
 }
 
-// IsGeneratedSourcePath recognizes conventional and Gradle-model generated
-// roots. filepath.Rel enforces directory boundaries (e.g. parser vs parser2).
-// It reads the whole path, so a "generated" folder above the project also
-// matches; callers that know the scan paths use IsGeneratedSourcePathUnder.
-func IsGeneratedSourcePath(path string, generatedDirs []string) bool {
-	return IsGeneratedSourcePathUnder(path, nil, generatedDirs)
-}
-
 // GeneratedPathRoots returns the directories whose descendants
 // IsGeneratedSourcePathUnder reads a "/generated/" folder below: the project
 // root of scanPaths (the marked root, else the first scan path) and each
@@ -234,11 +226,18 @@ func GeneratedPathRoots(scanPaths []string) []string {
 	return roots
 }
 
-// IsGeneratedSourcePathUnder is IsGeneratedSourcePath, except that the
-// "/generated/" folder check reads path relative to the outermost of roots
-// that contains it, so a "generated" folder above the scanned project does
-// not drop every file in it (#2242). A path under none of roots is read whole.
-// The Gradle-model generatedDirs match as absolute directories either way.
+// IsGeneratedSourcePathUnder recognizes conventional and Gradle-model
+// generated roots. The "/generated/" folder check reads path relative to the
+// outermost of roots that contains it, so a "generated" folder above the
+// scanned project does not drop every file in it (#2242). A path under none of
+// roots, or with nil roots, is read whole. The Gradle-model generatedDirs match
+// as absolute directories; filepath.Rel enforces directory boundaries (e.g.
+// parser vs parser2).
+//
+// An explicit scan of a generated folder inside a marked project still drops
+// its files: the project root is the outermost root, so "/generated/" stays in
+// the relative path. Without a marker the scan path is the outermost root and
+// the files are kept.
 func IsGeneratedSourcePathUnder(path string, roots, generatedDirs []string) bool {
 	if strings.Contains(filepath.ToSlash(pathBelowRoots(path, roots)), "/generated/") {
 		return true

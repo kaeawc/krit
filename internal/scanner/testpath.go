@@ -54,10 +54,11 @@ func InitTestPaths(config []string, override []string) {
 	testPathsOverride = len(override) > 0
 	configuredTestPaths = configured
 	hasConfiguredTestPaths.Store(len(configured) > 0)
-	testPathGeneration.Add(1)
 	testPathMu.Unlock()
 	// Swap after the markers change so a result computed from old markers is never served from the new memo.
 	testPathMemo.Store(new(sync.Map))
+	// Bump after the swap so a verdict cached under the new generation comes from the new memo.
+	testPathGeneration.Add(1)
 }
 
 // TestPathGeneration returns a value that changes each time InitTestPaths

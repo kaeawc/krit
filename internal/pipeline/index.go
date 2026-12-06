@@ -1826,7 +1826,7 @@ func (p IndexPhase) runCodeIndexBuild(ctx context.Context, in IndexInput, result
 		} else {
 			javaFilePaths, err = scanner.CollectJavaFiles(paths, nil) // err non-fatal: Java indexing is best-effort
 		}
-		javaFilePaths = filterGeneratedSourcePaths(javaFilePaths, in.IncludeGenerated, in.GeneratedSourceDirs...)
+		javaFilePaths = filterGeneratedSourcePaths(javaFilePaths, in.IncludeGenerated, GeneratedPathRoots(in.Paths), in.GeneratedSourceDirs...)
 		perf.AddEntry(javaTracker, "collectJavaFiles", time.Since(collectStart))
 		if err != nil && in.Verbose {
 			in.logf("verbose: Java file collection: %v\n", err)

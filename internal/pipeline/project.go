@@ -1552,14 +1552,14 @@ func warmSourcePaths(args ProjectArgs) ([]string, []string) {
 			kotlinPaths = collected
 		}
 	}
-	kotlinPaths = filterGeneratedSourcePaths(kotlinPaths, args.IncludeGenerated, args.GeneratedSourceDirs...)
+	kotlinPaths = filterGeneratedSourcePaths(kotlinPaths, args.IncludeGenerated, GeneratedPathRoots(args.Paths), args.GeneratedSourceDirs...)
 	javaPaths := args.JavaPaths
 	if javaPaths == nil && NeedsJavaBeforeDispatch(args.ActiveRules) {
 		if collected, err := scanner.CollectJavaFiles(args.Paths, nil); err == nil {
 			javaPaths = collected
 		}
 	}
-	javaPaths = filterGeneratedSourcePaths(javaPaths, args.IncludeGenerated, args.GeneratedSourceDirs...)
+	javaPaths = filterGeneratedSourcePaths(javaPaths, args.IncludeGenerated, GeneratedPathRoots(args.Paths), args.GeneratedSourceDirs...)
 	return kotlinPaths, javaPaths
 }
 
@@ -3117,19 +3117,19 @@ func hasDirtySourcePath(dirty []string) bool {
 func preparseSourcePaths(args ProjectArgs, host ProjectHostState, prior scanner.FindingsBundleManifest) ([]string, []string, bool) {
 	if host.SourceSetClean || dirtyPathsAllInManifest(host.SourceSetDirty, prior.ContentHashes, args.Paths) {
 		kotlinPaths, javaPaths := pathsFromManifest(prior.ContentHashes)
-		return filterGeneratedSourcePaths(kotlinPaths, args.IncludeGenerated, args.GeneratedSourceDirs...),
-			filterGeneratedSourcePaths(javaPaths, args.IncludeGenerated, args.GeneratedSourceDirs...), true
+		return filterGeneratedSourcePaths(kotlinPaths, args.IncludeGenerated, GeneratedPathRoots(args.Paths), args.GeneratedSourceDirs...),
+			filterGeneratedSourcePaths(javaPaths, args.IncludeGenerated, GeneratedPathRoots(args.Paths), args.GeneratedSourceDirs...), true
 	}
 	kotlinPaths, err := scanner.CollectKotlinFiles(args.Paths, nil)
 	if err != nil {
 		return nil, nil, false
 	}
-	kotlinPaths = filterGeneratedSourcePaths(kotlinPaths, args.IncludeGenerated, args.GeneratedSourceDirs...)
+	kotlinPaths = filterGeneratedSourcePaths(kotlinPaths, args.IncludeGenerated, GeneratedPathRoots(args.Paths), args.GeneratedSourceDirs...)
 	javaPaths, err := collectJavaPathsForFingerprint(args)
 	if err != nil {
 		return nil, nil, false
 	}
-	javaPaths = filterGeneratedSourcePaths(javaPaths, args.IncludeGenerated, args.GeneratedSourceDirs...)
+	javaPaths = filterGeneratedSourcePaths(javaPaths, args.IncludeGenerated, GeneratedPathRoots(args.Paths), args.GeneratedSourceDirs...)
 	return kotlinPaths, javaPaths, true
 }
 
@@ -3144,14 +3144,14 @@ func callerSourcePaths(args ProjectArgs) ([]string, []string, bool) {
 	if args.KotlinPaths == nil {
 		return nil, nil, false
 	}
-	kotlinPaths := filterGeneratedSourcePaths(args.KotlinPaths, args.IncludeGenerated, args.GeneratedSourceDirs...)
+	kotlinPaths := filterGeneratedSourcePaths(args.KotlinPaths, args.IncludeGenerated, GeneratedPathRoots(args.Paths), args.GeneratedSourceDirs...)
 	var javaPaths []string
 	caps := unionNeeds(args.ActiveRules)
 	if caps.Has(api.NeedsCrossFile) || caps.Has(api.NeedsParsedFiles) || NeedsJavaSourceDispatch(args.ActiveRules) {
 		if args.JavaPaths == nil {
 			return nil, nil, false
 		}
-		javaPaths = filterGeneratedSourcePaths(args.JavaPaths, args.IncludeGenerated, args.GeneratedSourceDirs...)
+		javaPaths = filterGeneratedSourcePaths(args.JavaPaths, args.IncludeGenerated, GeneratedPathRoots(args.Paths), args.GeneratedSourceDirs...)
 	}
 	return kotlinPaths, javaPaths, true
 }
@@ -3331,7 +3331,10 @@ func collectJavaPathsForFingerprint(args ProjectArgs) ([]string, error) {
 	return scanner.CollectJavaFiles(args.Paths, nil)
 }
 
-func filterGeneratedSourcePaths(paths []string, includeGenerated bool, generatedDirs ...string) []string {
+// filterGeneratedSourcePaths drops generated sources, reading the
+// "/generated/" folder check below roots (GeneratedPathRoots) so the path set
+// matches what the parse phase analyses (#2242).
+func filterGeneratedSourcePaths(paths []string, includeGenerated bool, roots []string, generatedDirs ...string) []string {
 	if includeGenerated {
 		return paths
 	}
@@ -3342,7 +3345,7 @@ func filterGeneratedSourcePaths(paths []string, includeGenerated bool, generated
 	// dispatch to process the same files multiple times.
 	filtered := make([]string, 0, len(paths))
 	for _, path := range paths {
-		if !IsGeneratedSourcePath(path, generatedDirs) {
+		if !IsGeneratedSourcePathUnder(path, roots, generatedDirs) {
 			filtered = append(filtered, path)
 		}
 	}
@@ -4862,7 +4865,7 @@ func crossIndexSourcePaths(args ProjectArgs, warm warmAnalysisCachePlan) []strin
 			javaPaths = collected
 		}
 	}
-	javaPaths = filterGeneratedSourcePaths(javaPaths, args.IncludeGenerated, args.GeneratedSourceDirs...)
+	javaPaths = filterGeneratedSourcePaths(javaPaths, args.IncludeGenerated, GeneratedPathRoots(args.Paths), args.GeneratedSourceDirs...)
 	paths := make([]string, 0, len(warm.filePaths)+len(javaPaths))
 	paths = append(paths, warm.filePaths...)
 	return append(paths, javaPaths...)

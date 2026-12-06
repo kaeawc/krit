@@ -1,0 +1,1 @@
++ src/main/res/values/arrays.xml:2:5: InconsistentArrays: Array `servers` has an inconsistent number of items (3 in `values/arrays.xml`, 2 in `values/arrays.xml`) # krit merges the main and paid source sets, so `servers` has 2 items in main and 3 in paid; Lint's default freeDebug run never merges paid, so it reports nothing, and `lintPaidDebug` does report it

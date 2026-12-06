@@ -256,14 +256,24 @@ func lazyProjectSources(sourceRoot string) func() []*scanner.File {
 	}
 }
 
+// collectResourceFindings runs the resource rules once per module group (android.ResDirGroups), over the merged
+// resources of the group's directories, as the CLI does. A debug-only translation or a debug override of a main
+// layout is then checked as part of its module rather than as a res directory of its own.
 func collectResourceFindings(dispatcher *rules.Dispatcher, collector *scanner.FindingCollector, resDirs []string, sources func() []*scanner.File) {
-	for _, resDir := range resDirs {
-		idx, err := android.ScanResourceDir(resDir)
-		if err != nil {
+	for _, group := range android.ResDirGroups(resDirs) {
+		// A directory that cannot be scanned is left out, as before, without dropping the rest of its module.
+		var partial []*android.ResourceIndex
+		for _, dir := range group.Dirs {
+			if idx, err := android.ScanResourceDir(dir); err == nil {
+				partial = append(partial, idx)
+			}
+		}
+		if len(partial) == 0 {
 			continue
 		}
+		idx := android.MergeResourceIndexes(partial...)
 		file := &scanner.File{
-			Path:     resDir,
+			Path:     group.Dir,
 			Language: scanner.LangXML,
 			Metadata: idx,
 		}

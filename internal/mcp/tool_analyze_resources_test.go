@@ -68,3 +68,38 @@ class MainActivity : Activity() {
 		})
 	}
 }
+
+// The android mode checks a module's res directories together, as the CLI does (#2251): the merged array is
+// reported once, against the main file, and never against the debug directory.
+func TestAnalyzeAndroidResourcesMergesModuleSourceSets(t *testing.T) {
+	const manifest = `<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="p"><application/></manifest>`
+	arrays := func(items ...string) string {
+		out := "<resources>\n    <string-array name=\"servers\">\n"
+		for _, item := range items {
+			out += "        <item>" + item + "</item>\n"
+		}
+		return out + "    </string-array>\n</resources>\n"
+	}
+	for _, tc := range []struct {
+		name, dir, content string
+		wantFindings       int
+	}{
+		{"debug override of the same size", "src/debug/res/values/arrays.xml", arrays("x", "y"), 0},
+		{"debug translation of another size", "src/debug/res/values-de/arrays.xml", arrays("a", "b", "c"), 1},
+		{"debug override of another size", "src/debug/res/values/arrays.xml", arrays("x", "y", "z"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeProjectFile(t, root, "src/main/AndroidManifest.xml", manifest)
+			writeProjectFile(t, root, "src/main/res/values/arrays.xml", arrays("a", "b"))
+			writeProjectFile(t, root, tc.dir, tc.content)
+			out := analyzeAndroidResources(t, root)
+			if got := strings.Count(out, "InconsistentArraysResource"); got != tc.wantFindings {
+				t.Fatalf("InconsistentArrays findings = %d, want %d: %s", got, tc.wantFindings, out)
+			}
+			if strings.Contains(out, "src/debug/res/values/arrays.xml\\\"") {
+				t.Fatalf("a finding is keyed on the debug directory: %s", out)
+			}
+		})
+	}
+}

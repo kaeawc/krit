@@ -496,6 +496,9 @@ func walkUpForConfig(start string, seen map[string]struct{}) (*Config, string, e
 // `.git` is a pointer file into the superproject's gitdir).
 var vcsMarkers = []string{".git", ".hg", ".jj"}
 
+// VCSMarkerNames returns the entry names that mark a VCS root.
+func VCSMarkerNames() []string { return append([]string(nil), vcsMarkers...) }
+
 // IsVCSRoot reports whether `dir` is the root of a version-controlled
 // project. Shared with `internal/projectroot` so config walk-up and
 // project-root detection agree on what counts as a worktree boundary.

@@ -56,6 +56,12 @@ func IsMarked(dir string) bool {
 // project root, on top of the VCS markers shared via `config.IsVCSRoot`.
 var kritRootMarkers = append(append([]string{}, config.Filenames...), "settings.gradle", "settings.gradle.kts")
 
+// MarkerNames returns the entry names whose presence in a directory makes it
+// a project root.
+func MarkerNames() []string {
+	return append(config.VCSMarkerNames(), kritRootMarkers...)
+}
+
 func isRootMarkerDir(dir string) bool {
 	if config.IsVCSRoot(dir) {
 		return true

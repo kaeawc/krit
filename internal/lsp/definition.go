@@ -639,6 +639,8 @@ func ruleNameCompletions(typed string) []CompletionItem {
 }
 
 func registeredRuleNames() []string {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
 	names := make([]string, 0, len(api.Registry))
 	for _, r := range api.Registry {
 		names = append(names, r.ID)

@@ -119,6 +119,8 @@ func currentRuleSeverity(cfg *config.Config, ruleSet, rule, fallback string) str
 }
 
 func lookupHoverRuleMeta(ruleName string) (hoverRuleMeta, bool) {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
 	for _, r := range api.Registry {
 		if r.ID != ruleName {
 			continue

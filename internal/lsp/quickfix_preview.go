@@ -44,6 +44,8 @@ func buildQuickFixPreview(uri, content, ruleName string, fix *scanner.Fix) *Code
 }
 
 func lookupCodeActionFixLevel(ruleName string) (rules.FixLevel, bool) {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
 	for _, r := range api.Registry {
 		if r.ID != ruleName {
 			continue

@@ -1,0 +1,145 @@
+package lsp
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/kaeawc/krit/internal/config"
+	"github.com/kaeawc/krit/internal/jsonrpc"
+	"github.com/kaeawc/krit/internal/pipeline"
+	"github.com/kaeawc/krit/internal/projectroot"
+)
+
+// rootMarkerRegistrationID names the server's watcher registration; the
+// client echoes it back as the id of its response.
+const rootMarkerRegistrationID = "krit/watchRootMarkers"
+
+// registerRootMarkerWatchers asks a client that supports dynamic registration
+// to report changes to project root markers (#2246). Other clients keep the
+// memoized roots until a config reload.
+func (s *Server) registerRootMarkerWatchers() {
+	if !s.watchRootMarkers {
+		return
+	}
+	names := projectroot.MarkerNames()
+	watchers := make([]FileSystemWatcher, 0, len(names))
+	for _, name := range names {
+		watchers = append(watchers, FileSystemWatcher{GlobPattern: "**/" + name})
+	}
+	jsonrpc.WriteMessage(s.writer, &s.mu, struct {
+		JSONRPC string             `json:"jsonrpc"`
+		ID      string             `json:"id"`
+		Method  string             `json:"method"`
+		Params  RegistrationParams `json:"params"`
+	}{
+		JSONRPC: "2.0",
+		ID:      rootMarkerRegistrationID,
+		Method:  "client/registerCapability",
+		Params: RegistrationParams{Registrations: []Registration{{
+			ID:              rootMarkerRegistrationID,
+			Method:          "workspace/didChangeWatchedFiles",
+			RegisterOptions: DidChangeWatchedFilesRegistrationOptions{Watchers: watchers},
+		}}},
+	})
+}
+
+// handleDidChangeWatchedFiles drops the roots and analyzers a created or
+// deleted root marker, or an edited krit.yml, makes stale.
+func (s *Server) handleDidChangeWatchedFiles(req *Request) {
+	var params DidChangeWatchedFilesParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		s.log.Warn("didChangeWatchedFiles params error", "err", err)
+		return
+	}
+	markers := projectroot.MarkerNames()
+	dirs := map[string]bool{}
+	for _, change := range params.Changes {
+		path := uriToPath(change.URI)
+		name := filepath.Base(path)
+		if !slices.Contains(markers, name) {
+			continue
+		}
+		// An edit changes which directory is a root only for a config file.
+		if change.Type == FileChangeChanged && !slices.Contains(config.Filenames, name) {
+			continue
+		}
+		dirs[filepath.Dir(path)] = true
+	}
+	if len(dirs) > 0 {
+		s.logInfo("didChangeWatchedFiles: root markers changed in %d directories", len(dirs))
+		s.rootsChanged(dirs)
+	}
+}
+
+// noticeSavedConfig rebuilds the analyzer of a root whose krit.yml was saved,
+// for clients that do not watch files.
+func (s *Server) noticeSavedConfig(uri string) {
+	path := uriToPath(uri)
+	if slices.Contains(config.Filenames, filepath.Base(path)) {
+		s.rootsChanged(map[string]bool{filepath.Dir(path): true})
+	}
+}
+
+type openDoc struct {
+	uri, path string
+	content   []byte
+}
+
+// rootsChanged forgets the memoized document roots and the analyzers of the
+// roots in dirs, then re-publishes the open documents whose analyzer changed.
+// A change in the workspace folder's own root re-records that root and drops
+// every per-root analyzer, which were chosen against it.
+func (s *Server) rootsChanged(dirs map[string]bool) {
+	if s.analyzer == nil {
+		return
+	}
+	var docs []openDoc
+	s.docsMu.Lock()
+	for uri, doc := range s.docs {
+		path := uriToPath(uri)
+		if strings.HasSuffix(path, ".kt") || strings.HasSuffix(path, ".kts") {
+			docs = append(docs, openDoc{uri: uri, path: path, content: doc.Content})
+		}
+	}
+	s.docsMu.Unlock()
+
+	s.analyzeMu.Lock()
+	before := make(map[string]*pipeline.SingleFileAnalyzer, len(docs))
+	for _, d := range docs {
+		a, _ := s.rootAnalyzerLocked(d.path)
+		before[d.uri] = a
+	}
+	s.dirRoots = nil
+	wsPath := ""
+	if s.rootURI != "" {
+		wsPath = filepath.Clean(uriToPath(s.rootURI))
+	}
+	workspaceChanged := dirs[s.analyzer.Dispatcher.ProjectRoot()] || (wsPath != "" && dirs[wsPath])
+	if workspaceChanged {
+		if wsPath != "" {
+			s.analyzer.SetProjectRootFor([]string{wsPath})
+		}
+		s.rootAnalyzers, s.rootCfgs = nil, nil
+	} else {
+		for dir := range dirs {
+			if s.rootAnalyzers[dir] != s.analyzer {
+				delete(s.rootAnalyzers, dir)
+				delete(s.rootCfgs, dir)
+			}
+		}
+	}
+	var changed []openDoc
+	for _, d := range docs {
+		if a, _ := s.rootAnalyzerLocked(d.path); workspaceChanged || before[d.uri] != a {
+			changed = append(changed, d)
+		}
+	}
+	s.analyzeMu.Unlock()
+
+	for _, d := range changed {
+		s.analyzeAndPublish(d.uri, d.content)
+		s.scheduleFIR(d.uri)
+	}
+}

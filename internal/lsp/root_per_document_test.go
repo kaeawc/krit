@@ -32,7 +32,8 @@ func writeRootedProject(t *testing.T, dir string) (path string, content []byte) 
 
 func newRootTestServer(t *testing.T, workspace string) *Server {
 	t.Helper()
-	s := &Server{rootURI: pathToURI(workspace), docs: map[string]*Document{}, workspace: pipeline.NewWorkspaceState(workspace)}
+	s := &Server{rootURI: pathToURI(workspace), docs: map[string]*Document{}, workspace: pipeline.NewWorkspaceState(workspace), fir: newFIRDiagnostics(), initialized: true}
+	s.fir.configure(firModeOff, 0)
 	s.loadConfigAndBuildDispatcher()
 	return s
 }

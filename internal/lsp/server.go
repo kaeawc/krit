@@ -61,10 +61,16 @@ type Server struct {
 	analyzer *pipeline.SingleFileAnalyzer
 	// rootAnalyzers holds one analyzer per marked project root a document
 	// lives under, so a dispatcher's root is set once and never changes
-	// under a running analysis (#2242). dirRoots memoizes the root of each
-	// document directory. Both are guarded by analyzeMu.
+	// under a running analysis (#2242). rootCfgs holds the config each root
+	// analyzer runs under: the root's own krit.yml, else cfg (#2246).
+	// dirRoots memoizes the root of each document directory. appliedCfg is
+	// the config last applied to the rules package's global rule state; nil
+	// means none was. All are guarded by analyzeMu.
 	rootAnalyzers    map[string]*pipeline.SingleFileAnalyzer
+	rootCfgs         map[string]*config.Config
 	dirRoots         map[string]string
+	appliedCfg       *config.Config
+	watchRootMarkers bool
 	resolver         typeinfer.TypeResolver
 	cfg              *config.Config
 	firPreflightOnce sync.Once
@@ -222,6 +228,11 @@ func (s *Server) sendNotification(method string, params interface{}) {
 // Both gates only emit an error response when req.ID is non-nil; notifications
 // stay silent per JSON-RPC 2.0.
 func (s *Server) handleMessage(req *Request) {
+	if req.Method == "" && req.ID != nil {
+		// A response to a request the server sent, such as
+		// client/registerCapability; it gets no reply.
+		return
+	}
 	if s.shutdown && req.Method != "exit" {
 		if req.ID != nil {
 			s.sendResponse(req.ID, nil, &RPCError{
@@ -326,6 +337,8 @@ func (s *Server) handleWorkspaceMessage(req *Request) bool {
 		s.handleExecuteCommand(req)
 	case "workspace/didChangeConfiguration":
 		s.handleDidChangeConfiguration(req)
+	case "workspace/didChangeWatchedFiles":
+		s.handleDidChangeWatchedFiles(req)
 	case "krit/jarContent":
 		s.handleJARContent(req)
 	default:
@@ -347,6 +360,9 @@ func (s *Server) handleInitialize(req *Request) {
 	s.logInfo("initialize: rootURI=%s", s.rootURI)
 	if params.Capabilities.Window != nil {
 		s.workDoneProgress = params.Capabilities.Window.WorkDoneProgress
+	}
+	if ws := params.Capabilities.Workspace; ws != nil && ws.DidChangeWatchedFiles != nil {
+		s.watchRootMarkers = ws.DidChangeWatchedFiles.DynamicRegistration
 	}
 
 	// Parse initializationOptions for config path and workspace indexing.
@@ -418,6 +434,7 @@ func (s *Server) handleInitialize(req *Request) {
 func (s *Server) handleInitialized(_ *Request) {
 	s.initialized = true
 	s.logInfo("initialized: server ready")
+	s.registerRootMarkerWatchers()
 }
 
 // handleShutdown prepares for exit.
@@ -486,6 +503,7 @@ func (s *Server) handleDidSave(req *Request) {
 		return
 	}
 	s.logInfo("didSave: %s", params.TextDocument.URI)
+	s.noticeSavedConfig(params.TextDocument.URI)
 	s.scheduleFIR(params.TextDocument.URI)
 }
 
@@ -607,13 +625,13 @@ func (s *Server) loadConfigAndBuildDispatcher() {
 	}
 
 	// Load config if found
+	var loaded *config.Config
 	if configPath != "" {
 		cfg, err := config.LoadConfig(configPath)
 		if err != nil {
 			s.log.Warn("config load error", "path", configPath, "err", err)
 		} else {
-			s.cfg = cfg
-			rules.ApplyConfig(cfg)
+			loaded = cfg
 			s.logInfo("config loaded: %s", configPath)
 		}
 	}
@@ -633,12 +651,18 @@ func (s *Server) loadConfigAndBuildDispatcher() {
 	// degrade to their fallback heuristics — matching the CLI behaviour
 	// required by the TypeResolutionService acceptance criteria.
 	s.analyzeMu.Lock()
+	if loaded != nil {
+		s.cfg = loaded
+	}
+	// The active rule set below reads the workspace config's rule state.
+	s.applyConfigLocked(s.cfg)
 	s.resolver = typeinfer.NewResolver()
 	s.analyzer = pipeline.NewSingleFileAnalyzer(nil, s.resolver)
 	if s.rootURI != "" {
 		s.analyzer.SetProjectRootFor([]string{uriToPath(s.rootURI)})
 	}
 	s.rootAnalyzers = nil
+	s.rootCfgs = nil
 	s.dirRoots = nil
 	s.analyzeMu.Unlock()
 	s.logInfo("dispatcher: %d active rules", len(s.analyzer.ActiveRules))
@@ -755,17 +779,28 @@ func (s *Server) analyzeGo(uri string, content []byte) (*scanner.File, scanner.F
 	return file, s.analyzerForLocked(file.Path).AnalyzeFileColumns(file), true
 }
 
-// analyzerForLocked returns the analyzer for the document at path. A marked
-// workspace root serves every document under it, as `krit .` uses one root for
-// every file, so excludes such as `**/build-logic/**` keep matching inside a
-// nested marker. Otherwise the document's own marked root is found as the CLI
-// finds it, so a workspace opened at an unmarked parent folder still reads
-// root-relative paths (#2242); another root gets its own analyzer rather than a
-// new root on a shared one. The caller holds analyzeMu.
+// analyzerForLocked returns the analyzer for the document at path, with the
+// config it runs under applied to the rules package. The caller holds
+// analyzeMu until the analyzer has run.
 func (s *Server) analyzerForLocked(path string) *pipeline.SingleFileAnalyzer {
+	a, cfg := s.rootAnalyzerLocked(path)
+	s.applyConfigLocked(cfg)
+	return a
+}
+
+// rootAnalyzerLocked returns the analyzer for the document at path and the
+// config it runs under. A marked workspace root serves every document under
+// it, as `krit .` uses one root for every file, so excludes such as
+// `**/build-logic/**` keep matching inside a nested marker. Otherwise the
+// document's own marked root is found as the CLI finds it, so a workspace
+// opened at an unmarked parent folder still reads root-relative paths (#2242);
+// another root gets its own analyzer rather than a new root on a shared one,
+// built from that root's krit.yml when it has one (#2246). The caller holds
+// analyzeMu.
+func (s *Server) rootAnalyzerLocked(path string) (*pipeline.SingleFileAnalyzer, *config.Config) {
 	if ws := s.analyzer.Dispatcher.ProjectRoot(); ws != "" && projectroot.IsMarked(ws) {
 		if rel, err := filepath.Rel(ws, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return s.analyzer
+			return s.analyzer, s.cfg
 		}
 	}
 	dir := filepath.Dir(path)
@@ -778,16 +813,74 @@ func (s *Server) analyzerForLocked(path string) *pipeline.SingleFileAnalyzer {
 		s.dirRoots[dir] = root
 	}
 	if s.rootAnalyzers == nil {
-		s.rootAnalyzers = map[string]*pipeline.SingleFileAnalyzer{s.analyzer.Dispatcher.ProjectRoot(): s.analyzer}
+		ws := s.analyzer.Dispatcher.ProjectRoot()
+		s.rootAnalyzers = map[string]*pipeline.SingleFileAnalyzer{ws: s.analyzer}
+		s.rootCfgs = map[string]*config.Config{ws: s.cfg}
 	}
 	if a, ok := s.rootAnalyzers[root]; ok {
-		return a
+		return a, s.rootCfgs[root]
 	}
-	a := pipeline.NewSingleFileAnalyzer(s.analyzer.ActiveRules, s.resolver)
+	cfg := s.rootConfigLocked(root)
+	active := s.analyzer.ActiveRules
+	if cfg != s.cfg {
+		// The active rule set reads the rule state cfg sets.
+		s.applyConfigLocked(cfg)
+		active = pipeline.DefaultActiveRules()
+	}
+	a := pipeline.NewSingleFileAnalyzer(active, s.resolver)
 	a.SetProjectRootFor([]string{root})
 	s.rootAnalyzers[root] = a
-	return a
+	s.rootCfgs[root] = cfg
+	return a, cfg
 }
+
+// rootConfigLocked loads the krit.yml of a marked root other than the
+// workspace folder. An explicit configPath from the client, a root without a
+// config file, and an unreadable one all give the workspace config.
+func (s *Server) rootConfigLocked(root string) *config.Config {
+	if root == "" || s.configPath != "" || (s.rootURI != "" && root == filepath.Clean(uriToPath(s.rootURI))) {
+		return s.cfg
+	}
+	for _, name := range config.Filenames {
+		candidate := filepath.Join(root, name)
+		if _, err := os.Stat(candidate); err != nil {
+			continue
+		}
+		cfg, err := config.LoadConfig(candidate)
+		if err != nil {
+			s.log.Warn("config load error", "path", candidate, "err", err)
+			return s.cfg
+		}
+		s.logInfo("config loaded for root %s: %s", root, candidate)
+		return cfg
+	}
+	return s.cfg
+}
+
+// applyConfigLocked makes cfg the config of the rules package's global rule
+// state (options, excludes, active defaults), which every dispatcher reads at
+// run time. It applies only when cfg differs from the last one applied, so
+// documents of one root pay nothing. A nil cfg is the empty config. The
+// caller holds analyzeMu.
+func (s *Server) applyConfigLocked(cfg *config.Config) {
+	if cfg == s.appliedCfg {
+		return
+	}
+	// ApplyConfig rewrites api.Registry and the default-active set in place, and the FIR goroutine can reach here,
+	// so readers outside analyzeMu (hover, code actions, completion) hold registryMu (#2246).
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	if cfg == nil {
+		rules.ApplyConfig(config.NewConfig())
+	} else {
+		rules.ApplyConfig(cfg)
+	}
+	s.appliedCfg = cfg
+}
+
+// registryMu guards the rules package's global rule registry and config between applyConfigLocked and the LSP
+// handlers that read rule metadata without analyzeMu.
+var registryMu sync.RWMutex
 
 func (s *Server) noticeFIRPreflight(path string) {
 	s.firPreflightOnce.Do(func() {

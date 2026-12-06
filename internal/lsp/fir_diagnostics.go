@@ -272,9 +272,14 @@ func (s *Server) startFIRPass(uri string, run *firRun) *firPass {
 	if !ok {
 		return nil
 	}
+	// The document's root analyzer and its krit.yml, as analyzeGo used.
+	s.analyzeMu.Lock()
+	analyzer, cfg := s.rootAnalyzerLocked(path)
+	activeRules := analyzer.ActiveRules
+	s.analyzeMu.Unlock()
 	logw := &logWriter{log: s.log}
 	paths := []string{path}
-	model, err := scan.LoadFIRModelContext(paths, s.cfg, s.Verbose, logw)
+	model, err := scan.LoadFIRModelContext(paths, cfg, s.Verbose, logw)
 	if err != nil {
 		s.log.Warn("FIR check skipped: build model unreadable; Go diagnostics stay", "uri", uri, "err", err)
 		return nil
@@ -282,12 +287,9 @@ func (s *Server) startFIRPass(uri string, run *firRun) *firPass {
 	if f.testChecker == nil {
 		useLSPDaemonPool(s.rootURI, path)
 	}
-	production := scan.NewModelFIRChecker(paths, s.cfg, model, f.testChecker == nil, s.Verbose, false)
+	production := scan.NewModelFIRChecker(paths, cfg, model, f.testChecker == nil, s.Verbose, false)
 	checkCtx, cancelCheck := context.WithTimeout(run.ctx, f.budget)
 	pass := &firPass{cancel: cancelCheck, path: path, file: file, goFindings: columns.Findings(), content: content, version: version}
-	s.analyzeMu.Lock()
-	activeRules := s.analyzer.ActiveRules
-	s.analyzeMu.Unlock()
 	opts := scan.FIRPassOptions(scan.FIRPassInputs{
 		Enabled:     true,
 		Paths:       paths,
@@ -296,7 +298,7 @@ func (s *Server) startFIRPass(uri string, run *firRun) *firPass {
 		VerboseOut:  logw,
 		Checker:     production,
 		ActiveRules: activeRules,
-		Config:      s.cfg,
+		Config:      cfg,
 		Parsed:      pipeline.ParseResult{KotlinFiles: []*scanner.File{file}, KotlinPaths: paths},
 		OnDegraded: func(err error) {
 			if checkCtx.Err() == nil {

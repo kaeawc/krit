@@ -48,6 +48,59 @@ type DidChangeConfigurationParams struct {
 type ClientCapabilities struct {
 	TextDocument *TextDocumentClientCapabilities `json:"textDocument,omitempty"`
 	Window       *WindowClientCapabilities       `json:"window,omitempty"`
+	Workspace    *WorkspaceClientCapabilities    `json:"workspace,omitempty"`
+}
+
+// WorkspaceClientCapabilities describes workspace capabilities.
+type WorkspaceClientCapabilities struct {
+	DidChangeWatchedFiles *DynamicRegistrationCapability `json:"didChangeWatchedFiles,omitempty"`
+}
+
+// DynamicRegistrationCapability reports whether the client accepts
+// client/registerCapability for a feature.
+type DynamicRegistrationCapability struct {
+	DynamicRegistration bool `json:"dynamicRegistration,omitempty"`
+}
+
+// RegistrationParams contains the parameters for client/registerCapability.
+type RegistrationParams struct {
+	Registrations []Registration `json:"registrations"`
+}
+
+// Registration asks the client to start sending method.
+type Registration struct {
+	ID              string      `json:"id"`
+	Method          string      `json:"method"`
+	RegisterOptions interface{} `json:"registerOptions,omitempty"`
+}
+
+// DidChangeWatchedFilesRegistrationOptions lists the files to watch.
+type DidChangeWatchedFilesRegistrationOptions struct {
+	Watchers []FileSystemWatcher `json:"watchers"`
+}
+
+// FileSystemWatcher watches files matching GlobPattern for every change kind.
+type FileSystemWatcher struct {
+	GlobPattern string `json:"globPattern"`
+}
+
+// File change types of workspace/didChangeWatchedFiles.
+const (
+	FileChangeCreated = 1
+	FileChangeChanged = 2
+	FileChangeDeleted = 3
+)
+
+// DidChangeWatchedFilesParams contains the parameters for
+// workspace/didChangeWatchedFiles.
+type DidChangeWatchedFilesParams struct {
+	Changes []FileEvent `json:"changes"`
+}
+
+// FileEvent is one watched-file change.
+type FileEvent struct {
+	URI  string `json:"uri"`
+	Type int    `json:"type"`
 }
 
 type WindowClientCapabilities struct {

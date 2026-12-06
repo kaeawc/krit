@@ -54,6 +54,9 @@ type Graph struct {
 	// depsFromModel is set when the edges come from a model, so no build
 	// file is parsed for them (ParseDependencies).
 	depsFromModel bool
+	// depsParsed is set once ParseAllDependencies has run, so a second call
+	// does not add every Consumers entry again.
+	depsParsed bool
 }
 
 // RootBucket is the module path of the files no module owns

@@ -207,6 +207,17 @@ dependencies {
 	if consumers[0] != ":app" {
 		t.Errorf("expected :app as consumer of :lib, got %q", consumers[0])
 	}
+
+	// A second phase reading the same graph parses nothing again (#2229).
+	if err := ParseAllDependencies(graph); err != nil {
+		t.Fatalf("second ParseAllDependencies: %v", err)
+	}
+	if got := graph.Consumers[":core"]; len(got) != 2 {
+		t.Fatalf("second parse changed the consumers of :core to %v", got)
+	}
+	if got := graph.Modules[":app"].Dependencies; len(got) != 2 {
+		t.Fatalf("second parse changed the dependencies of :app to %v", got)
+	}
 }
 
 func TestParseAllDependencies_UnreadableBuildFileDoesNotStopOthers(t *testing.T) {

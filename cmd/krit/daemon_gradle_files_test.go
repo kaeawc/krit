@@ -103,3 +103,32 @@ func TestDaemonScansOfMixedRootsMatchColdRuns(t *testing.T) {
 		}
 	}
 }
+
+// A daemon scan after a build file adds or removes a module dependency reports what a cold run reports:
+// DenyListedApi reads the module graph per file, so the daemon's per-file cache and findings bundle must miss
+// (#2229).
+func TestDaemonDenyListedApiAfterModuleDependencyEditMatchesColdRun(t *testing.T) {
+	repo := shortTempDir(t)
+	denyModuleProject(t, repo, "")
+	startParityDaemon(t, repo)
+
+	args := []string{"--enable-rules", "DenyListedApi", repo}
+	if got := parityFindings(t, repo, true, args...); !strings.Contains(got, "DenyListedApi") {
+		t.Fatalf("first daemon scan lacks the DenyListedApi finding: %s", got)
+	}
+	for _, deps := range []string{
+		"dependencies { implementation(project(\":lib\")) }\n",
+		"dependencies { testImplementation(project(\":lib\")) }\n",
+	} {
+		writeRepoFile(t, repo, "app/build.gradle.kts", "plugins { kotlin(\"jvm\") }\n"+deps)
+		waitDaemonSawEdit(t, repo)
+		warm := parityFindings(t, repo, true, args...)
+		cold := parityFindings(t, repo, false, args...)
+		if warm != cold {
+			t.Fatalf("daemon scan after\n%s\ndiffers from a cold run:\ndaemon: %s\ncold:   %s", deps, warm, cold)
+		}
+		if want := strings.Contains(deps, "test"); strings.Contains(cold, "DenyListedApi") != want {
+			t.Fatalf("cold run after\n%s\nreports DenyListedApi = %v, want %v: %s", deps, !want, want, cold)
+		}
+	}
+}

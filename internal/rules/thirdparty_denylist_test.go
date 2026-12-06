@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/kaeawc/krit/internal/rules"
+	"github.com/kaeawc/krit/internal/scanner"
 )
 
 // The parity case (testdata/slack_lint/denylist) runs without a resolver; these cover what the source resolver
@@ -574,6 +575,70 @@ func TestDenyListedApiModuleAndSourceSetShadow(t *testing.T) {
 			"beta" + main + "Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", nil, 0},
 		{"declaration outside every module", map[string]string{
 			"shared" + main + "Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", noDeps, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var setup func(string, *rules.Dispatcher)
+			if tc.graph != nil {
+				setup = denyModuleGraph(tc.graph)
+			}
+			got := runRuleOnSourcesWithResolverSetup(t, "DenyListedApi", tc.sources, tc.target, setup)
+			if len(got) != tc.want {
+				t.Errorf("want %d findings, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
+// #2229: Bazel test folders, a test/ folder directly under the module folder and configured test paths are test code
+// too; default markers such as test-utils/ and benchmark/ are not, and without a recorded project root a folder above
+// the project named like a test source set does not make every file test code.
+func TestDenyListedApiTestLayoutShadow(t *testing.T) {
+	const (
+		fns  = "package com.ex\n\nfun <T> runCatching(block: () -> T): T = block()\n"
+		use  = "package com.ex\n\nfun f() = runCatching { 1 }\n"
+		main = "/src/main/kotlin/com/ex/"
+	)
+	scanner.InitTestPaths([]string{"/spec/"}, nil)
+	t.Cleanup(func() { scanner.InitTestPaths(nil, nil) })
+	noDeps := map[string][]string{"alpha": nil, "beta": nil}
+	outer := "outer/src/test/proj/"
+	for _, tc := range []struct {
+		name    string
+		sources map[string]string
+		target  string
+		graph   map[string][]string
+		want    int
+	}{
+		{"Bazel javatests folder, call in main", map[string]string{
+			"alpha/javatests/com/ex/Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", nil, 1},
+		{"test folder at the module root, call in main", map[string]string{
+			"alpha/test/com/ex/Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", noDeps, 1},
+		{"configured test path, call in main", map[string]string{
+			"alpha/spec/com/ex/Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", nil, 1},
+		{"test source set under a test-named outer folder", map[string]string{
+			outer + "alpha/src/test/kotlin/com/ex/Fns.kt": fns, outer + "alpha" + main + "Use.kt": use},
+			outer + "alpha" + main + "Use.kt", nil, 1},
+		{"main caller in a benchmark module sees no unrelated module", map[string]string{
+			"beta" + main + "Fns.kt": fns, "benchmark" + main + "Use.kt": use}, "benchmark" + main + "Use.kt",
+			map[string][]string{"benchmark": nil, "beta": nil}, 1},
+		// What still shadows.
+		{"main code of a test-utils module, call in a dependent module", map[string]string{
+			"test-utils" + main + "Fns.kt": fns, "testing" + main + "Use.kt": use}, "testing" + main + "Use.kt",
+			map[string][]string{"testing": {"test-utils"}, "test-utils": nil}, 0},
+		{"main code of a benchmark module, call in a dependent module", map[string]string{
+			"benchmark" + main + "Fns.kt": fns, "app" + main + "Use.kt": use}, "app" + main + "Use.kt",
+			map[string][]string{"app": {"benchmark"}, "benchmark": nil}, 0},
+		{"test folder below the module root", map[string]string{
+			"alpha/lib/test/com/ex/Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", noDeps, 0},
+		{"test folder at the module root without a module graph", map[string]string{
+			"alpha/test/com/ex/Fns.kt": fns, "alpha" + main + "Use.kt": use}, "alpha" + main + "Use.kt", nil, 0},
+		{"main to main under a test-named outer folder", map[string]string{
+			outer + "alpha" + main + "Fns.kt": fns, outer + "alpha" + main + "Use.kt": use},
+			outer + "alpha" + main + "Use.kt", nil, 0},
+		{"Bazel javatests to javatests", map[string]string{
+			"alpha/javatests/com/ex/Fns.kt": fns, "alpha/javatests/com/ex/Use.kt": use}, "alpha/javatests/com/ex/Use.kt", noDeps, 0},
+		{"main declaration, call in a module-root test folder", map[string]string{
+			"beta" + main + "Fns.kt": fns, "alpha/test/com/ex/Use.kt": use}, "alpha/test/com/ex/Use.kt", noDeps, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var setup func(string, *rules.Dispatcher)

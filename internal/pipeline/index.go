@@ -677,9 +677,10 @@ func (p IndexPhase) discoverModuleGraph(ctx context.Context, in IndexInput, reso
 	// whole build above it would be discovered; skip that unless something
 	// reads the graph: the oracle's cross-module smart-cast filter
 	// (attachOracleModules) or custom rule jars. Module-aware rules
-	// discover their own graph in runModuleIndexBuild.
+	// discover their own graph in runModuleIndexBuild. A per-file rule that
+	// reads the graph (readsPerFileModuleGraph) needs it too.
 	_, oracleResolver := resolver.(*oracle.CompositeResolver)
-	if info, err := os.Stat(scanRoot); err == nil && !info.IsDir() && !oracleResolver && !in.CustomRuleJars {
+	if info, err := os.Stat(scanRoot); err == nil && !info.IsDir() && !oracleResolver && !in.CustomRuleJars && !readsPerFileModuleGraph(in.ActiveRules) {
 		return nil
 	}
 	graph, err := module.DiscoverModules(ctx, scanRoot)
@@ -789,7 +790,7 @@ func (IndexPhase) computeRuleHash(in IndexInput, result *IndexResult) {
 			}
 		}
 	}
-	result.RuleHash = indexAnalysisRuleHash(withProjectRootIdentity(withOracleIdentity(cache.ComputeCacheKeyHash(ruleNames, in.CacheConfig, in.CacheEditorConfigEnabled), in.cacheIdentityPaths()), in.cacheIdentityPaths()), in, result)
+	result.RuleHash = indexAnalysisRuleHash(withPerFileModuleGraph(withProjectRootIdentity(withOracleIdentity(cache.ComputeCacheKeyHash(ruleNames, in.CacheConfig, in.CacheEditorConfigEnabled), in.cacheIdentityPaths()), in.cacheIdentityPaths()), in.ActiveRules, in.cacheIdentityPaths(), in.ModuleGraphModel), in, result)
 }
 
 // beginIndexPhaseSpan buckets every IndexPhase-internal perf span under
@@ -899,6 +900,7 @@ func (p IndexPhase) Run(ctx context.Context, in IndexInput) (IndexResult, error)
 	if in.BuildModuleIndex {
 		p.runModuleIndexBuild(ctx, in, &result)
 	}
+	parsePerFileModuleGraph(in, result.Graph)
 
 	if !in.SkipCache && in.CacheEnabled {
 		p.runCacheLoad(in, &result)
@@ -1069,7 +1071,7 @@ func (p IndexPhase) runCacheLoad(in IndexInput, result *IndexResult) {
 			}
 		}
 	}
-	ruleHash := indexAnalysisRuleHash(withProjectRootIdentity(withOracleIdentity(cache.ComputeCacheKeyHash(ruleNames, in.CacheConfig, in.CacheEditorConfigEnabled), in.cacheIdentityPaths()), in.cacheIdentityPaths()), in, result)
+	ruleHash := indexAnalysisRuleHash(withPerFileModuleGraph(withProjectRootIdentity(withOracleIdentity(cache.ComputeCacheKeyHash(ruleNames, in.CacheConfig, in.CacheEditorConfigEnabled), in.cacheIdentityPaths()), in.cacheIdentityPaths()), in.ActiveRules, in.cacheIdentityPaths(), in.ModuleGraphModel), in, result)
 
 	var loadStart time.Time
 	var analysisCache *cache.Cache

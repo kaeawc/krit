@@ -599,7 +599,12 @@ func (s *Server) handleDidClose(req *Request) {
 		}
 	}
 	delete(s.docs, uri)
+	openPaths := make([]string, 0, len(s.docs))
+	for u := range s.docs {
+		openPaths = append(openPaths, uriToPath(u))
+	}
 	s.docsMu.Unlock()
+	s.evictRootAnalyzer(uriToPath(uri), openPaths)
 
 	// Free the cached parse for this URI; the buffer is no longer
 	// open and a future re-open will hit a clean cache.
@@ -811,15 +816,7 @@ func (s *Server) rootAnalyzerLocked(path string) (*pipeline.SingleFileAnalyzer, 
 			return s.analyzer, s.cfg
 		}
 	}
-	dir := filepath.Dir(path)
-	root, ok := s.dirRoots[dir]
-	if !ok {
-		root, _ = projectroot.FindMarked([]string{dir})
-		if s.dirRoots == nil {
-			s.dirRoots = map[string]string{}
-		}
-		s.dirRoots[dir] = root
-	}
+	root := s.dirRootLocked(filepath.Dir(path))
 	if s.rootAnalyzers == nil {
 		ws := s.analyzer.Dispatcher.ProjectRoot()
 		s.rootAnalyzers = map[string]*pipeline.SingleFileAnalyzer{ws: s.analyzer}
@@ -840,6 +837,43 @@ func (s *Server) rootAnalyzerLocked(path string) (*pipeline.SingleFileAnalyzer, 
 	s.rootAnalyzers[root] = a
 	s.rootCfgs[root] = cfg
 	return a, cfg
+}
+
+// dirRootLocked returns the marked project root of dir, memoized. The caller
+// holds analyzeMu.
+func (s *Server) dirRootLocked(dir string) string {
+	root, ok := s.dirRoots[dir]
+	if !ok {
+		root, _ = projectroot.FindMarked([]string{dir})
+		if s.dirRoots == nil {
+			s.dirRoots = map[string]string{}
+		}
+		s.dirRoots[dir] = root
+	}
+	return root
+}
+
+// evictRootAnalyzer drops the analyzer and config of the root holding closedPath
+// when none of openPaths is under that root, so the next open rebuilds them.
+// The workspace analyzer stays.
+func (s *Server) evictRootAnalyzer(closedPath string, openPaths []string) {
+	s.analyzeMu.Lock()
+	defer s.analyzeMu.Unlock()
+	if s.analyzer == nil || s.rootAnalyzers == nil {
+		return
+	}
+	root := s.dirRootLocked(filepath.Dir(closedPath))
+	a, ok := s.rootAnalyzers[root]
+	if !ok || a == s.analyzer {
+		return
+	}
+	for _, p := range openPaths {
+		if s.dirRootLocked(filepath.Dir(p)) == root {
+			return
+		}
+	}
+	delete(s.rootAnalyzers, root)
+	delete(s.rootCfgs, root)
 }
 
 // configForPath returns the config the diagnostics of the document at path

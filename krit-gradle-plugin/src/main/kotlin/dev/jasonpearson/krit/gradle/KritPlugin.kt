@@ -1202,9 +1202,11 @@ class KritPlugin : Plugin<Project> {
             parameters.modelFiles.set(buildModelFiles.getOrDefault(emptySet()))
             // A full export stamps the models with the binary the krit tasks of the registering project run (#2277).
             parameters.writeStamp.set(
-                project.providers.gradleProperty(KritBuildProjects.WRITE_STAMP_PROPERTY).map { !it.trim().equals("false", ignoreCase = true) }
+                project.providers.gradleProperty(KritBuildProjects.WRITE_STAMP_PROPERTY)
+                    .map { !it.trim().equals("false", ignoreCase = true) }
                     .orElse(true),
             )
+            parameters.gradleUserHome.set(modelPath(project.gradle.gradleUserHomeDir))
             parameters.kritBinary.set(extension.advanced.binary)
             parameters.binaryResolver.set(binaryResolver)
             parameters.toolVersion.set(extension.advanced.toolVersion)

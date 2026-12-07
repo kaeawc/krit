@@ -190,6 +190,7 @@ class KritExportModelTest {
         val binary = File(root, "fake-krit")
         binary.writeText("""#!/bin/sh
             echo "${'$'}*" >> '${log.absolutePath}'
+            echo "${'$'}GRADLE_USER_HOME" >> '${log.absolutePath}.home'
             [ ${exit} -ne 0 ] && { echo "stamp broke" >&2; exit ${exit}; }
             dir=""; previous=""
             for arg in "${'$'}@"; do
@@ -296,6 +297,37 @@ class KritExportModelTest {
         assertTrue("was exported but not stamped" in result.output, result.output)
         assertFalse(File(root, ".krit/gradle-model/inputs.key").exists(), result.output)
         assertFalse(File(home, ".gradle/krit").exists(), "an offline build downloads nothing")
+    }
+
+    // #2277: the stamp process resolves the same Gradle user home as the export that wrote the model.
+    @Test
+    fun `the stamp process gets the build's Gradle user home`() {
+        val root = fixture()
+        val log = File(directory, "stamp.log")
+        stampingBinary(root, log)
+        val home = Files.createTempDirectory("krit-gradle-home").toFile()
+        try {
+            val result = run(root, "kritExportModel", "-g", home.absolutePath)
+            assertTrue(File(root, ".krit/gradle-model/inputs.key").isFile, result.output)
+            val seen = File(log.absolutePath + ".home").readLines().single()
+            assertEquals(home.canonicalPath, File(seen).canonicalPath, result.output)
+        } finally {
+            deleteWithRetries(home)
+        }
+    }
+
+    // #2277: a build that only confirms the models and cannot repair the missing stamp warns with the manual command.
+    @Test
+    fun `a repair that cannot stamp warns with the manual command`() {
+        val root = fixture()
+        for (name in listOf("app", "lib")) {
+            File(root, "$name/build.gradle.kts").appendText("\nkrit { advanced { binary.set(file(\"../missing-krit\")) } }\n")
+        }
+        run(root, "kritExportModel", "-P$WRITE_STAMP=false")
+        val repair = run(root, "kritExportModel")
+        assertEquals(TaskOutcome.UP_TO_DATE, repair.task(":app:kritExportModel")?.outcome, repair.output)
+        assertTrue("was confirmed up to date but not stamped" in repair.output, repair.output)
+        assertTrue("krit gradle-model key --write" in repair.output, repair.output)
     }
 
     @Test

@@ -25,8 +25,9 @@ import javax.inject.Inject
  * It also listens for the build's `kritExportModel` tasks. A task that runs leaves [PARTIAL_EXPORT] in the model
  * directory; when the build ends, the service removes it if every model of this build in the directory was exported
  * or found up to date by this build, so `krit gradle-model key --write` can stamp the directory only after a full
- * export (#2108). Unless [Params.writeStamp] is false, it then runs that command itself (#2277), and when the krit
- * binary is not available or the command fails it warns and leaves the models unstamped.
+ * export (#2108). Unless [Params.writeStamp] is false, it then runs that command itself (#2277), also for a build
+ * that confirms every model of an unstamped directory without exporting. When the krit binary is not available or
+ * the command fails, it warns, naming the manual command, and leaves the models unstamped.
  */
 abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, OperationCompletionListener, AutoCloseable {
     interface Params : BuildServiceParameters {
@@ -47,6 +48,8 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
         /** Resolves the release binary for [toolVersion] when [kritBinary] is unset. */
         val binaryResolver: Property<KritBinaryResolver>
         val toolVersion: Property<String>
+        /** The Gradle user home of the build, which the stamp process must resolve the same way the export did. */
+        val gradleUserHome: Property<String>
         /** An offline build uses only a binary already downloaded. */
         val offline: Property<Boolean>
     }
@@ -96,35 +99,41 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
      */
     private fun writeStamp(root: String, exported: Boolean) {
         val logger = Logging.getLogger(KritBuildProjects::class.java)
-        val log = File.createTempFile("krit-stamp", ".log")
+        var log: File? = null
         val failure = try {
             runCatching {
+                val output = File.createTempFile("krit-stamp", ".log").also { log = it }
                 val binary = kritExecutable(download = exported && !parameters.offline.getOrElse(false))
-                val process = ProcessBuilder(binary, "gradle-model", "key", "--write", "--root", root)
+                val builder = ProcessBuilder(binary, "gradle-model", "key", "--write", "--root", root)
                     .directory(File(root))
                     .redirectErrorStream(true)
-                    .redirectOutput(log)
-                    .start()
+                    .redirectOutput(output)
+                // The export recorded this home, so the stamp must hash the same files.
+                parameters.gradleUserHome.orNull?.let { builder.environment()["GRADLE_USER_HOME"] = it }
+                val process = builder.start()
                 process.outputStream.close()
                 if (!process.waitFor(STAMP_TIMEOUT_MINUTES, TimeUnit.MINUTES)) {
                     process.destroyForcibly()
                     return@runCatching "timed out"
                 }
-                if (process.exitValue() != 0) "exit ${process.exitValue()}: ${log.readText().trim()}" else null
+                if (process.exitValue() != 0) "exit ${process.exitValue()}: ${output.readText().trim()}" else null
             }.getOrElse { it.message ?: it.toString() }
         } finally {
-            log.delete()
+            log?.delete()
         } ?: return
-        val message = "krit: the Gradle model in $root/$MODEL_DIR was exported but not stamped ($failure), so " +
-            "krit keeps its project-wide checks; run `krit gradle-model key --write` to stamp it, or set " +
-            "$WRITE_STAMP_PROPERTY=false to stop the export from trying"
-        if (exported) logger.warn(message) else logger.info(message)
+        val state = if (exported) "was exported" else "was confirmed up to date"
+        logger.warn(
+            "krit: the Gradle model in $root/$MODEL_DIR $state but not stamped ($failure), so krit keeps its " +
+                "project-wide checks; run `krit gradle-model key --write` to stamp it, or set " +
+                "$WRITE_STAMP_PROPERTY=false to stop the build from trying",
+        )
     }
 
     private fun kritExecutable(download: Boolean): String {
         parameters.kritBinary.orNull?.let { return it.asFile.absolutePath }
         val resolver = parameters.binaryResolver.orNull ?: error("no krit binary is configured")
-        val version = parameters.toolVersion.orNull?.takeIf { it.isNotBlank() } ?: error("no krit version is configured")
+        val version = parameters.toolVersion.orNull?.takeIf { it.isNotBlank() }
+            ?: error("no krit version is configured")
         return resolver.resolve(version, download).absolutePath
     }
 

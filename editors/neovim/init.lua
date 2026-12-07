@@ -7,7 +7,8 @@ if not configs.krit then
     default_config = {
       cmd = { 'krit-lsp' },
       filetypes = { 'kotlin' },
-      root_dir = lspconfig.util.root_pattern('krit.yml', '.krit.yml', 'settings.gradle.kts', 'build.gradle.kts'),
+      root_dir = lspconfig.util.root_pattern('krit.yml', '.krit.yml', 'settings.gradle.kts', 'settings.gradle', 'build.gradle.kts',
+        'MODULE.bazel', 'WORKSPACE.bazel', 'WORKSPACE'),
       settings = {},
       init_options = {},
     },

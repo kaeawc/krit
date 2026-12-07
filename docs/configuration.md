@@ -461,7 +461,8 @@ build root or Gradle user home (restored from a CI cache) has its paths rebased
 onto the current ones. `krit gradle-model key` prints a hash of the build files
 that can change the model, for keying such a cache, and
 `krit gradle-model key --write` stamps it in the model so a later scan warns when
-the build no longer matches. The key covers the Gradle user home's
+the build no longer matches. The Gradle plugin's `kritExportModel` runs it after a
+build that exports every model, unless `krit.exportModel.writeStamp=false`. The key covers the Gradle user home's
 `gradle.properties` and init scripts too. Each `kritExportModel` that rewrites a
 model leaves `export.partial` in the model directory, and a build that exports or
 finds up to date every model there removes it; `--write` refuses while it is

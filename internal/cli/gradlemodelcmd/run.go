@@ -26,7 +26,8 @@ the build has not changed.
   --root DIR  build root (default: the nearest directory with a settings file)
   --write     also stamp the key and its inputs' hashes in
               DIR/.krit/gradle-model/inputs.key, so krit warns when the build no
-              longer matches the model (kritExportModel removes the stamp). It
+              longer matches the model (kritExportModel removes the stamp, and
+              a Gradle build that exports every model writes it). It
               asserts every model was exported from the current inputs, so it
               refuses while a per-project export has left export.partial there
   --list      print the files the key covers instead of the key

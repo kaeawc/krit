@@ -123,6 +123,8 @@ var (
 	latestVersionRe  = regexp.MustCompile(`["':]latest\.[A-Za-z]`)
 	versionRangeRe   = regexp.MustCompile(`["':][\[\(\]]\s*(?:[0-9][0-9A-Za-z._\-]*\s*,|,\s*[0-9])`)
 	snapshotRe       = regexp.MustCompile(`-SNAPSHOT\b`)
+	// A bare "-SNAPSHOT" literal, with the `+` before it when it is appended to a version.
+	bareSnapshotRe = regexp.MustCompile(`(?:\+\s*)?(?:"-SNAPSHOT"|'-SNAPSHOT')`)
 	// A build script's own `version = "1.0-SNAPSHOT"` (Groovy `version '1.0-SNAPSHOT'`) is not a dependency.
 	projectVersionRe = regexp.MustCompile(`(?m)^[ \t]*(?:project\.)?version[ \t]*=?[ \t]*(?:"[^"\n]*"|'[^'\n]*')[ \t;]*$`)
 	// A properties value that is a version: `1.+`, `+`, `1.0-SNAPSHOT`, `latest.release` or a range.
@@ -151,8 +153,7 @@ func scanFacts(path string, data []byte) inputFact {
 			facts |= factUnpinned
 		}
 	} else {
-		// A bare "-SNAPSHOT" literal is a suffix test, not a version.
-		text = bytes.ReplaceAll(bytes.ReplaceAll(text, []byte(`"-SNAPSHOT"`), nil), []byte(`'-SNAPSHOT'`), nil)
+		text = withoutSnapshotSuffixTests(text)
 		if unpinnedIn(text) {
 			facts |= factUnpinned
 		}
@@ -163,6 +164,20 @@ func scanFacts(path string, data []byte) inputFact {
 		facts |= factResDir
 	}
 	return facts
+}
+
+// withoutSnapshotSuffixTests removes the bare "-SNAPSHOT" literals that are a suffix test (`endsWith("-SNAPSHOT")`),
+// not a version. One appended to a version (`base + "-SNAPSHOT"`) stays.
+func withoutSnapshotSuffixTests(text []byte) []byte {
+	if !contains(text, "-SNAPSHOT") {
+		return text
+	}
+	return bareSnapshotRe.ReplaceAllFunc(text, func(m []byte) []byte {
+		if m[0] == '+' {
+			return m
+		}
+		return nil
+	})
 }
 
 // withoutProjectVersion removes a build script's own `version = "..."` lines, unless the value is itself dynamic,
@@ -223,8 +238,10 @@ type appliedScript struct {
 }
 
 var (
-	// `apply from: '...'`, `apply(from = ...)`, `apply { from(...) }`; not a Kotlin `.apply { }` scope function.
-	applyFromRe = regexp.MustCompile(`(?:^|[^.\w])apply\s*(?:\(|\{|\s)\s*(?:[^()\n]*?,\s*)?from\s*(?:=|:|\()\s*`)
+	// `apply from: '...'`, `apply(from = ...)`, `apply { from(...) }`, also on a Gradle receiver (group 1): `project.`,
+	// `rootProject.`, `gradle.`, `settings.`, `this.` or `project("...").`; not a Kotlin `.apply { }` scope function on
+	// any other receiver. A copy spec's `.apply { from() }` may match too, which only over-matches.
+	applyFromRe = regexp.MustCompile(`(?:^|[^.\w])(?:(rootProject|project\s*\([^()\n]*\)|project|gradle|settings|this)\s*\.\s*)?apply\s*(?:\(|\{|\s)\s*(?:[^()\n]*?,\s*)?from\s*(?:=|:|\()\s*`)
 	applyArgRe  = regexp.MustCompile(`^((?:rootProject\.|project\.)?file\s*\(\s*)?(?:"([^"\\\n]*)"|'([^'\\\n]*)')`)
 	// What may follow the literal on its line: closing brackets, a semicolon, blanks. Anything else (`+ suffix`,
 	// `.toString()`, `, to: x`) means the argument is an expression.
@@ -239,8 +256,21 @@ func appliedScripts(data []byte) []appliedScript {
 	}
 	text := string(withoutCommentSpans(data))
 	var out []appliedScript
-	for _, loc := range applyFromRe.FindAllStringIndex(text, -1) {
-		out = append(out, parseAppliedScript(text[loc[1]:]))
+	for _, loc := range applyFromRe.FindAllStringSubmatchIndex(text, -1) {
+		target := parseAppliedScript(text[loc[1]:])
+		// `rootProject.apply` resolves a relative path against the build root, like `rootProject.file`.
+		if loc[2] >= 0 && target.path != "" {
+			switch recv := text[loc[2]:loc[3]]; {
+			case recv == "rootProject" || recv == "gradle":
+				target.rootRel = true
+			case strings.HasPrefix(recv, "project") && recv != "project":
+				// A relative path resolves against another project's directory, which this cannot tell.
+				if !target.rootRel {
+					target = appliedScript{}
+				}
+			}
+		}
+		out = append(out, target)
 	}
 	return out
 }

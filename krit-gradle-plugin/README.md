@@ -478,9 +478,20 @@ restores:
     path: .krit/gradle-model
     key: krit-gradle-model-${{ runner.os }}-${{ steps.model-key.outputs.key }}
 - if: steps.model.outputs.cache-hit != 'true'
-  run: ./gradlew kritExportModel && krit gradle-model key --write
+  run: ./gradlew kritExportModel
 - run: krit --fir .
 ```
+
+A `kritExportModel` build that exports or finds up to date every model runs
+`krit gradle-model key --write` itself, with the krit binary the krit tasks use
+(`advanced.binary`, else the `advanced.toolVersion` release; the first project that
+exports a model decides, so set them the same everywhere). An offline build only uses a
+binary already downloaded. If there is no binary or the command fails, the build still
+succeeds and warns, and the model stays unstamped, so krit keeps its project-wide checks.
+Scan with the same krit version as `advanced.toolVersion`: a stamp written by another version
+is treated as stale, which is safe and only costs the project-wide checks.
+Set `krit.exportModel.writeStamp=false` in `gradle.properties` to turn this off, and run
+`krit gradle-model key --write` yourself (Bazel or other manual flows keep it).
 
 `--write` stamps the key, with the content hash of every file it covers, in
 `.krit/gradle-model/inputs.key`. From then on krit compares the build with the stamp,

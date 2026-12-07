@@ -36,10 +36,11 @@ abstract class KritBinaryResolver : BuildService<KritBinaryResolver.Params> {
 
     /**
      * Resolve the krit binary, downloading it if not already cached.
-     * Returns the path to the executable binary.
+     * Returns the path to the executable binary. With [download] false a binary
+     * that is not cached fails instead of being downloaded.
      */
     @Synchronized
-    fun resolve(requestedVersion: String = parameters.version.get()): File {
+    fun resolve(requestedVersion: String = parameters.version.get(), download: Boolean = true): File {
         val version = normalizeVersion(requestedVersion)
         val platform = detectPlatform()
         val cacheDir = parameters.cacheDir.get().asFile
@@ -50,6 +51,7 @@ abstract class KritBinaryResolver : BuildService<KritBinaryResolver.Params> {
             return binary
         }
 
+        check(download) { "krit $version is not downloaded" }
         binaryDir.mkdirs()
         val archiveName = platform.archiveName(version)
         val baseUrl = releaseBaseUrl(version)

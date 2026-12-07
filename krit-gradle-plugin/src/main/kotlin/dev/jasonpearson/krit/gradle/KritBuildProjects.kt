@@ -1,6 +1,8 @@
 package dev.jasonpearson.krit.gradle
 
 import groovy.json.JsonSlurper
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.logging.Logging
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.services.BuildService
@@ -13,6 +15,7 @@ import org.gradle.tooling.events.task.TaskSuccessResult
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /**
@@ -22,7 +25,8 @@ import javax.inject.Inject
  * It also listens for the build's `kritExportModel` tasks. A task that runs leaves [PARTIAL_EXPORT] in the model
  * directory; when the build ends, the service removes it if every model of this build in the directory was exported
  * or found up to date by this build, so `krit gradle-model key --write` can stamp the directory only after a full
- * export (#2108).
+ * export (#2108). Unless [Params.writeStamp] is false, it then runs that command itself (#2277), and when the krit
+ * binary is not available or the command fails it warns and leaves the models unstamped.
  */
 abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, OperationCompletionListener, AutoCloseable {
     interface Params : BuildServiceParameters {
@@ -36,6 +40,15 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
          * task confirms a model.
          */
         val buildPath: Property<String>
+        /** Whether a build that confirms every model stamps them; the `krit.exportModel.writeStamp` property. */
+        val writeStamp: Property<Boolean>
+        /** The krit binary that stamps, when the build sets one (`advanced.binary`). */
+        val kritBinary: RegularFileProperty
+        /** Resolves the release binary for [toolVersion] when [kritBinary] is unset. */
+        val binaryResolver: Property<KritBinaryResolver>
+        val toolVersion: Property<String>
+        /** An offline build uses only a binary already downloaded. */
+        val offline: Property<Boolean>
     }
 
     /** Paths of the projects whose `kritExportModel` succeeded or was up to date in this build. */
@@ -55,22 +68,72 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
 
     override fun close() {
         val root = parameters.rootDir.orNull ?: return
+        if (confirmed.isEmpty()) return
         val dir = File(root, MODEL_DIR)
         val marker = File(dir, PARTIAL_EXPORT)
-        if (!marker.isFile) return
+        val stamp = File(dir, INPUTS_STAMP)
+        val stamping = parameters.writeStamp.getOrElse(false)
+        if (!marker.isFile && (!stamping || stamp.isFile)) return
         val models = dir.listFiles { file -> file.isFile && file.name.endsWith(".json") } ?: return
+        if (models.isEmpty()) return
         val full = models.all { file ->
             val model = runCatching { JsonSlurper().parse(file) as? Map<*, *> }.getOrNull() ?: return@all false
             if (model["rootDir"] != root) return@all false
             val paths = (model["projects"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.get("path") as? String }
             !paths.isNullOrEmpty() && paths.all { it in confirmed }
         }
-        if (full) marker.delete()
+        if (!full) return
+        val exported = marker.isFile
+        if (exported && !marker.delete()) return
+        // A build that confirms every model of an unstamped directory stamps it too, so an earlier failure heals. Only
+        // a build that exported downloads a binary or warns about a failure.
+        if (stamping && (exported || !stamp.isFile)) writeStamp(root, exported)
+    }
+
+    /**
+     * Runs `krit gradle-model key --write` for [root]. That command refuses while [PARTIAL_EXPORT] is in the model
+     * directory, so it never stamps models older than the build's inputs.
+     */
+    private fun writeStamp(root: String, exported: Boolean) {
+        val logger = Logging.getLogger(KritBuildProjects::class.java)
+        val log = File.createTempFile("krit-stamp", ".log")
+        val failure = try {
+            runCatching {
+                val binary = kritExecutable(download = exported && !parameters.offline.getOrElse(false))
+                val process = ProcessBuilder(binary, "gradle-model", "key", "--write", "--root", root)
+                    .directory(File(root))
+                    .redirectErrorStream(true)
+                    .redirectOutput(log)
+                    .start()
+                process.outputStream.close()
+                if (!process.waitFor(STAMP_TIMEOUT_MINUTES, TimeUnit.MINUTES)) {
+                    process.destroyForcibly()
+                    return@runCatching "timed out"
+                }
+                if (process.exitValue() != 0) "exit ${process.exitValue()}: ${log.readText().trim()}" else null
+            }.getOrElse { it.message ?: it.toString() }
+        } finally {
+            log.delete()
+        } ?: return
+        val message = "krit: the Gradle model in $root/$MODEL_DIR was exported but not stamped ($failure), so " +
+            "krit keeps its project-wide checks; run `krit gradle-model key --write` to stamp it, or set " +
+            "$WRITE_STAMP_PROPERTY=false to stop the export from trying"
+        if (exported) logger.warn(message) else logger.info(message)
+    }
+
+    private fun kritExecutable(download: Boolean): String {
+        parameters.kritBinary.orNull?.let { return it.asFile.absolutePath }
+        val resolver = parameters.binaryResolver.orNull ?: error("no krit binary is configured")
+        val version = parameters.toolVersion.orNull?.takeIf { it.isNotBlank() } ?: error("no krit version is configured")
+        return resolver.resolve(version, download).absolutePath
     }
 
     internal companion object {
         const val EXPORT_TASK = "kritExportModel"
         const val MODEL_DIR = ".krit/gradle-model"
+        /** Gradle property that turns off the stamp a full export writes. */
+        const val WRITE_STAMP_PROPERTY = "krit.exportModel.writeStamp"
+        private const val STAMP_TIMEOUT_MINUTES = 5L
 
         /** One service per build root, so an included build never reads the set of another build. */
         fun serviceName(rootPath: String): String = "kritBuildProjects-" + sha256(rootPath).take(12)

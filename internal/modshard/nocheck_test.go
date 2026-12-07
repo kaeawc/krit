@@ -243,3 +243,23 @@ func TestStoreUnitsMarksOnlyUnitsWithRequestedFiles(t *testing.T) {
 		t.Fatalf("log = %q", got)
 	}
 }
+
+func TestStoreUnitsDropsTheMergeMarkerWhenFactsChange(t *testing.T) {
+	cache, facts := t.TempDir(), t.TempDir()
+	out := filepath.Join(cache, "oracle.json")
+	if err := os.WriteFile(out+".merged", []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	units := []Unit{{}}
+	units[0].Spec.ID = ":a:main"
+	if err := os.WriteFile(filepath.Join(facts, factsFileName(":a:main")), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in := Input{CacheDir: cache, OutputPath: out}
+	if n := storeUnits(in, units, map[string]string{":a:main": "ka"}, facts, false, nil, nil, nil); n != 0 {
+		t.Fatalf("%d units failed", n)
+	}
+	if fileExists(out + ".merged") {
+		t.Error("a unit stored under a reused key must invalidate the merged output's marker")
+	}
+}

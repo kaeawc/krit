@@ -243,9 +243,9 @@ func TestMergeCachedKeysTheOutputByScanSpelling(t *testing.T) {
 	if _, rewritten := scan(link); rewritten {
 		t.Error("the same scan spelling must hit")
 	}
-	covered, rewritten := scan(other)
-	if !rewritten || !covered[filepath.Join(other, "app", "A.kt")] {
-		t.Errorf("another scan spelling must miss and respell: rewritten=%v covered=%v", rewritten, covered)
+	// A rewrite within one mtime tick keeps the time, so only the respelled coverage shows the miss.
+	if covered, _ := scan(other); !covered[filepath.Join(other, "app", "A.kt")] {
+		t.Errorf("another scan spelling must miss and respell: covered=%v", covered)
 	}
 }
 

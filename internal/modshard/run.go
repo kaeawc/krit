@@ -536,6 +536,10 @@ func storeUnits(in Input, stale []Unit, keyOf map[string]string, factsDir string
 			failed++
 			continue
 		}
+		// A retried unit keeps its key but gets new facts, so a merge of the old ones must not be reused.
+		if in.OutputPath != "" {
+			_ = os.Remove(in.OutputPath + ".merged")
+		}
 		// The check response is written first, so a facts file implies it is complete.
 		checkSrc := filepath.Join(factsDir, strings.TrimSuffix(factsFileName(u.Spec.ID), ".json")+".check.json")
 		if _, err := os.Stat(checkSrc); err == nil {

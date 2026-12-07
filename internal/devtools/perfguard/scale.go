@@ -22,10 +22,6 @@ type scaleGates struct {
 	Slack    float64
 	MinMs    float64
 	CPUMinMs float64
-	// peer is the other side's large-corpus summary (base for head, head for
-	// base) when perfguard compares two binaries, so both pick the same
-	// judgment for a summed wall entry and applyBase can match them.
-	peer *summary
 }
 
 // defaultScaleGates sets CPUMinMs to 50ms. CPU time leaves out waiting, so
@@ -71,7 +67,9 @@ type scaleResult struct {
 // summed CPU time. Summed wall time grows when the tasks wait for a core, so
 // on the large corpus it can pass 12× with linear work; CPU time does not.
 // Such an entry is listed in the report but the gate judges its CPU entry,
-// on the usual growth check (#2151). The older ...CPU entries, such as
+// on the usual growth check (#2151), even while the CPU entry is under its
+// floor: a summed wall can pass 100% of its parent, so its share says nothing
+// (#2289). The older ...CPU entries, such as
 // resourceDirScanCPU, are summed wall times too. Each per-task breakdown of
 // the scan is covered by the scan's CPU time.
 var summedParallel = map[string]string{
@@ -218,17 +216,15 @@ func loadKnown(path string) (knownSuperlinear, error) {
 
 // phaseJudgment says how checkScaling judges phase key k on the large
 // corpus: arg is the CPU entry for judgeReportOnly and the parent for
-// judgeByShare. A summed wall entry whose CPU entry is under the CPU floor is
-// judged by share, so a loop too small to gate on CPU time is still judged.
-func phaseJudgment(k string, large summary, g scaleGates) (how int, arg string) {
+// judgeByShare. A summed wall entry with a CPU entry is never judged by share,
+// even when that CPU entry is under the CPU floor (#2289).
+func phaseJudgment(k string, large summary) (how int, arg string) {
 	if k == "total" {
 		return judgeSkip, ""
 	}
 	if parent := concurrentParent(k); parent != "" && large.Leaves[k] {
 		switch cpu := cpuEntryFor(k, large.Phases); {
-		case cpu != "" && large.Phases[cpu] >= g.cpuMinMs() && (g.peer == nil || g.peer.Phases[cpu] >= g.cpuMinMs()):
-			// Gate on CPU time only when both sides measured enough of it; otherwise
-			// both judge the wall entry by share, so a base exemption can apply.
+		case cpu != "":
 			return judgeReportOnly, cpu
 		case isCPUEntry(k):
 			return judgeCPUGrowth, ""
@@ -301,7 +297,7 @@ func checkScaling(small, large summary, g scaleGates, known knownSuperlinear) (r
 		// super-linear too, and the leaf is the one to fix. A concurrent
 		// parent is the exception, its leaves are judged by share.
 		// "total" is perfTiming's own whole-run node, not a phase to fix.
-		switch how, arg := phaseJudgment(k, large, g); how {
+		switch how, arg := phaseJudgment(k, large); how {
 		case judgeReportOnly:
 			reportOnly(k, arg)
 		case judgeByShare:
@@ -339,7 +335,7 @@ func writeScaleReport(w io.Writer, smallName, largeName string, results []scaleR
 		g.MinMs, g.Slack*g.Factor, math.Log(g.Slack*g.Factor)/math.Log(g.Factor))
 	fmt.Fprintf(w, "A sub-phase of %s, which runs concurrently with its siblings, fails instead when its share of the parent's wall time grew more than %.2f× (exponent > %.2f, where 1 is a constant share); the parent keeps the growth check.\n\n",
 		"`"+strings.Join(concurrentParents, "`, `")+"`", maxShareGrowth, 1+math.Log(maxShareGrowth)/math.Log(g.Factor))
-	fmt.Fprintf(w, "A sub-phase that adds up the wall times of parallel tasks is judged on the growth of those tasks' summed CPU time (a `...CPUTime` entry, which needs >= %.0fms on the large corpus); its wall time is listed but does not fail. While the CPU entry is under that floor, the wall entry is judged by its share of the parent instead.\n\n", g.cpuMinMs())
+	fmt.Fprintf(w, "A sub-phase that adds up the wall times of parallel tasks is judged on the growth of those tasks' summed CPU time (a `...CPUTime` entry, which needs >= %.0fms on the large corpus); its wall time is listed but does not fail, and is not judged by its share of the parent, which a sum of parallel tasks can push past 100%%.\n\n", g.cpuMinMs())
 	var bad, pre []scaleResult
 	for _, r := range results {
 		switch {
@@ -449,11 +445,8 @@ func (s scaleRun) check(ctx context.Context) (results []scaleResult, stale []str
 		if s.base == "" {
 			return checkScaling(summarize(hs), headLarge, s.g, s.known)
 		}
-		baseLarge := summarize(bl)
-		hg, bg := s.g, s.g
-		hg.peer, bg.peer = &baseLarge, &headLarge
-		results, stale := checkScaling(summarize(hs), headLarge, hg, s.known)
-		baseResults, _ := checkScaling(summarize(bs), baseLarge, bg, knownSuperlinear{})
+		results, stale := checkScaling(summarize(hs), headLarge, s.g, s.known)
+		baseResults, _ := checkScaling(summarize(bs), summarize(bl), s.g, knownSuperlinear{})
 		results = applyBase(results, baseResults)
 		return results, stale
 	}

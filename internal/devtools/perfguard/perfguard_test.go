@@ -404,39 +404,46 @@ func TestSummedParallelCPUUnderWallFloorIsStillJudged(t *testing.T) {
 	}
 }
 
-// A CPU entry under its floor cannot judge its wall entry, so the wall entry
-// falls back to its share of androidPhase, and a share that grows 2.5x fails.
-func TestSummedParallelWallFallsBackToShareWhenCPUUnderFloor(t *testing.T) {
+// A summed wall entry is judged on its CPU entry even while that entry is
+// under the CPU floor (#2289). The wall can pass 100% of androidPhase under
+// contention, so its share is not judged: 62% -> 165% here passes.
+func TestSummedParallelWallIsNotJudgedByShareWhenCPUUnderFloor(t *testing.T) {
 	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500, CPUMinMs: 50}
-	small := androidRounds([]float64{1000, 1050, 950}, map[string][]float64{
-		resourceScan: {100, 105, 95}, resourceScanCPU: {2, 2, 2},
+	small := androidRounds([]float64{134, 140, 128}, map[string][]float64{
+		resourceScan: {83, 87, 79}, resourceScanCPU: {5, 5, 5},
 	})
-	large := androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{
-		resourceScan: {1500, 1575, 1425}, resourceScanCPU: {20, 21, 19},
+	large := androidRounds([]float64{718, 750, 690}, map[string][]float64{
+		resourceScan: {1184, 1240, 1130}, resourceScanCPU: {45, 46, 44},
 	})
 	results, _ := checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
-	got := superKeys(results)
-	if !got[resourceScan] || len(got) != 1 {
-		t.Fatalf("super-linear = %v, want only %s\n%+v", got, resourceScan, results)
+	if got := superKeys(results); len(got) != 0 {
+		t.Fatalf("a summed wall share above 100%% failed the check: %v\n%+v", got, results)
 	}
 	for _, r := range results {
-		if r.Key == resourceScan && (r.Parent != "androidPhase" || r.CPUKey != "") {
-			t.Fatalf("%s should be judged by its share of androidPhase: %+v", resourceScan, r)
+		if r.Key == resourceScan {
+			if r.Parent != "" || r.CPUKey != resourceScanCPU {
+				t.Fatalf("%s should be listed and judged on %s, not by share: %+v", resourceScan, resourceScanCPU, r)
+			}
+			return
 		}
 	}
-	// The same run with a flat share passes.
-	large = androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{
-		resourceScan: {600, 630, 570}, resourceScanCPU: {20, 21, 19},
-	})
-	results, _ = checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
-	if got := superKeys(results); len(got) != 0 {
-		t.Fatalf("a flat share failed: %v\n%+v", got, results)
+	t.Fatalf("%s should still be listed: %+v", resourceScan, results)
+}
+
+// Without a CPU entry (a binary from before #2151) the summed wall entry is
+// still judged by its share of androidPhase.
+func TestSummedParallelWallWithoutCPUEntryKeepsShareRule(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500, CPUMinMs: 50}
+	small := androidRounds([]float64{1000, 1050, 950}, map[string][]float64{resourceScan: {100, 105, 95}})
+	large := androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{resourceScan: {1500, 1575, 1425}})
+	results, _ := checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
+	if got := superKeys(results); !got[resourceScan] || len(got) != 1 {
+		t.Fatalf("super-linear = %v, want only %s\n%+v", got, resourceScan, results)
 	}
 }
 
-// Base measured enough CPU time to gate on it, head did not: both must judge
-// the summed wall entry by share, so the base's equally super-linear share
-// exempts head instead of failing it.
+// Base measured enough CPU time to gate on it, head did not: neither side
+// judges the summed wall entry by share, so head does not fail on it.
 func TestSummedParallelJudgmentMatchesAcrossBaseAndHead(t *testing.T) {
 	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500, CPUMinMs: 50}
 	small := androidRounds([]float64{1000, 1050, 950}, map[string][]float64{
@@ -448,24 +455,55 @@ func TestSummedParallelJudgmentMatchesAcrossBaseAndHead(t *testing.T) {
 	baseLarge := androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{
 		resourceScan: {1800, 1890, 1710}, resourceScanCPU: {60, 60, 60},
 	})
-	hl, bl := summarize(headLarge), summarize(baseLarge)
-	hg, bg := g, g
-	hg.peer, bg.peer = &bl, &hl
-	head, _ := checkScaling(summarize(small), hl, hg, knownSuperlinear{})
-	base, _ := checkScaling(summarize(small), bl, bg, knownSuperlinear{})
+	head, _ := checkScaling(summarize(small), summarize(headLarge), g, knownSuperlinear{})
+	base, _ := checkScaling(summarize(small), summarize(baseLarge), g, knownSuperlinear{})
 	head = applyBase(head, base)
-	for _, r := range head {
-		if r.Key == resourceScan {
-			if r.Parent != "androidPhase" {
-				t.Fatalf("%s should be judged by share on head: %+v", resourceScan, r)
+	if got := superKeys(head); len(got) != 0 {
+		t.Fatalf("head failed on a summed wall entry: %v\n%+v", got, head)
+	}
+	for _, rs := range [][]scaleResult{head, base} {
+		for _, r := range rs {
+			if r.Key == resourceScan && r.Parent != "" {
+				t.Fatalf("%s should not be judged by share: %+v", resourceScan, r)
 			}
-			if r.Super && !r.PreExisting {
-				t.Fatalf("%s fails head although base scales the same: %+v", resourceScan, r)
-			}
-			return
 		}
 	}
-	t.Fatalf("%s was not judged on head: %+v", resourceScan, head)
+}
+
+// The compare gate judges a summed parallel wall entry on its CPU entry
+// (#2289): nowinandroid's resourceDirScan 53ms -> 290ms with flat CPU time
+// passes, a real CPU increase fails on the CPU entry, and a plain phase and a
+// base without the CPU entry keep the wall gate.
+func TestComparePhasesJudgesSummedParallelOnCPUTime(t *testing.T) {
+	cpu := resourceScanCPU
+	base := summ(2000, map[string]float64{resourceScan: 53, cpu: 40, "parse": 400}, nil, nil)
+	tests := []struct {
+		name string
+		base summary
+		head summary
+		want []string
+	}{
+		{"summed wall grows from contention",
+			base, summ(2000, map[string]float64{resourceScan: 290, cpu: 45, "parse": 400}, nil, nil), nil},
+		{"real CPU regression",
+			base, summ(2300, map[string]float64{resourceScan: 600, cpu: 300, "parse": 400}, nil, nil),
+			[]string{"phase:" + cpu}},
+		{"plain phase keeps the wall gate",
+			base, summ(2300, map[string]float64{resourceScan: 53, cpu: 40, "parse": 700}, nil, nil),
+			[]string{"phase:parse"}},
+		{"base without a CPU entry keeps the wall gate",
+			summ(2000, map[string]float64{resourceScan: 53, "parse": 400}, nil, nil),
+			summ(2000, map[string]float64{resourceScan: 290, cpu: 45, "parse": 400}, nil, nil),
+			[]string{"phase:" + resourceScan}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := kinds(comparePhases("c", tt.base, tt.head, defaultGates))
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
 }
 
 func TestLoadKnown(t *testing.T) {

@@ -76,6 +76,13 @@ func compareSummaries(corpus string, base, head summary, g gates) []regression {
 func comparePhases(corpus string, base, head summary, g gates) []regression {
 	var out []regression
 	for _, k := range sortedKeys(head.Phases) {
+		// A summed parallel wall entry grows with contention, so it is compared
+		// through its CPU entry, which is itself a phase here (#2289).
+		if cpu := cpuEntryFor(k, head.Phases); cpu != "" {
+			if _, ok := base.Phases[cpu]; ok {
+				continue
+			}
+		}
 		b, ok := base.Phases[k]
 		if !ok {
 			// A new phase: judge it against zero with the phase floor.

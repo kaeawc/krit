@@ -66,6 +66,8 @@ type IndexPhase struct {
 // When these are nil, IndexPhase builds fresh state.
 type IndexInput struct {
 	ParseResult
+	// libraryScopes is the run's library scope memo (ProjectHostState.libraryScopes).
+	libraryScopes *libraryScopeMemo
 	// Preparse, when set, may already hold this input's code index, built in the background.
 	Preparse *PreparseFuture
 	// PrebuiltResolver, when non-nil, is used as-is; no IndexFilesParallel
@@ -770,9 +772,9 @@ func indexAnalysisRuleHash(ruleHash string, in IndexInput, result *IndexResult) 
 		facts = in.PrebuiltLibraryFacts
 	}
 	if project == nil {
-		return ruleHash
+		return withLibraryScopeKey(ruleHash, result.LibraryScopeFP)
 	}
-	return withProjectFacts(ruleHash, project, facts.Fingerprint(), in.cacheIdentityPaths())
+	return withProjectFacts(ruleHash, project, facts.Fingerprint(), result.LibraryScopeFP, in.cacheIdentityPaths())
 }
 
 // computeRuleHash ensures result.RuleHash is set, deriving it from the
@@ -892,6 +894,7 @@ func (p IndexPhase) Run(ctx context.Context, in IndexInput) (IndexResult, error)
 	track("detectAndroidProject", func() {
 		p.detectAndroidProject(in, &result)
 	})
+	track("libraryScope", func() { setLibraryScope(in, &result) })
 
 	if in.BuildCodeIndex && !in.Preparse.takeCodeIndex(in, &result) {
 		p.runCodeIndexBuild(ctx, in, &result)
@@ -925,7 +928,7 @@ func (p IndexPhase) gradleProjectIndex(in IndexInput) func() *gradlemodel.Projec
 	if scanRoot == "" && len(in.Paths) > 0 {
 		scanRoot = in.Paths[0]
 	}
-	return GradleProjectIndex(in.GradleModelDir, in.NoGradleModel, scanRoot, in.logf)
+	return in.libraryScopes.projectIndex(in.GradleModelDir, in.NoGradleModel, scanRoot, in.logf)
 }
 
 // GradleModelDir returns the Gradle model directory a scan reads: dir when set,

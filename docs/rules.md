@@ -777,11 +777,13 @@ A port of an Android Lint 32.4.1 check with recorded Lint output under `tests/fi
   `indexOfChild(v) != -1` (`ViewGroup.contains`), `view.visibility == View.VISIBLE` (`View.isVisible`),
   `Range.intersect`, `Menu.getItem` and `Bitmap.getPixel` / `setPixel`. As in Lint, the call must resolve to the
   extension's overload, the argument that becomes the receiver must be definitely non-null, the file must not declare
-  or import another symbol of the extension's name, and the extension's library must be available, which krit reads
+  or import another symbol of the extension's name, and the extension's library must be available. krit reads that
   from the dependencies declared anywhere in the project (`androidx.core:core-ktx`, or activity, fragment, appcompat,
-  material, lifecycle-viewmodel-savedstate or navigation, which bring it onto the compile classpath). Lint checks each
-  module's own classpath, so in a multi-module project krit also reports a module without core-ktx when another module
-  declares it (#2108). Non-null proof is from
+  material, lifecycle-viewmodel-savedstate or navigation, which bring it onto the compile classpath). With a Gradle
+  model stamped by `krit gradle-model key --write` for the current build, a module whose resolved compile classpath certainly lacks the library is not reported. Only a classpath path
+  that proves the coordinate counts as present, and Android exports list AARs as extracted jars that name no group,
+  so on Android presence still comes from the declared dependencies (#2108). Non-null proof
+  is from
   source: literals, `!!`, elvis, casts, null checks and declared types, but not Java nullability annotations. Lint's
   block extensions (`SharedPreferences.edit { }`, `withStyledAttributes`, `transaction`, `withSave`) are not ported
   yet.

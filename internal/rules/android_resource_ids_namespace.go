@@ -363,14 +363,22 @@ func (r *AppCompatResourceRule) check(ctx *api.Context) {
 		return
 	}
 	for _, menu := range idx.AllMenus() {
+		// The classpath of the module that owns the menu only removes findings: a module whose classpath certainly
+		// lacks appcompat gets no `app:` advice, and one whose classpath certainly has it gets no `android:` advice.
+		inModule, fromClasspath := ctx.LibraryAt(menu.FilePath, appCompatCoordinates...)
+		adviseApp := usesAppCompat && (inModule || !fromClasspath)
+		adviseAndroid := !usesAppCompat && (!inModule || !fromClasspath)
+		if !adviseApp && !adviseAndroid {
+			continue
+		}
 		folderVersion := iconFolderVersion(menu.FilePath)
 		walkViewsUnlessIgnored(menu.RootView, []string{"AppCompatResource"}, func(v *android.View) {
 			for _, name := range appCompatMenuAttrs {
-				if usesAppCompat && folderVersion < 14 && v.Attributes["android:"+name] != "" {
+				if adviseApp && folderVersion < 14 && v.Attributes["android:"+name] != "" {
 					ctx.Emit(baseFindingAtAttr(menu.FilePath, v, "android:"+name, r.BaseRule,
 						fmt.Sprintf("Should use `app:%s` with the appcompat library with `xmlns:app=\"http://schemas.android.com/apk/res-auto\"`", name)))
 				}
-				if !usesAppCompat {
+				if adviseAndroid {
 					for attr := range v.Attributes {
 						prefix, local, ok := strings.Cut(attr, ":")
 						if ok && local == name && prefix != "android" && prefix != "tools" && prefix != "xmlns" {

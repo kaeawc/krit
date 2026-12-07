@@ -54,6 +54,7 @@ func RunProjectStreaming(ctx context.Context, in ProjectInput, out io.Writer) (P
 		return ProjectResult{}, err
 	}
 	in.Args.ActiveRules = api.ResolveActiveRulesAtDepth(in.Args.ActiveRules, in.Args.TargetedResolution)
+	in.Host = withLibraryScopeMemo(in.Host)
 	args := in.Args
 	host := in.Host
 
@@ -91,7 +92,7 @@ func RunProjectStreaming(ctx context.Context, in ProjectInput, out io.Writer) (P
 		res, ok, err := serveBundleHitFromOutputCache(
 			&analysis.CrossFileResult.Findings, analysis.RunFP,
 			analysis.ParseResult.KotlinFiles, analysis.ParseResult.JavaFiles,
-			args, host, out, startTime, perfTimings, caches, budget, args.gradleProjects())
+			args, host, out, startTime, perfTimings, caches, budget, args.gradleProjects(host))
 		if err != nil {
 			return ProjectResult{}, err
 		}
@@ -157,7 +158,7 @@ func RunProjectStreaming(ctx context.Context, in ProjectInput, out io.Writer) (P
 	}
 	outputStart := time.Now()
 	// The same model the index phase reads, for per-project report attribution (#1635).
-	gradleProjects := args.gradleProjects()
+	gradleProjects := args.gradleProjects(host)
 	outResult, err := OutputPhase{}.Run(ctx, OutputInput{
 		FixupResult:      fixupView,
 		FirDegraded:      firDegraded,
@@ -246,6 +247,7 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 	// One scan sees one read of each XML and Gradle file it anchors findings in (#1882).
 	api.ResetXMLLineCache()
 	in.Args.ActiveRules = api.ResolveActiveRulesAtDepth(in.Args.ActiveRules, in.Args.TargetedResolution)
+	in.Host = withLibraryScopeMemo(in.Host)
 	args := in.Args
 	args.customRuleJarTokens = customRuleJarTokens(args.CustomRuleJars)
 	args.customRulesFP = pinnedCustomRulesFingerprint(args, in.Host)

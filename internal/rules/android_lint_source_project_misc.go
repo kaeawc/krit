@@ -725,6 +725,13 @@ func (r *RemoteViewLayoutRule) check(ctx *api.Context) {
 // graph, and keys their cached findings on it, only when one of them is active.
 func ResourceModuleRuleIDs() []string { return []string{"RemoteViewLayout"} }
 
+// LibraryScopeRuleIDs lists the rules that read api.Context.LibraryScopeFor through HasLibrary. The pipeline reads the
+// Gradle model's classpaths, and keys their cached findings on the model, only when one of them is active.
+func LibraryScopeRuleIDs() []string {
+	return []string{"AppCompatResource", "InvalidUseOfOnBackPressed", "RequiresFeature", "RequiresWindowSdk",
+		"UseKtx", "WatchFaceForAndroidX"}
+}
+
 // remoteViewLayoutScope returns whether a layout belongs to the module of the calling file, and whether a layout of
 // another module is one the caller's resources include. With the module graph that is a module the caller depends
 // on; without one, or for a file no module contains, the module is guessed from the path and every other module's

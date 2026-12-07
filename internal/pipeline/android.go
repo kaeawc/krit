@@ -36,6 +36,10 @@ type AndroidInput struct {
 	// moduleGraphs shares the module graph Run builds between withRtlMains
 	// and withResourceModules.
 	moduleGraphs *moduleGraphMemo
+	// libraryScopes is the run's library scope memo; nil builds the scope here.
+	libraryScopes *libraryScopeMemo
+	// gradleModelDir is the Gradle model the library scope reads; "" keeps the project-wide view.
+	gradleModelDir string
 	// Project is the detected Android project (manifest paths, res dirs,
 	// gradle paths). When nil or empty, Run returns an empty result
 	// without doing any work.
@@ -1961,6 +1965,7 @@ func (p AndroidPhase) Run(ctx context.Context, in AndroidInput) (AndroidResult, 
 	in.moduleGraphs = &moduleGraphMemo{}
 	in = in.withRtlMains()
 	in = in.withResourceModules()
+	in = in.withLibraryScope()
 	in = in.withDescribedViewNames()
 	in = in.withResourceCodeRefs()
 	in = in.withResourceRuleSources()

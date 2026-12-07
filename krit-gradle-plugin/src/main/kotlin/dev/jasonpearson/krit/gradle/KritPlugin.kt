@@ -1178,9 +1178,17 @@ class KritPlugin : Plugin<Project> {
         val buildModelFiles = runCatching {
             project.rootProject.allprojects.map { modelFileName(it.path) + ".json" }.toSet()
         }
+        var registered = false
         val buildProjects = project.gradle.sharedServices.registerIfAbsent(
             KritBuildProjects.serviceName(rootPath), KritBuildProjects::class.java,
         ) {
+            registered = true
+            parameters.rootDir.set(rootPath)
+            // The build's path in the build tree ("" for the root build, ":shared" for an included build), so the
+            // service counts only its own build's tasks. Unknown before Gradle 8.3 outside the root build.
+            val buildPath = runCatching { project.buildTreePath.removeSuffix(project.path).removeSuffix(":") }
+                .getOrNull() ?: "".takeIf { project.gradle.parent == null }
+            buildPath?.let { parameters.buildPath.set(it) }
             // Runs once per build, so a failure is reported once.
             buildModelFiles.onFailure {
                 Logging.getLogger(KritPlugin::class.java).warn(
@@ -1189,6 +1197,10 @@ class KritPlugin : Plugin<Project> {
                 )
             }
             parameters.modelFiles.set(buildModelFiles.getOrDefault(emptySet()))
+        }
+        // Once per build: the service hears every task finish, to tell a full export from a per-project one.
+        if (registered) {
+            project.objects.newInstance(KritBuildEvents::class.java).registry.onTaskCompletion(buildProjects)
         }
         val androidSpecs = specs.filter { it.platform == "android" }
         val components = project.extensions.findByName("androidComponents")

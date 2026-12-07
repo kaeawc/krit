@@ -257,6 +257,45 @@ func TestAppCompatResource(t *testing.T) {
 	})
 }
 
+// The module's classpath only removes findings the project-wide check reports (#2108). A menu in a module whose
+// classpath lacks appcompat loses the `app:` advice, and one whose classpath has it loses the `android:` advice, but
+// neither gets the other direction's finding.
+func TestAppCompatResourceClasspathOnlySuppresses(t *testing.T) {
+	r := findResourceRule(t, "AppCompatResource")
+	withAppCompat := librarymodel.ProjectProfile{
+		HasGradle: true, DependencyExtractionComplete: true,
+		Dependencies: []librarymodel.Dependency{{Group: "androidx.appcompat", Name: "appcompat"}},
+	}
+	withoutAppCompat := librarymodel.ProjectProfile{HasGradle: true, DependencyExtractionComplete: true}
+	absent := api.LibraryScope{Coordinates: map[string]bool{}, Names: map[string]bool{}}
+	present := api.LibraryScope{Coordinates: map[string]bool{"androidx.appcompat:appcompat": true}, Names: map[string]bool{}}
+	for _, tc := range []struct {
+		name    string
+		profile librarymodel.ProjectProfile
+		scope   api.LibraryScope
+		attr    string
+	}{
+		{"android: attr, module lacks appcompat", withAppCompat, absent, "android:showAsAction"},
+		{"app: attr, module lacks appcompat", withAppCompat, absent, "app:showAsAction"},
+		{"app: attr, module has appcompat", withoutAppCompat, present, "app:showAsAction"},
+		{"android: attr, module has appcompat", withoutAppCompat, present, "android:showAsAction"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			idx := indexWithMenu("menu_main", "res/menu/menu_main.xml",
+				&android.View{Type: "item", Line: 5, Attributes: map[string]string{tc.attr: "ifRoom"}})
+			collector := scanner.NewFindingCollector(0)
+			scope := tc.scope
+			ctx := &api.Context{ResourceIndex: idx, Rule: r, Collector: collector,
+				LibraryFacts:    &librarymodel.Facts{Profile: tc.profile},
+				LibraryScopeFor: func(string) (api.LibraryScope, bool) { return scope, true }}
+			r.Check(ctx)
+			if findings := api.ContextFindings(ctx); len(findings) != 0 {
+				t.Fatalf("expected 0 findings, got %d: %s", len(findings), findings[0].Message)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // RtlSuperscriptResource
 // ---------------------------------------------------------------------------

@@ -262,6 +262,11 @@ type IndexResult struct {
 	// LibraryFacts is the project-wide library semantic model derived from
 	// Gradle where available.
 	LibraryFacts *librarymodel.Facts
+	// LibraryScope answers api.Context.LibraryScopeFor, and LibraryScopeFP
+	// fingerprints the Gradle model it reads. Both are zero when no active
+	// rule reads it or the scan has no Gradle model.
+	LibraryScope   func(path string) (api.LibraryScope, bool)
+	LibraryScopeFP string
 	// JavaSemanticFacts are optional javac-backed facts requested by Java
 	// rules that need compiler-grade receiver/return/supertype evidence.
 	JavaSemanticFacts *javafacts.Facts

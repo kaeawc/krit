@@ -96,13 +96,18 @@ func (in AndroidInput) withSDKLevels() AndroidInput {
 // hash that keys the per-file analysis cache: the module SDK levels (android.ResolveSDKLevels), the Gradle
 // library facts and the modules' plugins, including those of a scan path's own module when the scan lies below its
 // root (withScanModuleScripts). A Gradle or manifest edit then replaces the cached findings instead of replaying them.
-// A scan without an Android project or a module build script keeps the hash as is, so every site that computes it
-// must pass the same project and scan paths.
-func withProjectFacts(ruleHash string, project *android.Project, libraryFactsFP string, scanPaths []string) string {
+// A scan without an Android project or a module build script keeps the hash as is, apart from the library scope, so
+// every site that computes it must pass the same project and scan paths.
+func withProjectFacts(ruleHash string, project *android.Project, libraryFactsFP, libraryScopeFP string, scanPaths []string) string {
 	project = withScanModuleScripts(project, scanPaths)
 	if project == nil {
-		return ruleHash
+		return withLibraryScopeKey(ruleHash, libraryScopeFP)
 	}
-	return hashutil.HashHex([]byte(ruleHash + "|sdk=" + sdkLevelsFingerprint(project) + "|lib=" + libraryFactsFP +
-		"|plugins=" + modulePluginsFingerprint(project)))[:16]
+	key := ruleHash + "|sdk=" + sdkLevelsFingerprint(project) + "|lib=" + libraryFactsFP +
+		"|plugins=" + modulePluginsFingerprint(project)
+	// Rules gated on a library read it from the file's resolved classpath in the Gradle model (#2108).
+	if libraryScopeFP != "" {
+		key += "|libscope=" + libraryScopeFP
+	}
+	return hashutil.HashHex([]byte(key))[:16]
 }

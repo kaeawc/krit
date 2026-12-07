@@ -66,6 +66,7 @@ func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHos
 		PrebuiltResolver:         host.PrebuiltResolver,
 		PrebuiltLibraryFacts:     host.PrebuiltLibraryFacts,
 		PrebuiltAndroidProject:   host.PrebuiltAndroidProject,
+		libraryScopes:            host.libraryScopes,
 		LibraryFactsCache:        host.LibraryFactsCache,
 		CodeIndexCache:           host.CodeIndexCache,
 		CodeIndexSnapshotLoader:  host.CodeIndexSnapshotLoader,

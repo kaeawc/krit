@@ -112,6 +112,13 @@ abstract class KritModelSourceSet {
 /** The stamp `krit gradle-model key --write` leaves next to the models (gradlemodel.InputsKeyFile). */
 internal const val INPUTS_STAMP = "inputs.key"
 
+/**
+ * The marker an export that rewrites a model leaves next to the models (gradlemodel.PartialExportFile), and a build
+ * that exports or confirms every model there removes ([KritBuildProjects]). While it is there, `krit gradle-model key
+ * --write` refuses to stamp the models.
+ */
+internal const val PARTIAL_EXPORT = "export.partial"
+
 /** Model schema written by [KritExportModelTask]. Schema 1 had no `kotlin` object. */
 internal const val MODEL_SCHEMA = 2
 
@@ -185,6 +192,9 @@ abstract class KritExportModelTask : DefaultTask() {
         val output = outputFile.get().asFile
         // The model changes, so a `krit gradle-model key --write` stamp no longer describes it.
         File(output.parentFile, INPUTS_STAMP).delete()
+        // The other models may predate this build's inputs until a build confirms them all.
+        output.parentFile.mkdirs()
+        File(output.parentFile, PARTIAL_EXPORT).writeText("kritExportModel rewrote ${output.name}; a full export removes this file\n")
         writeJson(output, linkedMapOf(
             "schema" to MODEL_SCHEMA,
             "generatedBy" to generatedBy.get(),

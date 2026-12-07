@@ -17,6 +17,8 @@ var (
 	resSrcDirsNamedRe  = lazyre.New(`(?s)(?:getByName|named|maybeCreate|create)\(\s*["']([A-Za-z0-9_]+)["']\s*\)\s*\{[^{}]*?\bres(?:\.\s*(?:srcDirs?|setSrcDirs)|\s*\{\s*srcDirs?)\s*(?:=|\+=|\(|\s)\s*()`)
 	resSrcDirsDirectRe = lazyre.New(`sourceSets(?:\s*\.\s*(\w+)|\s*\[\s*["'](\w+)["']\s*\])\s*\.\s*res\s*\.\s*(?:srcDirs?|setSrcDirs)\s*(?:=|\+=|\(|\s)\s*()`)
 	resQuotedPathRe    = lazyre.New(`["']([^"'$]*|\$\{?projectDir\}?/[^"']*)["']`)
+	// The Variant API adds resource directories by code (`sources.res?.addStaticSourceDirectory(...)`).
+	resVariantAPIRe = lazyre.New(`\b(?:res|getRes\(\))\s*\??\s*\.\s*add(?:Static|Generated)SourceDirector(?:y|ies)\b`)
 )
 
 // ResSrcDirsFromBuildScript lists the directories a module build script adds as resource directories of its non-test
@@ -26,7 +28,7 @@ func ResSrcDirsFromBuildScript(scriptPath, content string) []string {
 	moduleDir := filepath.Dir(scriptPath)
 	var out []string
 	seen := map[string]bool{}
-	add := func(sourceSet, args string) {
+	forEachResSrcDirs(content, func(sourceSet, args string) {
 		if scanner.IsTestSourceSetName(sourceSet) {
 			return
 		}
@@ -49,7 +51,48 @@ func ResSrcDirsFromBuildScript(scriptPath, content string) []string {
 			seen[dir] = true
 			out = append(out, dir)
 		}
-	}
+	})
+	return out
+}
+
+// DeclaredResSrcDirs lists every directory a module build script adds as a resource directory of a non-test source
+// set, as cleaned absolute paths, including those outside the module and those that do not exist. unresolved is true
+// when a declaration names a directory this cannot follow, such as a variable or a path built with `$`, or the
+// script adds one through the Variant API.
+func DeclaredResSrcDirs(scriptPath, content string) (dirs []string, unresolved bool) {
+	unresolved = resVariantAPIRe.MatchString(stripGradleLineComments(content))
+	moduleDir := filepath.Dir(scriptPath)
+	seen := map[string]bool{}
+	forEachResSrcDirs(content, func(sourceSet, args string) {
+		if scanner.IsTestSourceSetName(sourceSet) {
+			return
+		}
+		matches := resQuotedPathRe.FindAllStringSubmatch(args, -1)
+		if len(matches) == 0 {
+			unresolved = true
+		}
+		for _, m := range matches {
+			rel := strings.TrimPrefix(strings.TrimPrefix(m[1], "${projectDir}/"), "$projectDir/")
+			if rel == "" || strings.Contains(rel, "$") {
+				unresolved = true
+				continue
+			}
+			dir := rel
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(moduleDir, filepath.FromSlash(rel))
+			}
+			if dir = filepath.Clean(dir); !seen[dir] {
+				seen[dir] = true
+				dirs = append(dirs, dir)
+			}
+		}
+	})
+	return dirs, unresolved
+}
+
+// forEachResSrcDirs calls add with the source set name and the argument text of every resource directory declaration
+// in a build script.
+func forEachResSrcDirs(content string, add func(sourceSet, args string)) {
 	content = stripGradleLineComments(content)
 	for _, re := range []*lazyre.Regexp{resSrcDirsBlockRe, resSrcDirsNamedRe} {
 		for _, m := range re.FindAllStringSubmatchIndex(content, -1) {
@@ -65,7 +108,6 @@ func ResSrcDirsFromBuildScript(scriptPath, content string) []string {
 		}
 		add(name, resSrcDirsArgs(content, m[6]))
 	}
-	return out
 }
 
 // stripGradleLineComments blanks `//` and `/* */` comments, which no pattern here wants to read, keeping newlines so

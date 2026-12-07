@@ -9,10 +9,11 @@ import (
 	"testing"
 )
 
-// UseKtx's library check reads the project's library facts, which merge every module's declared dependencies: a
-// module depending only on androidx.core is reported when another module of the project declares core-ktx. Lint
-// looks at each module's own classpath and would not report it (#2108). This pins the project-wide behaviour, and
-// that no module is reported when none declares core-ktx.
+// Without a Gradle model, UseKtx's library check reads the project's library facts, which merge every module's
+// declared dependencies: a module depending only on androidx.core is reported when another module of the project
+// declares core-ktx. With a stamped model, a module whose resolved classpath certainly lacks it is not reported
+// (TestLibraryGatedRulesReadTheResolvedClasspath, #2108). This pins the behaviour without a model, and that no module
+// is reported when none declares core-ktx.
 func TestUseKtxLibraryCheckIsProjectWide(t *testing.T) {
 	const source = "package com.example.%s\n\nimport android.net.Uri\n\nclass Links {\n" +
 		"    fun home() = Uri.parse(\"https://example.com\")\n}\n"

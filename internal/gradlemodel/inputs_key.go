@@ -22,7 +22,7 @@ const InputsKeyFile = "inputs.key"
 
 // inputsKeyVersion changes whenever the file set or the encoding below changes,
 // so a key from an older krit never matches.
-const inputsKeyVersion = "gm1"
+const inputsKeyVersion = "gm2"
 
 // inputsKeyPruned are directories never searched for model inputs: outputs,
 // caches and VCS metadata. They can be large, and nothing in them configures the
@@ -43,8 +43,13 @@ func isBuildConfig(rel string) bool {
 	// Settings, build and init scripts, and precompiled script plugins.
 	case strings.HasSuffix(name, ".gradle"), strings.HasSuffix(name, ".gradle.kts"):
 		return true
-	// Version catalogs (gradle/libs.versions.toml and any other catalog file).
-	case strings.HasSuffix(name, ".versions.toml"):
+	// Version catalogs (gradle/libs.versions.toml and any other catalog file), and any TOML file in a gradle
+	// directory, which a settings script can import as a catalog under any name.
+	case strings.HasSuffix(name, ".versions.toml"),
+		strings.HasSuffix(name, ".toml") && strings.Contains("/"+rel, "/gradle/"):
+		return true
+	// refreshVersions' version pins.
+	case name == "versions.properties":
 		return true
 	// Dependency locking: gradle.lockfile, settings-gradle.lockfile,
 	// buildscript-gradle.lockfile and per-configuration lockfiles.
@@ -65,71 +70,196 @@ func isBuildConfig(rel string) bool {
 var buildLogicRoots = []string{"buildSrc", "build-logic"}
 
 // InputsKey hashes the files under root that can change the Gradle model:
-// settings and build scripts, version catalogs, lockfiles, dependency
-// verification metadata, gradle.properties, local.properties, the wrapper's
-// Gradle version, and the sources of build logic (buildSrc, and every included
-// build under the root: a directory with its own settings file). A CI job keys a
-// cache of `.krit/gradle-model` on it, and skips Gradle on a hit. The key depends
-// only on root-relative paths and file contents, so checkouts at different paths
-// agree.
+// settings and build scripts, version catalogs (and any catalog file the
+// settings import), versions.properties, lockfiles, dependency verification
+// metadata, gradle.properties, local.properties, the wrapper's Gradle version,
+// the sources of build logic (buildSrc, and every included build under the root:
+// a directory with its own settings file), the files a script applies with
+// `apply from` from a literal path inside the root, and the Gradle user home's
+// gradle.properties and init scripts. A CI job keys a cache of
+// `.krit/gradle-model` on it, and skips Gradle on a hit. The key depends only on
+// root-relative paths (user home files by their path in the home) and file
+// contents, so checkouts at different paths agree.
 func InputsKey(root string) (string, error) {
-	key, _, err := hashedInputs(root)
-	return key, err
+	hashed, err := hashInputs(root, true)
+	return hashed.key, err
 }
 
-// hashedInputs returns InputsKey and the `<hash> <path>` lines of its inputs.
-func hashedInputs(root string) (string, []string, error) {
-	inputs, err := ModelInputs(root)
+// hashedInputSet is InputsKey, the `<hash> <path>` lines of its inputs, and the facts StampState reports.
+type hashedInputSet struct {
+	key                       string
+	lines                     []string
+	unpinned, sharedResources string
+}
+
+// hashInputs reads the inputs through inputsMemo when memo is set.
+func hashInputs(root string, memo bool) (hashedInputSet, error) {
+	listed, err := modelInputs(root, memo)
 	if err != nil {
-		return "", nil, err
+		return hashedInputSet{}, err
 	}
+	out := hashedInputSet{unpinned: listed.unpinned}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n", inputsKeyVersion, hashutil.HasherName())
-	lines := make([]string, 0, len(inputs))
-	for _, rel := range inputs {
-		sum, err := hashInput(root, rel)
+	out.lines = make([]string, 0, len(listed.inputs))
+	for _, rel := range listed.inputs {
+		read, err := readInput(inputPath(root, rel), memo)
 		if err != nil {
-			return "", nil, fmt.Errorf("gradle model inputs key: %w", err)
+			return hashedInputSet{}, fmt.Errorf("gradle model inputs key: %w", err)
+		}
+		sum, facts := read.sum, read.facts
+		if facts&factUnpinned != 0 && out.unpinned == "" {
+			out.unpinned = rel
+		}
+		if facts&factResDir != 0 && out.sharedResources == "" && isBuildLogicInput(rel, listed.buildRoots) {
+			out.sharedResources = rel
 		}
 		b.WriteString(rel)
 		b.WriteByte(0)
 		b.WriteString(sum)
 		b.WriteByte('\n')
-		lines = append(lines, sum+" "+rel)
+		out.lines = append(out.lines, sum+" "+rel)
 	}
-	return inputsKeyVersion + "-" + hashutil.HashHex([]byte(b.String()))[:40], lines, nil
+	out.key = inputsKeyVersion + "-" + hashutil.HashHex([]byte(b.String()))[:40]
+	return out, nil
 }
 
-// hashInput hashes one input from its content, not through the process-wide
-// memo. A scan loads that memo from .krit/cache/hash-memo.gob, whose entries
-// for aged build files would hide a same-size edit that kept the mtime, so the
-// stale check and the key would depend on running before the load.
+// hashInput hashes one input from its content, through no memo. A scan loads
+// hashutil's shared memo from .krit/cache/hash-memo.gob, whose entries for aged
+// build files would hide a same-size edit that kept the mtime, so the stale
+// check would depend on running before the load.
 func hashInput(root, rel string) (string, error) {
-	return hashutil.HashFile(filepath.Join(root, filepath.FromSlash(rel)))
+	read, err := readInput(inputPath(root, rel), false)
+	return read.sum, err
 }
 
 // ModelInputs lists the files InputsKey hashes, root-relative with forward
-// slashes, sorted.
+// slashes (a catalog the settings import from outside the root starts with
+// ../, and a Gradle user home file with $GRADLE_USER_HOME/), sorted.
 func ModelInputs(root string) ([]string, error) {
+	listed, err := modelInputs(root, true)
+	return listed.inputs, err
+}
+
+// listedInputs is ModelInputs with the build-logic roots it found and the first script a stamp cannot pin: a settings
+// script whose catalog import names no literal file, or a script that applies one from outside the root, from a URL
+// or by an expression.
+type listedInputs struct {
+	inputs, buildRoots []string
+	unpinned           string
+}
+
+func modelInputs(root string, memo bool) (listedInputs, error) {
 	info, err := os.Stat(root)
 	if err != nil {
-		return nil, fmt.Errorf("gradle model inputs key: %w", err)
+		return listedInputs{}, fmt.Errorf("gradle model inputs key: %w", err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("gradle model inputs key: %s is not a directory", root)
+		return listedInputs{}, fmt.Errorf("gradle model inputs key: %s is not a directory", root)
 	}
 	walk := &inputsWalk{root: root, buildRoots: append([]string(nil), buildLogicRoots...)}
 	if err := filepath.WalkDir(root, walk.visit); err != nil {
-		return nil, fmt.Errorf("gradle model inputs key: %w", err)
+		return listedInputs{}, fmt.Errorf("gradle model inputs key: %w", err)
 	}
-	inputs := walk.inputs
+	out := listedInputs{inputs: walk.inputs, buildRoots: walk.buildRoots}
 	for _, rel := range walk.mainSources {
 		if slices.ContainsFunc(walk.buildRoots, func(dir string) bool { return strings.HasPrefix(rel, dir+"/") }) {
-			inputs = append(inputs, rel)
+			out.inputs = append(out.inputs, rel)
 		}
 	}
-	slices.Sort(inputs)
-	return inputs, nil
+	out.addSettingsCatalogs(root)
+	out.inputs = append(out.inputs, userHomeInputs()...)
+	out.addAppliedScripts(root, memo)
+	slices.Sort(out.inputs)
+	out.inputs = slices.Compact(out.inputs)
+	return out, nil
+}
+
+// addSettingsCatalogs adds the catalog files the settings scripts import that the walk did not list.
+func (l *listedInputs) addSettingsCatalogs(root string) {
+	for _, rel := range slices.Clone(l.inputs) {
+		if _, name := splitRel(rel); name != "settings.gradle" && name != "settings.gradle.kts" {
+			continue
+		}
+		script := filepath.Join(root, filepath.FromSlash(rel))
+		content, err := os.ReadFile(script)
+		if err != nil {
+			continue
+		}
+		files, literal := settingsCatalogFiles(script, string(content))
+		if !literal && l.unpinned == "" {
+			l.unpinned = rel
+		}
+		for _, file := range files {
+			info, err := os.Stat(file)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			if catalog, err := filepath.Rel(root, file); err == nil {
+				l.inputs = append(l.inputs, filepath.ToSlash(catalog))
+			}
+		}
+	}
+}
+
+// addAppliedScripts adds the files the Gradle scripts apply with `apply from`, and the files those apply, when each is
+// a literal path to a file inside root. Any other target (outside root, a URL, an expression, a missing file) marks
+// the build unpinned, because a stamp cannot see its edits.
+func (l *listedInputs) addAppliedScripts(root string, memo bool) {
+	seen := make(map[string]bool, len(l.inputs))
+	var queue []string
+	for _, rel := range l.inputs {
+		seen[rel] = true
+		if _, name := splitRel(rel); strings.HasSuffix(name, ".gradle") || strings.HasSuffix(name, ".gradle.kts") {
+			queue = append(queue, rel)
+		}
+	}
+	for len(queue) > 0 {
+		rel := queue[0]
+		queue = queue[1:]
+		script := inputPath(root, rel)
+		read, err := readInput(script, memo)
+		if err != nil {
+			continue
+		}
+		for _, applied := range read.applies {
+			target, ok := applied.inside(root, script)
+			if !ok {
+				if l.unpinned == "" {
+					l.unpinned = rel
+				}
+				continue
+			}
+			if !seen[target] {
+				seen[target] = true
+				l.inputs = append(l.inputs, target)
+				queue = append(queue, target)
+			}
+		}
+	}
+}
+
+// inside returns an applied script's root-relative path when it is a literal path to a regular file inside root.
+func (a appliedScript) inside(root, script string) (string, bool) {
+	if a.path == "" {
+		return "", false
+	}
+	path := filepath.FromSlash(a.path)
+	if !filepath.IsAbs(path) {
+		base := filepath.Dir(script)
+		if a.rootRel {
+			base = root
+		}
+		path = filepath.Join(base, path)
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
 }
 
 // inputsWalk collects build configuration files, the directories of nested
@@ -215,12 +345,12 @@ func ReadInputsKey(modelDir string) string {
 // WriteInputsStamp computes the InputsKey of root and stamps it, with the
 // hashes of its inputs, in modelDir.
 func WriteInputsStamp(modelDir, root string) (string, error) {
-	key, lines, err := hashedInputs(root)
+	hashed, err := hashInputs(root, false)
 	if err != nil {
 		return "", err
 	}
-	body := key + "\n" + strings.Join(lines, "\n") + "\n"
-	return key, os.WriteFile(filepath.Join(modelDir, InputsKeyFile), []byte(body), 0o644)
+	body := hashed.key + "\n" + strings.Join(hashed.lines, "\n") + "\n"
+	return hashed.key, os.WriteFile(filepath.Join(modelDir, InputsKeyFile), []byte(body), 0o644)
 }
 
 // CheckInputsStamp compares the build under root with the stamp in modelDir by
@@ -251,6 +381,14 @@ func CheckInputsStamp(modelDir, root string) (stamped bool, changed string, err 
 		}
 	}
 	return true, "", nil
+}
+
+// InputsStampCurrent reports whether modelDir carries a stamp whose key is the
+// current InputsKey of root, and no PartialExportFile. Unlike CheckInputsStamp
+// it also sees an input added since the stamp, such as a new build-logic source,
+// because it lists the inputs again. A model without a stamp is never current.
+func InputsStampCurrent(modelDir, root string) bool {
+	return InputsStampState(modelDir, root).Current
 }
 
 // ModelRoot returns the build root a model directory describes: <root> for

@@ -268,7 +268,7 @@ func requiresFeatureTarget(ctx *api.Context, u lintAPIUse) (featureAPI, string, 
 	if decl, ok := requiresFeatureSameFile(file, u); ok {
 		return decl, u.Names[0], true
 	}
-	if !librarymodel.EnsureFacts(ctx.LibraryFacts).Profile.HasAnyDependency(lintWebkitCoordinates...) {
+	if !ctx.HasLibrary(lintWebkitCoordinates...) {
 		return featureAPI{}, "", false
 	}
 	for _, name := range u.Names {
@@ -976,7 +976,7 @@ func (r *RequiresWindowSdkRule) check(ctx *api.Context) {
 		return
 	}
 	entry, name, ok := requiresWindowSdkTarget(ctx, u)
-	if !ok || !librarymodel.EnsureFacts(ctx.LibraryFacts).Profile.HasAnyDependency(lintWindowCoordinates...) {
+	if !ok || !ctx.HasLibrary(lintWindowCoordinates...) {
 		return
 	}
 	current, found := windowCurrentLevel(file, ctx.Idx)

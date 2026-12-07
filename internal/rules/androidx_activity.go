@@ -117,7 +117,7 @@ func (r *InvalidUseOfOnBackPressedRule) check(ctx *api.Context) {
 	if activityEnclosingMethodName(file, ctx.Idx) != "handledOnBackPressed" {
 		return
 	}
-	if !librarymodel.EnsureFacts(ctx.LibraryFacts).Profile.HasAnyDependency(activityCoordinates...) {
+	if !ctx.HasLibrary(activityCoordinates...) {
 		return
 	}
 	ctx.Emit(lintFindingAtNode(ctx, ctx.Idx, "",

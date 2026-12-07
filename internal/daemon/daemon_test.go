@@ -113,10 +113,20 @@ func TestIdleTimeoutDisabledByDefault(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	defer srv.Stop()
+	// Observation window longer than TestIdleTimeoutClosesServer's timeout.
 	time.Sleep(120 * time.Millisecond)
-	if !Available(socket) {
+	select {
+	case <-srv.stopped:
 		t.Fatalf("default daemon (IdleTimeout=0) should not auto-close")
+	default:
 	}
+	// Not Available: its 200ms dial deadline fails when a loaded runner
+	// deschedules the test, even though the server is still listening (#2227).
+	conn, err := dialVerified(socket, 5*time.Second)
+	if err != nil {
+		t.Fatalf("default daemon (IdleTimeout=0) should still accept connections: %v", err)
+	}
+	_ = conn.Close()
 }
 
 func TestShutdownClosesServer(t *testing.T) {

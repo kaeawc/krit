@@ -26,7 +26,7 @@ class AnalysisSessionIsolatedSourceSetsTest {
         val spec = ModuleSpec(id = ":m:$set", sourceRoots = listOf(root(set)), contextSourceRoots = listOf(root("main")))
         val index = AnalysisSession.ModuleCheckIndex(CheckRequest(id = 1, command = "check", files = files.map { FileRef(it) }, rules = rules.toList()))
         val session = AnalysisSession(emptyList(), emptyList())
-        try { return requireNotNull(session.analyzeModuleFacts(spec, index).second) } finally { session.dispose() }
+        try { return requireNotNull(session.analyzeModuleFacts(spec, index).check) } finally { session.dispose() }
     }
 
     @Test fun mergedSourceSetsReportRedeclaration() {

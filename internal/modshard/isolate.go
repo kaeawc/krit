@@ -133,7 +133,7 @@ func CheckIsolated(ctx context.Context, in Input, gated []string) ([]byte, []str
 	}
 	keys, stale, keyOf, requested := keyUnits(in, units, newIdentities(), check)
 	if len(stale) > 0 {
-		if _, _, _, err := analyze(ctx, in, stale, keyOf); err != nil {
+		if _, _, _, err := analyze(ctx, in, stale, keyOf, requested); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -225,7 +225,7 @@ func finishedUnits(cacheDir string, units []Unit, keys []string, requested map[s
 		if shared[projectOf(u.Spec.ID)] {
 			continue
 		}
-		if own := requested[u.Spec.ID]; len(own) > 0 && cached(cacheDir, keys[i], true) {
+		if own := requested[u.Spec.ID]; len(own) > 0 && cached(cacheDir, keys[i], false) && hasCheck(cacheDir, keys[i]) {
 			done = append(done, u)
 			doneKeys = append(doneKeys, keys[i])
 			rechecked = append(rechecked, own...)

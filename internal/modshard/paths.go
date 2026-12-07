@@ -167,3 +167,33 @@ func respellPath(path string, respelled map[string]string) string {
 	}
 	return path
 }
+
+// scanSpellings lists the scan paths that reach their files through a symlink, with both spellings.
+func scanSpellings(scanPaths []string) []scanSpelling {
+	var scans []scanSpelling
+	for _, sp := range scanPaths {
+		abs, err := filepath.Abs(sp)
+		if err != nil {
+			continue
+		}
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil && filepath.Clean(resolved) != filepath.Clean(abs) {
+			scans = append(scans, scanSpelling{filepath.Clean(abs), filepath.Clean(resolved)})
+		}
+	}
+	return scans
+}
+
+// scanSpeller returns a function that spells a path under a resolved scan path the way the scan path
+// is spelled. krit-fir keys a module's facts by canonical path, while the scan looks them up by the
+// scan's spelling, which differs when the scan path reaches the checkout through a symlink (#2284).
+func scanSpeller(scanPaths []string) func(string) string {
+	scans := scanSpellings(scanPaths)
+	return func(path string) string {
+		for _, s := range scans {
+			if within(path, s.resolved) && !within(path, s.abs) {
+				return s.abs + path[len(s.resolved):]
+			}
+		}
+		return path
+	}
+}

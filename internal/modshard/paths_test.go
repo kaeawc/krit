@@ -1,12 +1,14 @@
 package modshard
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/kaeawc/krit/internal/firchecks"
 	"github.com/kaeawc/krit/internal/gradlemodel"
 )
 
@@ -207,5 +209,66 @@ func TestPlanListsTheSourcesOfASymlinkedSourceRoot(t *testing.T) {
 	units, _ := Plan(model, resolvedRoot, []string{link}, nil)
 	if len(units) != 1 || len(units[0].Sources) != 1 || units[0].Sources[0] != filepath.Join(link, "APP.kt") {
 		t.Fatalf("units %+v, want :app:main with %s", units, filepath.Join(link, "APP.kt"))
+	}
+}
+
+// The merge respells keys through the scan paths, so a merged output is reused only for the same
+// scan spellings (#2285).
+func TestMergeCachedKeysTheOutputByScanSpelling(t *testing.T) {
+	resolvedRoot, link, _ := writeSymlinkedModel(t, false)
+	other := filepath.Join(t.TempDir(), "link2")
+	if err := os.Symlink(resolvedRoot, other); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	dir := t.TempDir()
+	file := filepath.Join(resolvedRoot, "app", "A.kt")
+	data, _ := json.Marshal(map[string]any{"version": 1, "kotlinVersion": "2.4", "files": map[string]any{file: map[string]any{}}, "dependencies": map[string]any{}})
+	if err := os.WriteFile(filepath.Join(dir, "k1.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	units := []Unit{{Spec: firchecks.ModuleSpec{ID: "one"}}}
+	scan := func(path string) (covered map[string]bool, rewritten bool) {
+		in := Input{CacheDir: dir, OutputPath: filepath.Join(dir, "oracle.json"), ScanPaths: []string{path}}
+		before, _ := os.Stat(in.OutputPath)
+		covered, err := mergeCached(in, units, []string{"k1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, _ := os.Stat(in.OutputPath)
+		return covered, before == nil || !after.ModTime().Equal(before.ModTime())
+	}
+	if covered, _ := scan(link); !covered[filepath.Join(link, "app", "A.kt")] {
+		t.Fatalf("scan through the link did not respell: %v", covered)
+	}
+	if _, rewritten := scan(link); rewritten {
+		t.Error("the same scan spelling must hit")
+	}
+	// A rewrite within one mtime tick keeps the time, so only the respelled coverage shows the miss.
+	if covered, _ := scan(other); !covered[filepath.Join(other, "app", "A.kt")] {
+		t.Errorf("another scan spelling must miss and respell: covered=%v", covered)
+	}
+}
+
+// Two keys of one unit that spell one path merge deterministically: the key already in the scan's
+// spelling wins (#2285).
+func TestMergePrefersTheKeyInTheScanSpelling(t *testing.T) {
+	resolvedRoot, link, _ := writeSymlinkedModel(t, false)
+	dir := t.TempDir()
+	canonical, spelled := filepath.Join(resolvedRoot, "app", "A.kt"), filepath.Join(link, "app", "A.kt")
+	files := map[string]any{canonical: map[string]any{"package": "canonical"}, spelled: map[string]any{"package": "spelled"}}
+	data, _ := json.Marshal(map[string]any{"version": 1, "kotlinVersion": "2.4", "files": files, "dependencies": map[string]any{}})
+	if err := os.WriteFile(filepath.Join(dir, "k1.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	units := []Unit{{Spec: firchecks.ModuleSpec{ID: "one"}}}
+	for i := 0; i < 20; i++ {
+		in := Input{CacheDir: dir, OutputPath: filepath.Join(dir, "oracle.json"), ScanPaths: []string{link}}
+		if _, err := merge(in, units, []string{"k1"}); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := os.ReadFile(in.OutputPath)
+		if !strings.Contains(string(body), `"package":"spelled"`) || strings.Contains(string(body), `"package":"canonical"`) {
+			t.Fatalf("run %d kept the wrong key: %s", i, body)
+		}
 	}
 }

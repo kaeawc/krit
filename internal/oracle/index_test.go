@@ -349,3 +349,62 @@ func TestParseTypeInfoNested(t *testing.T) {
 		t.Errorf("nested arg: %+v", ti.Arguments[1].Arguments[0])
 	}
 }
+
+func TestIndexCallTargetAt(t *testing.T) {
+	idx := BuildIndex(&Data{
+		Version: 1,
+		Files: map[string]*File{
+			"/p/use.kt": {
+				Expressions: map[string]*ExpressionType{
+					"4:9":  {Type: "a.Repo", CallTarget: "a.Repo"},
+					"6:3":  {Type: "a.Repo", CallTarget: "a.Repo"},
+					"6:10": {Type: "b.Repo", CallTarget: "b.Repo"},
+				},
+			},
+		},
+	})
+	if got, ok := idx.CallTargetAt("/p/use.kt", 4, 9, 13, "Repo"); !ok || got != "a.Repo" {
+		t.Fatalf("CallTargetAt(4, 9..13) = %q, %v; want a.Repo", got, ok)
+	}
+	if _, ok := idx.CallTargetAt("/p/use.kt", 4, 10, 13, "Repo"); ok {
+		t.Fatal("a call starting before the span must not match")
+	}
+	if _, ok := idx.CallTargetAt("/p/use.kt", 6, 1, 20, "Repo"); ok {
+		t.Fatal("calls resolving to different FQNs must not match")
+	}
+	if _, ok := idx.CallTargetAt("/p/other.kt", 4, 9, 13, "Repo"); ok {
+		t.Fatal("another file must not match")
+	}
+}
+
+func TestIndexCallTargetAtMatchesCalleeName(t *testing.T) {
+	// FIR keys `repo.load()` and `Repo()` at the start of the whole call.
+	idx := BuildIndex(&Data{
+		Version: 1,
+		Files: map[string]*File{
+			"/p/use.kt": {
+				Expressions: map[string]*ExpressionType{
+					"2:3": {Type: "kotlin.Unit", CallTarget: "a.Repo.load"},
+					"3:3": {Type: "a.Repo", CallTarget: "a.Repo.<init>"},
+				},
+			},
+		},
+	})
+	if _, ok := idx.CallTargetAt("/p/use.kt", 2, 3, 7, "repo"); ok {
+		t.Fatal("a receiver must not match the call's callee")
+	}
+	if got, ok := idx.CallTargetAt("/p/use.kt", 2, 3, 12, "load"); !ok || got != "a.Repo.load" {
+		t.Fatalf("callee = %q, %v; want a.Repo.load", got, ok)
+	}
+	if got, ok := idx.CallTargetAt("/p/use.kt", 3, 3, 7, "Repo"); !ok || got != "a.Repo.<init>" {
+		t.Fatalf("constructor = %q, %v; want a.Repo.<init>", got, ok)
+	}
+}
+
+func TestCalleeName(t *testing.T) {
+	for fqn, want := range map[string]string{"a.Repo.load": "load", "a.Repo.<init>": "Repo", "top": "top"} {
+		if got := CalleeName(fqn); got != want {
+			t.Errorf("CalleeName(%q) = %q, want %q", fqn, got, want)
+		}
+	}
+}

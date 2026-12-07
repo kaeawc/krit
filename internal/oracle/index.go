@@ -323,6 +323,49 @@ func (idx *Index) FindDeclarationBySimpleName(name string) []*DeclLocation {
 	return out
 }
 
+// CallTargetAt returns the FQN the oracle resolved for a call recorded in path
+// on line (1-based) at a column in [startCol, endCol) whose callee is named
+// callee. A constructor target `pkg.C.<init>` has the callee name `C`. It
+// returns false when no such call is recorded there or when those calls
+// resolve to different FQNs. Columns are 1-based UTF-16 columns, as FIR
+// records them.
+func (idx *Index) CallTargetAt(path string, line, startCol, endCol int, callee string) (string, bool) {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	found := ""
+	for _, fqn := range idx.fileFQNs[path] {
+		for _, ref := range idx.refs[fqn] {
+			if ref.IsDeclaration || ref.File != path || ref.Line != line {
+				continue
+			}
+			if ref.Column < startCol || ref.Column >= endCol {
+				continue
+			}
+			if CalleeName(ref.FQN) != callee {
+				continue
+			}
+			if found != "" && found != ref.FQN {
+				return "", false
+			}
+			found = ref.FQN
+		}
+	}
+	return found, found != ""
+}
+
+// ConstructorSuffix ends the call target FQN FIR records for a constructor call.
+const ConstructorSuffix = ".<init>"
+
+// CalleeName returns the name written at a call site of fqn: its last segment,
+// or the class name for a constructor target `pkg.C.<init>`.
+func CalleeName(fqn string) string {
+	fqn = strings.TrimSuffix(fqn, ConstructorSuffix)
+	if i := strings.LastIndexByte(fqn, '.'); i >= 0 {
+		return fqn[i+1:]
+	}
+	return fqn
+}
+
 // FindReferencesByFQN returns every recorded use of fqn, including the
 // declaration site itself. The returned slice is a copy; the caller may
 // retain it across subsequent index mutations.

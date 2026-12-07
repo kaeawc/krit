@@ -301,7 +301,7 @@ func (s *Server) handleReferences(req *Request) {
 
 	if idx := s.waitForOracleIndex(500 * time.Millisecond); idx != nil {
 		if res, ok := resolveSymbolAtPosition(idx, file, uri, params.Position); ok {
-			if locs := workspaceReferences(idx, res.decls, params.Context.IncludeDeclaration, len(name)); locs != nil {
+			if locs := workspaceReferences(idx, res.decls, params.Context.IncludeDeclaration, name, s.loadRenameFile); locs != nil {
 				s.sendResponse(req.ID, locs, nil)
 				return
 			}
@@ -332,12 +332,15 @@ func (s *Server) handleReferences(req *Request) {
 // workspaceReferences aggregates oracle references for the resolved
 // declarations; an ambiguous resolution yields the references of every
 // candidate. Returns nil when there is no declaration so the handler can drop
-// to the textual fallback. nameLen is used to size the returned ranges; the
-// oracle stores reference positions but not spans.
-func workspaceReferences(idx *oracle.Index, candidates []*oracle.DeclLocation, includeDecl bool, nameLen int) []Location {
+// to the textual fallback. Each range covers the identifier name the way
+// rename finds it: the callee of a call, the name of a declaration. A
+// reference in a file that rename would refuse keeps the oracle's position,
+// sized by the length of name.
+func workspaceReferences(idx *oracle.Index, candidates []*oracle.DeclLocation, includeDecl bool, name string, load renameFileLoader) []Location {
 	if len(candidates) == 0 {
 		return nil
 	}
+	fs := newRenameFiles(load)
 	var out []Location
 	for _, decl := range candidates {
 		if decl == nil {
@@ -350,7 +353,11 @@ func workspaceReferences(idx *oracle.Index, candidates []*oracle.DeclLocation, i
 			if ref.File == "" {
 				continue
 			}
-			out = append(out, refLocation(ref, nameLen))
+			if rf, start, end, err := fs.referenceSpan(decl, ref, name); err == nil {
+				out = append(out, Location{URI: rf.uri, Range: Range{Start: rf.position(start), End: rf.position(end)}})
+				continue
+			}
+			out = append(out, refLocation(ref, len(name)))
 		}
 	}
 	if out == nil {

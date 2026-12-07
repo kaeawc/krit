@@ -21,7 +21,8 @@ type DeclLocation struct {
 	Signature string
 }
 
-// ReferenceLocation is a single use of a symbol. For a call, Line and Column
+// ReferenceLocation is a single use of a symbol. A declaration record has
+// IsDeclaration set and no position. For a call, Line and Column
 // mark the start of the whole call expression (the receiver in `repo.load()`),
 // and StartByte and EndByte are its UTF-8 byte span as FIR recorded it; both
 // are zero when the oracle did not record a span.
@@ -61,6 +62,10 @@ type Index struct {
 	// total index size.
 	fileFQNs     map[string][]string
 	fileExprKeys map[string][]string
+
+	// dropped[path] holds the FQNs path had records for when RemoveFile
+	// removed them, until ApplyFileUpdate indexes path again.
+	dropped map[string]map[string]struct{}
 }
 
 // BuildIndex constructs the reverse lookup from an assembled Data. One
@@ -86,6 +91,7 @@ func BuildIndex(raw *Data) *Index {
 		simpleNames:  make(map[string][]*DeclLocation, declCap),
 		fileFQNs:     make(map[string][]string),
 		fileExprKeys: make(map[string][]string),
+		dropped:      map[string]map[string]struct{}{},
 	}
 
 	for path, file := range raw.Files {
@@ -123,6 +129,7 @@ func newEmptyIndex() *Index {
 		simpleNames:  map[string][]*DeclLocation{},
 		fileFQNs:     map[string][]string{},
 		fileExprKeys: map[string][]string{},
+		dropped:      map[string]map[string]struct{}{},
 	}
 }
 
@@ -245,12 +252,46 @@ func (idx *Index) ingestFile(path string, file *File) {
 }
 
 // RemoveFile evicts every decl, ref, and expression entry that originated from
-// path. Linear in the number of entries removed, not in total index size.
-// Safe to call concurrently with reads.
+// path, and remembers the FQNs path had records for (see DroppedFiles). Linear
+// in the number of entries removed, not in total index size. Safe to call
+// concurrently with reads.
 func (idx *Index) RemoveFile(path string) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	idx.dropFileLocked(path)
+}
+
+func (idx *Index) dropFileLocked(path string) {
+	if fqns := idx.fileFQNs[path]; len(fqns) > 0 {
+		set := idx.dropped[path]
+		if set == nil {
+			if idx.dropped == nil {
+				idx.dropped = map[string]map[string]struct{}{}
+			}
+			set = map[string]struct{}{}
+			idx.dropped[path] = set
+		}
+		for _, fqn := range fqns {
+			set[fqn] = struct{}{}
+		}
+	}
 	idx.removeFileLocked(path)
+}
+
+// DroppedFiles returns, sorted, the files whose records RemoveFile removed
+// while they still named fqn, and that have not been indexed again since.
+// Their current text may use fqn in places the index no longer records.
+func (idx *Index) DroppedFiles(fqn string) []string {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	var out []string
+	for path, fqns := range idx.dropped {
+		if _, ok := fqns[fqn]; ok {
+			out = append(out, path)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (idx *Index) removeFileLocked(path string) {
@@ -287,10 +328,12 @@ func (idx *Index) removeFileLocked(path string) {
 func (idx *Index) ApplyFileUpdate(path string, file *File) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	idx.removeFileLocked(path)
 	if file == nil {
+		idx.dropFileLocked(path)
 		return
 	}
+	idx.removeFileLocked(path)
+	delete(idx.dropped, path)
 	idx.ingestFile(path, file)
 }
 

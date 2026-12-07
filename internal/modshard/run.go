@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -352,18 +353,27 @@ func keyUnits(in Input, units []Unit, ident *identities, check *checkContext) (k
 	return keys, stale, keyOf, requested
 }
 
-// cached reports whether the unit's facts (and its check response, when it has one) are stored.
+// cached reports whether the unit's facts are stored and, when it has requested files, its check
+// response or the marker that krit-fir answered it with none (#2285), so such a unit is not
+// re-analyzed on every run.
 func cached(dir, key string, needsCheck bool) bool {
 	if _, err := os.Stat(filepath.Join(dir, key+".json")); err != nil {
 		return false
 	}
-	if needsCheck {
-		if _, err := os.Stat(filepath.Join(dir, key+".check.json")); err != nil {
-			return false
-		}
-	}
-	return true
+	return !needsCheck || hasCheck(dir, key) || fileExists(filepath.Join(dir, key+noCheckSuffix))
 }
+
+// hasCheck reports whether the unit's check response is stored.
+func hasCheck(dir, key string) bool { return fileExists(filepath.Join(dir, key+".check.json")) }
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// noCheckSuffix names the marker of a unit krit-fir analyzed with no check response; it holds the
+// reason krit-fir gave.
+const noCheckSuffix = ".nocheck.json"
 
 // requiredFiles is the caller's file list narrowed to absolute paths under the scan paths: the list
 // also holds dependency sources compiled as context, which are not this run's to cover.
@@ -476,6 +486,7 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
+	noCheck := map[string]string{}
 	for i, group := range weightedShards(stale, threads) {
 		if len(group) == 0 {
 			continue
@@ -489,12 +500,12 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := runWorker(ctx, in, jvm, i, workers, threads[i], len(group), request, factsDir, checkPath); err != nil {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = err
-				}
-				mu.Unlock()
+			reasons, err := runWorker(ctx, in, jvm, i, workers, threads[i], len(group), request, factsDir, checkPath)
+			mu.Lock()
+			defer mu.Unlock()
+			maps.Copy(noCheck, reasons)
+			if err != nil && firstErr == nil {
+				firstErr = err
 			}
 		}()
 	}
@@ -505,6 +516,13 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 	if firstErr != nil && in.Logf != nil {
 		in.Logf("verbose: module worker failed; its unfinished modules have no facts: %v\n", firstErr)
 	}
+	return storeUnits(in, stale, keyOf, factsDir, checkPath != "", noCheck), workers, firstErr, nil
+}
+
+// storeUnits moves the stale units' facts and check responses from factsDir into the cache, and
+// returns how many units have no facts. A unit asked for a check that has none gets the no-check
+// marker with the reason krit-fir gave in noCheck.
+func storeUnits(in Input, stale []Unit, keyOf map[string]string, factsDir string, withCheck bool, noCheck map[string]string) (failed int) {
 	for _, u := range stale {
 		src := filepath.Join(factsDir, factsFileName(u.Spec.ID))
 		dst := filepath.Join(in.CacheDir, keyOf[u.Spec.ID]+".json")
@@ -519,9 +537,23 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 			if err := os.Rename(checkSrc, checkDst); err != nil {
 				_ = copyFile(checkSrc, checkDst)
 			}
+		} else if withCheck {
+			writeNoCheck(in.CacheDir, keyOf[u.Spec.ID], noCheck[u.Spec.ID])
 		}
 	}
-	return failed, workers, firstErr, nil
+	return failed
+}
+
+// writeNoCheck stores the marker of a unit whose facts krit-fir wrote with no check response: the
+// same key gives the same answer, so a warm run keeps it instead of analyzing the unit again.
+func writeNoCheck(dir, key, reason string) {
+	if reason == "" {
+		reason = "krit-fir wrote no check response"
+	}
+	data, _ := json.Marshal(struct {
+		Reason string `json:"reason"`
+	}{reason})
+	_ = fsutil.WriteFileAtomicNoSync(filepath.Join(dir, key+noCheckSuffix), data, 0o644)
 }
 
 func writeRequest(dir string, shard int, group []Unit) (string, error) {
@@ -538,8 +570,9 @@ func writeRequest(dir string, shard int, group []Unit) (string, error) {
 }
 
 // runWorker runs a krit-fir JVM over a request, compiling threads of the parallel concurrent modules. A JVM
-// that exits abnormally is an error; modules it did not finish simply have no facts file.
-func runWorker(ctx context.Context, in Input, jvm workerJVM, shard, parallel, threads, modules int, request, factsDir, checkPath string) error {
+// that exits abnormally is an error; modules it did not finish simply have no facts file. noCheck maps
+// each module krit-fir analyzed without a check response to the reason it reported.
+func runWorker(ctx context.Context, in Input, jvm workerJVM, shard, parallel, threads, modules int, request, factsDir, checkPath string) (noCheck map[string]string, err error) {
 	args := []string{
 		"-Xms256m", "-Xmx" + strconv.Itoa(workerHeapMB(parallel, threads)) + "m", "-XX:+UseG1GC", "-XX:ParallelGCThreads=2", "-XX:ConcGCThreads=1",
 		"-XX:CICompilerCount=2", "-Djava.awt.headless=true",
@@ -559,6 +592,7 @@ func runWorker(ctx context.Context, in Input, jvm workerJVM, shard, parallel, th
 	began := time.Now()
 	runErr := cmd.Run()
 	jvmaot.FinalizeRecording(cmd.Args, runErr == nil)
+	noCheck = noCheckReasons(stderr.String())
 	if in.Logf != nil {
 		var moduleMS int
 		for _, line := range strings.Split(stderr.String(), "\n") {
@@ -567,13 +601,27 @@ func runWorker(ctx context.Context, in Input, jvm workerJVM, shard, parallel, th
 				moduleMS += ms
 			}
 		}
+		for _, id := range slices.Sorted(maps.Keys(noCheck)) {
+			in.Logf("verbose: module oracle: %s wrote no check response: %s\n", id, noCheck[id])
+		}
 		in.Logf("verbose: module worker %d: %d modules on %d threads, wall %s, module time %dms\n", shard, modules, threads, time.Since(began).Round(time.Millisecond), moduleMS)
 		_ = os.WriteFile(filepath.Join(in.CacheDir, "worker-"+strconv.Itoa(shard)+".log"), stderr.Bytes(), 0o644)
 	}
 	if runErr != nil {
-		return fmt.Errorf("module worker %d: %w: %s", shard, runErr, tail(stderr.String(), 400))
+		return noCheck, fmt.Errorf("module worker %d: %w: %s", shard, runErr, tail(stderr.String(), 400))
 	}
-	return nil
+	return noCheck, nil
+}
+
+// noCheckReasons reads krit-fir's `FACTS <id> no-check <reason>` lines from a worker's stderr.
+func noCheckReasons(stderr string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(stderr, "\n") {
+		if f := strings.SplitN(line, "\t", 4); len(f) == 4 && f[0] == "FACTS" && f[2] == "no-check" {
+			out[f[1]] = f[3]
+		}
+	}
+	return out
 }
 
 func tail(s string, n int) string {
@@ -625,6 +673,7 @@ func merge(in Input, units []Unit, keys []string) (map[string]bool, error) {
 	fmt.Fprint(w, `{"version":1,"kotlinVersion":"`)
 	var body bytes.Buffer
 	first := true
+	spell := scanSpeller(in.ScanPaths)
 	for i := range units {
 		data, err := os.ReadFile(filepath.Join(in.CacheDir, keys[i]+".json"))
 		if err != nil {
@@ -641,9 +690,12 @@ func merge(in Input, units []Unit, keys []string) (map[string]bool, error) {
 		if kotlinVersion == "" {
 			kotlinVersion = facts.KotlinVersion
 		}
+		spelled := make(map[string]string, len(facts.Files))
 		paths := make([]string, 0, len(facts.Files))
 		for p := range facts.Files {
-			paths = append(paths, p)
+			sp := spell(p)
+			spelled[sp] = p
+			paths = append(paths, sp)
 		}
 		sort.Strings(paths)
 		for _, p := range paths {
@@ -658,7 +710,7 @@ func merge(in Input, units []Unit, keys []string) (map[string]bool, error) {
 			key, _ := json.Marshal(p)
 			body.Write(key)
 			_ = body.WriteByte(':')
-			body.Write(facts.Files[p])
+			body.Write(facts.Files[spelled[p]])
 		}
 		for k, v := range facts.Dependencies {
 			deps[k] = v
@@ -818,7 +870,7 @@ func prune(dir string, liveKeys []string) {
 	cutoff := time.Now().Add(-pruneAge)
 	for _, e := range entries {
 		name := e.Name()
-		key := strings.TrimSuffix(strings.TrimSuffix(name, ".json"), ".check")
+		key := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(name, ".json"), ".check"), ".nocheck")
 		if e.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, "worker-") || live[key] {
 			continue
 		}

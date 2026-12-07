@@ -225,7 +225,7 @@ func finishedUnits(cacheDir string, units []Unit, keys []string, requested map[s
 		if shared[projectOf(u.Spec.ID)] {
 			continue
 		}
-		if own := requested[u.Spec.ID]; len(own) > 0 && cached(cacheDir, keys[i], true) {
+		if own := requested[u.Spec.ID]; len(own) > 0 && cached(cacheDir, keys[i], false) && hasCheck(cacheDir, keys[i]) {
 			done = append(done, u)
 			doneKeys = append(doneKeys, keys[i])
 			rechecked = append(rechecked, own...)

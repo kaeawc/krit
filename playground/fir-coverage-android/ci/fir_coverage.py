@@ -21,7 +21,7 @@
         (default 0), or a required check failed. Anything above its threshold is listed as a
         ratchet: raise the threshold in the same pull request.
 
-    fir_coverage.py parity OUT.check.json [--thresholds THRESHOLDS.json] --gradle SARIF --bazel SARIF...
+    fir_coverage.py parity OUT.check.json [--thresholds THRESHOLDS.json] [--allowlist ALLOWLIST.json] --gradle SARIF --bazel SARIF...
         Compare the findings of the Gradle whole-build report (kritCheckAll)
         with those of krit_aspect's per-target reports, keyed by rule ID,
         sample-relative path and line (#1677), and write the findings-parity
@@ -31,6 +31,14 @@
         (sources that have no Bazel target, #1752) are left out and counted
         as gradleOnlyFindings; a Bazel finding under one fails the check
         (listed as bazelInGradleOnly), since the prefix then has a target.
+        Each rule in the check's "requiredRules" must have a finding on both
+        sides (missingRules otherwise), so a custom rule jar that neither
+        build loaded fails the check instead of matching on nothing (#2140).
+        With --allowlist ALLOWLIST.json, a key listed there with its side
+        ("gradle" or "bazel") and a reason is a known difference: it is
+        reported as allowed, not as a mismatch, and an entry that no longer
+        matches fails the check (staleAllowlist). The keys only one side
+        reports are printed.
 
 Coverage is authoritative / (authoritative + gated), where gated counts both
 compile-error and generated-source gating; excluded files (scripts, files
@@ -216,9 +224,9 @@ def report(thresholds_path, paths):
         lines.append(f"| {c['name']} | {'pass' if c['passed'] else 'fail'} | {'yes' if req else 'no'} |")
     print("\n".join(lines))
     for c in checks:
-        for side in ("onlyGradle", "onlyBazel", "bazelInGradleOnly"):
+        for side in ("onlyGradle", "onlyBazel", "bazelInGradleOnly", "missingRules", "staleAllowlist", "allowed"):
             if c.get(side):
-                print(f"\n<details><summary>{c['name']}: {len(c[side])} findings {side}</summary>\n")
+                print(f"\n<details><summary>{c['name']}: {side} ({len(c[side])})</summary>\n")
                 for key in c[side]:
                     print(f"- `{key}`")
                 print("\n</details>")
@@ -269,26 +277,69 @@ def sarif_findings(paths):
     return keys
 
 
-def parity(out_path, gradle_paths, bazel_paths, gradle_only=()):
+def load_allowlist(path):
+    """The allowlist's {(side, key): reason}; every entry needs a side, a key and a reason."""
+    with open(path, encoding="utf-8") as f:
+        entries = json.load(f)["entries"]
+    allowed = {}
+    for entry in entries:
+        side, key, reason = entry.get("side"), entry.get("key"), (entry.get("reason") or "").strip()
+        if side not in ("gradle", "bazel") or not key or not reason:
+            raise ValueError(f"{path}: an entry needs side (gradle or bazel), key and reason: {entry}")
+        allowed[(side, key)] = reason
+    return allowed
+
+
+def parity(out_path, gradle_paths, bazel_paths, gradle_only=(), required_rules=(), allowlist=None):
     def gradle_only_path(key):
         return key[1].startswith(tuple(gradle_only))
+    allowlist = allowlist or {}
     gradle_all = sarif_findings(gradle_paths)
     gradle = {key for key in gradle_all if not gradle_only_path(key)}
     bazel = sarif_findings(bazel_paths)
     bazel_in_gradle_only = {key for key in bazel if gradle_only_path(key)}
     fmt = lambda keys: [f"{rule} {path}:{line}" for rule, path, line in sorted(keys)]
+    only_gradle = fmt(gradle - bazel)
+    only_bazel = fmt(bazel - gradle - bazel_in_gradle_only)
+    allowed = [f"{side}: {key} ({allowlist[(side, key)]})"
+               for side, keys in (("gradle", only_gradle), ("bazel", only_bazel))
+               for key in keys if (side, key) in allowlist]
+    stale = [f"{side}: {key}" for side, key in sorted(allowlist)
+             if key not in (only_gradle if side == "gradle" else only_bazel)]
+    only_gradle = [key for key in only_gradle if ("gradle", key) not in allowlist]
+    only_bazel = [key for key in only_bazel if ("bazel", key) not in allowlist]
+    rules_on = lambda keys: {rule for rule, _, _ in keys}
+    missing_rules = sorted(set(required_rules) - (rules_on(gradle) & rules_on(bazel)))
     result = {
         "name": "findings-parity",
-        "passed": bool(gradle) and gradle == bazel,
+        "passed": bool(gradle) and not (only_gradle or only_bazel or bazel_in_gradle_only or missing_rules or stale),
         "matched": len(gradle & bazel),
-        "onlyGradle": fmt(gradle - bazel),
-        "onlyBazel": fmt(bazel - gradle - bazel_in_gradle_only),
+        "onlyGradle": only_gradle,
+        "onlyBazel": only_bazel,
         "bazelInGradleOnly": fmt(bazel_in_gradle_only),
+        "missingRules": missing_rules,
+        "allowed": allowed,
+        "staleAllowlist": stale,
         "gradleOnlyFindings": len(gradle_all - gradle),
     }
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
     return result
+
+
+def print_parity(result):
+    """Print the check's verdict and every key that keeps the two sides apart."""
+    print(f"findings-parity: {'pass' if result['passed'] else 'FAIL'}, {result['matched']} findings on both sides")
+    for field, label in (
+        ("onlyGradle", "only in Gradle (kritCheckAll)"),
+        ("onlyBazel", "only in Bazel (krit_aspect)"),
+        ("bazelInGradleOnly", "Bazel findings under a gradleOnly prefix"),
+        ("missingRules", "required rules without a finding on both sides"),
+        ("staleAllowlist", "allowlist entries that match no difference"),
+        ("allowed", "allowed differences"),
+    ):
+        for key in result.get(field, []):
+            print(f"  {label}: {key}")
 
 
 def main(argv):
@@ -307,14 +358,20 @@ def main(argv):
     if len(argv) >= 6 and argv[1] == "parity":
         rest = argv[3:]
         gradle_only = ()
+        required_rules = ()
+        allowlist = None
         if len(rest) >= 2 and rest[0] == "--thresholds":
             with open(rest[1], encoding="utf-8") as f:
                 check = json.load(f)["checks"].get("findings-parity", {})
             gradle_only = tuple(check.get("gradleOnly", []))
+            required_rules = tuple(check.get("requiredRules", []))
+            rest = rest[2:]
+        if len(rest) >= 2 and rest[0] == "--allowlist":
+            allowlist = load_allowlist(rest[1])
             rest = rest[2:]
         if len(rest) >= 3 and rest[0] == "--gradle" and "--bazel" in rest[1:]:
             split = rest.index("--bazel", 1)
-            parity(argv[2], rest[1:split], rest[split + 1:], gradle_only)
+            print_parity(parity(argv[2], rest[1:split], rest[split + 1:], gradle_only, required_rules, allowlist))
             return 0
     print(__doc__, file=sys.stderr)
     return 2

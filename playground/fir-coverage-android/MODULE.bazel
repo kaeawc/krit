@@ -161,3 +161,13 @@ maven.install(
     use_starlark_android_rules = True,
 )
 use_repo(maven, "maven")
+
+# krit-rule-api for //rules, the parity check's custom rule jar (Gradle :rules
+# uses the same version). An install of its own: krit-fir provides the API at
+# run time, so it stays out of @maven's resolution.
+maven.install(
+    name = "krit_rule_api_maven",
+    artifacts = ["dev.jasonpearson.krit:krit-rule-api:0.5.0"],
+    repositories = ["https://maven-central.storage-download.googleapis.com/maven2"],
+)
+use_repo(maven, "krit_rule_api_maven")

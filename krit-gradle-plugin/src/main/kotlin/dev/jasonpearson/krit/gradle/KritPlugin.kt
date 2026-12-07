@@ -1334,23 +1334,35 @@ class KritPlugin : Plugin<Project> {
         val generators = generatorDependencies(project, specs, variantSources)
         if (extension.exportGenerated.get()) export.configure { dependsOn(generators) }
         // Published for the root kritCheckAll (KritAggregatePlugin), which resolves every
-        // project's model through a project dependency. The primary artifact is built by the
-        // export alone. A secondary variant, `krit.generated=true`, is the same file built by
+        // project's model through a project dependency. Every variant carries the same file.
+        // `krit.generated=false` is built by the export alone. `krit.generated=true` is built by
         // the generators too: kritCheckAll selects it when its own FIR is on, so it runs them
         // before FIR compiles the roots the model lists (#1686), and a Go-only aggregate scan
-        // runs none. The choice is the consumer's, and nothing crosses projects.
+        // runs none. `krit.order=true` is what other projects' checks wait for
+        // (wireDependencyModels): the export when this project's exportModel is on, and nothing
+        // otherwise. The choice is the consumer's, and nothing crosses projects. Each consumer
+        // requests one of the two attributes, so the variant that has it matches more of the
+        // request than the others and is selected.
         project.configurations.create(KRIT_MODEL_ELEMENTS) {
             isCanBeConsumed = true
             isCanBeResolved = false
             attributes.attribute(Category.CATEGORY_ATTRIBUTE,
                 project.objects.named(Category::class.java, KRIT_GRADLE_MODEL_CATEGORY))
-            attributes.attribute(KRIT_GENERATED_ATTRIBUTE, false)
-            outgoing.artifact(export.flatMap { it.outputFile })
             // An artifact's builtBy resolves no task names, so names become task providers.
             val generatorTasks = generators.map { if (it is String) project.tasks.named(it) else it }
+            outgoing.variants.create("plain") {
+                attributes.attribute(KRIT_GENERATED_ATTRIBUTE, false)
+                artifact(export.flatMap { it.outputFile })
+            }
             outgoing.variants.create("generated") {
                 attributes.attribute(KRIT_GENERATED_ATTRIBUTE, true)
                 artifact(export.flatMap { it.outputFile }) { builtBy(generatorTasks) }
+            }
+            outgoing.variants.create("order") {
+                attributes.attribute(KRIT_ORDER_ATTRIBUTE, true)
+                artifact(File(rootPath, ".krit/gradle-model/${fileName}.json")) {
+                    builtBy(extension.exportModel.map { enabled -> if (enabled) listOf(export) else emptyList() })
+                }
             }
         }
         // FIR compiles the model's generated roots, so they must exist when it runs: with FIR on,
@@ -1409,6 +1421,75 @@ class KritPlugin : Plugin<Project> {
             })
         }
         wireBuiltDependencies(project, extension, specs)
+        wireDependencyModels(project, extension, specs)
+    }
+
+    /**
+     * A dependency's identity is its build-tree path: an included build's `:lib` is not this
+     * build's `:lib` (Gradle 8.2+; older Gradle falls back to the build identifier).
+     */
+    private fun sameBuildFilter(project: Project): (ProjectComponentIdentifier) -> Boolean {
+        val buildPrefix = runCatching { project.buildTreePath.removeSuffix(project.path) }.getOrDefault("")
+        return { id ->
+            runCatching {
+                id.buildTreePath == if (id.projectPath == ":") buildPrefix.ifEmpty { ":" } else buildPrefix + id.projectPath
+            }.getOrElse { inCurrentBuild(id) }
+        }
+    }
+
+    /** Without `buildTreePath` (Gradle < 8.2) the build identifier still tells included builds apart. */
+    private fun inCurrentBuild(id: ProjectComponentIdentifier): Boolean =
+        runCatching {
+            // Reflection: `getBuild()` is gone from newer Gradle APIs this plugin compiles against.
+            val build = id.javaClass.getMethod("getBuild").invoke(id)
+            build.javaClass.getMethod("isCurrentBuild").invoke(build) as Boolean
+        }.getOrDefault(true)
+
+    /**
+     * Every check task and `kritBaseline` of this project run after the `kritExportModel` of each
+     * project in the exported source sets' compile classpaths, transitive ones included, and of a
+     * `com.android.test` module's tested app. krit reads every model file in the model directory
+     * and compiles the dependency projects' sources those models list, so a cold `kritCheck` that
+     * scanned before they were written compiled this project without them (#2140).
+     *
+     * The projects come from the classpaths' resolved graphs, which list no file dependencies, so
+     * a KMP test compilation's own main outputs are not built (#1752). A dedicated configuration
+     * that requests only the model category then selects each one's [KRIT_MODEL_ELEMENTS], so an
+     * Android project's variant attributes cannot make the selection ambiguous, and its
+     * [KRIT_ORDER_ATTRIBUTE] artifact. That artifact is built by the upstream export when the
+     * upstream project's `exportModel` is on, and by nothing otherwise. No upstream compile task is added, though an upstream export with
+     * `exportGenerated = true` runs its generators. The view is lenient because a project without
+     * the krit plugin has no model.
+     */
+    private fun wireDependencyModels(project: Project, extension: KritExtension, specs: List<ModelSpec>) {
+        val self = project.path
+        val sameBuild = sameBuildFilter(project)
+        val upstream = project.configurations.create(KRIT_DEPENDENCY_MODELS) {
+            isCanBeConsumed = false
+            isCanBeResolved = true
+            description = "Dependency projects whose kritExportModel this project's checks run after."
+            attributes.attribute(Category.CATEGORY_ATTRIBUTE,
+                project.objects.named(Category::class.java, KRIT_GRADLE_MODEL_CATEGORY))
+            dependencies.addAllLater(project.provider {
+                val paths = specs.flatMap { spec ->
+                    spec.configuration.incoming.resolutionResult.allComponents
+                        .mapNotNull { it.id as? ProjectComponentIdentifier }
+                        .filter { sameBuild(it) && it.projectPath != self }
+                        .map { it.projectPath } + spec.extraProjectDeps
+                }.distinct().sorted()
+                paths.map { project.dependencies.project(mapOf("path" to it)) }
+            })
+        }
+        val models = upstream.incoming.artifactView {
+            lenient(true)
+            attributes { attribute(KRIT_ORDER_ATTRIBUTE, true) }
+        }.files
+        project.tasks.withType(KritCheckTask::class.java).configureEach {
+            dependsOn(extension.exportModel.map { enabled -> if (enabled) models else emptyList() })
+        }
+        project.tasks.withType(KritBaselineTask::class.java).configureEach {
+            dependsOn(extension.exportModel.map { enabled -> if (enabled) models else emptyList() })
+        }
     }
 
     /**
@@ -1421,13 +1502,8 @@ class KritPlugin : Plugin<Project> {
      */
     private fun wireBuiltDependencies(project: Project, extension: KritExtension, specs: List<ModelSpec>) {
         val enabled = extension.firOptions.useBuiltDependencies
-        // A dependency's identity is its build-tree path: an included build's `:lib` is not
-        // this build's `:lib` (Gradle 8.2+; older Gradle falls back to the project path).
-        val buildPrefix = runCatching { project.buildTreePath.removeSuffix(project.path) }.getOrDefault("")
         val self = project.path
-        fun sameBuild(id: ProjectComponentIdentifier): Boolean = runCatching {
-            id.buildTreePath == if (id.projectPath == ":") buildPrefix.ifEmpty { ":" } else buildPrefix + id.projectPath
-        }.getOrDefault(true)
+        val sameBuild = sameBuildFilter(project)
         val views = specs.map { spec ->
             spec.configuration.incoming.artifactView {
                 if (spec.platform == "android") {
@@ -1632,12 +1708,22 @@ class KritPlugin : Plugin<Project> {
         /** Consumable configuration that publishes the project's exported model. */
         const val KRIT_MODEL_ELEMENTS = "kritModelElements"
 
+        /** Resolvable configuration of the projects whose model exports this project's checks run after. */
+        const val KRIT_DEPENDENCY_MODELS = "kritDependencyModels"
+
         /**
          * Marks the [KRIT_MODEL_ELEMENTS] artifact that is built by the project's generated-source
          * producers as well as its model export (`true`), against the export alone (`false`).
          */
         val KRIT_GENERATED_ATTRIBUTE: org.gradle.api.attributes.Attribute<Boolean> =
             org.gradle.api.attributes.Attribute.of("dev.jasonpearson.krit.generated", Boolean::class.javaObjectType)
+
+        /**
+         * Marks the [KRIT_MODEL_ELEMENTS] artifact that dependent projects' checks run after: built
+         * by the project's `kritExportModel` when its `exportModel` is on, and by nothing otherwise.
+         */
+        val KRIT_ORDER_ATTRIBUTE: org.gradle.api.attributes.Attribute<Boolean> =
+            org.gradle.api.attributes.Attribute.of("dev.jasonpearson.krit.order", Boolean::class.javaObjectType)
 
         internal const val BINARY_RESOLVER_SERVICE = "kritBinaryResolver"
 

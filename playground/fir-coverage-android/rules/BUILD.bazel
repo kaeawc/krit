@@ -1,0 +1,18 @@
+load("@krit//:defs.bzl", "krit_rules_library")
+
+# The parity check's custom rule jar (#2140), from the same sources as Gradle
+# :rules. The FIR coverage workflow passes it to krit_aspect with
+# --@krit//:custom_rules=//rules.
+krit_rules_library(
+    name = "rules",
+    srcs = glob(["src/main/kotlin/**/*.kt"]),
+    rules = ["dev.krit.firsample.rules.ParityMarkerRule"],
+    sdk_version = "0.5.0",
+    vendor_id = "firsample",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@krit_rule_api_maven//:dev_jasonpearson_krit_krit_rule_api",
+        # The PSI types of KritFile.ktFile; neverlink, so not in the jar.
+        "@rules_kotlin//kotlin/compiler:kotlin-compiler",
+    ],
+)

@@ -17,6 +17,7 @@ Each module covers a case that has broken FIR coverage before:
 | `:app` | `//app` | `com.android.application` with view binding (Bazel: generated into a `.srcjar` by `tools/viewbinding`), and Kotlin calling same-module Java | #1574, #1626 |
 | `:app` tests | none (Gradle only) | `src/test`, a unit test using the app's `R`, which FIR compiles against the debug variant's R jar (an application's unit tests have no R class of their own). `src/androidTest`, an instrumented test using its own `dev.krit.firsample.app.test.R` from `src/androidTest/res`, which FIR compiles against the androidTest component's R jar. Per-project `kritCheck` reads `src/main` and `src/test` only (its default `advanced.source`), so it counts one file fewer than `kritCheckAll` | #1724 |
 | `:benchmark` | `//benchmark` | `com.android.test` module targeting `:app` | #1572 |
+| `:rules` | `//rules` | The parity check's Kotlin custom rule jar, from one source: `dev.jasonpearson.krit.custom`'s `kritRuleJar` on Gradle (loaded by the root's `kritCustomRules`), `krit_rules_library` on Bazel (passed to `krit_aspect` as `--@krit//:custom_rules=//rules`). Both compile against krit-rule-api 0.5.0 from Maven Central. Gradle analyzes `:rules` like the other projects; Bazel does not (`krit_rules_library` tags it `no-krit`) | #2140 |
 | `:shared` | none (Gradle only) | Kotlin Multiplatform library: `jvm()` and an Android target from `com.android.kotlin.multiplatform.library` (AGP 9's KMP Android plugin; `com.android.library` cannot share a module with KMP there), an `expect`/`actual` pair and a `commonTest` test, SQLDelight in `commonMain` (its generated code used from `commonMain`), KSP (Moshi codegen) on both targets | #1752 |
 
 Versions: AGP 9.5.3 (built-in Kotlin), Kotlin 2.4.21, KSP 2.3.14, Wire 7.2.2,
@@ -36,7 +37,7 @@ the same library versions.
 | `gradle-up-to-date` | That second `kritCheckAll` is up to date: krit does not run. |
 | `bazel-action-cache` | A second `bazel build //...` runs no actions. |
 | `bazel-krit_aspect-cache` | After `bazel clean`, every Krit action of a second aspect build is a disk-cache hit. |
-| `findings-parity` | `kritCheckAll`'s SARIF and `krit_aspect`'s per-target SARIFs report the same findings, keyed by rule, sample-relative path and line, and at least one (#1677). `app/.../ParityProbe.kt` holds known findings: two from source alone, and a safe call and Elvis that rest on `:model`'s types, so FIR must resolve the full classpath on both sides. The report lists the keys only one side has. Sources with no Bazel target (`gradleOnly` in `ci/fir-coverage-thresholds.json`: `:shared`, which `.bazelignore` leaves out, and `:app`'s test sources) are not compared: the report counts the Gradle findings there, and a Bazel finding there fails the check, since that path then has a Bazel target. |
+| `findings-parity` | `kritCheckAll`'s SARIF and `krit_aspect`'s per-target SARIFs report the same findings, keyed by rule, sample-relative path and line, and at least one (#1677). `app/.../ParityProbe.kt` holds known findings: two from source alone, and a safe call and Elvis that rest on `:model`'s types, so FIR must resolve the full classpath on both sides. The report lists the keys only one side has. Sources with no Bazel target (`gradleOnly` in `ci/fir-coverage-thresholds.json`: `:shared`, which `.bazelignore` leaves out, `:app`'s test sources, and `rules/`, whose `krit_rules_library` is tagged `no-krit`) are not compared: the report counts the Gradle findings there, and a Bazel finding there fails the check, since that path then has a Bazel target. Both runs load the custom rule jar from `rules/`, and each rule in `requiredRules` (`firsample.ParityMarker`, which flags `ParityProbe.kt`'s marker line) must have a finding on both sides, so a jar that neither run loaded fails the check (#2140). The check is required: any finding only one side reports fails the `report` job, unless `ci/findings-parity-allowlist.json` lists it with its side and a reason; an entry that no longer matches fails it too. |
 
 The Gradle runs use `ci/krit-verbose.sh` as the krit binary. The plugin runs
 krit with `-q`; the wrapper runs it with `-v` instead, to capture the `FIR verdict`
@@ -75,6 +76,25 @@ bazel build //...
 bazel test //:krit_test
 bazel build //... --aspects=@krit//:defs.bzl%krit_aspect --output_groups=krit --@krit//:config=//:krit.yml
 ```
+
+### Findings parity
+
+`scripts/fir-coverage-parity.sh` runs the `findings-parity` check: `kritCheckAll`
+and `krit_aspect`, both with the custom rule jar and `krit.yml`, then the
+comparison, printing every finding only one side reports. It needs
+`.krit-bin/dist/krit` and `.krit-bin/dist/krit-fir.jar` as above. From the
+repository root:
+
+```bash
+scripts/fir-coverage-parity.sh /tmp/fir-parity
+# Compare reports you already have, e.g. a workflow run's artifacts:
+scripts/fir-coverage-parity.sh --compare gradle-kritCheckAll.sarif bazel-sarif/
+```
+
+A difference that is understood and not a bug goes in
+`ci/findings-parity-allowlist.json`, one entry per key with `side`
+(`gradle` or `bazel`) and `reason`. `python3 -m unittest discover -s playground/fir-coverage-android/ci`
+tests the comparison.
 
 Use `--no-daemon` (or stop `krit serve`) when you change `KRIT_FIR_JAR`: a
 running project daemon keeps the environment it started with.

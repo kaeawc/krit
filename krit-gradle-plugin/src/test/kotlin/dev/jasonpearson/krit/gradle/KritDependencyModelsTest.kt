@@ -4,6 +4,7 @@ import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -65,6 +66,38 @@ class KritDependencyModelsTest {
         .withArguments(*args, "--offline", "--stacktrace")
         .build()
 
+    /** Runs with the test sources' fake Android and KMP plugins on the plugin classpath. */
+    private fun runWithFakes(root: File, vararg args: String): BuildResult {
+        val runner = GradleRunner.create().withPluginClasspath()
+        val classes = File(FakeAndroidPlugin::class.java.protectionDomain.codeSource.location.toURI())
+        val resources = File(requireNotNull(FakeAndroidPlugin::class.java.classLoader
+            .getResource("META-INF/gradle-plugins/com.android.library.properties")).toURI()).parentFile.parentFile.parentFile
+        return runner.withProjectDir(root)
+            .withPluginClasspath(runner.pluginClasspath + listOf(classes, resources))
+            .withEnvironment(System.getenv() - "KRIT_FIR_JAR")
+            .withArguments(*args, "--offline", "--stacktrace")
+            .build()
+    }
+
+    private fun scheduled(result: BuildResult): List<String> =
+        result.output.lines().filter { it.endsWith(" SKIPPED") }.map { it.removeSuffix(" SKIPPED") }
+
+    private fun multiProject(name: String, vararg projects: Pair<String, String>): File {
+        val root = File(directory, name).also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText(
+            "rootProject.name = \"$name\"\ninclude(${projects.joinToString { "\"${it.first}\"" }})\n"
+        )
+        File(root, "gradle.properties").writeText("org.gradle.vfs.watch=false\n")
+        File(root, "build.gradle.kts").writeText("")
+        projects.forEach { (project, script) ->
+            val dir = File(root, project).also { it.mkdirs() }
+            File(dir, "build.gradle.kts").writeText(script)
+            File(dir, "android.jar").writeBytes(byteArrayOf())
+            File(dir, "libs/local.jar").also { it.parentFile.mkdirs() }.writeBytes(byteArrayOf())
+        }
+        return root
+    }
+
     @Test
     fun `a project's check exports its dependency projects' models first`() {
         val root = fixture()
@@ -98,5 +131,73 @@ class KritDependencyModelsTest {
         val second = run(root, *args)
         assertTrue(second.output.contains("Reusing configuration cache"), second.output)
         assertEquals(TaskOutcome.UP_TO_DATE, second.task(":leaf:kritCheck")?.outcome, second.output)
+    }
+
+    @Test
+    fun `kritBaseline exports its dependency projects' models first`() {
+        val result = run(fixture(), ":leaf:kritBaseline", "--dry-run")
+        val tasks = scheduled(result)
+        assertTrue(":mid:kritExportModel" in tasks && ":core:kritExportModel" in tasks, result.output)
+    }
+
+    @Test
+    fun `an upstream project's exportModel false is not overridden`() {
+        val root = fixture()
+        File(root, "mid/build.gradle.kts").appendText("krit { exportModel = false }\n")
+        val tasks = scheduled(run(root, ":leaf:kritCheck", "--dry-run"))
+        assertFalse(":mid:kritExportModel" in tasks, tasks.toString())
+        assertTrue(":core:kritExportModel" in tasks, tasks.toString())
+    }
+
+    // KGP puts a KMP test compilation's main outputs on its classpath as a file dependency built by
+    // compileKotlinJvm; waiting for the dependency models must not build it (#1752).
+    @Test
+    fun `a KMP check compiles neither its own main code nor upstream code`() {
+        val kmp = "plugins { id(\"org.jetbrains.kotlin.multiplatform\"); id(\"dev.jasonpearson.krit\") }\n"
+        val root = multiProject("kmp-chain",
+            "lib" to kmp,
+            "app" to kmp + "dependencies { add(\"jvmMainCompileClasspath\", project(\":lib\")); " +
+                "add(\"jvmTestCompileClasspath\", project(\":lib\")) }\n")
+        val result = runWithFakes(root, ":app:kritCheck", "--dry-run", "-PfakeOwnOutputs", "-PfakeListedJar")
+        val tasks = scheduled(result)
+        assertTrue(":lib:kritExportModel" in tasks, result.output)
+        assertEquals(emptyList<String>(), tasks.filter { it.substringAfterLast(':').startsWith("compile") },
+            result.output)
+    }
+
+    // A com.android.test module compiles against its tested app through android.targetProjectPath,
+    // not a project dependency on its compile classpath.
+    @Test
+    fun `a com android test module's check exports the tested app's model first`() {
+        val root = multiProject("android-test",
+            "app" to "plugins { id(\"com.android.application\"); id(\"dev.jasonpearson.krit\") }\n",
+            "benchmark" to "plugins { id(\"com.android.test\"); id(\"dev.jasonpearson.krit\") }\n")
+        val result = runWithFakes(root, ":benchmark:kritCheck", "--dry-run",
+            "-PfakeTestModules=benchmark", "-PfakeTargetProjectPath=:app")
+        assertTrue(":app:kritExportModel" in scheduled(result), result.output)
+    }
+
+    // AGP's variants carry build-type and usage attributes the krit model variant does not, so
+    // reselecting the model from an Android compile classpath could be ambiguous and, being
+    // lenient, drop the wait without a word.
+    @Test
+    fun `an Android check waits for an Android dependency's model despite AGP's variant attributes`() {
+        val attributes = """
+            val buildType = Attribute.of("com.android.build.api.attributes.BuildTypeAttr", String::class.java)
+            fun AttributeContainer.agp(type: String) {
+                attribute(buildType, type)
+                attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage::class.java, Usage.JAVA_API))
+            }
+        """.trimIndent()
+        val header = "import org.gradle.api.attributes.AttributeContainer\n" +
+            "plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n$attributes\n"
+        val root = multiProject("android-chain",
+            "lib" to header + listOf("debug", "release").joinToString("") { type ->
+                "configurations.create(\"${type}ApiElements\") { isCanBeConsumed = true; isCanBeResolved = false; attributes.agp(\"$type\") }\n"
+            },
+            "app" to header + "configurations.named(\"debugCompileClasspath\") { attributes.agp(\"debug\") }\n" +
+                "dependencies { add(\"debugCompileClasspath\", project(\":lib\")) }\n")
+        val result = runWithFakes(root, ":app:kritCheck", "--dry-run")
+        assertTrue(":lib:kritExportModel" in scheduled(result), result.output)
     }
 }

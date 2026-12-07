@@ -156,7 +156,7 @@ func TestModuleSpecsFromModelKeepSettingsPerSourceSet(t *testing.T) {
 	}
 	write("lib.json", fmt.Sprintf(`{"schema":2,"projects":[{"path":":lib","dir":%q,"sourceSets":[
 		{"name":"main","kind":"main","platform":"jvm","sourceDirs":["/lib/src"],"jvmTarget":"11",
-		 "kotlin":{"languageVersion":"2.1","apiVersion":"2.1","optIn":["lib.Only"],"freeCompilerArgs":["-Xcontext-receivers","-Xplugin=/evil.jar","-Xfriend-paths=/x"]}},
+		 "kotlin":{"languageVersion":"2.1","apiVersion":"2.1","optIn":["lib.Only"],"freeCompilerArgs":["-Xcontext-parameters","-Xplugin=/evil.jar","-Xfriend-paths=/x"]}},
 		{"name":"test","kind":"test","platform":"jvm","sourceDirs":["/lib/test"],
 		 "kotlin":{"languageVersion":"2.1","apiVersion":"2.1"}}]}]}`, root))
 	write("app.json", fmt.Sprintf(`{"schema":2,"projects":[{"path":":app","dir":%q,"sourceSets":[
@@ -175,7 +175,7 @@ func TestModuleSpecsFromModelKeepSettingsPerSourceSet(t *testing.T) {
 	if len(by) != 4 {
 		t.Fatalf("specs = %+v", specs)
 	}
-	if got := by[":lib:main"].CompilerArgs; !reflect.DeepEqual(got, []string{"-language-version=2.1", "-api-version=2.1", "-opt-in=lib.Only", "-Xcontext-receivers"}) {
+	if got := by[":lib:main"].CompilerArgs; !reflect.DeepEqual(got, []string{"-language-version=2.1", "-api-version=2.1", "-opt-in=lib.Only", "-Xcontext-parameters"}) {
 		t.Fatalf("lib main args = %v", got)
 	}
 	if got := by[":app:main"].CompilerArgs; !reflect.DeepEqual(got, []string{"-language-version=2.0", "-api-version=2.0", "-Xwhen-guards"}) {

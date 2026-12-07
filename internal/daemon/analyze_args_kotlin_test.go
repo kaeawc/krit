@@ -18,7 +18,7 @@ func TestAnalyzeProjectArgsKotlinSettingsWire(t *testing.T) {
 	}
 	in := AnalyzeProjectArgs{OracleKotlin: gradlemodel.KotlinSettings{
 		LanguageVersion: "1.9", APIVersion: "1.8", OptIns: []string{"a.A"}, Progressive: true,
-		Flags: []string{"-Xcontext-receivers"}, Notes: []string{"note"}, Rejected: []string{"-Werror (x)"},
+		Flags: []string{"-Xcontext-parameters"}, Notes: []string{"note"}, Rejected: []string{"-Werror (x)"},
 	}}
 	data, err := json.Marshal(in)
 	if err != nil {

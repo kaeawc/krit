@@ -1506,13 +1506,7 @@ class AnalysisSession(
             val (outcome, checked) =
                 if (narrowed == null) session.analyzeFull(sources) to null else session.analyzeWithCheck(sources, narrowed)
             val declined = narrowed?.takeIf { check != null && checked == null }?.let(session::riderCheckDeclined)
-            val noCheck = when {
-                check == null || checked != null -> null
-                narrowed == null ->
-                    "none of the ${check.request.files.size} requested files is among its ${own.size} sources " +
-                        "(first: ${own.first()})"
-                else -> declined ?: "its shared compile fell back to the oracle alone"
-            }
+            val noCheck = noCheckReason(check, checked, narrowed, declined, own)
             // A fallback may not repeat, so krit retries it; the other reasons do repeat for the same key.
             val retry = check != null && checked == null && narrowed != null && declined == null
             if (context.isEmpty()) return ModuleFacts(outcome, checked, noCheck, retry)
@@ -1528,6 +1522,21 @@ class AnalysisSession(
         } finally {
             session.dispose()
         }
+    }
+
+    /** Why a module asked to run a check has no response; null when it has one or none was asked for. */
+    private fun noCheckReason(
+        check: ModuleCheckIndex?,
+        checked: BatchResult?,
+        narrowed: CheckRequest?,
+        declined: String?,
+        own: List<String>,
+    ): String? = when {
+        check == null || checked != null -> null
+        narrowed == null ->
+            "none of the ${check.request.files.size} requested files is among its ${own.size} sources " +
+                "(first: ${own.first()})"
+        else -> declined ?: "its shared compile fell back to the oracle alone"
     }
 
     /**

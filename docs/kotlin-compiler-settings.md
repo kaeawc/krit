@@ -588,10 +588,10 @@ uses a temporary directory instead.
 
 | Value | Compile |
 |---|---|
-| unset | Scanned source sets together; the source sets holding a file gated on a cross-source-set duplicate declaration are rechecked one source set at a time. |
+| unset or `0` | Scanned source sets together; the source sets holding a file gated on a cross-source-set duplicate declaration are rechecked one source set at a time. |
 | `merged` | Scanned source sets together, with no recheck. |
 | `isolate` | Every scanned source set on its own, when a project has several scanned sets and every set has its full dependency context; otherwise the default. |
-| a number or `auto` | Module sharding (see [module sharding](module-sharding.md)). |
+| a number above 0, or `auto` | Module sharding (see [module sharding](module-sharding.md)). |
 | `groups` | One unit per settings group, with `--fir` (see [settings-group shards](#settings-group-shards-krit_module_shardsgroups)); otherwise the default. |
 
 Compiling every set on its own is not the default because it costs much more

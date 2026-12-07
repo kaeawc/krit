@@ -592,9 +592,12 @@ func (s *Server) handleDidChange(req *Request) {
 			}
 			s.docsMu.Unlock()
 			if currentDoc != nil {
+				idx := s.oracleIndex()
 				s.OracleRefresh(uri, content)
 				s.docsMu.Lock()
-				if bytes.Equal(currentDoc.Content, content) {
+				// A refresh with no index, or against one since replaced, did not
+				// update the records rename reads; installing an index refreshes it.
+				if idx != nil && s.oracleIndex() == idx && bytes.Equal(currentDoc.Content, content) {
 					currentDoc.oracleStale = false
 					currentDoc.oracleRefreshed = true
 				}

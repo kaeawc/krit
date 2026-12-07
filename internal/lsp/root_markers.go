@@ -32,6 +32,9 @@ func (s *Server) registerRootMarkerWatchers() {
 		watchers = append(watchers, FileSystemWatcher{GlobPattern: "**/" + name})
 	}
 	watchers = append(watchers, FileSystemWatcher{GlobPattern: bazelModelGlob})
+	for _, ext := range oracleSourceExts {
+		watchers = append(watchers, FileSystemWatcher{GlobPattern: "**/*" + ext})
+	}
 	jsonrpc.WriteMessage(s.writer, &s.mu, struct {
 		JSONRPC string             `json:"jsonrpc"`
 		ID      string             `json:"id"`
@@ -60,11 +63,15 @@ func (s *Server) handleDidChangeWatchedFiles(req *Request) {
 	markers := projectroot.MarkerNames()
 	dirs := map[string]bool{}
 	bazelChanged := false
+	var sources []string
 	for _, change := range params.Changes {
 		path := uriToPath(change.URI)
 		name := filepath.Base(path)
 		if isBazelModelInput(path) {
 			bazelChanged = true
+		}
+		if slices.Contains(oracleSourceExts, filepath.Ext(path)) {
+			sources = append(sources, path)
 		}
 		if !slices.Contains(markers, name) {
 			continue
@@ -75,6 +82,7 @@ func (s *Server) handleDidChangeWatchedFiles(req *Request) {
 		}
 		dirs[filepath.Dir(path)] = true
 	}
+	s.dropChangedSources(sources)
 	if len(dirs) > 0 {
 		s.logInfo("didChangeWatchedFiles: root markers changed in %d directories", len(dirs))
 		s.rootsChanged(dirs)
@@ -82,6 +90,22 @@ func (s *Server) handleDidChangeWatchedFiles(req *Request) {
 	if bazelChanged {
 		s.refreshBazelModel()
 	}
+}
+
+// oracleSourceExts are the extensions of files the oracle indexes.
+var oracleSourceExts = []string{".kt", ".kts", ".java"}
+
+// dropChangedSources removes the oracle records of files changed outside the
+// server's view, since their recorded positions may name other code now.
+func (s *Server) dropChangedSources(paths []string) {
+	idx := s.oracleIndex()
+	if idx == nil || len(paths) == 0 {
+		return
+	}
+	for _, path := range paths {
+		idx.RemoveFile(path)
+	}
+	s.logInfo("didChangeWatchedFiles: dropped oracle records of %d changed sources", len(paths))
 }
 
 // noticeSavedConfig rebuilds the analyzer of a root whose krit.yml was saved,

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -290,8 +291,8 @@ func TestRenameMethodRefusesBufferEditedSinceIndexing(t *testing.T) {
 	})
 	server.handleDidChange(&Request{JSONRPC: "2.0", Method: "textDocument/didChange", Params: params})
 	rpcErr := renameFromUse(t, server)
-	if rpcErr == nil || !strings.Contains(rpcErr.Message, renameOtherPath+":6") || !strings.Contains(rpcErr.Message, "save") {
-		t.Fatalf("want a save-and-wait refusal naming %s:6, got %+v", renameOtherPath, rpcErr)
+	if rpcErr == nil || !strings.Contains(rpcErr.Message, renameOtherPath+":6") || !strings.Contains(rpcErr.Message, "wait a moment") {
+		t.Fatalf("want a wait-and-retry refusal naming %s:6, got %+v", renameOtherPath, rpcErr)
 	}
 }
 
@@ -304,8 +305,8 @@ func TestRenameMethodRefusesOpenBufferThatDiffersFromIndexedDisk(t *testing.T) {
 	server := renameOtherServer(t, path, indexed, "repo.load()")
 	uri := pathToURI(path)
 	server.docs[uri] = &Document{URI: uri, Content: []byte(renameOtherDecl + "    reap.load()\n    repo.load()\n}\n")}
-	if rpcErr := renameFromUse(t, server); rpcErr == nil || !strings.Contains(rpcErr.Message, "save") {
-		t.Fatalf("want a save-and-wait refusal, got %+v", rpcErr)
+	if rpcErr := renameFromUse(t, server); rpcErr == nil || !strings.Contains(rpcErr.Message, "wait a moment") {
+		t.Fatalf("want a wait-and-retry refusal, got %+v", rpcErr)
 	}
 }
 
@@ -320,8 +321,8 @@ func TestRenameMethodRefusesDiskFileChangedAfterIndexing(t *testing.T) {
 	if err := os.Chtimes(path, later, later); err != nil {
 		t.Fatal(err)
 	}
-	if rpcErr := renameFromUse(t, server); rpcErr == nil || !strings.Contains(rpcErr.Message, "save") {
-		t.Fatalf("want a save-and-wait refusal, got %+v", rpcErr)
+	if rpcErr := renameFromUse(t, server); rpcErr == nil || !strings.Contains(rpcErr.Message, "reports the change") {
+		t.Fatalf("want a disk-change refusal, got %+v", rpcErr)
 	}
 }
 
@@ -403,5 +404,110 @@ func TestRenameMethodRefusesCallsItCannotEdit(t *testing.T) {
 				t.Fatalf("want the rename refused naming %s:6, got %+v", renameOtherPath, rpcErr)
 			}
 		})
+	}
+}
+
+// An edit made while the startup index builds is refreshed against the index
+// once it is installed, so its disk-based records never name the wrong call.
+func TestRenameMethodIgnoresRefreshThatRanBeforeIndexInstalled(t *testing.T) {
+	old := oracleDebounceDelay
+	oracleDebounceDelay = 20 * time.Millisecond
+	defer func() { oracleDebounceDelay = old }()
+	indexed := renameOtherDecl + "    repo.load()\n}\n"
+	exprs := map[string]*oracle.ExpressionType{}
+	key, et := firCallKey(t, indexed, "repo.load()", 0, "repo.load()", "com.beta.Repository.load")
+	exprs[key] = et
+	server := &Server{docs: make(map[string]*Document), fir: newFIRDiagnostics()}
+	server.OracleRefresh = func(uri string, _ []byte) {
+		if idx := server.oracleIndex(); idx != nil {
+			idx.RemoveFile(uriToPath(uri))
+		}
+	}
+	server.docs[renameOtherURI] = &Document{URI: renameOtherURI, Content: []byte(indexed)}
+	current := renameOtherDecl + "    reap.load()\n    repo.load()\n}\n"
+	params, _ := json.Marshal(DidChangeTextDocumentParams{
+		TextDocument:   VersionedTextDocumentIdentifier{URI: renameOtherURI, Version: 2},
+		ContentChanges: []TextDocumentContentChangeEvent{{Text: current}},
+	})
+	server.handleDidChange(&Request{JSONRPC: "2.0", Method: "textDocument/didChange", Params: params})
+	// The refresh runs while no index is installed.
+	time.Sleep(200 * time.Millisecond)
+	server.SetOracleIndex(buildSameNameFixture(map[string]*oracle.File{
+		"/tmp/proj/app/Use.kt": {Package: "com.app", Expressions: renameUseExpressions(t)},
+		renameOtherPath:        {Package: "com.app", Expressions: exprs},
+	}))
+	rpcErr := renameFromUse(t, server)
+	if rpcErr != nil {
+		return
+	}
+	edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
+	got := applyEdits(t, current, edit.Changes[renameOtherURI])
+	if strings.Contains(got, "reap.fetch()") {
+		t.Fatalf("renamed the wrong call: %q", got)
+	}
+}
+
+// An edit made before the refresh hook exists is refreshed when an index is
+// installed, so the buffer is not refused until the next keystroke.
+func TestInstallingIndexRefreshesBuffersEditedBeforeHook(t *testing.T) {
+	indexed := renameOtherDecl + "    repo.load()\n}\n"
+	server := &Server{docs: make(map[string]*Document), fir: newFIRDiagnostics()}
+	server.docs[renameOtherURI] = &Document{URI: renameOtherURI, Content: []byte(indexed)}
+	current := renameOtherDecl + "    reap.load()\n    repo.load()\n}\n"
+	params, _ := json.Marshal(DidChangeTextDocumentParams{
+		TextDocument:   VersionedTextDocumentIdentifier{URI: renameOtherURI, Version: 2},
+		ContentChanges: []TextDocumentContentChangeEvent{{Text: current}},
+	})
+	server.handleDidChange(&Request{JSONRPC: "2.0", Method: "textDocument/didChange", Params: params})
+	var refreshed []string
+	server.OracleRefresh = func(uri string, _ []byte) {
+		refreshed = append(refreshed, uri)
+		if idx := server.oracleIndex(); idx != nil {
+			idx.RemoveFile(uriToPath(uri))
+		}
+	}
+	exprs := map[string]*oracle.ExpressionType{}
+	key, et := firCallKey(t, indexed, "repo.load()", 0, "repo.load()", "com.beta.Repository.load")
+	exprs[key] = et
+	server.SetOracleIndex(buildSameNameFixture(map[string]*oracle.File{
+		"/tmp/proj/app/Use.kt": {Package: "com.app", Expressions: renameUseExpressions(t)},
+		renameOtherPath:        {Package: "com.app", Expressions: exprs},
+	}))
+	if len(refreshed) != 1 || refreshed[0] != renameOtherURI {
+		t.Fatalf("refreshed %v, want [%s]", refreshed, renameOtherURI)
+	}
+	doc := server.docs[renameOtherURI]
+	if doc.oracleStale || !doc.oracleRefreshed {
+		t.Fatalf("stale=%v refreshed=%v, want a fresh buffer", doc.oracleStale, doc.oracleRefreshed)
+	}
+	if rpcErr := renameFromUse(t, server); rpcErr != nil {
+		t.Fatalf("rename refused after the index refreshed the buffer: %+v", rpcErr)
+	}
+}
+
+// A file changed outside the editor is refused until the client reports the
+// change, which drops the file's records.
+func TestRenameMethodRefusesDiskChangeUntilWatchedFileEvent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Other.kt")
+	src := renameOtherDecl + "    repo.load()\n}\n"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := renameOtherServer(t, path, src, "repo.load()")
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	rpcErr := renameFromUse(t, server)
+	if rpcErr == nil || !strings.Contains(rpcErr.Message, "reports the change") {
+		t.Fatalf("want a refusal that says what clears it, got %+v", rpcErr)
+	}
+	params, _ := json.Marshal(DidChangeWatchedFilesParams{Changes: []FileEvent{{URI: pathToURI(path), Type: FileChangeChanged}}})
+	server.handleDidChangeWatchedFiles(&Request{JSONRPC: "2.0", Method: "workspace/didChangeWatchedFiles", Params: params})
+	if rpcErr := renameFromUse(t, server); rpcErr != nil {
+		t.Fatalf("rename still refused after the watched-file event: %+v", rpcErr)
+	}
+	if refs := server.oracleIndex().FindReferencesByFQN("com.beta.Repository.load"); slices.ContainsFunc(refs, func(r oracle.ReferenceLocation) bool { return r.File == path }) {
+		t.Fatalf("records for %s kept after the watched-file event", path)
 	}
 }

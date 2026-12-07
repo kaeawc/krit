@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"bytes"
 	"sync/atomic"
 	"time"
 
@@ -26,6 +27,41 @@ func (s *Server) SetOracleIndex(idx *oracle.Index) {
 func (s *Server) setOracleIndexReadAt(idx *oracle.Index, readAt time.Time) {
 	s.oracleIndexedAt.Store(readAt.UnixNano())
 	s.oracleIdx.Store(idx)
+	s.refreshEditedDocuments(idx)
+}
+
+// refreshEditedDocuments runs OracleRefresh against idx for every buffer edited
+// in the session, since idx was built from disk and a refresh that ran earlier
+// updated no index or an older one. Without the hook the buffers stay stale.
+func (s *Server) refreshEditedDocuments(idx *oracle.Index) {
+	if idx == nil {
+		return
+	}
+	type edited struct {
+		doc     *Document
+		content []byte
+	}
+	var docs []edited
+	s.docsMu.Lock()
+	for _, doc := range s.docs {
+		if doc.oracleStale || doc.oracleRefreshed {
+			doc.oracleStale, doc.oracleRefreshed = true, false
+			docs = append(docs, edited{doc, doc.Content})
+		}
+	}
+	refresh := s.OracleRefresh
+	s.docsMu.Unlock()
+	if refresh == nil {
+		return
+	}
+	for _, e := range docs {
+		refresh(e.doc.URI, e.content)
+		s.docsMu.Lock()
+		if s.oracleIndex() == idx && bytes.Equal(e.doc.Content, e.content) {
+			e.doc.oracleStale, e.doc.oracleRefreshed = false, true
+		}
+		s.docsMu.Unlock()
+	}
 }
 
 // oracleHoverSection returns the markdown block describing the symbol at pos

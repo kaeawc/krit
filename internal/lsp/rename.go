@@ -18,8 +18,13 @@ import (
 // the way the client names the document.
 type renameFileLoader func(path string) (uri string, file *scanner.File, err error)
 
-// errRenameStale refuses a rename whose oracle records may not match the text.
-var errRenameStale = errors.New("the file changed since it was indexed; save it and wait for indexing to finish")
+// errRenameBufferStale refuses a rename through an open buffer whose edits the
+// oracle has not seen yet; the next refresh clears it.
+var errRenameBufferStale = errors.New("the open buffer has edits the index has not seen yet; wait a moment and retry")
+
+// errRenameDiskStale refuses a rename through a file changed on disk after
+// indexing; a watched-file event for it, or a server restart, clears it.
+var errRenameDiskStale = errors.New("the file changed on disk since it was indexed; rename works again once the editor reports the change, or after restarting the language server")
 
 // openDocument returns the open document for path, matching URIs by decoded
 // path so that percent-encoded client URIs are found.
@@ -47,15 +52,15 @@ func (s *Server) loadRenameFile(path string) (string, *scanner.File, error) {
 		uri, content, stale, refreshed := doc.URI, doc.Content, doc.oracleStale, doc.oracleRefreshed
 		s.docsMu.Unlock()
 		if stale {
-			return uri, nil, errRenameStale
+			return uri, nil, errRenameBufferStale
 		}
 		if !refreshed {
 			// The oracle indexed the file on disk.
 			if s.changedSinceIndexed(path) {
-				return uri, nil, errRenameStale
+				return uri, nil, errRenameDiskStale
 			}
 			if disk, err := os.ReadFile(path); err == nil && !bytes.Equal(disk, content) {
-				return uri, nil, errRenameStale
+				return uri, nil, errRenameBufferStale
 			}
 		}
 		file, ok := s.getDocumentFlatFile(uri)
@@ -72,7 +77,7 @@ func (s *Server) loadRenameFile(path string) (string, *scanner.File, error) {
 	}
 	uri := pathToURI(path)
 	if s.changedSinceIndexed(path) {
-		return uri, nil, errRenameStale
+		return uri, nil, errRenameDiskStale
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {

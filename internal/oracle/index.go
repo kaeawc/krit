@@ -294,6 +294,22 @@ func (idx *Index) ApplyFileUpdate(path string, file *File) {
 	idx.ingestFile(path, file)
 }
 
+// Files returns the path of every file with indexed entries, in no order.
+func (idx *Index) Files() []string {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	files := make([]string, 0, len(idx.fileFQNs)+len(idx.fileExprKeys))
+	for path := range idx.fileFQNs {
+		files = append(files, path)
+	}
+	for path := range idx.fileExprKeys {
+		if _, ok := idx.fileFQNs[path]; !ok {
+			files = append(files, path)
+		}
+	}
+	return files
+}
+
 // FindDeclarationByFQN returns the declaration record for fqn.
 func (idx *Index) FindDeclarationByFQN(fqn string) (*DeclLocation, bool) {
 	idx.mu.RLock()

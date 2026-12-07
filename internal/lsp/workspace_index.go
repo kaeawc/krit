@@ -48,10 +48,11 @@ func (s *Server) configureWorkspaceIndexer() {
 			s.oracleDaemon = d
 			s.indexMu.Unlock()
 			if s.OracleRefresh == nil {
-				s.OracleRefresh = func(uri string, _ []byte) {
+				s.OracleRefresh = func(uri string, _ []byte) bool {
 					if idx := s.oracleIndex(); idx != nil {
-						idx.RemoveFile(uriToPath(uri))
+						removeIndexedFiles(idx, []string{uriToPath(uri)})
 					}
+					return false
 				}
 			}
 		},

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"unicode/utf8"
 
@@ -22,6 +23,10 @@ type renameFileLoader func(path string) (uri string, file *scanner.File, err err
 // oracle has not seen yet; the next refresh clears it.
 var errRenameBufferStale = errors.New("the open buffer has edits the index has not seen yet; wait a moment and retry")
 
+// errRenameBufferUnsaved refuses a rename through an open buffer that differs
+// from the file the oracle read, when no refresh is pending to index it.
+var errRenameBufferUnsaved = errors.New("the open buffer differs from the file the index read; save it, and rename works again once the editor reports the change")
+
 // errRenameDiskStale refuses a rename through a file changed on disk after
 // indexing; a watched-file event for it, or a server restart, clears it.
 var errRenameDiskStale = errors.New("the file changed on disk since it was indexed; rename works again once the editor reports the change, or after restarting the language server")
@@ -34,9 +39,10 @@ func (s *Server) openDocument(path string) *Document {
 	if doc, ok := s.docs[pathToURI(path)]; ok {
 		return doc
 	}
-	want := canonicalDocPath(path)
+	win := windowsPathSemantics(path)
+	want := canonicalDocPath(path, win)
 	for uri, doc := range s.docs {
-		if canonicalDocPath(uri) == want {
+		if canonicalDocPath(uri, win) == want {
 			return doc
 		}
 	}
@@ -52,15 +58,23 @@ func (s *Server) loadRenameFile(path string) (string, *scanner.File, error) {
 		uri, content, stale, refreshed := doc.URI, doc.Content, doc.oracleStale, doc.oracleRefreshed
 		s.docsMu.Unlock()
 		if stale {
-			return uri, nil, errRenameBufferStale
+			if s.OracleRefresh != nil {
+				return uri, nil, errRenameBufferStale
+			}
+			// No hook will index the edits, so the records still come from disk.
+			refreshed = false
 		}
 		if !refreshed {
 			// The oracle indexed the file on disk.
 			if s.changedSinceIndexed(path) {
 				return uri, nil, errRenameDiskStale
 			}
-			if disk, err := os.ReadFile(path); err == nil && !bytes.Equal(disk, content) {
-				return uri, nil, errRenameBufferStale
+			disk, err := os.ReadFile(path)
+			if err != nil {
+				return uri, nil, fmt.Errorf("cannot check the open buffer against the file the index read: %w", err)
+			}
+			if !bytes.Equal(disk, content) {
+				return uri, nil, errRenameBufferUnsaved
 			}
 		}
 		file, ok := s.getDocumentFlatFile(uri)
@@ -107,12 +121,12 @@ type renameFile struct {
 	uri        string
 	file       *scanner.File
 	calls      map[int][]calleeCandidate
-	callees    map[int]calleeCandidate
+	callees    map[int][]calleeCandidate
 	lineStarts []int
 }
 
 func newRenameFile(uri string, file *scanner.File) *renameFile {
-	rf := &renameFile{uri: uri, file: file, calls: map[int][]calleeCandidate{}, callees: map[int]calleeCandidate{}, lineStarts: []int{0}}
+	rf := &renameFile{uri: uri, file: file, calls: map[int][]calleeCandidate{}, callees: map[int][]calleeCandidate{}, lineStarts: []int{0}}
 	file.FlatWalkAllNodes(0, func(idx uint32) {
 		ident := calleeIdentifier(file, idx)
 		if ident == 0 {
@@ -121,7 +135,7 @@ func newRenameFile(uri string, file *scanner.File) *renameFile {
 		start := int(file.FlatStartByte(idx))
 		c := calleeCandidate{ident: ident, callStart: start, callEnd: int(file.FlatEndByte(idx))}
 		rf.calls[start] = append(rf.calls[start], c)
-		rf.callees[int(file.FlatStartByte(ident))] = c
+		rf.callees[int(file.FlatStartByte(ident))] = append(rf.callees[int(file.FlatStartByte(ident))], c)
 	})
 	for i, b := range file.Content {
 		if b == '\n' {
@@ -160,6 +174,10 @@ func (rf *renameFile) offset(line, col int) int {
 		if r > 0xffff {
 			units++
 		}
+		if units > col {
+			// The column falls between the two halves of a surrogate pair.
+			return -1
+		}
 		off += size
 	}
 	return off
@@ -182,8 +200,8 @@ func (rf *renameFile) position(offset int) Position {
 }
 
 // calleeIdentifier returns the identifier naming the function a call node
-// calls: `load` in `load()`, `repo.load()`, `repo?.load()` and `a load b`.
-// It returns 0 for any other node.
+// calls: `load` in `load()`, `repo.load()`, `repo?.load()`, `a load b` and
+// `load(1) { 2 }`. It returns 0 for any other node.
 func calleeIdentifier(file *scanner.File, idx uint32) uint32 {
 	switch file.FlatType(idx) {
 	case "call_expression":
@@ -192,6 +210,11 @@ func calleeIdentifier(file *scanner.File, idx uint32) uint32 {
 		}
 		callee := file.FlatNamedChild(idx, 0)
 		switch file.FlatType(callee) {
+		case "call_expression":
+			// `load(1) { 2 }` parses as the call `load(1)` followed by a lambda.
+			if isTrailingLambdaSuffix(file, idx) {
+				return calleeIdentifier(file, callee)
+			}
 		case "simple_identifier":
 			return callee
 		case "navigation_expression":
@@ -217,6 +240,21 @@ func calleeIdentifier(file *scanner.File, idx uint32) uint32 {
 	return 0
 }
 
+// isTrailingLambdaSuffix reports whether the call node's suffix holds only a
+// trailing lambda, so the node extends the call before it rather than calling
+// its result.
+func isTrailingLambdaSuffix(file *scanner.File, idx uint32) bool {
+	n := file.FlatNamedChildCount(idx)
+	if n != 2 {
+		return false
+	}
+	suffix := file.FlatNamedChild(idx, 1)
+	if file.FlatType(suffix) != "call_suffix" || file.FlatNamedChildCount(suffix) != 1 {
+		return false
+	}
+	return file.FlatType(file.FlatNamedChild(suffix, 0)) == "annotated_lambda"
+}
+
 // calleeSpan returns the byte span of the identifier named name that a call
 // reference recorded at ref calls. FIR keys a call by the start of the whole
 // call expression, which for `repo.load()` is the receiver, so the span is
@@ -228,16 +266,26 @@ func (rf *renameFile) calleeSpan(ref oracle.ReferenceLocation, name string) (sta
 		return 0, 0, errors.New("the position is past the end of the line or file")
 	}
 	span := ref.EndByte - ref.StartByte
+	// A recorded span must match the call's start and end bytes, not only its length.
+	matches := func(start, end int) bool { return span <= 0 || start == ref.StartByte && end == ref.EndByte }
 	var named []calleeCandidate
-	for _, c := range rf.calls[offset] {
-		if rf.file.FlatNodeText(c.ident) == name && (span <= 0 || c.callEnd-c.callStart == span) {
+	add := func(c calleeCandidate) {
+		// `load(1) { 2 }` and its inner `load(1)` share one callee.
+		if !slices.ContainsFunc(named, func(n calleeCandidate) bool { return n.ident == c.ident }) {
 			named = append(named, c)
+		}
+	}
+	for _, c := range rf.calls[offset] {
+		if rf.file.FlatNodeText(c.ident) == name && matches(c.callStart, c.callEnd) {
+			add(c)
 		}
 	}
 	if len(named) == 0 {
 		// The oracle may key a call at its callee, as for a call FIR records alone.
-		if c, ok := rf.callees[offset]; ok && rf.file.FlatNodeText(c.ident) == name && (span <= 0 || c.callEnd-offset == span) {
-			named = append(named, c)
+		for _, c := range rf.callees[offset] {
+			if rf.file.FlatNodeText(c.ident) == name && matches(offset, c.callEnd) {
+				add(c)
+			}
 		}
 	}
 	switch len(named) {

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -103,7 +104,12 @@ type Server struct {
 	oracleIdx oracleIndexHolder
 	// oracleIndexedAt is the UnixNano time the current index's input was
 	// read; a file modified later may not match the index.
-	oracleIndexedAt   atomic.Int64
+	oracleIndexedAt atomic.Int64
+	// sourceChanges maps each source path a watched-file event reported since
+	// the last index install to when it arrived, so an index whose build read
+	// the files before that drops their records on install.
+	sourceMu          sync.Mutex
+	sourceChanges     map[string]time.Time
 	indexMu           sync.Mutex
 	indexer           WorkspaceIndexer
 	userSetIndexer    bool
@@ -125,9 +131,10 @@ type Server struct {
 	// OracleRefresh, when set, is invoked on a separate longer-debounced
 	// timer after each didChange. Implementations send a per-file re-analyze
 	// request to the krit-fir daemon and apply the result to the FQN
-	// reverse index. Must be set before Run() — there is no synchronization
-	// against concurrent reassignment.
-	OracleRefresh func(uri string, content []byte)
+	// reverse index. It returns true only when the file's records now come
+	// from content, and false when it only removed them. Must be set before
+	// Run() — there is no synchronization against concurrent reassignment.
+	OracleRefresh func(uri string, content []byte) (applied bool)
 }
 
 // logInfo logs an informational message gated behind s.Verbose. Preserves
@@ -162,9 +169,12 @@ type Document struct {
 	// oracleStale is set while the buffer has edits OracleRefresh has not
 	// processed, so the oracle's records for the file may not match it.
 	oracleStale bool
-	// oracleRefreshed is set once OracleRefresh has processed the buffer, so
-	// the oracle's records no longer come from the file on disk.
+	// oracleRefreshed is set once OracleRefresh has applied the buffer, so
+	// the oracle's records come from it and not from the file on disk.
 	oracleRefreshed bool
+	// oracleEdited is set once the buffer is edited in the session, so a newly
+	// installed index, built from disk, is refreshed against it.
+	oracleEdited bool
 }
 
 // defaultUseOracleDaemon is the oracle daemon setting of a new server before
@@ -556,7 +566,7 @@ func (s *Server) handleDidChange(req *Request) {
 		s.docs[uri] = doc
 	}
 	if !bytes.Equal(doc.Content, content) {
-		doc.oracleStale = true
+		doc.oracleStale, doc.oracleEdited = true, true
 	}
 	doc.Content = content
 	doc.Version = params.TextDocument.Version
@@ -593,15 +603,7 @@ func (s *Server) handleDidChange(req *Request) {
 			s.docsMu.Unlock()
 			if currentDoc != nil {
 				idx := s.oracleIndex()
-				s.OracleRefresh(uri, content)
-				s.docsMu.Lock()
-				// A refresh with no index, or against one since replaced, did not
-				// update the records rename reads; installing an index refreshes it.
-				if idx != nil && s.oracleIndex() == idx && bytes.Equal(currentDoc.Content, content) {
-					currentDoc.oracleStale = false
-					currentDoc.oracleRefreshed = true
-				}
-				s.docsMu.Unlock()
+				s.finishOracleRefresh(currentDoc, idx, content, s.OracleRefresh(uri, content))
 			}
 		})
 	}
@@ -1500,21 +1502,31 @@ func isWindowsDrivePath(p string) bool {
 	return len(p) >= 2 && p[1] == ':' && (p[0] >= 'a' && p[0] <= 'z' || p[0] >= 'A' && p[0] <= 'Z')
 }
 
-// canonicalDocPath returns the path a URI or filesystem path names, decoded
-// and with a lower-case Windows drive letter, so that encodings of one file
-// such as `file:///c%3A/A.kt` and `C:\A.kt` compare equal.
-func canonicalDocPath(uriOrPath string) string {
+// canonicalDocPath returns the path a URI or filesystem path names, decoded,
+// so that encodings of one file compare equal. With windows set it also drops
+// the slash before a drive letter, lower-cases the letter and uses forward
+// slashes, so `file:///c%3A/A.kt` and `C:\A.kt` compare equal; without it the
+// path keeps its case, since `/C:/A.kt` and `/c:/A.kt` are distinct on Unix.
+func canonicalDocPath(uriOrPath string, windows bool) string {
 	p := uriOrPath
 	if strings.Contains(p, "://") {
 		p = uriToPath(p)
 	}
-	if len(p) >= 3 && p[0] == '/' && isWindowsDrivePath(p[1:]) {
-		p = p[1:]
-	}
-	if isWindowsDrivePath(p) {
-		p = strings.ToLower(p[:1]) + strings.ReplaceAll(p[1:], `\`, "/")
+	if windows {
+		if len(p) >= 3 && p[0] == '/' && isWindowsDrivePath(p[1:]) {
+			p = p[1:]
+		}
+		if isWindowsDrivePath(p) {
+			p = strings.ToLower(p[:1]) + strings.ReplaceAll(p[1:], `\`, "/")
+		}
 	}
 	return filepath.ToSlash(filepath.Clean(p))
+}
+
+// windowsPathSemantics reports whether path names a file the Windows way: on
+// Windows, or as a drive path such as `C:\A.kt` that the oracle recorded there.
+func windowsPathSemantics(path string) bool {
+	return runtime.GOOS == "windows" || isWindowsDrivePath(path)
 }
 
 // uriToPath converts a file:// URI to a filesystem path.

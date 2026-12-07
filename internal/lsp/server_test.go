@@ -1357,11 +1357,12 @@ func TestOracleRefreshDebouncedSeparately(t *testing.T) {
 	var oracleMu sync.Mutex
 	oracleCalls := 0
 	var lastContent []byte
-	server.OracleRefresh = func(_ string, content []byte) {
+	server.OracleRefresh = func(_ string, content []byte) bool {
 		oracleMu.Lock()
 		defer oracleMu.Unlock()
 		oracleCalls++
 		lastContent = append([]byte(nil), content...)
+		return false
 	}
 
 	server.Run()

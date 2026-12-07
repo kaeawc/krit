@@ -445,7 +445,13 @@ func (s *Server) handleRename(req *Request) {
 				s.sendResponse(req.ID, nil, &RPCError{Code: -32602, Message: fmt.Sprintf("symbol %q is ambiguous: it matches %d declarations", name, len(res.decls))})
 				return
 			}
-			if changes := workspaceRename(idx, res.decls, name, newName); len(changes) > 0 {
+			changes, err := workspaceRename(idx, res.decls, name, newName, s.loadRenameFile)
+			if err != nil {
+				// LSP RequestFailed: the request is valid but no safe edit exists.
+				s.sendResponse(req.ID, nil, &RPCError{Code: -32803, Message: err.Error()})
+				return
+			}
+			if len(changes) > 0 {
 				s.sendResponse(req.ID, WorkspaceEdit{Changes: changes}, nil)
 				return
 			}
@@ -476,35 +482,6 @@ func (s *Server) handleRename(req *Request) {
 		Type:    MessageTypeWarning,
 		Message: "Rename limited to the current file: workspace index unavailable. Public symbols may need manual updates in other files.",
 	})
-}
-
-// workspaceRename builds the per-file edit groups for a workspace rename of
-// the resolved declarations. It returns nil when there is no declaration so
-// the handler can drop to the textual fallback.
-func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string) map[string][]TextEdit {
-	if len(candidates) == 0 {
-		return nil
-	}
-	changes := map[string][]TextEdit{}
-	for _, decl := range candidates {
-		if decl == nil {
-			continue
-		}
-		for _, ref := range idx.FindReferencesByFQN(decl.FQN) {
-			if ref.File == "" || ref.Line == 0 {
-				continue
-			}
-			loc := refLocation(ref, len(name))
-			changes[loc.URI] = append(changes[loc.URI], TextEdit{
-				Range:   loc.Range,
-				NewText: newName,
-			})
-		}
-	}
-	if len(changes) == 0 {
-		return nil
-	}
-	return changes
 }
 
 func isKotlinIdentifier(s string) bool {

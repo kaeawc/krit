@@ -21,12 +21,17 @@ type DeclLocation struct {
 	Signature string
 }
 
-// ReferenceLocation is a single use of a symbol.
+// ReferenceLocation is a single use of a symbol. For a call, Line and Column
+// mark the start of the whole call expression (the receiver in `repo.load()`),
+// and StartByte and EndByte are its UTF-8 byte span as FIR recorded it; both
+// are zero when the oracle did not record a span.
 type ReferenceLocation struct {
 	FQN           string
 	File          string
 	Line          int
 	Column        int
+	StartByte     int
+	EndByte       int
 	IsDeclaration bool
 }
 
@@ -227,10 +232,12 @@ func (idx *Index) ingestFile(path string, file *File) {
 		idx.fileExprKeys[path] = append(idx.fileExprKeys[path], exprKey)
 		if et.CallTarget != "" {
 			idx.refs[et.CallTarget] = append(idx.refs[et.CallTarget], ReferenceLocation{
-				FQN:    et.CallTarget,
-				File:   path,
-				Line:   int(key >> 32),
-				Column: int(uint32(key)),
+				FQN:       et.CallTarget,
+				File:      path,
+				Line:      int(key >> 32),
+				Column:    int(uint32(key)),
+				StartByte: et.StartByte,
+				EndByte:   et.EndByte,
 			})
 			track(et.CallTarget)
 		}
@@ -285,6 +292,22 @@ func (idx *Index) ApplyFileUpdate(path string, file *File) {
 		return
 	}
 	idx.ingestFile(path, file)
+}
+
+// Files returns the path of every file with indexed entries, in no order.
+func (idx *Index) Files() []string {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	files := make([]string, 0, len(idx.fileFQNs)+len(idx.fileExprKeys))
+	for path := range idx.fileFQNs {
+		files = append(files, path)
+	}
+	for path := range idx.fileExprKeys {
+		if _, ok := idx.fileFQNs[path]; !ok {
+			files = append(files, path)
+		}
+	}
+	return files
 }
 
 // FindDeclarationByFQN returns the declaration record for fqn.

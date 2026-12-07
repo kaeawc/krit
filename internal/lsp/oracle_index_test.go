@@ -196,6 +196,9 @@ func TestRenameUsesOracleIndexAcrossFiles(t *testing.T) {
 
 	uri := "file:///tmp/proj/a.kt"
 	server.docs[uri] = &Document{URI: uri, Content: []byte("package com.example\n\nclass A {\n    fun foo() {}\n}\n")}
+	// Rename reads each referenced file, so b.kt holds the calls at 5:9 and 7:11.
+	bURI := "file:///tmp/proj/b.kt"
+	server.docs[bURI] = indexedDoc(bURI, "package com.example\n\nfun call(a: A) {\n\n        a.foo()\n\n          a.foo()\n}\n")
 
 	params := RenameParams{
 		TextDocument: TextDocumentIdentifier{URI: uri},

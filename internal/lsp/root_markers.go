@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/jsonrpc"
+	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/pipeline"
 	"github.com/kaeawc/krit/internal/projectroot"
 )
@@ -32,6 +34,9 @@ func (s *Server) registerRootMarkerWatchers() {
 		watchers = append(watchers, FileSystemWatcher{GlobPattern: "**/" + name})
 	}
 	watchers = append(watchers, FileSystemWatcher{GlobPattern: bazelModelGlob})
+	for _, ext := range oracleSourceExts {
+		watchers = append(watchers, FileSystemWatcher{GlobPattern: "**/*" + ext})
+	}
 	jsonrpc.WriteMessage(s.writer, &s.mu, struct {
 		JSONRPC string             `json:"jsonrpc"`
 		ID      string             `json:"id"`
@@ -60,11 +65,15 @@ func (s *Server) handleDidChangeWatchedFiles(req *Request) {
 	markers := projectroot.MarkerNames()
 	dirs := map[string]bool{}
 	bazelChanged := false
+	var sources []string
 	for _, change := range params.Changes {
 		path := uriToPath(change.URI)
 		name := filepath.Base(path)
 		if isBazelModelInput(path) {
 			bazelChanged = true
+		}
+		if slices.Contains(oracleSourceExts, filepath.Ext(path)) {
+			sources = append(sources, path)
 		}
 		if !slices.Contains(markers, name) {
 			continue
@@ -75,6 +84,7 @@ func (s *Server) handleDidChangeWatchedFiles(req *Request) {
 		}
 		dirs[filepath.Dir(path)] = true
 	}
+	s.dropChangedSources(sources)
 	if len(dirs) > 0 {
 		s.logInfo("didChangeWatchedFiles: root markers changed in %d directories", len(dirs))
 		s.rootsChanged(dirs)
@@ -82,6 +92,67 @@ func (s *Server) handleDidChangeWatchedFiles(req *Request) {
 	if bazelChanged {
 		s.refreshBazelModel()
 	}
+}
+
+// oracleSourceExts are the extensions of files the oracle indexes.
+var oracleSourceExts = []string{".kt", ".kts", ".java"}
+
+// dropChangedSources removes the oracle records of files changed outside the
+// server's view, since their recorded positions may name other code now. It
+// also keeps the paths for the next index install, whose build may have read
+// the files before they changed.
+func (s *Server) dropChangedSources(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	now := time.Now()
+	s.sourceMu.Lock()
+	if s.sourceChanges == nil {
+		s.sourceChanges = map[string]time.Time{}
+	}
+	for _, path := range paths {
+		s.sourceChanges[path] = now
+	}
+	idx := s.oracleIndex()
+	s.sourceMu.Unlock()
+	if idx == nil {
+		return
+	}
+	removeIndexedFiles(idx, paths)
+	s.logInfo("didChangeWatchedFiles: dropped oracle records of %d changed sources", len(paths))
+}
+
+// removeIndexedFiles removes the records of each path from idx under the key
+// the index uses for it, which may spell the path differently.
+func removeIndexedFiles(idx *oracle.Index, paths []string) {
+	for _, key := range indexedFileKeys(idx, paths) {
+		idx.RemoveFile(key)
+	}
+}
+
+// indexedFileKeys returns the keys idx records paths under. Paths match as
+// openDocument matches URIs: a Windows-form key matches any spelling of its
+// drive path, and any other key matches only its exact decoded path.
+func indexedFileKeys(idx *oracle.Index, paths []string) []string {
+	byCanon := map[bool]map[string][]string{false: {}, true: {}}
+	for _, key := range idx.Files() {
+		win := windowsPathSemantics(key)
+		canon := canonicalDocPath(key, win)
+		byCanon[win][canon] = append(byCanon[win][canon], key)
+	}
+	seen := map[string]bool{}
+	var keys []string
+	for _, path := range paths {
+		for _, win := range []bool{false, true} {
+			for _, key := range byCanon[win][canonicalDocPath(path, win)] {
+				if !seen[key] {
+					seen[key] = true
+					keys = append(keys, key)
+				}
+			}
+		}
+	}
+	return keys
 }
 
 // noticeSavedConfig rebuilds the analyzer of a root whose krit.yml was saved,

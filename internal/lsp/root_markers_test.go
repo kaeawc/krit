@@ -267,7 +267,7 @@ func TestInitializedRegistersMarkerWatchers(t *testing.T) {
 	if registration == "" {
 		t.Fatal("no client/registerCapability request was sent")
 	}
-	for _, want := range []string{"workspace/didChangeWatchedFiles", "settings.gradle.kts", ".git", "krit.yml"} {
+	for _, want := range []string{"workspace/didChangeWatchedFiles", "settings.gradle.kts", ".git", "krit.yml", "**/*.kt", "**/*.java"} {
 		if !strings.Contains(registration, want) {
 			t.Errorf("registration %s does not mention %q", registration, want)
 		}

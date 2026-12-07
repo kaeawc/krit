@@ -499,7 +499,7 @@ func TestDefinitionOracleColumnsAreUTF16(t *testing.T) {
 
 func runRename(t *testing.T, server *Server, uri, src string, pos Position, newName string) WorkspaceEdit {
 	t.Helper()
-	server.docs[uri] = &Document{URI: uri, Content: []byte(src)}
+	server.docs[uri] = indexedDoc(uri, src)
 	paramsBytes, _ := json.Marshal(RenameParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos, NewName: newName})
 	var output bytes.Buffer
 	server.writer = &output

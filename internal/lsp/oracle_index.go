@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"bytes"
 	"sync/atomic"
 	"time"
 
@@ -19,7 +20,70 @@ func (s *Server) oracleIndex() *oracle.Index {
 // SetOracleIndex installs a new index. Tests use this directly; production
 // callers will route through the workspace-init path in a later milestone.
 func (s *Server) SetOracleIndex(idx *oracle.Index) {
+	s.setOracleIndexReadAt(idx, time.Now())
+}
+
+// setOracleIndexReadAt installs idx, built from files read no earlier than readAt.
+func (s *Server) setOracleIndexReadAt(idx *oracle.Index, readAt time.Time) {
+	s.sourceMu.Lock()
+	s.oracleIndexedAt.Store(readAt.UnixNano())
 	s.oracleIdx.Store(idx)
+	var changed []string
+	for path, at := range s.sourceChanges {
+		if !at.Before(readAt) {
+			changed = append(changed, path)
+		}
+	}
+	s.sourceChanges = nil
+	s.sourceMu.Unlock()
+	if idx != nil && len(changed) > 0 {
+		// The build may have read these files before the change it was told about.
+		removeIndexedFiles(idx, changed)
+		s.logInfo("oracle index: dropped records of %d sources changed during the build", len(changed))
+	}
+	s.refreshEditedDocuments(idx)
+}
+
+// refreshEditedDocuments runs OracleRefresh against idx for every buffer edited
+// in the session, since idx was built from disk and a refresh that ran earlier
+// updated no index or an older one. Without the hook the buffers stay stale,
+// and rename checks them against the file on disk.
+func (s *Server) refreshEditedDocuments(idx *oracle.Index) {
+	if idx == nil {
+		return
+	}
+	type edited struct {
+		doc     *Document
+		content []byte
+	}
+	var docs []edited
+	s.docsMu.Lock()
+	for _, doc := range s.docs {
+		if doc.oracleEdited {
+			doc.oracleStale, doc.oracleRefreshed = true, false
+			docs = append(docs, edited{doc, doc.Content})
+		}
+	}
+	refresh := s.OracleRefresh
+	s.docsMu.Unlock()
+	if refresh == nil {
+		return
+	}
+	for _, e := range docs {
+		s.finishOracleRefresh(e.doc, idx, e.content, refresh(e.doc.URI, e.content))
+	}
+}
+
+// finishOracleRefresh records that OracleRefresh processed content against idx.
+// A refresh with no index, against one since replaced, or of content since
+// edited changes nothing. Only an applied refresh makes the records follow the
+// buffer; one that removed them leaves the buffer to be checked against disk.
+func (s *Server) finishOracleRefresh(doc *Document, idx *oracle.Index, content []byte, applied bool) {
+	s.docsMu.Lock()
+	defer s.docsMu.Unlock()
+	if idx != nil && s.oracleIndex() == idx && bytes.Equal(doc.Content, content) {
+		doc.oracleStale, doc.oracleRefreshed = false, applied
+	}
 }
 
 // oracleHoverSection returns the markdown block describing the symbol at pos

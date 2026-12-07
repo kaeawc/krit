@@ -223,7 +223,7 @@ func newRunner(f *scanFlags, sess *Session) (*runner, int, bool) {
 
 	_, cacheFilePath := cache.ResolveCacheDir(*f.CacheDir, paths)
 
-	runClearCacheFlag(*f.ClearCache, *f.CacheDir, cacheFilePath, paths)
+	runClearCacheFlag(*f.ClearCache, *f.CacheDir, cacheFilePath, f.StoreDir, paths)
 
 	start := time.Now()
 	tracker := perf.New(*f.Perf)

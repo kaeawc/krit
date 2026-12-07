@@ -711,12 +711,16 @@ func RunOutputTypesTo(errOut io.Writer, opts RunOutputTypesOpts) int {
 	return 0
 }
 
-func runClearCacheFlag(clearCacheFlag bool, cacheDirFlag, cacheFilePath string, paths []string) {
+func runClearCacheFlag(clearCacheFlag bool, cacheDirFlag, cacheFilePath string, storeDirFlag *string, paths []string) {
 	if !clearCacheFlag {
 		return
 	}
 	ctx := cacheutil.ClearContext{RepoDir: oracle.FindRepoDir(paths)}
 	if err := cacheutil.ClearAll(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(2)
+	}
+	if err := clearStoreCacheBackend(storeDirFlag, paths); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(2)
 	}

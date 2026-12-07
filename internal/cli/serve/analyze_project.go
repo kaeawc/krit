@@ -32,6 +32,7 @@ import (
 	"github.com/kaeawc/krit/internal/projectroot"
 	"github.com/kaeawc/krit/internal/rules"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/store"
 	"github.com/kaeawc/krit/internal/sysres"
 	"github.com/kaeawc/krit/internal/trackedfiles"
 	"github.com/kaeawc/krit/internal/typeinfer"
@@ -572,8 +573,10 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 		analysisCache     *cache.Cache
 		analysisCachePath string
 	)
+	var analysisCacheStore *store.FileStore
 	if !args.NoCache {
 		analysisCache, analysisCachePath = s.analysisCacheFor(paths)
+		analysisCacheStore = daemonStoreCacheBackend(s.root)
 	}
 
 	// OracleDaemon is daemon-resident: lazy-started on first request
@@ -704,6 +707,7 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 			AnalysisCache:                analysisCache,
 			AnalysisCacheFilePath:        analysisCachePath,
 			AnalysisCacheLookup:          analysisCache != nil,
+			AnalysisCacheStore:           analysisCacheStore,
 			OracleDaemon:                 oracleDaemon,
 			FindingsBundleStore:          diskCache.findingsBundleStore,
 			FindingsBundleCacheRoot:      diskCache.findingsBundleRoot,

@@ -20,6 +20,7 @@ import (
 	"github.com/kaeawc/krit/internal/fsutil"
 	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/output"
+	"github.com/kaeawc/krit/internal/pipeline"
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/selfexec"
 )
@@ -859,10 +860,11 @@ func processStateFlagsSet(f *scanFlags) bool {
 // --cache-dir and --store-dir move caches it does not use, --parse-cache-cap-mb
 // sizes its resident parse cache, and --no-cross-file-cache on its own leaves
 // the daemon's resident code index in place (with --no-cache, which implies it,
-// the daemon skips the disk caches as before).
+// the daemon skips the disk caches as before). KRIT_STORE_CACHE=1 picks the
+// analysis cache backend from this process's environment, not the daemon's.
 func localCacheFlagsSet(f *scanFlags) bool {
 	return *f.CacheDir != "" || *f.StoreDir != "" || *f.ParseCacheCapMB != 0 ||
-		*f.NoCrossFileCache && !*f.NoCache
+		*f.NoCrossFileCache && !*f.NoCache || pipeline.StoreCacheEnabled()
 }
 
 // configServedByDaemon reports whether the daemon would analyze with the

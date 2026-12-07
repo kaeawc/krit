@@ -65,6 +65,7 @@ in-process) and a row here.
 | `--no-cross-file-cache` | in-process | the daemon also keeps a code index in memory; with `--no-cache` the scan is delegated |
 | `--parse-cache-cap-mb` | in-process | the daemon's parse cache is resident and keeps its default cap |
 | `--cache-dir`, `--store-dir` | in-process | the daemon keeps its caches in its own state directory |
+| `KRIT_STORE_CACHE=1` | in-process | picks the per-file cache backend from the scan's environment; the daemon reads its own |
 | `--no-resource-cache` | not needed | the daemon keeps no on-disk resource index cache |
 | `--clear-cache`, `--clear-matrix-cache` | in-process | a running daemon's clear verbs serve them first; with no daemon they clear in-process |
 | `--no-matrix-cache` | not needed | read by `--experiment-matrix`, which runs in-process |

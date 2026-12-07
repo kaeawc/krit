@@ -295,6 +295,19 @@ func (idx *Index) FindDeclarationByFQN(fqn string) (*DeclLocation, bool) {
 	return d, ok
 }
 
+// ForEachDeclaration calls fn for every declaration in the index, in no
+// particular order, until fn returns false. fn runs under the read lock, so
+// it must not call back into idx.
+func (idx *Index) ForEachDeclaration(fn func(*DeclLocation) bool) {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	for _, d := range idx.decls {
+		if !fn(d) {
+			return
+		}
+	}
+}
+
 // FindDeclarationBySimpleName returns every declaration whose FQN ends in
 // `.name` (or whose FQN equals name for top-level declarations without a
 // package).

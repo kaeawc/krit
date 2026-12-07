@@ -132,6 +132,7 @@ type ServerCapabilities struct {
 	DocumentFormattingProvider bool                     `json:"documentFormattingProvider,omitempty"`
 	HoverProvider              bool                     `json:"hoverProvider,omitempty"`
 	DocumentSymbolProvider     bool                     `json:"documentSymbolProvider,omitempty"`
+	WorkspaceSymbolProvider    bool                     `json:"workspaceSymbolProvider,omitempty"`
 	DefinitionProvider         bool                     `json:"definitionProvider,omitempty"`
 	ReferencesProvider         bool                     `json:"referencesProvider,omitempty"`
 	RenameProvider             bool                     `json:"renameProvider,omitempty"`
@@ -363,11 +364,28 @@ type DocumentSymbol struct {
 	Children       []DocumentSymbol `json:"children,omitempty"`
 }
 
+// WorkspaceSymbolParams contains the parameters for workspace/symbol.
+type WorkspaceSymbolParams struct {
+	Query string `json:"query"`
+}
+
+// SymbolInformation is a workspace/symbol result entry.
+type SymbolInformation struct {
+	Name          string   `json:"name"`
+	Kind          int      `json:"kind"`
+	Location      Location `json:"location"`
+	ContainerName string   `json:"containerName,omitempty"`
+}
+
 // SymbolKind constants per LSP specification.
 const (
-	SymbolKindClass    = 5
-	SymbolKindFunction = 12
-	SymbolKindProperty = 7
+	SymbolKindClass     = 5
+	SymbolKindMethod    = 6
+	SymbolKindProperty  = 7
+	SymbolKindField     = 8
+	SymbolKindEnum      = 10
+	SymbolKindInterface = 11
+	SymbolKindFunction  = 12
 )
 
 // LSP Definition types

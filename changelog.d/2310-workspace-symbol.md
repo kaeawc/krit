@@ -1,0 +1,2 @@
+### Added
+- `krit-lsp` now advertises `workspaceSymbolProvider` and answers `workspace/symbol` from the workspace index (#2310). A query matches the simple name of classes, interfaces, objects, enums, functions and properties as a case-insensitive subsequence, with prefix matches first. Each result carries its kind and `containerName` (package or enclosing class), and a request returns at most 200 results. An empty query returns the first 200 by name, and a request returns an empty list while the index is still building.

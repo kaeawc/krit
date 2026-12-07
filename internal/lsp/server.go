@@ -344,6 +344,8 @@ func (s *Server) handleWorkspaceMessage(req *Request) bool {
 	switch req.Method {
 	case "workspace/executeCommand":
 		s.handleExecuteCommand(req)
+	case "workspace/symbol":
+		s.handleWorkspaceSymbol(req)
 	case "workspace/didChangeConfiguration":
 		s.handleDidChangeConfiguration(req)
 	case "workspace/didChangeWatchedFiles":
@@ -422,6 +424,7 @@ func (s *Server) handleInitialize(req *Request) {
 			DocumentFormattingProvider: true,
 			HoverProvider:              true,
 			DocumentSymbolProvider:     true,
+			WorkspaceSymbolProvider:    true,
 			DefinitionProvider:         true,
 			ReferencesProvider:         true,
 			RenameProvider:             true,

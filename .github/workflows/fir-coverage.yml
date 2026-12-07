@@ -13,10 +13,12 @@ on:
       - ".github/workflows/fir-coverage.yml"
       - "playground/fir-coverage-android/**"
       - "krit-gradle-plugin/**"
+      - "krit-custom-rule-plugin/**"
       - "krit-settings-plugin/**"
       - "bazel/**"
       - "tools/krit-fir/**"
       - "tools/krit-rule-api/**"
+      - "scripts/fir-coverage-parity.sh"
       - "cmd/krit/**"
       - "internal/firchecks/**"
       - "internal/gradlemodel/**"
@@ -30,10 +32,12 @@ on:
       - ".github/workflows/fir-coverage.yml"
       - "playground/fir-coverage-android/**"
       - "krit-gradle-plugin/**"
+      - "krit-custom-rule-plugin/**"
       - "krit-settings-plugin/**"
       - "bazel/**"
       - "tools/krit-fir/**"
       - "tools/krit-rule-api/**"
+      - "scripts/fir-coverage-parity.sh"
       - "cmd/krit/**"
       - "internal/firchecks/**"
       - "internal/gradlemodel/**"
@@ -172,6 +176,7 @@ jobs:
             "$RUNNER_TEMP/fir/gradle-kritCheckAll.log"
           cp -R .krit/gradle-model "$RUNNER_TEMP/fir/gradle-model"
           # The whole-build findings, compared with krit_aspect's in the report job (#1677).
+          # It includes the findings of :rules' custom rule jar (#2140).
           cp build/reports/krit/all/krit.sarif "$RUNNER_TEMP/fir/gradle-kritCheckAll.sarif"
       # Nothing changed, so the second run must reuse the configuration cache
       # and find kritCheckAll up to date (no krit process).
@@ -250,8 +255,10 @@ jobs:
           # --keep_going and no exit on failure: a failed Krit action (for
           # example a degraded FIR pass) is reported as a checker error and
           # its target's files count against the threshold.
+          # --@krit//:custom_rules=//rules: the custom rule jar kritCheckAll
+          # loads from Gradle :rules, built here from the same sources (#2140).
           bazel build --keep_going //... --aspects=@krit//:defs.bzl%krit_aspect --output_groups=krit \
-            --@krit//:config=//:krit.yml 2>&1 | tee "$RUNNER_TEMP/fir/bazel-krit-aspect.log" || true
+            --@krit//:config=//:krit.yml --@krit//:custom_rules=//rules 2>&1 | tee "$RUNNER_TEMP/fir/bazel-krit-aspect.log" || true
           mkdir -p "$RUNNER_TEMP/fir/bazel-sarif"
           # Reports plus each target's generated krit model, for debugging gating.
           (cd bazel-bin && find -L . \( -name '*.krit.sarif' -o -path '*.krit-model/model.json' \) -not -path '*.runfiles/*' \
@@ -278,7 +285,7 @@ jobs:
         run: |
           bazel clean
           bazel build --keep_going //... --aspects=@krit//:defs.bzl%krit_aspect --output_groups=krit \
-            --@krit//:config=//:krit.yml --execution_log_json_file="$RUNNER_TEMP/fir/bazel-aspect-exec.json" || true
+            --@krit//:config=//:krit.yml --@krit//:custom_rules=//rules --execution_log_json_file="$RUNNER_TEMP/fir/bazel-aspect-exec.json" || true
           if python3 ci/krit_actions_cached.py "$RUNNER_TEMP/fir/bazel-aspect-exec.json"; then hit=true; else hit=false; fi
           echo "{\"name\": \"bazel-krit_aspect-cache\", \"passed\": $hit}" > "$RUNNER_TEMP/fir/bazel-krit_aspect-cache.check.json"
       - uses: actions/upload-artifact@de65e23aa2b7e23d713bb51fbfcb6d502f8667d8 # v4.6.2
@@ -295,19 +302,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: playground/fir-coverage-android/ci
+          sparse-checkout: |
+            playground/fir-coverage-android/ci
+            scripts/fir-coverage-parity.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: fir-coverage-*
           path: results
           merge-multiple: true
-      # Gradle and Bazel must report the same findings on the same sources (#1677).
+      # Gradle and Bazel must report the same findings on the same sources,
+      # including the custom rule jar's (#1677, #2140). The check is required
+      # in ci/fir-coverage-thresholds.json, so the next step fails on a
+      # difference; this one prints it and keeps going so the table is written.
       - name: Findings parity (kritCheckAll vs krit_aspect)
         run: |
-          mapfile -t bazel < <(find results/bazel-sarif -name '*.krit.sarif' | sort)
-          python3 "$SAMPLE/ci/fir_coverage.py" parity results/findings-parity.check.json \
-            --thresholds "$SAMPLE/ci/fir-coverage-thresholds.json" \
-            --gradle results/gradle-kritCheckAll.sarif --bazel "${bazel[@]}"
+          scripts/fir-coverage-parity.sh --compare results/gradle-kritCheckAll.sarif results/bazel-sarif \
+            results/findings-parity.check.json || true
+      - name: fir_coverage.py tests
+        run: python3 -m unittest discover -s "$SAMPLE/ci"
       - name: Coverage table and thresholds
         run: |
           mapfile -t files < <(find results \( -name '*.result.json' -o -name '*.check.json' \) | sort)

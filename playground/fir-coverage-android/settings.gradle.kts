@@ -8,6 +8,7 @@ pluginManagement {
     }
     // krit's Gradle plugins come from this checkout, not a release.
     includeBuild("../../krit-gradle-plugin")
+    includeBuild("../../krit-custom-rule-plugin")
     includeBuild("../../krit-settings-plugin")
 }
 
@@ -25,7 +26,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "fir-coverage-android"
 
-include(":model", ":proto", ":data", ":app", ":benchmark", ":shared")
+include(":model", ":proto", ":data", ":app", ":benchmark", ":shared", ":rules")
 
 krit {
     // The sample measures coverage; findings must not fail the build.

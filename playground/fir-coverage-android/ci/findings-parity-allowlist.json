@@ -1,0 +1,4 @@
+{
+  "_comment": "Known Gradle-vs-Bazel findings differences in the findings-parity check (#2140). Each entry is one key as the check prints it ('<rule> <sample-relative path>:<line>'), the side that reports it alone (gradle or bazel), and why. Add one only with a reason; fir_coverage.py fails the check on an entry that no longer matches, so remove an entry when its difference goes away.",
+  "entries": []
+}

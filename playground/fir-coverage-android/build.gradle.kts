@@ -10,3 +10,9 @@ plugins {
     alias(libs.plugins.wire) apply false
     alias(libs.plugins.sqldelight) apply false
 }
+
+// kritCheckAll loads :rules' jar; the Bazel side passes //rules to krit_aspect
+// (--@krit//:custom_rules), so both report its findings (#2140).
+dependencies {
+    "kritCustomRules"(project(":rules"))
+}

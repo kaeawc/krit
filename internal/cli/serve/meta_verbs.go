@@ -13,6 +13,7 @@ import (
 	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/daemon"
 	"github.com/kaeawc/krit/internal/fsutil"
+	"github.com/kaeawc/krit/internal/pipeline"
 	"github.com/kaeawc/krit/internal/rules"
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/store"
@@ -209,6 +210,16 @@ func handleDumpTypes(_ context.Context, state *daemonState, raw json.RawMessage)
 		NoPersistentDaemon: args.NoFirDaemon,
 	})
 	return daemon.MetaResult{Stderr: stderr.Bytes(), ExitCode: code}, nil
+}
+
+// daemonStoreCacheBackend is the per-file analysis cache backend
+// KRIT_STORE_CACHE=1 selects for the daemon (#2243): root's .krit/store,
+// created on first write. Nil when the switch is off.
+func daemonStoreCacheBackend(root string) *store.FileStore {
+	if !pipeline.StoreCacheEnabled() {
+		return nil
+	}
+	return store.New(filepath.Join(fsutil.ProjectStateDir(root), "store"))
 }
 
 // daemonResolvedStore mirrors scan.resolvedStore for the daemon: when

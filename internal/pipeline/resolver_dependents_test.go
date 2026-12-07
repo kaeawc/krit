@@ -17,6 +17,7 @@ import (
 	"github.com/kaeawc/krit/internal/perf"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/store"
 )
 
 var (
@@ -80,6 +81,15 @@ type resolverHarness struct {
 	// daemon does, which lets the early bundle preview prove a hit and skip
 	// building the base resolver (a CLI run never has them).
 	priorFromManifest bool
+	// storeDir, when set, makes the unified store there the per-file cache
+	// backend, as KRIT_STORE_CACHE=1 does (#2243).
+	storeDir string
+	// cacheFile names the run's analysis cache file under .krit-test; empty
+	// is krit.cache. A CLI run keeps one cache file per scan-path set.
+	cacheFile string
+	// watched hands the run an empty dirty set, as a daemon whose watcher saw
+	// no change does, so unchanged cached files skip the stat.
+	watched bool
 }
 
 func newResolverHarness(t *testing.T, withCrossFileRule bool, files map[string]string) *resolverHarness {
@@ -114,13 +124,23 @@ func (h *resolverHarness) run(useCache bool) (findings []string, reanalyzed int)
 	var verbose bytes.Buffer
 	host := ProjectHostState{Reporter: &diag.Reporter{Verbose: &verbose}}
 	if useCache {
-		cachePath := filepath.Join(h.dir, ".krit-test", "krit.cache")
+		cacheFile := h.cacheFile
+		if cacheFile == "" {
+			cacheFile = "krit.cache"
+		}
+		cachePath := filepath.Join(h.dir, ".krit-test", cacheFile)
 		if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
 			h.t.Fatal(err)
 		}
 		host.AnalysisCache = cache.Load(cachePath)
 		host.AnalysisCacheFilePath = cachePath
 		host.AnalysisCacheLookup = true
+		if h.storeDir != "" {
+			host.AnalysisCacheStore = store.New(h.storeDir)
+		}
+		if h.watched {
+			host.AnalysisCacheDirty = []string{}
+		}
 	}
 	if useCache && h.bundle {
 		host.FindingsBundleStore = scanner.DiskFindingsBundleStore{}
@@ -357,6 +377,87 @@ func TestResolverDependentsNotReanalyzedOnTheNextNeutralEdit(t *testing.T) {
 			if n := h.wantWarmMatchesCold("import-only edit"); n != 0 {
 				t.Fatalf("an import-only edit re-analyzed %d dependents", n)
 			}
+		})
+	}
+}
+
+// With the store as the per-file backend, entries for earlier contents stay
+// retrievable. Reverting a supertype edit must still re-check the files that
+// resolve through it, as the cache file does (#2243).
+func TestStoreBackendFollowsARevertedDeclaration(t *testing.T) {
+	h := newResolverHarness(t, true, map[string]string{
+		"BaseView.kt": baseViewIsView, "MyView.kt": myView, "SubView.kt": subView, "Unrelated.kt": unrelated,
+	})
+	h.storeDir = filepath.Join(t.TempDir(), "store")
+	if got, _ := h.run(true); len(got) != 3 {
+		t.Fatalf("cold findings = %v, want BaseView, MyView and SubView", got)
+	}
+	h.wantWarmMatchesCold("warm")
+	h.write("BaseView.kt", baseViewNotView)
+	h.wantWarmMatchesCold("BaseView stops extending View")
+	h.write("BaseView.kt", baseViewIsView)
+	h.wantWarmMatchesCold("BaseView reverted")
+	h.write("BaseView.kt", baseViewNotView)
+	h.wantWarmMatchesCold("BaseView edited again")
+	if err := os.Remove(filepath.Join(h.dir, "BaseView.kt")); err != nil {
+		t.Fatal(err)
+	}
+	h.wantWarmMatchesCold("BaseView deleted")
+	h.write("BaseView.kt", baseViewIsView)
+	h.wantWarmMatchesCold("BaseView restored")
+	if n := h.wantWarmMatchesCold("unchanged"); n != 0 {
+		t.Fatalf("an unchanged warm run re-analyzed %d cached files", n)
+	}
+}
+
+// Scanning a subdirectory writes the store entry for a file there under the
+// same key a whole-tree scan uses, but analyzed without the declarations
+// outside it. The whole-tree cache file must not replay that entry (#2243).
+func TestStoreBackendIgnoresAnEntryAnotherScanPathWrote(t *testing.T) {
+	h := newResolverHarness(t, true, map[string]string{
+		"BaseView.kt": baseViewIsView, "Unrelated.kt": unrelated,
+	})
+	if err := os.MkdirAll(filepath.Join(h.dir, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h.write(filepath.Join("app", "MyView.kt"), myView)
+	h.storeDir = filepath.Join(t.TempDir(), "store")
+	h.cacheFile = "root.cache"
+	if got, _ := h.run(true); len(got) != 2 {
+		t.Fatalf("cold findings = %v, want BaseView and MyView", got)
+	}
+	h.scanPath, h.cacheFile = filepath.Join(h.dir, "app"), "app.cache"
+	h.wantWarmMatchesCold("app/ alone")
+	h.scanPath, h.cacheFile = "", "root.cache"
+	h.write("Unrelated.kt", strings.Replace(unrelated, "Unrelated", "Unrelated2", 1))
+	h.wantWarmMatchesCold("whole tree after app/")
+}
+
+// A cache file a store-backed run wrote holds no findings. A later run
+// without the store, trusting a watcher's empty dirty set, must re-analyze
+// those files instead of serving their empty entries (#2243).
+func TestWatchedRunWithoutStoreIgnoresStoreWrittenEntries(t *testing.T) {
+	for _, withResolverRule := range []bool{true, false} {
+		name := "resolver-rule"
+		if !withResolverRule {
+			name = "no-resolver-rule"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newResolverHarness(t, true, map[string]string{
+				"BaseView.kt": baseViewIsView, "MyView.kt": myView, "Unrelated.kt": unrelated,
+			})
+			if !withResolverRule {
+				h.rules = []*api.Rule{api.FakeRule("EveryClass", api.WithNodeTypes("class_declaration"),
+					api.WithCheck(func(ctx *api.Context) {
+						ctx.Emit(scanner.Finding{File: ctx.File.Path, Line: 1, Col: 1, Message: "class"})
+					}))}
+			}
+			h.storeDir = filepath.Join(t.TempDir(), "store")
+			if got, _ := h.run(true); len(got) == 0 {
+				t.Fatal("cold run found nothing")
+			}
+			h.storeDir, h.watched = "", true
+			h.wantWarmMatchesCold("watched run without the store")
 		})
 	}
 }

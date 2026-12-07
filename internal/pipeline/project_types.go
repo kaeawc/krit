@@ -21,6 +21,7 @@ import (
 	"github.com/kaeawc/krit/internal/rules"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/store"
 	"github.com/kaeawc/krit/internal/typeinfer"
 )
 
@@ -384,6 +385,10 @@ type ProjectHostState struct {
 	// non-nil (possibly empty) slice means "trust me, the watcher saw
 	// every change." See issue #206.
 	AnalysisCacheDirty []string
+	// AnalysisCacheStore, when non-nil alongside AnalysisCache, keeps the
+	// per-file findings in the unified store instead of the cache file
+	// (KRIT_STORE_CACHE=1, #2243). Nil keeps the cache file as the backend.
+	AnalysisCacheStore *store.FileStore
 	// FindingsBundleStore, when non-nil, enables the whole-run findings
 	// cache (#55). RunProject computes a RunFingerprint from rules +
 	// config + source set + cross-file state + Android + library

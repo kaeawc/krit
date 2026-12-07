@@ -1399,9 +1399,13 @@ func TestUpdateEntryColumns_WithBackingStore(t *testing.T) {
 		t.Fatalf("store findings mismatch:\nwant: %#v\ngot:  %#v", wantStored, got)
 	}
 
-	// The in-memory Files map must NOT be written when a backing store is attached.
+	// The Files entry records which store entry this cache wrote, never the findings.
 	absPath, _ := filepath.Abs(filePath)
-	if _, inMem := c.Files[absPath]; inMem {
-		t.Error("expected Files map to remain empty when backing store is attached")
+	entry := c.Files[absPath]
+	if entry.Hash != storeEntryHash(fh, data) {
+		t.Errorf("Files entry hash = %q, want %q", entry.Hash, storeEntryHash(fh, data))
+	}
+	if entry.Columns.Len() != 0 {
+		t.Errorf("Files entry holds %d findings, want none with a backing store", entry.Columns.Len())
 	}
 }

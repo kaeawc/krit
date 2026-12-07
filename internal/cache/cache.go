@@ -249,6 +249,9 @@ type Cache struct {
 	// storeRoot is the scan's marked project root, "" when unmarked. Store
 	// keys then fold each file's root-relative path (SetStoreRoot).
 	storeRoot string
+	// storeNeedsPathRecord limits store hits to paths whose Files entry
+	// records the same content (RequireStorePathRecord).
+	storeNeedsPathRecord bool
 
 	// mutated flags any UpdateEntryColumns since the last MarkFlushed, as
 	// MutatedSinceFlush reports. Nothing in production reads it yet: every
@@ -682,6 +685,48 @@ func (c *Cache) SetStoreRoot(root string) {
 	c.storeRoot = root
 }
 
+// RequireStorePathRecord makes a store hit need a Files entry that records the
+// same content for the path, as its last analysis read it. The declaration
+// facts other files resolve against are kept per path, so a hit for content
+// the path did not last hold (an edit reverted, a file restored) would leave
+// them stale and skip re-checking the files that depend on it (#2243). The
+// pipeline turns it on when a rule reads the resolver.
+func (c *Cache) RequireStorePathRecord(on bool) {
+	c.storeNeedsPathRecord = on
+}
+
+// storeEntryHashPrefix marks FileEntry.Hash of a store-backed entry, which
+// holds no findings: a run without the store skips such an entry, and its
+// content-hash compare never matches it either.
+const storeEntryHashPrefix = "store:"
+
+// storeEntryHash records the content a path held and a digest of the store
+// entry this cache file wrote for it.
+func storeEntryHash(contentHash [32]byte, data []byte) string {
+	return storeEntryHashPrefix + hex.EncodeToString(contentHash[:]) + ":" + storeDataDigest(data)
+}
+
+func storeDataDigest(data []byte) string {
+	d := hashutil.HashBytes(data)
+	return hex.EncodeToString(d[:16])
+}
+
+// storeHitAllowed reports whether data, the store entry for contentHash, may
+// serve path. Another cache file sharing the store can overwrite the entry
+// with findings from another file set, so an entry other than the one this
+// cache file recorded misses. Without a record for contentHash, it misses
+// only under RequireStorePathRecord.
+func (c *Cache) storeHitAllowed(path string, contentHash [32]byte, data []byte) bool {
+	c.filesMu.RLock()
+	prior, ok := c.Files[absPath(path)]
+	c.filesMu.RUnlock()
+	content := storeEntryHashPrefix + hex.EncodeToString(contentHash[:]) + ":"
+	if !ok || !strings.HasPrefix(prior.Hash, content) {
+		return !c.storeNeedsPathRecord
+	}
+	return prior.Hash == content+storeDataDigest(data)
+}
+
 // storeFileHash returns the store-key FileHash for path's content hash,
 // folding in the root-relative path when a marked root is set.
 func (c *Cache) storeFileHash(contentHash [32]byte, path string) [32]byte {
@@ -770,7 +815,8 @@ func (c *Cache) CheckFilesWithOracle(filePaths []string, ruleHash string, blobHa
 		c.filesMu.RLock()
 		entry, ok := c.Files[abs]
 		c.filesMu.RUnlock()
-		if !ok {
+		// A store-written entry holds no findings (storeEntryHashPrefix).
+		if !ok || strings.HasPrefix(entry.Hash, storeEntryHashPrefix) {
 			continue
 		}
 		// A dependent whose content is unchanged can still have stale findings
@@ -853,7 +899,8 @@ func (c *Cache) CheckFilesIncrementalWithOracle(
 		c.filesMu.RLock()
 		entry, ok := c.Files[abs]
 		c.filesMu.RUnlock()
-		if !ok {
+		// A store-written entry holds no findings (storeEntryHashPrefix).
+		if !ok || strings.HasPrefix(entry.Hash, storeEntryHashPrefix) {
 			continue
 		}
 		// See CheckFilesWithOracle: an unchanged dependent with changed oracle
@@ -1024,7 +1071,7 @@ func (c *Cache) checkFilesFromStore(filePaths []string, result *Result, collecto
 			Kind:        store.KindIncremental,
 		}
 		data, ok := c.backingStore.Get(key)
-		if !ok {
+		if !ok || !c.storeHitAllowed(path, fh, data) {
 			continue
 		}
 		var cols scanner.FindingColumns
@@ -1167,15 +1214,16 @@ func (c *Cache) updateEntry(path string, content []byte, columns scanner.Finding
 			Kind:        store.KindIncremental,
 		}
 		_ = c.backingStore.Put(key, data)
-		if decls.Hash != "" {
-			// The store holds findings by content; the cache file keeps only
-			// the declaration facts the next run's #1778 pass compares. The
-			// entry has no content hash and an mtime no file has, so a run
-			// without the store never serves it as a hit.
-			c.filesMu.Lock()
-			c.Files[abs] = FileEntry{ModTime: racyModTime, Decls: decls}
-			c.filesMu.Unlock()
+		// The store holds findings by content; the cache file keeps the
+		// declaration facts the next run's #1778 pass compares and which
+		// entry this path's last analysis wrote. A run without the store
+		// skips the entry, which holds no findings.
+		c.filesMu.Lock()
+		if c.Files == nil {
+			c.Files = make(map[string]FileEntry)
 		}
+		c.Files[abs] = FileEntry{Hash: storeEntryHash(analyzed, data), ModTime: racyModTime, Decls: decls}
+		c.filesMu.Unlock()
 		c.mutated.Store(true)
 		return
 	}

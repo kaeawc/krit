@@ -57,6 +57,11 @@ func handleClearCache(_ context.Context, state *daemonState, raw json.RawMessage
 	if err := cacheutil.ClearAll(cacheutil.ClearContext{RepoDir: state.repoDir}); err != nil {
 		allErrs = append(allErrs, fmt.Errorf("cacheutil.ClearAll: %w", err))
 	}
+	if st := daemonStoreCacheBackend(state.root); st != nil {
+		if err := st.Invalidate(); err != nil {
+			allErrs = append(allErrs, fmt.Errorf("store cache: %w", err))
+		}
+	}
 
 	// Drop the resident analysis-cache table; the next analyze re-
 	// loads from disk (which we're about to wipe) and finds nothing,

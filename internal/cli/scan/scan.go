@@ -96,6 +96,30 @@ func resolvedStore(storeDirFlag *string) *store.FileStore {
 	return store.New(dir)
 }
 
+// storeCacheBackend is the per-file analysis cache backend KRIT_STORE_CACHE=1
+// selects (#2243): --store-dir, else .krit/store under the project root of
+// paths, where a daemon for that root keeps it too, created on first write.
+// Nil when the switch is off, so the cache file stays the only backend.
+func storeCacheBackend(storeDirFlag *string, paths []string) *store.FileStore {
+	if !pipeline.StoreCacheEnabled() {
+		return nil
+	}
+	if storeDirFlag != nil && *storeDirFlag != "" {
+		return store.New(*storeDirFlag)
+	}
+	return store.New(filepath.Join(fsutil.ProjectStateDir(oracle.FindRepoDir(paths)), "store"))
+}
+
+// clearStoreCacheBackend removes every entry of the store storeCacheBackend
+// resolves, for --clear-cache; a no-op when the switch is off.
+func clearStoreCacheBackend(storeDirFlag *string, paths []string) error {
+	st := storeCacheBackend(storeDirFlag, paths)
+	if st == nil {
+		return nil
+	}
+	return st.Invalidate()
+}
+
 func runJavaSemanticFacts(ctx context.Context, scanPaths []string, javaFiles []*scanner.File, facts *librarymodel.Facts, tracker perf.Tracker) (*javafacts.Facts, string, error) {
 	if len(javaFiles) == 0 {
 		return nil, "", nil
@@ -254,6 +278,12 @@ func Run() int {
 	ctx := context.Background()
 	repoDir := oracle.FindRepoDir(flag.Args())
 	if tryDaemonClearCache(f, repoDir) {
+		// The daemon clears the store its own environment selects; this
+		// process's switch picks the one its scans read.
+		if err := clearStoreCacheBackend(f.StoreDir, flag.Args()); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 2
+		}
 		return 0
 	}
 	if tryDaemonClearMatrixCache(f, repoDir) {

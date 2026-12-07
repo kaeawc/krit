@@ -184,6 +184,7 @@ func wireAnalysisCacheLookup(in *IndexInput, args ProjectArgs, host ProjectHostS
 	in.CacheEditorConfigEnabled = args.EditorConfigEnabled
 	in.CacheRuleNames = cacheRuleNames(args.ActiveRules, args.NoTypeOracle)
 	in.CacheDirty = host.AnalysisCacheDirty
+	in.AnalysisCacheStore = host.AnalysisCacheStore
 }
 
 // wireRuleHashInputs fills the fields IndexPhase derives RuleHash from when

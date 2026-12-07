@@ -241,6 +241,10 @@ type IndexInput struct {
 	PrebuiltOracleDaemon *oracle.Daemon
 	// Store is the optional unified store for oracle cache entries.
 	Store *store.FileStore
+	// AnalysisCacheStore, when non-nil, is the per-file analysis cache
+	// backend runCacheLoad attaches (KRIT_STORE_CACHE=1, #2243). Nil falls
+	// back to Store, attached as before the switch.
+	AnalysisCacheStore *store.FileStore
 	// OracleCacheWriter, when non-nil, defers cold oracle cache-entry
 	// persistence until the caller flushes it later in the run.
 	OracleCacheWriter *oracle.CacheWriter
@@ -1095,7 +1099,9 @@ func (p IndexPhase) runCacheLoad(in IndexInput, result *IndexResult) {
 
 	// Attach the unified store when available so incremental cache
 	// entries are persisted per-file in the store instead of the JSON file.
-	if in.Store != nil {
+	if in.AnalysisCacheStore != nil {
+		attachAnalysisStore(analysisCache, in.AnalysisCacheStore, ruleHash, in.cacheIdentityPaths(), in.ActiveRules)
+	} else if in.Store != nil {
 		analysisCache.AttachStore(in.Store, cache.ParseRuleSetHash(ruleHash))
 		analysisCache.SetStoreRoot(markedRoot(in.cacheIdentityPaths()))
 	}

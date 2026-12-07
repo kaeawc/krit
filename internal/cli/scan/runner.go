@@ -63,6 +63,9 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 		AndroidCacheDir:       r.androidCacheDir,
 		AndroidCacheWriter:    r.androidCacheWriter,
 	}
+	if r.useCache && r.sess.AnalysisCache != nil {
+		host.AnalysisCacheStore = storeCacheBackend(r.f.StoreDir, r.paths)
+	}
 	if r.useCache {
 		host.TypeIndexCacheDir = typeinfer.TypeIndexCacheDir(oracle.FindRepoDir(r.paths))
 		// Wire the bundle manifest store for one-shot CLI scans so the

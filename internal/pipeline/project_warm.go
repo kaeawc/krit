@@ -95,6 +95,8 @@ func warmCrossVerdict(args ProjectArgs, host ProjectHostState, warm warmAnalysis
 }
 
 func warmAnalysisCacheResult(args ProjectArgs, host ProjectHostState, filePaths []string, ruleHash string) (*cache.Result, *cache.Stats) {
+	// Dispatch writes back through the same cache, so attach before any lookup.
+	attachAnalysisStore(host.AnalysisCache, host.AnalysisCacheStore, ruleHash, args.Paths, args.ActiveRules)
 	if host.AnalysisCacheResult != nil && host.AnalysisCacheRuleHash == ruleHash && host.AnalysisCacheResult.TotalFiles == len(filePaths) {
 		stats := host.AnalysisCacheStats
 		if stats == nil {

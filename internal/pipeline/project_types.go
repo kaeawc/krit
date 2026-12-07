@@ -198,6 +198,8 @@ type ProjectArgs struct {
 type ProjectHostState struct {
 	// Reporter routes verbose progress and warning lines.
 	Reporter *diag.Reporter
+	// libraryScopes builds the run's library scope once (withLibraryScopeMemo).
+	libraryScopes *libraryScopeMemo
 	// FindingsPostPass, when non-nil, rewrites the analysis findings after
 	// every analysis phase and before FixupPhase. The daemon's analyze-
 	// project verb installs the --fir pass here so `krit --daemon --fir`
@@ -634,9 +636,9 @@ func (args ProjectArgs) gradleModelDir() string {
 	return GradleModelDir(args.GradleModelDir, args.NoGradleModel, firstPath(args.Paths))
 }
 
-// gradleProjects is the scan's lazy Gradle project index (see GradleProjectIndex).
-func (args ProjectArgs) gradleProjects() func() *gradlemodel.ProjectIndex {
-	return GradleProjectIndex(args.GradleModelDir, args.NoGradleModel, firstPath(args.Paths), nil)
+// gradleProjects is the scan's lazy Gradle project index (see GradleProjectIndex), sharing the run's model load.
+func (args ProjectArgs) gradleProjects(host ProjectHostState) func() *gradlemodel.ProjectIndex {
+	return host.libraryScopes.projectIndex(args.GradleModelDir, args.NoGradleModel, firstPath(args.Paths), nil)
 }
 
 func firstPath(paths []string) string {

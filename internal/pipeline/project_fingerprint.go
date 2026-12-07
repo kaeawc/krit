@@ -108,7 +108,8 @@ func crossFindingsRuleHash(ruleHash, rootKey string) string {
 // bundleRulesHash is the findings-bundle RunFingerprint's rule hash, keyed
 // on the marked root when the bundle lives under another repo (cacheRootKey).
 func bundleRulesHash(args ProjectArgs, host ProjectHostState) string {
-	rulesHash := projectRuleHashForArgs(args, false)
+	_, libraryScopeFP := host.libraryScopes.libraryScope(args.gradleModelDir(), args.ActiveRules)
+	rulesHash := withLibraryScopeKey(projectRuleHashForArgs(args, false), libraryScopeFP)
 	if key := cacheRootKey(host.FindingsBundleCacheRoot, args.Paths); key != "" {
 		return hashutil.HashHex([]byte(rulesHash + "|cacheroot=" + key))[:16]
 	}
@@ -152,11 +153,12 @@ func projectRuleHashForArgs(args ProjectArgs, editorConfigEnabled bool) string {
 // computes, so it adds the project's SDK levels and library facts on top of projectRuleHashForArgs.
 func projectAnalysisCacheRuleHash(args ProjectArgs, host ProjectHostState, editorConfigEnabled bool) string {
 	project := preparseAndroidProject(args, host)
+	_, libraryScopeFP := host.libraryScopes.libraryScope(args.gradleModelDir(), args.ActiveRules)
 	if project == nil {
-		return projectRuleHashForArgs(args, editorConfigEnabled)
+		return withLibraryScopeKey(projectRuleHashForArgs(args, editorConfigEnabled), libraryScopeFP)
 	}
 	_, libraryFactsFP := preparseProjectFingerprints(args, host)
-	return withProjectFacts(projectRuleHashForArgs(args, editorConfigEnabled), project, libraryFactsFP, args.Paths)
+	return withProjectFacts(projectRuleHashForArgs(args, editorConfigEnabled), project, libraryFactsFP, libraryScopeFP, args.Paths)
 }
 
 // wireAnalysisCacheLookup turns on IndexPhase.runCacheLoad when the

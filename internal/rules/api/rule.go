@@ -8,6 +8,8 @@
 package api
 
 import (
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -1140,6 +1142,13 @@ type Context struct {
 	// the same as ok false.
 	ResourceModulesFor func(path string) (module string, deps map[string]bool, ok bool)
 
+	// LibraryScopeFor, when set, returns the resolved classpath of the source
+	// set that compiles path, from the exported Gradle model. ok is false
+	// without a model or when the model does not cover path; HasLibrary then
+	// reads every module's declared dependencies. A nil func means the same as
+	// ok false.
+	LibraryScopeFor func(path string) (scope LibraryScope, ok bool)
+
 	// DescribedViewNames holds the camel-cased binding names of views that
 	// Kotlin or Java source gives a content description at runtime. Nil
 	// when no source was scanned.
@@ -1187,6 +1196,115 @@ type RtlMainProject struct {
 	RtlOff bool
 	// MinSdk and TargetSdk are the declared levels, 0 when unknown.
 	MinSdk, TargetSdk int
+}
+
+// LibraryScope is what a source set's resolved classpath says about the libraries on it (#2108).
+type LibraryScope struct {
+	// Coordinates holds the `group:name` of every classpath jar whose path proves it.
+	Coordinates map[string]bool
+	// Names holds the artifact names of jars whose path shows the name but not the group, such as extracted AARs.
+	Names map[string]bool
+	// Stems are the file names of jars whose path shows neither: any library whose name one contains may be it.
+	Stems []string
+	// Partial is set when the classpath may lack jars that compile the file: the build includes another build, or a
+	// project dependency has no project in the model, and the export leaves such projects' jars out.
+	Partial bool
+	// ModuleDirs holds the spellings of the directories of the project that owns the file, of every project it
+	// reaches through project dependencies, and of the build root. A library that a build script directly in one
+	// declares but the classpath lacks means the model may be older than the script.
+	ModuleDirs map[string]bool
+}
+
+// Has reports whether one of coords is on the classpath. known is false when it may be: no jar proves one of
+// coords, but a jar whose coordinates the path does not prove may hold one, a jar's name extends one of coords'
+// (<name>-<suffix>), or the classpath is Partial.
+func (s LibraryScope) Has(coords ...librarymodel.Coordinate) (present, known bool) {
+	for _, coord := range coords {
+		if s.Coordinates[coord.Group+":"+coord.Name] {
+			return true, true
+		}
+	}
+	if s.Partial {
+		return false, false
+	}
+	for _, coord := range coords {
+		if s.Names[coord.Name] {
+			return false, false
+		}
+		for _, stem := range s.Stems {
+			if strings.Contains(stem, coord.Name) {
+				return false, false
+			}
+		}
+		for name := range s.Names {
+			if strings.HasPrefix(name, coord.Name+"-") {
+				return false, false
+			}
+		}
+		prefix := coord.Group + ":" + coord.Name + "-"
+		for key := range s.Coordinates {
+			if strings.HasPrefix(key, prefix) {
+				return false, false
+			}
+		}
+	}
+	return false, true
+}
+
+// declaredIn reports whether a build script directly in one of dirs declares one of coords.
+func declaredIn(profile librarymodel.ProjectProfile, dirs map[string]bool, coords []librarymodel.Coordinate) bool {
+	if len(dirs) == 0 {
+		return false
+	}
+	for _, dep := range profile.Dependencies {
+		if dep.Source == "" || !slices.ContainsFunc(coords, func(c librarymodel.Coordinate) bool {
+			return c.Group == dep.Group && c.Name == dep.Name
+		}) {
+			continue
+		}
+		dir := filepath.Dir(dep.Source)
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
+		if dirs[dir] {
+			return true
+		}
+	}
+	return false
+}
+
+// HasLibrary reports whether one of coords is on the classpath of the source set that compiles the file being
+// checked. See HasLibraryAt.
+func (c *Context) HasLibrary(coords ...librarymodel.Coordinate) bool {
+	path := ""
+	if c.File != nil {
+		path = c.File.Path
+	}
+	return c.HasLibraryAt(path, coords...)
+}
+
+// HasLibraryAt reports whether one of coords is on the classpath of the source set that compiles path. See
+// LibraryAt.
+func (c *Context) HasLibraryAt(path string, coords ...librarymodel.Coordinate) bool {
+	present, _ := c.LibraryAt(path, coords...)
+	return present
+}
+
+// LibraryAt reports whether one of coords is on the resolved classpath of the source set that compiles path, with
+// fromClasspath true. The classpath answers only when it is certain (LibraryScope.Has), and an absent library that
+// a build script in LibraryScope.ModuleDirs declares is not certain. Otherwise, and without a Gradle model or for a path
+// the model does not cover, it reports whether any module declares one, as the project-wide profile does, with
+// fromClasspath false.
+func (c *Context) LibraryAt(path string, coords ...librarymodel.Coordinate) (present, fromClasspath bool) {
+	profile := librarymodel.EnsureFacts(c.LibraryFacts).Profile
+	if path != "" && c.LibraryScopeFor != nil {
+		if scope, ok := c.LibraryScopeFor(path); ok {
+			if present, known := scope.Has(coords...); known && (present || !declaredIn(profile, scope.ModuleDirs, coords)) {
+				return present, true
+			}
+		}
+	}
+	return profile.HasAnyDependency(coords...), false
 }
 
 // GradleAST returns a parsed Kotlin DSL (.kts) Gradle script carrying a flat

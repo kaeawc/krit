@@ -625,7 +625,7 @@ func emitBundleHitOutput(
 	perfTimings, caches, budget := capturePerfOutputs(args, host)
 	outputStart := time.Now()
 
-	gradleProjects := args.gradleProjects()
+	gradleProjects := args.gradleProjects(host)
 	if canUseBundleOutputCache(args, host) {
 		res, fastOK, fastErr := serveBundleHitFromOutputCache(
 			cached, fp, kotlinFiles, javaFiles, args, host, out,

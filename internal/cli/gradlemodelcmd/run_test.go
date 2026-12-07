@@ -46,3 +46,34 @@ func TestKeyPrintsWritesAndLists(t *testing.T) {
 		t.Fatalf("no subcommand: code %d", code)
 	}
 }
+
+// A per-project export rewrote some models and left the rest, which may predate the current inputs, so --write
+// refuses to stamp them until a full export removes the marker.
+func TestKeyWriteRefusesAfterAPartialExport(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "settings.gradle.kts"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	modelDir := filepath.Join(root, ".krit", "gradle-model")
+	if err := os.MkdirAll(modelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(modelDir, gradlemodel.PartialExportFile)
+	if err := os.WriteFile(marker, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"key", "--root", root, "--write"}, &stdout, &stderr); code != 1 ||
+		!strings.Contains(stderr.String(), "per-project export") {
+		t.Fatalf("--write after a partial export: code %d, stderr %q", code, stderr.String())
+	}
+	if gradlemodel.ReadInputsKey(modelDir) != "" {
+		t.Fatal("--write stamped a partial export")
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"key", "--root", root, "--write"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("--write after a full export: code %d, stderr %q", code, stderr.String())
+	}
+}

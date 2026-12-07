@@ -74,7 +74,7 @@ func bundleHitServer(t *testing.T, root string) func(*scanner.FindingColumns) (s
 		t.Helper()
 		var buf strings.Builder
 		_, ok, err := serveBundleHitFromOutputCache(columns, fp, nil, nil, args, host, &buf,
-			time.Time{}, nil, nil, nil, args.gradleProjects())
+			time.Time{}, nil, nil, nil, args.gradleProjects(host))
 		if err != nil {
 			t.Fatal(err)
 		}

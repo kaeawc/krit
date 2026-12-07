@@ -206,6 +206,7 @@ func (d DispatchPhase) Run(ctx context.Context, in IndexResult) (DispatchResult,
 	// name a path heuristic needs, and the cache is not relocated.
 	SetDispatcherProjectRoot(dispatcher, in.Paths)
 	dispatcher.SetLibraryFacts(in.LibraryFacts)
+	dispatcher.SetLibraryScopeResolver(in.LibraryScope)
 	dispatcher.SetJavaSemanticFacts(in.JavaSemanticFacts)
 	setPerFileModuleGraph(dispatcher, in.ActiveRules, in.Graph)
 	dispatcher.SetRuleTiming(!in.SkipRuleTiming)

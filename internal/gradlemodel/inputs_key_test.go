@@ -171,6 +171,37 @@ func TestInputsStampChecksListedInputs(t *testing.T) {
 	}
 }
 
+// A stamp is current only while the build's whole input set matches it: a new build-logic source, which the stamp
+// does not list, makes it stale too.
+func TestInputsStampCurrent(t *testing.T) {
+	root := t.TempDir()
+	writeBuild(t, root)
+	dir := filepath.Join(root, ".krit", "gradle-model")
+	if InputsStampCurrent(dir, root) {
+		t.Fatal("no stamp: current")
+	}
+	if _, err := WriteInputsStamp(dir, root); err != nil {
+		t.Fatal(err)
+	}
+	if !InputsStampCurrent(dir, root) {
+		t.Fatal("fresh stamp: not current")
+	}
+	write(t, filepath.Join(root, "buildSrc/src/main/kotlin/New.kt"), "object New")
+	if _, changed, _ := CheckInputsStamp(dir, root); changed != "" {
+		t.Fatalf("new source: CheckInputsStamp changed = %q, want none listed", changed)
+	}
+	if InputsStampCurrent(dir, root) {
+		t.Fatal("new build-logic source: current")
+	}
+	if _, err := WriteInputsStamp(dir, root); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "gradle/libs.versions.toml"), "[versions]\nkotlin = \"2.3.0\"")
+	if InputsStampCurrent(dir, root) {
+		t.Fatal("edited catalog: current")
+	}
+}
+
 func TestModelInputsFollowsSymlinkedBuildFiles(t *testing.T) {
 	root := t.TempDir()
 	shared := filepath.Join(t.TempDir(), "libs.versions.toml")

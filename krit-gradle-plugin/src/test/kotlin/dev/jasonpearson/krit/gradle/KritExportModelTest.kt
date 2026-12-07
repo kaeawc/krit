@@ -41,11 +41,12 @@ class KritExportModelTest {
         return root
     }
 
-    private fun run(root: File, vararg args: String) = GradleRunner.create()
+    private fun runner(root: File, vararg args: String) = GradleRunner.create()
         .withProjectDir(root)
         .withPluginClasspath()
         .withArguments(*args, "--offline", "--stacktrace")
-        .build()
+
+    private fun run(root: File, vararg args: String) = runner(root, *args).build()
 
     @Test
     fun `exportTests false exports main only and resolves no test classpath`() {
@@ -78,6 +79,105 @@ class KritExportModelTest {
         stamp.writeText("gm1-new\n")
         assertEquals(TaskOutcome.UP_TO_DATE, run(root, ":lib:kritExportModel").task(":lib:kritExportModel")?.outcome)
         assertTrue(stamp.isFile, "an up-to-date export keeps the stamp")
+    }
+
+    // #2108: a per-project export leaves export.partial, so `krit gradle-model key --write` cannot stamp models older
+    // than the build; a build that exports or confirms every model removes it.
+    @Test
+    fun `a per-project export leaves the partial export marker until a full export`() {
+        val root = fixture()
+        val marker = File(root, ".krit/gradle-model/export.partial")
+        run(root, "kritExportModel")
+        assertTrue(File(root, ".krit/gradle-model/app.json").isFile)
+        assertFalse(marker.exists(), "a full export confirmed every model")
+        File(root, "lib/build.gradle.kts").appendText("\ndependencies { implementation(\"com.example:testlib:1.0\") }\n" +
+            "repositories { maven { url = uri(rootProject.file(\"repo\")) } }\n")
+        assertEquals(TaskOutcome.SUCCESS, run(root, ":lib:kritExportModel").task(":lib:kritExportModel")?.outcome)
+        assertTrue(marker.isFile, "only :lib was exported, so app.json may be older than the build")
+        val full = run(root, "kritExportModel")
+        assertEquals(TaskOutcome.UP_TO_DATE, full.task(":lib:kritExportModel")?.outcome, full.output)
+        assertFalse(marker.exists(), "every model was exported or up to date: ${full.output}")
+    }
+
+    // #2108: the listener comes back from the configuration cache, so a reused entry still confirms every model.
+    @Test
+    fun `a configuration cache hit that finds every model up to date removes the partial export marker`() {
+        val root = fixture()
+        val marker = File(root, ".krit/gradle-model/export.partial")
+        run(root, "kritExportModel", "--configuration-cache")
+        assertFalse(marker.exists(), "a full export confirmed every model")
+        marker.writeText("")
+        val hit = run(root, "kritExportModel", "--configuration-cache")
+        assertTrue("Reusing configuration cache" in hit.output, hit.output)
+        assertEquals(TaskOutcome.UP_TO_DATE, hit.task(":app:kritExportModel")?.outcome, hit.output)
+        assertFalse(marker.exists(), "every model was up to date: ${hit.output}")
+    }
+
+    // #2108: @Classpath ignores jar names, so a coordinate change with byte-identical jars must still rerun the export.
+    @Test
+    fun `a coordinate change with a byte-identical jar reruns the export`() {
+        val root = fixture()
+        val first = File(root, "repo/com/example/testlib/1.0/testlib-1.0.jar")
+        val second = File(root, "repo/com/example/otherlib/1.0/otherlib-1.0.jar")
+        second.parentFile.mkdirs()
+        first.copyTo(second)
+        second.resolveSibling("otherlib-1.0.pom").writeText("""
+            <project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId>
+            <artifactId>otherlib</artifactId><version>1.0</version></project>
+        """.trimIndent())
+        run(root, ":app:kritExportModel")
+        assertTrue(File(root, ".krit/gradle-model/app.json").readText().contains("testlib-1.0.jar"))
+        File(root, "app/build.gradle.kts").writeText(File(root, "app/build.gradle.kts").readText()
+            .replace("com.example:testlib:1.0", "com.example:otherlib:1.0"))
+        val changed = run(root, ":app:kritExportModel")
+        assertEquals(TaskOutcome.SUCCESS, changed.task(":app:kritExportModel")?.outcome, changed.output)
+        val json = File(root, ".krit/gradle-model/app.json").readText()
+        assertTrue(json.contains("otherlib-1.0.jar") && !json.contains("testlib-1.0.jar"), json)
+    }
+
+    // #2108: a failed export confirms nothing, so the marker stays.
+    @Test
+    fun `a failed export keeps the partial export marker`() {
+        val root = fixture()
+        val marker = File(root, ".krit/gradle-model/export.partial")
+        run(root, "kritExportModel")
+        marker.writeText("")
+        File(root, "lib/build.gradle.kts").appendText(
+            "\ntasks.matching { it.name == \"kritExportModel\" }.configureEach { doFirst { throw GradleException(\"export failed\") } }\n")
+        val failed = runner(root, "kritExportModel", "--continue").buildAndFail()
+        assertEquals(TaskOutcome.FAILED, failed.task(":lib:kritExportModel")?.outcome, failed.output)
+        assertEquals(TaskOutcome.UP_TO_DATE, failed.task(":app:kritExportModel")?.outcome, failed.output)
+        assertTrue(marker.isFile, ":lib failed, so lib.json may be older than the build")
+    }
+
+    // #2108: each build's service counts only its own build's tasks, named by their build-tree path. The root build's
+    // `:app:kritExportModel` is not the included build's `:app`, so exporting the root build and only the included
+    // build's :lib keeps the included build's marker.
+    @Test
+    fun `an included build's marker counts only that build's exports`() {
+        val root = fixture()
+        File(root, "settings.gradle.kts").appendText("includeBuild(\"shared\")\n")
+        File(root, "shared").mkdirs()
+        File(root, "shared/settings.gradle.kts").writeText("rootProject.name = \"shared\"\ninclude(\"app\", \"lib\")\n")
+        for (name in listOf("app", "lib")) {
+            File(root, "shared/$name").mkdirs()
+            File(root, "shared/$name/build.gradle.kts").writeText(
+                "plugins { `java-library`; id(\"dev.jasonpearson.krit\") }\n")
+        }
+        val rootMarker = File(root, ".krit/gradle-model/export.partial")
+        val sharedMarker = File(root, "shared/.krit/gradle-model/export.partial")
+        val both = run(root, "kritExportModel", ":shared:app:kritExportModel", ":shared:lib:kritExportModel")
+        assertTrue(File(root, "shared/.krit/gradle-model/app.json").isFile, both.output)
+        assertTrue(File(root, "shared/.krit/gradle-model/lib.json").isFile, both.output)
+        assertFalse(rootMarker.exists(), "the root build exported every model: ${both.output}")
+        assertFalse(sharedMarker.exists(), "the included build exported every model: ${both.output}")
+        File(root, "shared/lib/build.gradle.kts").appendText(
+            "dependencies { implementation(\"com.example:testlib:1.0\") }\n" +
+                "repositories { maven { url = uri(file(\"../../repo\")) } }\n")
+        val partial = run(root, "kritExportModel", ":shared:lib:kritExportModel")
+        assertEquals(TaskOutcome.SUCCESS, partial.task(":shared:lib:kritExportModel")?.outcome, partial.output)
+        assertFalse(rootMarker.exists(), "the root build exported every model: ${partial.output}")
+        assertTrue(sharedMarker.isFile, "shared's app.json was not exported by this build: ${partial.output}")
     }
 
     @Test

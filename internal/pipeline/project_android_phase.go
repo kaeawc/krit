@@ -97,6 +97,8 @@ func runAndroidPhase(ctx context.Context, args ProjectArgs, host ProjectHostStat
 		return append(kt, jv...), err
 	}
 	res, err := (AndroidPhase{}).Run(ctx, AndroidInput{
+		libraryScopes:       host.libraryScopes,
+		gradleModelDir:      args.gradleModelDir(),
 		Project:             project,
 		ActiveRules:         args.ActiveRules,
 		Dispatcher:          dispatcher,

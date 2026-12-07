@@ -178,7 +178,7 @@ func (r *WatchFaceForAndroidXRule) check(ctx *api.Context) {
 		}
 	})
 	// Lint 32.4.1 checks the dependency and nothing else: Watch Face Format projects are reported too.
-	if len(bad) == 0 || !librarymodel.EnsureFacts(ctx.LibraryFacts).Profile.HasAnyDependency(wearWatchFaceCoordinates...) {
+	if len(bad) == 0 || !ctx.HasLibrary(wearWatchFaceCoordinates...) {
 		return
 	}
 	for _, n := range bad {

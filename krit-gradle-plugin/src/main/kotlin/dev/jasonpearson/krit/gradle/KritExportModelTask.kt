@@ -8,6 +8,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
@@ -107,10 +108,32 @@ abstract class KritModelSourceSet {
     // The plain twins of the embeddable jars in kotlinCompilerPluginClasspath that resolved (#1725); a twin that did
     // not resolve is absent.
     @get:Classpath abstract val kotlinCompilerPluginClasspathPlain: ConfigurableFileCollection
+
+    /**
+     * The paths of the classpath jars, which the model lists. `@Classpath` normalizes a jar to its content, so two
+     * coordinates with byte-identical jars look the same to it; these paths make a coordinate change rerun the export.
+     */
+    @get:Input
+    val classpathPaths: Provider<List<String>>
+        get() = classpath.elements.map { files -> files.map { modelPath(it.asFile) }.distinct().sorted() }
+
+    /** The paths of the compiler plugin jars, in order, for the same reason as [classpathPaths]. */
+    @get:Input
+    val kotlinCompilerPluginPaths: Provider<List<String>>
+        get() = kotlinCompilerPluginClasspath.elements.zip(kotlinCompilerPluginClasspathPlain.elements) { all, plain ->
+            (all + plain).map { modelPath(it.asFile) }
+        }
 }
 
 /** The stamp `krit gradle-model key --write` leaves next to the models (gradlemodel.InputsKeyFile). */
 internal const val INPUTS_STAMP = "inputs.key"
+
+/**
+ * The marker an export that rewrites a model leaves next to the models (gradlemodel.PartialExportFile), and a build
+ * that exports or confirms every model there removes ([KritBuildProjects]). While it is there, `krit gradle-model key
+ * --write` refuses to stamp the models.
+ */
+internal const val PARTIAL_EXPORT = "export.partial"
 
 /** Model schema written by [KritExportModelTask]. Schema 1 had no `kotlin` object. */
 internal const val MODEL_SCHEMA = 2
@@ -185,6 +208,9 @@ abstract class KritExportModelTask : DefaultTask() {
         val output = outputFile.get().asFile
         // The model changes, so a `krit gradle-model key --write` stamp no longer describes it.
         File(output.parentFile, INPUTS_STAMP).delete()
+        // The other models may predate this build's inputs until a build confirms them all.
+        output.parentFile.mkdirs()
+        File(output.parentFile, PARTIAL_EXPORT).writeText("kritExportModel rewrote ${output.name}; a full export removes this file\n")
         writeJson(output, linkedMapOf(
             "schema" to MODEL_SCHEMA,
             "generatedBy" to generatedBy.get(),

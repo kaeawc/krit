@@ -121,6 +121,7 @@ type Dispatcher struct {
 	libraryFacts      *librarymodel.Facts
 	rtlMainsFor       func(path string) ([]api.RtlMainProject, bool)
 	resourceModules   func(path string) (string, map[string]bool, bool)
+	libraryScope      func(path string) (api.LibraryScope, bool)
 	describedViews    map[string]bool
 	resourceCodeRefs  *api.ResourceCodeRefs
 	javaSemanticFacts *javafacts.Facts
@@ -342,6 +343,15 @@ func (d *Dispatcher) SetResourceModulesResolver(fn func(path string) (string, ma
 		return
 	}
 	d.resourceModules = fn
+}
+
+// SetLibraryScopeResolver records the resolved classpath of each file's
+// source set (see api.Context.LibraryScopeFor).
+func (d *Dispatcher) SetLibraryScopeResolver(fn func(path string) (api.LibraryScope, bool)) {
+	if d == nil {
+		return
+	}
+	d.libraryScope = fn
 }
 
 // SetJavaSemanticFacts wires optional javac-backed semantic facts into
@@ -667,7 +677,7 @@ func (d *Dispatcher) RunColumnsWithStats(file *scanner.File) (scanner.FindingCol
 							t = time.Now()
 						}
 						runWithRuleProfileLabel(r.ID, "dispatch", func() {
-							safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules)
+							safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules, d.libraryScope)
 						})
 						if timeRules {
 							elapsed := time.Since(t).Nanoseconds()
@@ -707,7 +717,7 @@ func (d *Dispatcher) RunColumnsWithStats(file *scanner.File) (scanner.FindingCol
 						t = time.Now()
 					}
 					runWithRuleProfileLabel(r.ID, "dispatch", func() {
-						safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules)
+						safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules, d.libraryScope)
 					})
 					if timeRules {
 						elapsed := time.Since(t).Nanoseconds()
@@ -729,7 +739,7 @@ func (d *Dispatcher) RunColumnsWithStats(file *scanner.File) (scanner.FindingCol
 						t = time.Now()
 					}
 					runWithRuleProfileLabel(r.ID, "dispatch", func() {
-						safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules)
+						safeCheckV2NodeColumnar(&ctxScratch, r, flatIdx, &flatNode, file, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules, d.libraryScope)
 					})
 					if timeRules {
 						elapsed := time.Since(t).Nanoseconds()
@@ -759,7 +769,7 @@ func (d *Dispatcher) RunColumnsWithStats(file *scanner.File) (scanner.FindingCol
 					stats.Errors = append(stats.Errors, DispatchError{RuleName: r.ID, FilePath: filePathOrEmpty(file), PanicValue: rec})
 				}
 			}()
-			ctx := &api.Context{File: file, Rule: r, DefaultConfidence: api.ConfidenceMedium, Collector: collector, LibraryFacts: d.libraryFacts, JavaFacts: javaFileFacts, JavaSourceIndex: javaSourceIndex, JavaSemanticFacts: d.javaSemanticFacts, Facts: d.fileFacts, ResourceModulesFor: d.resourceModules}
+			ctx := &api.Context{File: file, Rule: r, DefaultConfidence: api.ConfidenceMedium, Collector: collector, LibraryFacts: d.libraryFacts, JavaFacts: javaFileFacts, JavaSourceIndex: javaSourceIndex, JavaSemanticFacts: d.javaSemanticFacts, Facts: d.fileFacts, ResourceModulesFor: d.resourceModules, LibraryScopeFor: d.libraryScope}
 			if r.Needs.Has(api.NeedsResolver) || r.OptionalResolver {
 				ctx.Resolver = resolver
 			}
@@ -795,7 +805,7 @@ func (d *Dispatcher) RunColumnsWithStats(file *scanner.File) (scanner.FindingCol
 // safeCheckV2NodeColumnar invokes a rule with a Collector attached so
 // ctx.Emit routes findings directly into columnar storage. It fills the caller's ctx scratch instead of
 // allocating a Context per call, so rules must not keep ctx after Check returns.
-func safeCheckV2NodeColumnar(ctx *api.Context, r *api.Rule, idx uint32, node *scanner.FlatNode, file *scanner.File, collector *scanner.FindingCollector, stats *RunStats, typeResolver typeinfer.TypeResolver, libraryFacts *librarymodel.Facts, javaFileFacts *javafacts.JavaFileFacts, javaSourceIndex *javafacts.SourceIndex, javaSemanticFacts *javafacts.Facts, fileFacts *filefacts.Cache, resourceModules func(string) (string, map[string]bool, bool)) {
+func safeCheckV2NodeColumnar(ctx *api.Context, r *api.Rule, idx uint32, node *scanner.FlatNode, file *scanner.File, collector *scanner.FindingCollector, stats *RunStats, typeResolver typeinfer.TypeResolver, libraryFacts *librarymodel.Facts, javaFileFacts *javafacts.JavaFileFacts, javaSourceIndex *javafacts.SourceIndex, javaSemanticFacts *javafacts.Facts, fileFacts *filefacts.Cache, resourceModules func(string) (string, map[string]bool, bool), libraryScope func(string) (api.LibraryScope, bool)) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			line := 0
@@ -825,6 +835,7 @@ func safeCheckV2NodeColumnar(ctx *api.Context, r *api.Rule, idx uint32, node *sc
 		JavaSemanticFacts:  javaSemanticFacts,
 		Facts:              fileFacts,
 		ResourceModulesFor: resourceModules,
+		LibraryScopeFor:    libraryScope,
 	}
 	if r.Needs.Has(api.NeedsResolver) || r.OptionalResolver {
 		ctx.Resolver = typeResolver
@@ -1222,7 +1233,7 @@ func (d *Dispatcher) RunResourceSource(file *scanner.File, idx *android.Resource
 					}
 					t := time.Now()
 					runWithRuleProfileLabel(r.ID, "resource-source", func() {
-						safeCheckV2ResourceNodeColumnar(r, flatIdx, &flatNode, file, idx, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules)
+						safeCheckV2ResourceNodeColumnar(r, flatIdx, &flatNode, file, idx, collector, &stats, resolver, d.libraryFacts, javaFileFacts, javaSourceIndex, d.javaSemanticFacts, d.fileFacts, d.resourceModules, d.libraryScope)
 					})
 					stats.recordRule(r.ID, "resource-source", time.Since(t).Nanoseconds())
 				}
@@ -1289,7 +1300,7 @@ func (d *Dispatcher) runProjectRule(r *api.Rule, file *scanner.File, populate fu
 	}()
 	collector := scanner.NewFindingCollector(0)
 	javaFileFacts, javaSourceIndex := javaContextFactsForFile(file)
-	ctx := &api.Context{File: file, Rule: r, DefaultConfidence: api.ConfidenceMedium, Collector: collector, LibraryFacts: d.libraryFacts, JavaFacts: javaFileFacts, JavaSourceIndex: javaSourceIndex, JavaSemanticFacts: d.javaSemanticFacts, Facts: d.fileFacts, RtlMainsFor: d.rtlMainsFor, ResourceModulesFor: d.resourceModules, DescribedViewNames: d.describedViews, ResourceCodeRefs: d.resourceCodeRefs}
+	ctx := &api.Context{File: file, Rule: r, DefaultConfidence: api.ConfidenceMedium, Collector: collector, LibraryFacts: d.libraryFacts, JavaFacts: javaFileFacts, JavaSourceIndex: javaSourceIndex, JavaSemanticFacts: d.javaSemanticFacts, Facts: d.fileFacts, RtlMainsFor: d.rtlMainsFor, ResourceModulesFor: d.resourceModules, LibraryScopeFor: d.libraryScope, DescribedViewNames: d.describedViews, ResourceCodeRefs: d.resourceCodeRefs}
 	if r.Needs.Has(api.NeedsResolver) || r.OptionalResolver {
 		if resolver, ok := d.resolveForRule(r); ok {
 			ctx.Resolver = resolver
@@ -1302,7 +1313,7 @@ func (d *Dispatcher) runProjectRule(r *api.Rule, file *scanner.File, populate fu
 	return *collector.Columns(), true
 }
 
-func safeCheckV2ResourceNodeColumnar(r *api.Rule, idx uint32, node *scanner.FlatNode, file *scanner.File, resourceIndex *android.ResourceIndex, collector *scanner.FindingCollector, stats *RunStats, typeResolver typeinfer.TypeResolver, libraryFacts *librarymodel.Facts, javaFileFacts *javafacts.JavaFileFacts, javaSourceIndex *javafacts.SourceIndex, javaSemanticFacts *javafacts.Facts, fileFacts *filefacts.Cache, resourceModules func(string) (string, map[string]bool, bool)) {
+func safeCheckV2ResourceNodeColumnar(r *api.Rule, idx uint32, node *scanner.FlatNode, file *scanner.File, resourceIndex *android.ResourceIndex, collector *scanner.FindingCollector, stats *RunStats, typeResolver typeinfer.TypeResolver, libraryFacts *librarymodel.Facts, javaFileFacts *javafacts.JavaFileFacts, javaSourceIndex *javafacts.SourceIndex, javaSemanticFacts *javafacts.Facts, fileFacts *filefacts.Cache, resourceModules func(string) (string, map[string]bool, bool), libraryScope func(string) (api.LibraryScope, bool)) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			line := 0
@@ -1333,6 +1344,7 @@ func safeCheckV2ResourceNodeColumnar(r *api.Rule, idx uint32, node *scanner.Flat
 		JavaSemanticFacts:  javaSemanticFacts,
 		Facts:              fileFacts,
 		ResourceModulesFor: resourceModules,
+		LibraryScopeFor:    libraryScope,
 	}
 	if r.Needs.Has(api.NeedsResolver) || r.OptionalResolver {
 		ctx.Resolver = typeResolver

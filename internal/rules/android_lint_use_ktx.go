@@ -721,7 +721,7 @@ func ktxAvailable(ctx *api.Context, row ktxCall) bool {
 	if ktxConflictingSymbol(ctx.File, row.ext, row.pkg+"."+row.ext) {
 		return false
 	}
-	return librarymodel.EnsureFacts(ctx.LibraryFacts).Profile.HasAnyDependency(row.lib...)
+	return ctx.HasLibrary(row.lib...)
 }
 
 // ktxConflictingSymbol ports definesConflictingSymbol: an import of the name from elsewhere, or a non-local function

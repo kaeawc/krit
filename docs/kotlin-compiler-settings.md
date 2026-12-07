@@ -419,6 +419,9 @@ and API level, opt-ins, progressive mode, and these flags:
 out: with context receivers on, the embedded compiler reports an error for every
 file of the compilation ("Experimental context receivers are superseded by
 context parameters"), so a source set that sets them would gate all of its files.
+Without the flag, only files that declare context receivers (`context(Logger) fun f()`)
+get errors: calls that need the receiver are reported as unresolved, so krit gates those
+files alone, and their callers still resolve.
 
 `-Xjsr305=` and `-Xnullability-annotations=` are string arrays in the
 compiler: every occurrence applies, and a later one replaces an earlier one

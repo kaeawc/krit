@@ -110,7 +110,7 @@ func TestLoadGradleKotlinSettingsWithoutModelIsExplicitDefault(t *testing.T) {
 
 func TestDaemonForwardsKotlinSettings(t *testing.T) {
 	f := freshScanFlags(t)
-	f.modelKotlin = gradlemodel.KotlinSettings{LanguageVersion: "2.1", APIVersion: "2.1", Flags: []string{"-Xcontext-receivers"}}
+	f.modelKotlin = gradlemodel.KotlinSettings{LanguageVersion: "2.1", APIVersion: "2.1", Flags: []string{"-Xcontext-parameters"}}
 	args := buildDaemonAnalyzeArgs(f, []string{t.TempDir()})
 	if args.OracleKotlin.Identity() != f.modelKotlin.Identity() || args.OracleKotlin.Identity() == "" {
 		t.Fatalf("daemon request lost the Kotlin settings: %+v", args.OracleKotlin)

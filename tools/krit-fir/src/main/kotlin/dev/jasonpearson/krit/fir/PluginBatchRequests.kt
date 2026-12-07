@@ -44,7 +44,9 @@ internal fun handleClosePluginSession(id: Long, raw: String): String {
  * `analyzePluginFiles`: runs the session's rules on each `{path, source}` of
  * the batch, `threads` files at a time. A rule that throws is reported under
  * `ruleErrors` and a file that cannot be read or parsed under `fileErrors`; the
- * other files still run. Findings keep the order of the requested files.
+ * other files still run. Findings keep the order of the requested files: the
+ * oracle facts are built before the threads start and only read after, and each
+ * file writes its own outcome slot.
  */
 internal fun handleAnalyzePluginFiles(id: Long, raw: String, session: AnalysisSession): String {
     val params = pluginParams(raw)

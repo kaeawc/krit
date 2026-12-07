@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kaeawc/krit/internal/diag"
@@ -20,15 +23,30 @@ import (
 const defaultPluginBatchSize = 200
 
 // maxPluginBatchThreads caps how many files krit-fir checks at once inside one
-// batch. It is 1 because the rule API has never asked rules to be thread-safe;
-// krit-fir supports more threads once rules may opt in (#2141).
-const maxPluginBatchThreads = 1
+// batch (#2141). Each thread holds one file's PSI tree and findings, a few MB at
+// most, so the heap cost is small; 4 leaves CPUs for the oracle and the Go scan.
+const maxPluginBatchThreads = 4
+
+// pluginThreadsEnv overrides the per-batch thread count; 1 checks one file at a
+// time, for rule authors debugging thread-safety.
+const pluginThreadsEnv = "KRIT_CUSTOM_RULE_THREADS"
 
 // maxReportedPluginErrors bounds the per-file error lines one scan prints.
 const maxReportedPluginErrors = 20
 
 // pluginBatchThreads is the per-batch thread count sent to krit-fir.
-func pluginBatchThreads() int { return min(maxPluginBatchThreads, runtime.NumCPU()) }
+func pluginBatchThreads() int {
+	return pluginBatchThreadsFor(os.Getenv(pluginThreadsEnv), runtime.NumCPU())
+}
+
+// pluginBatchThreadsFor is min(maxPluginBatchThreads, cpus), or the positive
+// integer in override when one is set. krit-fir caps the count it accepts.
+func pluginBatchThreadsFor(override string, cpus int) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(override)); err == nil && n > 0 {
+		return n
+	}
+	return max(1, min(maxPluginBatchThreads, cpus))
+}
 
 // pluginRuleHost is the part of the krit-fir daemon custom rules use.
 // *oracle.Daemon implements it; tests use a fake.

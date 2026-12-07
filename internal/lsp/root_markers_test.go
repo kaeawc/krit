@@ -389,3 +389,55 @@ func TestDidSaveWorkspaceKritYMLReloadsWorkspaceConfig(t *testing.T) {
 		t.Fatal("after deleting the workspace krit.yml the default rules should apply")
 	}
 }
+
+// Closing the last document under a root evicts its analyzer, and a reopen
+// rebuilds it; closing one of two documents keeps it (#2255).
+func TestDidCloseEvictsRootAnalyzerOfLastDocument(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "ws")
+	writeRootedProject(t, workspace)
+	alphaDir := filepath.Join(t.TempDir(), "alpha")
+	alphaPath, alphaContent := writeRootedProject(t, alphaDir)
+	secondPath := filepath.Join(alphaDir, "sub", "Bar.kt")
+	if err := os.WriteFile(secondPath, []byte("package alpha.sub\n\nclass Bar\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newRootTestServer(t, workspace)
+	s.writer = newSyncBuffer()
+	firstURI := openRootTestDoc(s, alphaPath, alphaContent)
+	secondURI := openRootTestDoc(s, secondPath, []byte("package alpha.sub\n\nclass Bar\n"))
+	s.analyzeAndPublish(firstURI, alphaContent)
+	hasRoot := func() bool {
+		s.analyzeMu.Lock()
+		defer s.analyzeMu.Unlock()
+		_, ok := s.rootAnalyzers[s.dirRootLocked(alphaDir)]
+		return ok
+	}
+	if !hasRoot() {
+		t.Fatal("no analyzer for the opened root")
+	}
+	closeDoc := func(uri string) {
+		params, _ := json.Marshal(DidCloseTextDocumentParams{TextDocument: TextDocumentIdentifier{URI: uri}})
+		s.handleDidClose(&Request{JSONRPC: "2.0", Method: "textDocument/didClose", Params: params})
+	}
+	closeDoc(firstURI)
+	if !hasRoot() {
+		t.Fatal("analyzer evicted while another document is open under the root")
+	}
+	closeDoc(secondURI)
+	if hasRoot() {
+		t.Fatal("analyzer kept after the last document closed")
+	}
+
+	reopened := openRootTestDoc(s, alphaPath, alphaContent)
+	s.analyzeAndPublish(reopened, alphaContent)
+	if !hasRoot() {
+		t.Fatal("analyzer not rebuilt on reopen")
+	}
+	s.analyzeMu.Lock()
+	kept := s.rootAnalyzers[s.dirRootLocked(workspace)] == s.analyzer
+	s.analyzeMu.Unlock()
+	if !kept {
+		t.Fatal("workspace analyzer missing")
+	}
+}

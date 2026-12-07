@@ -45,6 +45,9 @@ func tryDaemonDelegate(f *scanFlags, paths []string, repoDir string) (bool, int)
 	if !ok {
 		return false, 0
 	}
+	if f.Verbose != nil && *f.Verbose {
+		daemon.SetProbeVerbose(os.Stderr)
+	}
 	if verb != metaVerbNone {
 		client, ok := daemonclient.TryConnect(repoDir, *f.DaemonSocket)
 		if !ok {

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -44,8 +46,46 @@ func (e *PeerUIDError) Error() string {
 // Is makes errors.Is(err, ErrPeerUID) match.
 func (e *PeerUIDError) Is(target error) bool { return target == ErrPeerUID }
 
+// ProbeTimeout bounds the dial of a socket that exists. A live daemon under
+// load can take longer than a few hundred milliseconds to accept, and a probe
+// that gives up early makes it look absent.
+const ProbeTimeout = 2 * time.Second
+
+// ErrProbeTimeout matches (errors.Is) the error Probe returns when a socket
+// exists but did not accept within ProbeTimeout. The daemon may be alive.
+var ErrProbeTimeout = errors.New("daemon socket did not accept in time")
+
+var (
+	// probeTimeout and probeDial are variables so tests can shorten the
+	// deadline and simulate a listener that never accepts.
+	probeTimeout = ProbeTimeout
+	probeDial    = dialVerified
+
+	probeVerboseMu sync.Mutex
+	probeVerbose   io.Writer
+)
+
+// SetProbeVerbose makes Probe write one line to w when a socket that exists
+// times out, so a fallback to in-process work is explained. Nil turns it off.
+func SetProbeVerbose(w io.Writer) {
+	probeVerboseMu.Lock()
+	probeVerbose = w
+	probeVerboseMu.Unlock()
+}
+
+func noteProbeTimeout(socketPath string, timeout time.Duration) {
+	probeVerboseMu.Lock()
+	w := probeVerbose
+	probeVerboseMu.Unlock()
+	if w != nil {
+		fmt.Fprintf(w, "daemon: socket %s did not accept within %s; treating it as unavailable\n", socketPath, timeout)
+	}
+}
+
 // Probe reports whether a daemon of the current user answers at socketPath.
-// A nil error means reachable. Absence yields an ordinary error; a listener
+// A nil error means reachable. Absence (no socket file, or no listener)
+// yields an ordinary error at once. A socket that exists but does not accept
+// within ProbeTimeout yields an error matching ErrProbeTimeout. A listener
 // owned by another user yields an error matching ErrPeerUID, which callers
 // that would otherwise spawn a daemon must not ignore.
 func Probe(socketPath string) error {
@@ -55,8 +95,13 @@ func Probe(socketPath string) error {
 	if _, err := os.Stat(socketPath); err != nil {
 		return err
 	}
-	conn, err := dialVerified(socketPath, 200*time.Millisecond)
+	conn, err := probeDial(socketPath, probeTimeout)
 	if err != nil {
+		var ne net.Error
+		if errors.Is(err, os.ErrDeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+			noteProbeTimeout(socketPath, probeTimeout)
+			return fmt.Errorf("daemon: probe %s: %w", socketPath, errors.Join(ErrProbeTimeout, err))
+		}
 		return err
 	}
 	_ = conn.Close()
@@ -64,7 +109,7 @@ func Probe(socketPath string) error {
 }
 
 // Available reports whether a daemon appears reachable at socketPath. It
-// performs a short-timeout dial; absence is not an error from the caller's
+// performs a bounded dial (ProbeTimeout); absence is not an error from the caller's
 // perspective, just "fall back to in-process".
 func Available(socketPath string) bool { return Probe(socketPath) == nil }
 

@@ -34,11 +34,11 @@ func (s *Server) oracleHoverSection(uri string, pos Position) string {
 	if !ok {
 		return ""
 	}
-	name := identifierAtPositionFlat(file, pos)
-	if name == "" {
+	res, ok := resolveSymbolAtPosition(idx, file, uri, pos)
+	if !ok {
 		return ""
 	}
-	return formatSymbolHover(idx, name)
+	return formatSymbolHover(res)
 }
 
 // oracleIndexHolder wraps atomic.Pointer[oracle.Index] so it can live on the

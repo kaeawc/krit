@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -40,9 +41,11 @@ func (s *Server) handleDefinition(req *Request) {
 	}
 
 	if idx := s.waitForOracleIndex(500 * time.Millisecond); idx != nil {
-		if locs := lookupDefinitionByName(idx, name); len(locs) > 0 {
-			s.sendResponse(req.ID, definitionResult(locs), nil)
-			return
+		if res, ok := resolveSymbolAtPosition(idx, file, uri, params.Position); ok {
+			if locs := declLocations(res.decls); len(locs) > 0 {
+				s.sendResponse(req.ID, definitionResult(locs), nil)
+				return
+			}
 		}
 	}
 
@@ -54,12 +57,11 @@ func (s *Server) handleDefinition(req *Request) {
 	s.sendResponse(req.ID, loc, nil)
 }
 
-// lookupDefinitionByName returns LSP Locations for every declaration the
-// oracle index recognises by the given simple name. DeclLocations without
-// source positions still resolve to the declaring file at Range{0,0}, which
-// is the best we can do until krit-fir emits per-decl line/column.
-func lookupDefinitionByName(idx *oracle.Index, name string) []Location {
-	candidates := idx.FindDeclarationBySimpleName(name)
+// declLocations returns LSP Locations for the resolved declarations; an
+// ambiguous resolution yields every candidate. DeclLocations without source
+// positions still resolve to the declaring file at Range{0,0}, which is the
+// best we can do until krit-fir emits per-decl line/column.
+func declLocations(candidates []*oracle.DeclLocation) []Location {
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -298,9 +300,11 @@ func (s *Server) handleReferences(req *Request) {
 	}
 
 	if idx := s.waitForOracleIndex(500 * time.Millisecond); idx != nil {
-		if locs := workspaceReferencesByName(idx, name, params.Context.IncludeDeclaration, len(name)); locs != nil {
-			s.sendResponse(req.ID, locs, nil)
-			return
+		if res, ok := resolveSymbolAtPosition(idx, file, uri, params.Position); ok {
+			if locs := workspaceReferences(idx, res.decls, params.Context.IncludeDeclaration, len(name)); locs != nil {
+				s.sendResponse(req.ID, locs, nil)
+				return
+			}
 		}
 	}
 
@@ -325,12 +329,12 @@ func (s *Server) handleReferences(req *Request) {
 	s.sendResponse(req.ID, locations, nil)
 }
 
-// workspaceReferencesByName aggregates oracle references for every FQN whose
-// simple name matches name. Returns nil when no FQN candidate is recognised
-// so the handler can drop to the textual fallback. nameLen is used to size
-// the returned ranges; the oracle stores reference positions but not spans.
-func workspaceReferencesByName(idx *oracle.Index, name string, includeDecl bool, nameLen int) []Location {
-	candidates := idx.FindDeclarationBySimpleName(name)
+// workspaceReferences aggregates oracle references for the resolved
+// declarations; an ambiguous resolution yields the references of every
+// candidate. Returns nil when there is no declaration so the handler can drop
+// to the textual fallback. nameLen is used to size the returned ranges; the
+// oracle stores reference positions but not spans.
+func workspaceReferences(idx *oracle.Index, candidates []*oracle.DeclLocation, includeDecl bool, nameLen int) []Location {
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -436,9 +440,15 @@ func (s *Server) handleRename(req *Request) {
 	}
 
 	if idx := s.waitForOracleIndex(500 * time.Millisecond); idx != nil {
-		if changes := workspaceRenameByName(idx, name, newName); len(changes) > 0 {
-			s.sendResponse(req.ID, WorkspaceEdit{Changes: changes}, nil)
-			return
+		if res, ok := resolveSymbolAtPosition(idx, file, uri, params.Position); ok {
+			if res.ambiguous {
+				s.sendResponse(req.ID, nil, &RPCError{Code: -32602, Message: fmt.Sprintf("symbol %q is ambiguous: it matches %d declarations", name, len(res.decls))})
+				return
+			}
+			if changes := workspaceRename(idx, res.decls, name, newName); len(changes) > 0 {
+				s.sendResponse(req.ID, WorkspaceEdit{Changes: changes}, nil)
+				return
+			}
 		}
 	}
 
@@ -468,11 +478,10 @@ func (s *Server) handleRename(req *Request) {
 	})
 }
 
-// workspaceRenameByName builds the per-file edit groups for a workspace
-// rename. It returns nil when no FQN candidate is recognised so the handler
-// can drop to the textual fallback.
-func workspaceRenameByName(idx *oracle.Index, name, newName string) map[string][]TextEdit {
-	candidates := idx.FindDeclarationBySimpleName(name)
+// workspaceRename builds the per-file edit groups for a workspace rename of
+// the resolved declarations. It returns nil when there is no declaration so
+// the handler can drop to the textual fallback.
+func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string) map[string][]TextEdit {
 	if len(candidates) == 0 {
 		return nil
 	}

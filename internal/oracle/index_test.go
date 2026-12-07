@@ -349,3 +349,30 @@ func TestParseTypeInfoNested(t *testing.T) {
 		t.Errorf("nested arg: %+v", ti.Arguments[1].Arguments[0])
 	}
 }
+
+func TestIndexCallTargetAt(t *testing.T) {
+	idx := BuildIndex(&Data{
+		Version: 1,
+		Files: map[string]*File{
+			"/p/use.kt": {
+				Expressions: map[string]*ExpressionType{
+					"4:9":  {Type: "a.Repo", CallTarget: "a.Repo"},
+					"6:3":  {Type: "a.Repo", CallTarget: "a.Repo"},
+					"6:10": {Type: "b.Repo", CallTarget: "b.Repo"},
+				},
+			},
+		},
+	})
+	if got, ok := idx.CallTargetAt("/p/use.kt", 4, 9, 13); !ok || got != "a.Repo" {
+		t.Fatalf("CallTargetAt(4, 9..13) = %q, %v; want a.Repo", got, ok)
+	}
+	if _, ok := idx.CallTargetAt("/p/use.kt", 4, 10, 13); ok {
+		t.Fatal("a call starting before the span must not match")
+	}
+	if _, ok := idx.CallTargetAt("/p/use.kt", 6, 1, 20); ok {
+		t.Fatal("calls resolving to different FQNs must not match")
+	}
+	if _, ok := idx.CallTargetAt("/p/other.kt", 4, 9, 13); ok {
+		t.Fatal("another file must not match")
+	}
+}

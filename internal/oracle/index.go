@@ -323,6 +323,30 @@ func (idx *Index) FindDeclarationBySimpleName(name string) []*DeclLocation {
 	return out
 }
 
+// CallTargetAt returns the FQN the oracle resolved for a call recorded in path
+// on line (1-based) at a column in [startCol, endCol). It returns false when no
+// call is recorded there or when calls there resolve to different FQNs.
+func (idx *Index) CallTargetAt(path string, line, startCol, endCol int) (string, bool) {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	found := ""
+	for _, fqn := range idx.fileFQNs[path] {
+		for _, ref := range idx.refs[fqn] {
+			if ref.IsDeclaration || ref.File != path || ref.Line != line {
+				continue
+			}
+			if ref.Column < startCol || ref.Column >= endCol {
+				continue
+			}
+			if found != "" && found != ref.FQN {
+				return "", false
+			}
+			found = ref.FQN
+		}
+	}
+	return found, found != ""
+}
+
 // FindReferencesByFQN returns every recorded use of fqn, including the
 // declaration site itself. The returned slice is a copy; the caller may
 // retain it across subsequent index mutations.

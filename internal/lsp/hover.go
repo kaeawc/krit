@@ -5,21 +5,28 @@ import (
 	"strings"
 
 	"github.com/kaeawc/krit/internal/config"
-	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/rules"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
-// formatSymbolHover renders the markdown block that describes the symbol
-// under the cursor using oracle metadata: declaration signature, kind, and
-// click-through location. Returns "" when no matching declaration exists.
-func formatSymbolHover(idx *oracle.Index, name string) string {
-	candidates := idx.FindDeclarationBySimpleName(name)
+// formatSymbolHover renders the markdown block that describes the resolved
+// symbol using oracle metadata: declaration signature, kind, and click-through
+// location. An ambiguous resolution renders only a note naming the candidates.
+// Returns "" when there is no declaration.
+func formatSymbolHover(res resolvedSymbol) string {
+	candidates := res.decls
 	if len(candidates) == 0 {
 		return ""
 	}
 	var sb strings.Builder
+	if res.ambiguous {
+		fmt.Fprintf(&sb, "Ambiguous: `%s` matches %d declarations:\n", res.name, len(candidates))
+		for _, decl := range candidates {
+			fmt.Fprintf(&sb, "- `%s`\n", decl.FQN)
+		}
+		return sb.String()
+	}
 	for i, decl := range candidates {
 		if decl == nil {
 			continue

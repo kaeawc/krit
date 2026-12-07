@@ -11,6 +11,8 @@ Copy the contents of `init.lua` into your Neovim config (`~/.config/nvim/init.lu
 
 ## Configuration
 
+The client starts `krit-lsp` at the nearest directory holding `krit.yml`, `.krit.yml`, a Gradle settings or build file, or a Bazel `MODULE.bazel`, `WORKSPACE.bazel` or `WORKSPACE`. In a Bazel workspace, run `bazel run @krit//:export_model -- //...` so the server has the classpath, and run it again after a BUILD or dependency change. The server warns when the model is missing or lists jars that no longer exist, but not when a BUILD file added a dependency the model doesn't list yet.
+
 The LSP server auto-detects `krit.yml` or `.krit.yml` in your project root. To use a custom config path, pass it via `init_options`:
 
 ```lua

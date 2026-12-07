@@ -51,3 +51,20 @@ func TestFindFallsBackToStartingDirectory(t *testing.T) {
 		t.Fatalf("Find() = %q, want %q", got, nested)
 	}
 }
+
+func TestFindMarkedStopsAtBazelWorkspace(t *testing.T) {
+	for _, marker := range []string{"MODULE.bazel", "WORKSPACE.bazel", "WORKSPACE"} {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, marker), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(root, "app", "src")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := FindMarked([]string{dir})
+		if !ok || got != root {
+			t.Errorf("%s: FindMarked = %q, %v, want %q", marker, got, ok, root)
+		}
+	}
+}

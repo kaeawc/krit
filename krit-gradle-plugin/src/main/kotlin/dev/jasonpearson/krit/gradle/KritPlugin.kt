@@ -337,7 +337,7 @@ class KritPlugin : Plugin<Project> {
             description = "Run krit analysis on the configured Kotlin sources (advanced.source)"
         }
 
-        registerModelExport(project, extension)
+        registerModelExport(project, extension, binaryResolver)
 
         // Register the kritFormat task
         project.tasks.register("kritFormat", KritFormatTask::class.java) {
@@ -364,7 +364,9 @@ class KritPlugin : Plugin<Project> {
 
     }
 
-    private fun registerModelExport(project: Project, extension: KritExtension) {
+    private fun registerModelExport(
+        project: Project, extension: KritExtension, binaryResolver: Provider<KritBinaryResolver>,
+    ) {
         var modelExported = false
         var warnIfAndroidAppliedLate = false
         val variantSources = AndroidVariantSources(project)
@@ -398,7 +400,7 @@ class KritPlugin : Plugin<Project> {
             }
             // Test source sets are left out before any of their classpaths is wired, so none resolves.
             val exported = if (extension.exportTests.get()) specs else specs.filter { it.kind == "main" }
-            registerProjectModel(project, extension, exported, variantSources)
+            registerProjectModel(project, extension, exported, variantSources, binaryResolver)
         }
         fun exportAfterEvaluateOrNow() {
             if (modelExported) {
@@ -1168,6 +1170,7 @@ class KritPlugin : Plugin<Project> {
 
     private fun registerProjectModel(
         project: Project, extension: KritExtension, specs: List<ModelSpec>, variantSources: AndroidVariantSources,
+        binaryResolver: Provider<KritBinaryResolver>,
     ) {
         val path = project.path
         val fileName = modelFileName(path)
@@ -1197,6 +1200,17 @@ class KritPlugin : Plugin<Project> {
                 )
             }
             parameters.modelFiles.set(buildModelFiles.getOrDefault(emptySet()))
+            // A full export stamps the models with the binary the krit tasks of the registering project run (#2277).
+            parameters.writeStamp.set(
+                project.providers.gradleProperty(KritBuildProjects.WRITE_STAMP_PROPERTY)
+                    .map { !it.trim().equals("false", ignoreCase = true) }
+                    .orElse(true),
+            )
+            parameters.gradleUserHome.set(modelPath(project.gradle.gradleUserHomeDir))
+            parameters.kritBinary.set(extension.advanced.binary)
+            parameters.binaryResolver.set(binaryResolver)
+            parameters.toolVersion.set(extension.advanced.toolVersion)
+            parameters.offline.set(project.gradle.startParameter.isOffline)
         }
         // Once per build: the service hears every task finish, to tell a full export from a per-project one.
         if (registered) {

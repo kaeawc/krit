@@ -6,6 +6,7 @@ import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -74,7 +75,8 @@ class KritExportModelTest {
     fun `re-exporting a model removes the inputs stamp`() {
         val root = fixture()
         val stamp = File(root, ".krit/gradle-model/inputs.key").apply { parentFile.mkdirs(); writeText("gm1-old\n") }
-        run(root, ":lib:kritExportModel")
+        // The export would stamp lib.json, the only model, itself (#2277).
+        run(root, ":lib:kritExportModel", "-P$WRITE_STAMP=false")
         assertFalse(stamp.exists(), "the export rewrote the model")
         stamp.writeText("gm1-new\n")
         assertEquals(TaskOutcome.UP_TO_DATE, run(root, ":lib:kritExportModel").task(":lib:kritExportModel")?.outcome)
@@ -178,6 +180,208 @@ class KritExportModelTest {
         assertEquals(TaskOutcome.SUCCESS, partial.task(":shared:lib:kritExportModel")?.outcome, partial.output)
         assertFalse(rootMarker.exists(), "the root build exported every model: ${partial.output}")
         assertTrue(sharedMarker.isFile, "shared's app.json was not exported by this build: ${partial.output}")
+    }
+
+    /**
+     * A fake `krit` that logs each `gradle-model key --write --root DIR` call to [log] and stamps DIR, refusing like the
+     * real command while export.partial is there.
+     */
+    private fun stampingBinary(root: File, log: File, exit: Int = 0): File {
+        val binary = File(root, "fake-krit")
+        binary.writeText("""#!/bin/sh
+            echo "${'$'}*" >> '${log.absolutePath}'
+            echo "${'$'}GRADLE_USER_HOME" >> '${log.absolutePath}.home'
+            [ ${exit} -ne 0 ] && { echo "stamp broke" >&2; exit ${exit}; }
+            dir=""; previous=""
+            for arg in "${'$'}@"; do
+              if [ "${'$'}previous" = "--root" ]; then dir="${'$'}arg/.krit/gradle-model"; fi
+              previous="${'$'}arg"
+            done
+            if [ -f "${'$'}dir/export.partial" ]; then echo "partial export" >&2; exit 1; fi
+            printf 'gm2-fake\n' > "${'$'}dir/inputs.key"
+        """.trimIndent() + "\n")
+        binary.setExecutable(true)
+        for (name in listOf("app", "lib")) {
+            File(root, "$name/build.gradle.kts").appendText("\nkrit { advanced { binary.set(file(\"../${binary.name}\")) } }\n")
+        }
+        return binary
+    }
+
+    // #2277: a build that exports every model stamps them with `krit gradle-model key --write`; a per-project export
+    // leaves export.partial and so no stamp.
+    @Test
+    fun `a full export writes the inputs stamp and a per-project export does not`() {
+        val root = fixture()
+        val log = File(directory, "stamp.log")
+        stampingBinary(root, log)
+        val stamp = File(root, ".krit/gradle-model/inputs.key")
+        val full = run(root, "kritExportModel")
+        assertEquals("gm2-fake\n", stamp.readText(), full.output)
+        assertEquals(listOf("gradle-model key --write --root ${modelPath(root)}"), log.readLines(), full.output)
+        val upToDate = run(root, "kritExportModel")
+        assertEquals(TaskOutcome.UP_TO_DATE, upToDate.task(":app:kritExportModel")?.outcome, upToDate.output)
+        assertEquals(1, log.readLines().size, "a stamped directory with every model up to date is not stamped again")
+        File(root, "lib/build.gradle.kts").appendText("\ndependencies { implementation(\"com.example:testlib:1.0\") }\n" +
+            "repositories { maven { url = uri(rootProject.file(\"repo\")) } }\n")
+        val partial = run(root, ":lib:kritExportModel")
+        assertEquals(TaskOutcome.SUCCESS, partial.task(":lib:kritExportModel")?.outcome, partial.output)
+        assertTrue(File(root, ".krit/gradle-model/export.partial").isFile, partial.output)
+        assertFalse(stamp.exists(), "app.json may be older than the build: ${partial.output}")
+        assertEquals(1, log.readLines().size, "a per-project export does not try to stamp")
+        run(root, "kritExportModel")
+        assertTrue(stamp.isFile, "the next full export stamps again")
+    }
+
+    @Test
+    fun `the writeStamp property turns the stamp off`() {
+        val root = fixture()
+        val log = File(directory, "stamp.log")
+        stampingBinary(root, log)
+        val result = run(root, "kritExportModel", "-P$WRITE_STAMP=false")
+        assertFalse(File(root, ".krit/gradle-model/export.partial").exists(), result.output)
+        assertFalse(File(root, ".krit/gradle-model/inputs.key").exists(), result.output)
+        assertFalse(log.exists(), result.output)
+    }
+
+    // #2277: without a krit binary, or when the command fails, the export still succeeds and the model stays unstamped.
+    @Test
+    fun `an export that cannot stamp warns and succeeds`() {
+        val root = fixture()
+        for (name in listOf("app", "lib")) {
+            File(root, "$name/build.gradle.kts").appendText("\nkrit { advanced { binary.set(file(\"../missing-krit\")) } }\n")
+        }
+        val missing = run(root, "kritExportModel")
+        assertEquals(TaskOutcome.SUCCESS, missing.task(":app:kritExportModel")?.outcome, missing.output)
+        assertTrue("was exported but not stamped" in missing.output, missing.output)
+        assertTrue("krit gradle-model key --write" in missing.output, missing.output)
+        assertFalse(File(root, ".krit/gradle-model/inputs.key").exists())
+    }
+
+    /** Puts a fake krit where the resolver caches the `toolVersion` release under [home], as an earlier download would. */
+    private fun cachedDefaultBinary(home: File, log: File) {
+        val platform = KritBinaryResolver.detectPlatform()
+        val version = KritBinaryResolver.normalizeVersion(KritVersion.VERSION)
+        val binary = File(home, ".gradle/krit/krit/$version/${platform.id}/${platform.binaryName}")
+        binary.parentFile.mkdirs()
+        binary.writeText("""#!/bin/sh
+            echo "${'$'}*" >> '${log.absolutePath}'
+            dir=""; previous=""
+            for arg in "${'$'}@"; do
+              if [ "${'$'}previous" = "--root" ]; then dir="${'$'}arg/.krit/gradle-model"; fi
+              previous="${'$'}arg"
+            done
+            printf 'gm2-cached\n' > "${'$'}dir/inputs.key"
+        """.trimIndent() + "\n")
+        binary.setExecutable(true)
+    }
+
+    // #2277: with no `advanced.binary`, the stamp runs the cached `toolVersion` release.
+    @Test
+    fun `the default binary path stamps with the cached toolVersion release`() {
+        val root = fixture()
+        val home = File(directory, "home").also { it.mkdirs() }
+        val log = File(directory, "stamp.log")
+        cachedDefaultBinary(home, log)
+        val result = run(root, "kritExportModel", "-Duser.home=${home.absolutePath}")
+        assertEquals("gm2-cached\n", File(root, ".krit/gradle-model/inputs.key").readText(), result.output)
+        assertEquals(listOf("gradle-model key --write --root ${modelPath(root)}"), log.readLines(), result.output)
+    }
+
+    // #2277: an offline build with nothing cached never downloads; the export succeeds and warns.
+    @Test
+    fun `an offline export with an empty cache warns and does not stamp`() {
+        val root = fixture()
+        val home = File(directory, "empty-home").also { it.mkdirs() }
+        val result = run(root, "kritExportModel", "-Duser.home=${home.absolutePath}")
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:kritExportModel")?.outcome, result.output)
+        assertTrue("was exported but not stamped" in result.output, result.output)
+        assertFalse(File(root, ".krit/gradle-model/inputs.key").exists(), result.output)
+        assertFalse(File(home, ".gradle/krit").exists(), "an offline build downloads nothing")
+    }
+
+    // #2277: the stamp process resolves the same Gradle user home as the export that wrote the model.
+    @Test
+    fun `the stamp process gets the build's Gradle user home`() {
+        val root = fixture()
+        val log = File(directory, "stamp.log")
+        stampingBinary(root, log)
+        val home = Files.createTempDirectory("krit-gradle-home").toFile()
+        try {
+            val result = run(root, "kritExportModel", "-g", home.absolutePath)
+            assertTrue(File(root, ".krit/gradle-model/inputs.key").isFile, result.output)
+            val seen = File(log.absolutePath + ".home").readLines().single()
+            assertEquals(home.canonicalPath, File(seen).canonicalPath, result.output)
+        } finally {
+            deleteWithRetries(home)
+        }
+    }
+
+    // #2277: a build that only confirms the models and cannot repair the missing stamp warns with the manual command.
+    @Test
+    fun `a repair that cannot stamp warns with the manual command`() {
+        val root = fixture()
+        for (name in listOf("app", "lib")) {
+            File(root, "$name/build.gradle.kts").appendText("\nkrit { advanced { binary.set(file(\"../missing-krit\")) } }\n")
+        }
+        run(root, "kritExportModel", "-P$WRITE_STAMP=false")
+        val repair = run(root, "kritExportModel")
+        assertEquals(TaskOutcome.UP_TO_DATE, repair.task(":app:kritExportModel")?.outcome, repair.output)
+        assertTrue("was confirmed up to date but not stamped" in repair.output, repair.output)
+        assertTrue("krit gradle-model key --write" in repair.output, repair.output)
+    }
+
+    @Test
+    fun `a stamp command that fails warns with its output and the export succeeds`() {
+        val root = fixture()
+        stampingBinary(root, File(directory, "stamp.log"), exit = 3)
+        val failed = run(root, "kritExportModel")
+        assertEquals(TaskOutcome.SUCCESS, failed.task(":app:kritExportModel")?.outcome, failed.output)
+        assertTrue("exit 3: stamp broke" in failed.output, failed.output)
+        assertFalse(File(root, ".krit/gradle-model/inputs.key").exists())
+    }
+
+    // #2277: a configuration cache hit still stamps, and a full build of an unstamped directory heals it.
+    @Test
+    fun `a configuration cache hit stamps a directory whose stamp is gone`() {
+        val root = fixture()
+        val log = File(directory, "stamp.log")
+        stampingBinary(root, log)
+        val stamp = File(root, ".krit/gradle-model/inputs.key")
+        run(root, "kritExportModel", "--configuration-cache")
+        assertTrue(stamp.isFile)
+        stamp.delete()
+        val hit = run(root, "kritExportModel", "--configuration-cache")
+        assertTrue("Reusing configuration cache" in hit.output, hit.output)
+        assertEquals(TaskOutcome.UP_TO_DATE, hit.task(":app:kritExportModel")?.outcome, hit.output)
+        assertTrue(stamp.isFile, hit.output)
+        assertEquals(2, log.readLines().size)
+    }
+
+    // #2277 end to end, with a krit built from this checkout (`go build -o /tmp/krit ./cmd/krit`; KRIT_TEST_BINARY).
+    @Test
+    fun `a full export stamps the key krit gradle-model key prints`() {
+        val krit = File(System.getenv("KRIT_TEST_BINARY").orEmpty())
+        assumeTrue(krit.isFile && krit.canExecute(), "KRIT_TEST_BINARY names no krit binary")
+        val root = fixture()
+        for (name in listOf("app", "lib")) {
+            File(root, "$name/build.gradle.kts")
+                .appendText("\nkrit { advanced { binary.set(file(\"${krit.absolutePath}\")) } }\n")
+        }
+        val full = run(root, "kritExportModel")
+        val stamp = File(root, ".krit/gradle-model/inputs.key")
+        assertTrue(stamp.isFile, full.output)
+        val key = ProcessBuilder(krit.absolutePath, "gradle-model", "key", "--root", root.path)
+            .redirectErrorStream(true).start().let { it.inputStream.bufferedReader().readText().trim() to it.waitFor() }
+        assertEquals(0, key.second, key.first)
+        assertEquals(key.first, stamp.readLines().first(), "the stamp is current")
+        File(root, "lib/build.gradle.kts").appendText("\ndependencies { implementation(\"com.example:testlib:1.0\") }\n" +
+            "repositories { maven { url = uri(rootProject.file(\"repo\")) } }\n")
+        run(root, ":lib:kritExportModel")
+        assertFalse(stamp.exists())
+        val refused = ProcessBuilder(krit.absolutePath, "gradle-model", "key", "--write", "--root", root.path)
+            .redirectErrorStream(true).start().let { it.inputStream.bufferedReader().readText() to it.waitFor() }
+        assertEquals(1, refused.second, "key --write refuses after a per-project export: ${refused.first}")
+        assertFalse(stamp.exists())
     }
 
     @Test
@@ -2026,4 +2230,5 @@ class KritExportModelTest {
 }
 
 private const val DELETE_ATTEMPTS = 20
+private const val WRITE_STAMP = KritBuildProjects.WRITE_STAMP_PROPERTY
 private const val DELETE_RETRY_MILLIS = 500L

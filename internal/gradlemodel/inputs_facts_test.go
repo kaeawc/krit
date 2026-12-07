@@ -117,6 +117,8 @@ func TestInputsStampStateReportsUnpinnedVersionsAndSharedResources(t *testing.T)
 		{"properties coordinate dynamic", "gradle.properties", "dep=com.example:kit:1.+", true, false},
 		{"snapshot suffix test", "build.gradle.kts", `val snap = version.toString().endsWith("-SNAPSHOT")`, false, false},
 		{"snapshot suffix test in groovy", "buildSrc/src/main/groovy/Pub.groovy", "def snap = v.endsWith('-SNAPSHOT')", false, false},
+		{"snapshot by concatenation", "app/build.gradle.kts", `dependencies { implementation("com.example:kit:" + "$base" + "-SNAPSHOT") }`, true, false},
+		{"snapshot by concatenation in groovy", "buildSrc/src/main/groovy/Deps.groovy", "def sdk = base + '-SNAPSHOT'", true, false},
 		{"dynamic version in a multi-line dependency", "app/build.gradle.kts",
 			"dependencies {\n    implementation(\n        group = \"com.example\",\n        name = \"kit\",\n        version = \"1.+\"\n    )\n}", true, false},
 		{"pinned version in a multi-line dependency", "app/build.gradle.kts",
@@ -304,5 +306,51 @@ func TestRootProjectFileResolvesAgainstTheApplyingBuild(t *testing.T) {
 	}
 	if listed.unpinned != "" || !slices.Contains(listed.inputs, "shared/config/deps.groovy") {
 		t.Fatalf("unpinned %q, inputs %v, want shared/config/deps.groovy tracked", listed.unpinned, listed.inputs)
+	}
+}
+
+// `project.apply { from(...) }` and `rootProject.apply(from = ...)` apply a script like a bare `apply`; another
+// receiver's `.apply { from(...) }` is Kotlin's scope function (a copy spec) and applies nothing.
+func TestReceiverQualifiedApplyFromIsAnInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, input string
+		pinned            bool
+	}{
+		{"project apply block", `project.apply { from("../config/a.cfg") }`, "config/a.cfg", true},
+		{"project apply in groovy", "project.apply from: '../config/a.cfg'", "config/a.cfg", true},
+		{"rootProject apply from the root", `rootProject.apply(from = "config/b.cfg")`, "config/b.cfg", true},
+		{"rootProject apply block", `rootProject.apply { from("config/b.cfg") }`, "config/b.cfg", true},
+		{"project apply by expression", "project.apply(from = depsScript)", "", false},
+		{"rootProject apply outside the root", `rootProject.apply(from = "../outside.cfg")`, "", false},
+		{"rootProject apply of a missing file", `rootProject.apply(from = "config/missing.cfg")`, "", false},
+		{"this apply", `this.apply(from = "../config/a.cfg")`, "config/a.cfg", true},
+		{"settings apply", `settings.apply(from = "../config/a.cfg")`, "config/a.cfg", true},
+		{"gradle apply resolves against the root", `gradle.apply(from = "config/b.cfg")`, "config/b.cfg", true},
+		{"gradle apply of a script-relative path", `gradle.apply(from = "../config/a.cfg")`, "", false},
+		{"project(path) apply of a root-relative path", `project(":lib").apply(from = "$rootDir/config/b.cfg")`, "config/b.cfg", true},
+		{"project(path) apply block of a relative path", `project(":lib").apply { from("config/a.cfg") }`, "", false},
+		{"project(path) apply in groovy", "project(':lib').apply from: 'config/a.cfg'", "", false},
+		{"scope function on a copy spec", `val spec = copySpec().apply { from("../config/a.cfg") }`, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GRADLE_USER_HOME", t.TempDir())
+			root := t.TempDir()
+			write(t, filepath.Join(root, "settings.gradle.kts"), `include(":app")`)
+			write(t, filepath.Join(root, "app", "build.gradle.kts"), tc.body)
+			write(t, filepath.Join(root, "config", "a.cfg"), "")
+			write(t, filepath.Join(root, "config", "b.cfg"), "")
+			listed, err := modelInputs(root, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (listed.unpinned == "") != tc.pinned {
+				t.Fatalf("unpinned %q, want pinned %v", listed.unpinned, tc.pinned)
+			}
+			for _, applied := range []string{"config/a.cfg", "config/b.cfg"} {
+				if slices.Contains(listed.inputs, applied) != (applied == tc.input) {
+					t.Fatalf("inputs %v, want only %q of the applied scripts", listed.inputs, tc.input)
+				}
+			}
+		})
 	}
 }

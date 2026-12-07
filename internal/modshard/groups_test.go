@@ -216,7 +216,7 @@ func TestGroupResidualsUseTheMergedSettings(t *testing.T) {
 	check := mergedCheck()
 	extra := "/r/core/src/integrationTest/kotlin/E.kt"
 	stray := "/r/tools/src/main/kotlin/T.kt"
-	got := groupResiduals(model, planned, []Unit{merged}, []string{extra, stray, "/r/core/src/main/kotlin/A.kt"}, check, 0, nil)
+	got, _ := groupResiduals(model, planned, []Unit{merged}, []string{extra, stray, "/r/core/src/main/kotlin/A.kt"}, check, 0, nil)
 	if len(got) != 2 {
 		t.Fatalf("residuals = %+v; want one for the unexported root and one outside every project", got)
 	}
@@ -247,7 +247,7 @@ func TestGroupResidualsKeepTheFallbackSources(t *testing.T) {
 	model := &gradlemodel.Model{Projects: []gradlemodel.Project{{Path: ":core", Dir: "/r/core"}}}
 	merged := Unit{Spec: firchecks.ModuleSpec{ID: mergedUnitID, Kind: "main", SourceRoots: []string{"/r/core/src/main/kotlin"},
 		GeneratedSourceRoots: []string{"/r/core/build/gen"}, ContextSourceRoots: []string{"/r/lib/src/main/kotlin"}}}
-	got := groupResiduals(model, nil, []Unit{merged}, []string{"/r/tools/src/main/kotlin/T.kt"}, mergedCheck(), 0, nil)
+	got, _ := groupResiduals(model, nil, []Unit{merged}, []string{"/r/tools/src/main/kotlin/T.kt"}, mergedCheck(), 0, nil)
 	if len(got) != 1 {
 		t.Fatalf("residuals = %+v; want one outside every project", got)
 	}
@@ -269,7 +269,7 @@ func TestGroupResidualsUseTheRequestClasspath(t *testing.T) {
 	core.Spec.Classpath = []string{"/lib/shared.jar", "/out/dep-module"}
 	check := mergedCheck()
 	check.classpath = []string{"/lib/shared.jar", "/lib/only-elsewhere.jar"}
-	got := groupResiduals(model, []Unit{core}, []Unit{core}, []string{"/r/core/src/extra/kotlin/E.kt"}, check, 0, nil)
+	got, _ := groupResiduals(model, []Unit{core}, []Unit{core}, []string{"/r/core/src/extra/kotlin/E.kt"}, check, 0, nil)
 	if len(got) != 1 {
 		t.Fatalf("residuals = %+v; want one", got)
 	}
@@ -288,7 +288,7 @@ func TestGroupResidualsAssignAFileToItsDeepestRoot(t *testing.T) {
 	model := &gradlemodel.Model{Projects: []gradlemodel.Project{{Path: ":core", Dir: "/r/core"}}}
 	merged := Unit{Spec: firchecks.ModuleSpec{ID: mergedUnitID, Kind: "main", SourceRoots: []string{"/r/core/src/main/kotlin"}}}
 	outer, inner := "/r/samples/kotlin/A.kt", "/r/samples/kotlin/sub/B.kt"
-	got := groupResiduals(model, nil, []Unit{merged}, []string{outer, inner}, mergedCheck(), 0, nil)
+	got, _ := groupResiduals(model, nil, []Unit{merged}, []string{outer, inner}, mergedCheck(), 0, nil)
 	owners := map[string][]string{}
 	for _, u := range got {
 		for _, f := range u.Spec.SourceFiles {

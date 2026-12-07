@@ -171,13 +171,7 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		return res, err
 	}
 	units, keys, requested, covered = state.units, state.keys, state.requested, state.covered
-	res.Covered = len(covered)
-	remaining := uncoveredFiles(required, covered)
-	res.Uncovered = len(remaining)
-	reportUncovered(logf, remaining)
-	if !coverageAcceptable(in, len(required), res.Uncovered) {
-		res.Reason = fmt.Sprintf("%d of %d files have no module facts", res.Uncovered, len(required))
-		_ = os.Remove(in.OutputPath)
+	if declined(in, required, covered, logf, &res) {
 		return res, nil
 	}
 	res.Applied = true
@@ -188,6 +182,26 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		}
 	}
 	return res, nil
+}
+
+// declined reports whether the run does not apply after the residual pass: the residual set did not
+// fit the memory gate (res.Reason set), or too many required files have no facts. The merged output is
+// then removed, so the scan takes the whole-repository compile.
+func declined(in Input, required, covered map[string]bool, logf func(string, ...any), res *Result) bool {
+	if res.Reason == "" {
+		res.Covered = len(covered)
+		remaining := uncoveredFiles(required, covered)
+		res.Uncovered = len(remaining)
+		reportUncovered(logf, remaining)
+		if !coverageAcceptable(in, len(required), res.Uncovered) {
+			res.Reason = fmt.Sprintf("%d of %d files have no module facts", res.Uncovered, len(required))
+		}
+	}
+	if res.Reason == "" {
+		return false
+	}
+	_ = os.Remove(in.OutputPath)
+	return true
 }
 
 // runUnits narrows or regroups the planned units for the run in asks for: an Only run's units that
@@ -416,7 +430,9 @@ func addResidualUnits(ctx context.Context, in Input, model *gradlemodel.Model, s
 	units, keys := st.units, st.keys
 	var residual []Unit
 	if st.settings != nil {
-		residual = groupResiduals(model, st.templates, st.units, uncovered, st.settings, in.Workers, logf)
+		if residual, res.Reason = groupResiduals(model, st.templates, st.units, uncovered, st.settings, in.Workers, logf); res.Reason != "" {
+			return units, keys, nil, nil, nil
+		}
 	} else {
 		residual = ResidualUnits(model, st.templates, uncovered)
 	}

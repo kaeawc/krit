@@ -110,7 +110,7 @@ func TestGroupResidualsOutsideSeeEachOther(t *testing.T) {
 	model := &gradlemodel.Model{Projects: []gradlemodel.Project{{Path: ":core", Dir: "/r/core"}}}
 	merged := Unit{Spec: firchecks.ModuleSpec{ID: mergedUnitID, Kind: "main", SourceRoots: []string{"/r/core/src/main/kotlin"}}}
 	lib, app := "/r/parts/lib/src/main/kotlin/L.kt", "/r/parts/app/src/main/kotlin/A.kt"
-	got := groupResiduals(model, nil, []Unit{merged}, []string{lib, app}, mergedCheck(), 0, nil)
+	got, _ := groupResiduals(model, nil, []Unit{merged}, []string{lib, app}, mergedCheck(), 0, nil)
 	if len(got) != 2 {
 		t.Fatalf("residuals = %+v; want one per outside root", got)
 	}
@@ -176,7 +176,7 @@ func TestGroupShardUnitsCountTheirMembersContext(t *testing.T) {
 }
 
 // A unit whose context already holds files counts them toward the limit on the outside sources, as a
-// dependency's sources do: over it, the unit is left as it was.
+// dependency's sources do: over it, the unit keeps its context and is marked as having dropped some.
 func TestOutsideContextCountsTheContextAUnitHas(t *testing.T) {
 	dir := t.TempDir()
 	kit := filepath.Join(dir, "parts", "kit", "src", "main", "kotlin")
@@ -189,8 +189,10 @@ func TestOutsideContextCountsTheContextAUnitHas(t *testing.T) {
 	room := Unit{Spec: firchecks.ModuleSpec{ID: ":shell:main", Kind: "main"}, Files: 1, ContextFiles: maxContextFiles - 2}
 	units := []Unit{full, room}
 	addOutsideContext(units, model, files, nil)
-	if !reflect.DeepEqual(units[0], full) {
-		t.Errorf("full unit = %+v; want it unchanged", units[0])
+	dropped := full
+	dropped.ContextDropped = true
+	if !reflect.DeepEqual(units[0], dropped) {
+		t.Errorf("full unit = %+v; want its context unchanged and marked dropped", units[0])
 	}
 	if units[1].ContextFiles != maxContextFiles || !slices.Equal(units[1].Spec.ContextSourceRoots, []string{kit}) {
 		t.Errorf("unit with room = %+v; want the outside root and %d context files", units[1], maxContextFiles)
@@ -224,7 +226,7 @@ func TestGroupResidualsBoundTheOutsideContext(t *testing.T) {
 	merged := Unit{Spec: firchecks.ModuleSpec{ID: mergedUnitID, Kind: "main", SourceRoots: []string{coreRoot}}}
 	lib := writeSources(t, filepath.Join(dir, "parts", "lib", "src", "main", "kotlin"), "L.kt", "L2.kt")
 	app := writeSources(t, filepath.Join(dir, "parts", "app", "src", "main", "kotlin"), "A.kt", "A2.kt")
-	got := groupResiduals(model, nil, []Unit{merged}, slices.Concat(lib, app), mergedCheck(), 0, nil)
+	got, _ := groupResiduals(model, nil, []Unit{merged}, slices.Concat(lib, app), mergedCheck(), 0, nil)
 	if len(got) != 2 {
 		t.Fatalf("residuals = %+v; want one per outside root", got)
 	}
@@ -249,13 +251,13 @@ func TestGroupResidualsGateTheOutsideContext(t *testing.T) {
 	app := writeSources(t, filepath.Join(dir, "parts", "app", "src", "main", "kotlin"), names...)
 	stray := slices.Concat(lib[:1], app[:1])
 	withMemoryMB(t, 1<<30)
-	if got := groupResiduals(model, nil, []Unit{merged}, stray, mergedCheck(), 2, nil); len(got[0].Spec.ContextSourceRoots) != 1 {
+	if got, _ := groupResiduals(model, nil, []Unit{merged}, stray, mergedCheck(), 2, nil); len(got[0].Spec.ContextSourceRoots) != 1 {
 		t.Fatalf("with memory to spare: context = %v; want the other outside root", got[0].Spec.ContextSourceRoots)
 	}
 	withMemoryMB(t, 4<<10)
 	var logged strings.Builder
 	logf := func(format string, args ...any) { fmt.Fprintf(&logged, format, args...) }
-	got := groupResiduals(model, nil, []Unit{merged}, stray, mergedCheck(), 2, logf)
+	got, _ := groupResiduals(model, nil, []Unit{merged}, stray, mergedCheck(), 2, logf)
 	for _, u := range got {
 		if len(u.Spec.ContextSourceRoots) != 0 || u.ContextFiles != 0 {
 			t.Fatalf("%s = %+v; want no outside context when it does not fit", u.Spec.ID, u)
@@ -263,5 +265,72 @@ func TestGroupResidualsGateTheOutsideContext(t *testing.T) {
 	}
 	if !strings.Contains(logged.String(), "memory gate") {
 		t.Fatalf("log = %q; want the memory gate's reason", logged.String())
+	}
+}
+
+// A unit that needs the outside sources but cannot take them within the context limit has lost
+// dependency context, so the Groups plan refuses and the scan takes the whole-repository compile.
+func TestGroupShardPlanRefusesAUnitWithoutItsOutsideContext(t *testing.T) {
+	dir := t.TempDir()
+	kit := writeSources(t, filepath.Join(dir, "parts", "kit", "src", "main", "kotlin"), "K1.kt", "K2.kt")
+	model := &gradlemodel.Model{Projects: []gradlemodel.Project{{Path: ":app", Dir: filepath.Join(dir, "app"),
+		SourceSets: []gradlemodel.SourceSet{{Name: "main", Kind: "main", ProjectDeps: []string{":kit"}}}}}}
+	full := settingsUnit(":app:main", "main", []string{"-Xown"}, nil, filepath.Join(dir, "app", "src", "main", "kotlin", "A.kt"))
+	full.ContextFiles = maxContextFiles - 1
+	var logged strings.Builder
+	logf := func(format string, args ...any) { fmt.Fprintf(&logged, format, args...) }
+	in := Input{ScanPaths: []string{dir}, Required: kit, Groups: true}
+	_, _, reason := groupShardPlan(in, []Unit{full}, model, mergedCheck(), logf)
+	if reason != "dependency sources of :app:main exceed the context limit" {
+		t.Fatalf("reason = %q; want the plan refused for the unit that lost its outside context", reason)
+	}
+	if !strings.Contains(logged.String(), ":app:main") {
+		t.Fatalf("log = %q; want the unit named", logged.String())
+	}
+}
+
+// The residual set goes through the memory gate even when no outside root is added to it: its units
+// inherit the fallback's context, which alone can exceed a worker's heap. Then groups does not apply.
+func TestGroupResidualsGateTheInheritedContext(t *testing.T) {
+	dir := t.TempDir()
+	model := &gradlemodel.Model{Projects: []gradlemodel.Project{{Path: ":core", Dir: filepath.Join(dir, "core")}}}
+	var names []string
+	for i := range 1700 {
+		names = append(names, fmt.Sprintf("C%d.kt", i))
+	}
+	coreRoot := filepath.Join(dir, "core", "src", "main", "kotlin")
+	writeSources(t, coreRoot, names...)
+	merged := Unit{Spec: firchecks.ModuleSpec{ID: mergedUnitID, Kind: "main", SourceRoots: []string{coreRoot}}}
+	stray := writeSources(t, filepath.Join(dir, "parts", "lib", "src", "main", "kotlin"), "L.kt")
+	withMemoryMB(t, 1<<30)
+	if got, reason := groupResiduals(model, nil, []Unit{merged}, stray, mergedCheck(), 2, nil); reason != "" || len(got) != 1 {
+		t.Fatalf("with memory to spare: residuals = %+v, reason = %q", got, reason)
+	}
+	withMemoryMB(t, 4<<10)
+	got, reason := groupResiduals(model, nil, []Unit{merged}, stray, mergedCheck(), 2, nil)
+	if got != nil || !strings.Contains(reason, "memory gate") {
+		t.Fatalf("residuals = %+v, reason = %q; want groups refused by the memory gate", got, reason)
+	}
+}
+
+// A residual whose own root lies under an outside root counts only the files of that root that are
+// not its own: FIR leaves its own files out of its context.
+func TestGroupResidualsCountAnAncestorRootWithoutTheirOwnFiles(t *testing.T) {
+	dir := t.TempDir()
+	model := &gradlemodel.Model{Projects: []gradlemodel.Project{{Path: ":core", Dir: filepath.Join(dir, "core")}}}
+	merged := Unit{Spec: firchecks.ModuleSpec{ID: mergedUnitID, Kind: "main"}}
+	samples := filepath.Join(dir, "samples", "kotlin")
+	files := writeSources(t, samples, "A.kt", "sub/B1.kt", "sub/B2.kt", "sub/B3.kt")
+	got, reason := groupResiduals(model, nil, []Unit{merged}, files, mergedCheck(), 0, nil)
+	if reason != "" {
+		t.Fatalf("reason = %q", reason)
+	}
+	counts := map[string]int{}
+	for _, u := range got {
+		counts[u.Spec.ID] = u.ContextFiles
+	}
+	sub := outsideResidualPrefix + filepath.ToSlash(filepath.Join(samples, "sub"))
+	if want := map[string]int{outsideResidualPrefix + filepath.ToSlash(samples): 0, sub: 1}; !reflect.DeepEqual(counts, want) {
+		t.Fatalf("context files = %v; want %v", counts, want)
 	}
 }

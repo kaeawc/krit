@@ -22,7 +22,8 @@ const outsideResidualPrefix = ":krit-residual:"
 // dependencies' main source sets, on a project the model does not export the source roots of the
 // files outside every model project as context, as the merged session compiles them. Other units
 // keep their specs, and so their cache keys. A unit whose context would then exceed maxContextFiles,
-// its dependencies' sources counted, is left as it was, as a dependency over the limit is.
+// its dependencies' sources counted, keeps its context and is marked ContextDropped, as a dependency
+// over the limit is, so the Groups run does not apply (Input.Groups).
 func addOutsideContext(units []Unit, model *gradlemodel.Model, files []string, logf func(string, ...any)) {
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -39,13 +40,14 @@ func addOutsideContext(units []Unit, model *gradlemodel.Model, files []string, l
 			continue
 		}
 		if !addContextRootsWithin(&units[i], roots, count) {
+			units[i].ContextDropped = true
 			over = append(over, units[i].Spec.ID)
 			continue
 		}
 		got = append(got, units[i].Spec.ID)
 	}
 	if len(over) > 0 {
-		logf("verbose: module oracle: the sources outside every model project would take %d units that depend on a project the model does not export over the context limit: %s\n",
+		logf("verbose: module oracle: the sources outside every model project would take %d units that depend on a project the model does not export over the context limit, so groups does not apply: %s\n",
 			len(over), summarizeIDs(over))
 	}
 	if len(got) > 0 {
@@ -56,14 +58,29 @@ func addOutsideContext(units []Unit, model *gradlemodel.Model, files []string, l
 
 // addContextRootsWithin appends the roots u does not compile yet to its context and counts their
 // files, unless that takes its context over maxContextFiles; it reports whether u stayed within it.
-// count gives a root's file count.
+// count gives a root's file count. A root that holds or lies under one of u's own roots counts only
+// the files that are not u's own, as krit-fir leaves those out of its context.
 func addContextRootsWithin(u *Unit, roots []string, count func(string) int) bool {
 	var added []string
 	n := 0
+	var own map[string]bool
 	for _, root := range roots {
-		if !slices.Contains(u.Spec.ContextSourceRoots, root) && !slices.Contains(u.Spec.SourceRoots, root) {
-			added = append(added, root)
+		if slices.Contains(u.Spec.ContextSourceRoots, root) || slices.Contains(u.Spec.SourceRoots, root) {
+			continue
+		}
+		added = append(added, root)
+		if !overlapsRoots(root, u.Spec.SourceRoots) {
 			n += count(root)
+			continue
+		}
+		if own == nil {
+			own = ownFiles(*u)
+		}
+		for _, f := range sourceFiles([]string{root}) {
+			// Without exact files, a unit's own sources are every file under its roots (ownSources).
+			if !own[f] && (len(u.Spec.SourceFiles) > 0 || !underRoot(f, u.Spec.SourceRoots)) {
+				n++
+			}
 		}
 	}
 	if len(added) == 0 {
@@ -96,10 +113,7 @@ func contextFileCount(u Unit) int {
 	if len(u.Spec.ContextSourceRoots) == 0 {
 		return 0
 	}
-	own := map[string]bool{}
-	for _, f := range slices.Concat(u.Sources, u.Spec.SourceFiles) {
-		own[f] = true
-	}
+	own := ownFiles(u)
 	n := 0
 	for _, f := range slices.Compact(sourceFiles(u.Spec.ContextSourceRoots)) {
 		if !own[f] {
@@ -107,6 +121,25 @@ func contextFileCount(u Unit) int {
 		}
 	}
 	return n
+}
+
+// ownFiles is the set of files u lists as its own sources.
+func ownFiles(u Unit) map[string]bool {
+	own := map[string]bool{}
+	for _, f := range slices.Concat(u.Sources, u.Spec.SourceFiles) {
+		own[f] = true
+	}
+	return own
+}
+
+// overlapsRoots reports whether root is one of roots, under one, or holds one.
+func overlapsRoots(root string, roots []string) bool {
+	for _, r := range roots {
+		if underRoot(root, []string{r}) || underRoot(r, []string{root}) {
+			return true
+		}
+	}
+	return false
 }
 
 // outsideRoots are the sorted source roots (sourceRootOf) of the Kotlin and Java files outside every

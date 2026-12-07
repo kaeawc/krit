@@ -71,6 +71,11 @@ type Server struct {
 	dirRoots         map[string]string
 	appliedCfg       *config.Config
 	watchRootMarkers bool
+
+	// bazelMu guards the Bazel model state below.
+	bazelMu sync.Mutex
+	// bazelProblem is the problem last reported to the client, "" when none.
+	bazelProblem     string
 	resolver         typeinfer.TypeResolver
 	cfg              *config.Config
 	firPreflightOnce sync.Once
@@ -439,6 +444,7 @@ func (s *Server) handleInitialized(_ *Request) {
 	s.initialized = true
 	s.logInfo("initialized: server ready")
 	s.registerRootMarkerWatchers()
+	s.checkBazelModel()
 }
 
 // handleShutdown prepares for exit.

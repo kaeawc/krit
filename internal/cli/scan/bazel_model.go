@@ -15,3 +15,10 @@ func bazelModelMissingWarning(dir string, missing []string) string {
 	}
 	return fmt.Sprintf("warning: bazel model %s lists %d classpath entries missing on disk (after bazel clean or a BUILD change); rerun `bazel run @krit//:export_model`; types from them resolve as unknown", dir, len(missing))
 }
+
+// BazelModelMissingWarning is the warning a Bazel model with missing
+// classpath entries gets, for callers outside this package such as the LSP.
+// "" for a Gradle model or nothing missing.
+func BazelModelMissingWarning(dir string, missing []string) string {
+	return bazelModelMissingWarning(dir, missing)
+}

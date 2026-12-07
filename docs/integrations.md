@@ -517,7 +517,11 @@ the launcher (default `bazel`).
 Re-run it after changing BUILD files or dependencies. After `bazel clean`
 the exported jars are gone; krit warns (`bazel model ... lists N classpath
 entries missing on disk`) and resolves their types as unknown until the
-next export.
+next export. `krit-lsp` shows the same warning once through
+`window/showMessage` when `.krit/bazel-model/` is missing or lists missing
+jars, names `bazel run @krit//:export_model -- //...`, and re-checks when a
+BUILD, `MODULE.bazel` or `.bazelrc` file or the model directory changes. It
+never runs Bazel.
 
 #### FIR diagnostics in the editor
 

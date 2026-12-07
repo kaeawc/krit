@@ -22,6 +22,10 @@ type scaleGates struct {
 	Slack    float64
 	MinMs    float64
 	CPUMinMs float64
+	// peer is the other side's large-corpus summary (base for head, head for
+	// base) when perfguard compares two binaries, so both pick the same
+	// judgment for a summed wall entry and applyBase can match them.
+	peer *summary
 }
 
 // defaultScaleGates sets CPUMinMs to 50ms. CPU time leaves out waiting, so
@@ -222,7 +226,9 @@ func phaseJudgment(k string, large summary, g scaleGates) (how int, arg string) 
 	}
 	if parent := concurrentParent(k); parent != "" && large.Leaves[k] {
 		switch cpu := cpuEntryFor(k, large.Phases); {
-		case cpu != "" && large.Phases[cpu] >= g.cpuMinMs():
+		case cpu != "" && large.Phases[cpu] >= g.cpuMinMs() && (g.peer == nil || g.peer.Phases[cpu] >= g.cpuMinMs()):
+			// Gate on CPU time only when both sides measured enough of it; otherwise
+			// both judge the wall entry by share, so a base exemption can apply.
 			return judgeReportOnly, cpu
 		case isCPUEntry(k):
 			return judgeCPUGrowth, ""
@@ -439,11 +445,16 @@ func (s scaleRun) check(ctx context.Context) (results []scaleResult, stale []str
 		return nil
 	}
 	judge := func() ([]scaleResult, []string) {
-		results, stale := checkScaling(summarize(hs), summarize(hl), s.g, s.known)
-		if s.base != "" {
-			baseResults, _ := checkScaling(summarize(bs), summarize(bl), s.g, knownSuperlinear{})
-			results = applyBase(results, baseResults)
+		headLarge := summarize(hl)
+		if s.base == "" {
+			return checkScaling(summarize(hs), headLarge, s.g, s.known)
 		}
+		baseLarge := summarize(bl)
+		hg, bg := s.g, s.g
+		hg.peer, bg.peer = &baseLarge, &headLarge
+		results, stale := checkScaling(summarize(hs), headLarge, hg, s.known)
+		baseResults, _ := checkScaling(summarize(bs), baseLarge, bg, knownSuperlinear{})
+		results = applyBase(results, baseResults)
 		return results, stale
 	}
 	if err := more(s.rounds); err != nil {

@@ -606,8 +606,11 @@ still listed. CPU time leaves out waiting, so it is far smaller than the wall
 entries (about 65ms for the scan and 220ms for the resource rules on the
 60-module corpus): a CPU entry is judged from 50ms on the large corpus
 (`-cpu-min-ms`), not 500ms. While a CPU entry is under 50ms, its wall entries
-are judged by their share of `androidPhase` instead, so they are never
-unjudged.
+are judged by their share of `androidPhase` instead, as long as the wall
+entry meets `MinMs` (500ms by default); an entry under both floors is not
+judged. When a base binary is compared, a wall entry is gated on CPU time only
+if both runs measured at least 50ms of it, so base and head judge it the same
+way.
 CPU time comes from each goroutine's OS thread clock
 (`CLOCK_THREAD_CPUTIME_ID`, with the goroutine locked to its thread) on Linux
 and macOS, and only with `--perf`: locking a goroutine to its thread costs

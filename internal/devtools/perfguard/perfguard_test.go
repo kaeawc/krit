@@ -434,6 +434,40 @@ func TestSummedParallelWallFallsBackToShareWhenCPUUnderFloor(t *testing.T) {
 	}
 }
 
+// Base measured enough CPU time to gate on it, head did not: both must judge
+// the summed wall entry by share, so the base's equally super-linear share
+// exempts head instead of failing it.
+func TestSummedParallelJudgmentMatchesAcrossBaseAndHead(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500, CPUMinMs: 50}
+	small := androidRounds([]float64{1000, 1050, 950}, map[string][]float64{
+		resourceScan: {100, 105, 95}, resourceScanCPU: {5, 5, 5},
+	})
+	headLarge := androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{
+		resourceScan: {1800, 1890, 1710}, resourceScanCPU: {49, 49, 49},
+	})
+	baseLarge := androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{
+		resourceScan: {1800, 1890, 1710}, resourceScanCPU: {60, 60, 60},
+	})
+	hl, bl := summarize(headLarge), summarize(baseLarge)
+	hg, bg := g, g
+	hg.peer, bg.peer = &bl, &hl
+	head, _ := checkScaling(summarize(small), hl, hg, knownSuperlinear{})
+	base, _ := checkScaling(summarize(small), bl, bg, knownSuperlinear{})
+	head = applyBase(head, base)
+	for _, r := range head {
+		if r.Key == resourceScan {
+			if r.Parent != "androidPhase" {
+				t.Fatalf("%s should be judged by share on head: %+v", resourceScan, r)
+			}
+			if r.Super && !r.PreExisting {
+				t.Fatalf("%s fails head although base scales the same: %+v", resourceScan, r)
+			}
+			return
+		}
+	}
+	t.Fatalf("%s was not judged on head: %+v", resourceScan, head)
+}
+
 func TestLoadKnown(t *testing.T) {
 	dir := t.TempDir()
 	good := filepath.Join(dir, "good.txt")

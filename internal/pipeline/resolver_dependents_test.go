@@ -170,6 +170,11 @@ func (h *resolverHarness) run(useCache bool) (findings []string, reanalyzed int)
 	}
 	if useCache {
 		h.lastPath = dispatchPathOf(host.Tracker)
+		if preParseBundleHitOf(host.Tracker) {
+			// The pre-parse shortcut returns before dispatch, so it records
+			// no dispatchPath (#2275).
+			h.lastPath = "cacheHitPreParseBundle"
+		}
 		for _, e := range host.Tracker.GetTimings() {
 			if e.Name == "dispatchDeltaPath" || e.Name == "dispatchAffectedSetPath" {
 				h.lastPath += " " + e.Name + ":" + e.Attributes["reason"]
@@ -184,6 +189,22 @@ func (h *resolverHarness) run(useCache bool) (findings []string, reanalyzed int)
 		reanalyzed, _ = strconv.Atoi(m[1])
 	}
 	return findings, reanalyzed
+}
+
+// preParseBundleHitOf reports whether tryLoadFindingsBundleBeforeParse served
+// the run from a stored bundle.
+func preParseBundleHitOf(tracker perf.Tracker) bool {
+	for _, e := range tracker.GetTimings() {
+		if e.Name != "bundleHit" {
+			continue
+		}
+		for _, c := range e.Children {
+			if c.Name == "bundleOutcome" && c.Attributes["outcome"] == "hit" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (h *resolverHarness) wantWarmMatchesCold(label string) (reanalyzed int) {

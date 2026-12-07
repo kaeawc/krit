@@ -8,6 +8,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
@@ -107,6 +108,21 @@ abstract class KritModelSourceSet {
     // The plain twins of the embeddable jars in kotlinCompilerPluginClasspath that resolved (#1725); a twin that did
     // not resolve is absent.
     @get:Classpath abstract val kotlinCompilerPluginClasspathPlain: ConfigurableFileCollection
+
+    /**
+     * The paths of the classpath jars, which the model lists. `@Classpath` normalizes a jar to its content, so two
+     * coordinates with byte-identical jars look the same to it; these paths make a coordinate change rerun the export.
+     */
+    @get:Input
+    val classpathPaths: Provider<List<String>>
+        get() = classpath.elements.map { files -> files.map { modelPath(it.asFile) }.distinct().sorted() }
+
+    /** The paths of the compiler plugin jars, in order, for the same reason as [classpathPaths]. */
+    @get:Input
+    val kotlinCompilerPluginPaths: Provider<List<String>>
+        get() = kotlinCompilerPluginClasspath.elements.zip(kotlinCompilerPluginClasspathPlain.elements) { all, plain ->
+            (all + plain).map { modelPath(it.asFile) }
+        }
 }
 
 /** The stamp `krit gradle-model key --write` leaves next to the models (gradlemodel.InputsKeyFile). */

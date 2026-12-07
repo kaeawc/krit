@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -129,6 +130,9 @@ func TestInputsStampStateReportsUnpinnedVersionsAndSharedResources(t *testing.T)
 		{"apply from a missing file", "app/build.gradle", "apply from: 'missing.gradle'", true, false},
 		{"project res dir", "app/build.gradle.kts", `android { sourceSets { main { res.srcDirs("../shared/res") } } }`, false, false},
 		{"buildSrc res dir", "buildSrc/src/main/kotlin/Res.kt", `fun f() { sourceSets["main"].res.srcDir("x") }`, false, true},
+		{"aliased res dir", "buildSrc/src/main/kotlin/Res.kt", "val r = variant.sources.res\nr?.addStaticSourceDirectory(\"x\")", false, true},
+		{"apply after a block comment", "app/build.gradle", "/* shared */ apply from: 'build/shared.gradle'", true, false},
+		{"apply after a block comment on a build dir", "app/build.gradle", "/* a\n b */ apply from: 'missing.gradle'", true, false},
 		{"res block in a script plugin", "gradle/res.gradle", "android { sourceSets { main { res { srcDirs 'x' } } } }", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -245,5 +249,60 @@ func TestInputsStampStateRereadsChangedAgedInputs(t *testing.T) {
 	testutil.Age(t, catalog)
 	if InputsStampCurrent(dir, root) {
 		t.Fatal("an aged catalog edit that changed the size kept the stamp current")
+	}
+}
+
+// An applied path is only a literal when it is the whole argument; `'a.gradle' + suffix` names another file.
+func TestAppliedScriptLiteralMustBeTheWholeArgument(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		pinned     bool
+	}{
+		{"plain literal", "apply from: '../config/a.gradle'", true},
+		{"literal in parens with comment", "apply(from = \"../config/a.gradle\") // note", true},
+		{"file call", "apply from: file('../config/a.gradle');", true},
+		{"literal then more text", "apply from: '../config/a.gradle' + suffix", false},
+		{"file call then more text", "apply(from = file(\"../config/a.gradle\") + suffix)", false},
+		{"literal then method", "apply from: '../config/a.gradle'.toString()", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GRADLE_USER_HOME", t.TempDir())
+			root := t.TempDir()
+			write(t, filepath.Join(root, "settings.gradle.kts"), `include(":app")`)
+			write(t, filepath.Join(root, "app", "build.gradle"), tc.body)
+			write(t, filepath.Join(root, "config", "a.gradle"), "")
+			listed, err := modelInputs(root, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (listed.unpinned == "") != tc.pinned {
+				t.Fatalf("unpinned %q, want pinned %v", listed.unpinned, tc.pinned)
+			}
+		})
+	}
+}
+
+// `rootProject.file` in a script of an included build resolves against that build's root, not the outer root.
+func TestRootProjectFileResolvesAgainstTheApplyingBuild(t *testing.T) {
+	t.Setenv("GRADLE_USER_HOME", t.TempDir())
+	root := t.TempDir()
+	write(t, filepath.Join(root, "settings.gradle.kts"), `includeBuild("shared")`)
+	write(t, filepath.Join(root, "config", "deps.groovy"), "")
+	write(t, filepath.Join(root, "shared", "settings.gradle.kts"), `rootProject.name = "shared"`)
+	write(t, filepath.Join(root, "shared", "build.gradle.kts"), `apply(from = rootProject.file("config/deps.groovy"))`)
+	listed, err := modelInputs(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed.unpinned == "" || slices.Contains(listed.inputs, "config/deps.groovy") {
+		t.Fatalf("unpinned %q, inputs %v: the outer config/deps.groovy is not what the included build applies", listed.unpinned, listed.inputs)
+	}
+	write(t, filepath.Join(root, "shared", "config", "deps.groovy"), "")
+	listed, err = modelInputs(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed.unpinned != "" || !slices.Contains(listed.inputs, "shared/config/deps.groovy") {
+		t.Fatalf("unpinned %q, inputs %v, want shared/config/deps.groovy tracked", listed.unpinned, listed.inputs)
 	}
 }

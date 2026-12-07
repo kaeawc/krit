@@ -130,8 +130,9 @@ var (
 	// A properties value that is a coordinate, `group:name:version`, with no spaces.
 	propertyCoordinateRe = regexp.MustCompile(`^[\w.\-]+:[\w.\-]+:\S+$`)
 	mavenLocalRe         = regexp.MustCompile(`\bmavenLocal\s*\(`)
-	resDirRe             = regexp.MustCompile(`\b(?:res|getRes\(\))\s*\??\s*\.\s*(?:srcDirs?|setSrcDirs|add(?:Static|Generated)SourceDirector(?:y|ies))\b`)
-	resBlockRe           = regexp.MustCompile(`\bres\s*\{[^}]*\bsrcDirs?\b`)
+	// The Variant API methods match on any receiver, so an alias (`val r = variant.sources.res`) still counts.
+	resDirRe   = regexp.MustCompile(`\b(?:res|getRes\(\))\s*\??\s*\.\s*(?:srcDirs?|setSrcDirs)\b|\badd(?:Static|Generated)SourceDirector(?:y|ies)\b`)
+	resBlockRe = regexp.MustCompile(`\bres\s*\{[^}]*\bsrcDirs?\b`)
 )
 
 // scanFacts reads the facts of one input's content as text, skipping lines that are only comments. Every input is
@@ -140,7 +141,7 @@ var (
 // checked for resource directories.
 func scanFacts(path string, data []byte) inputFact {
 	name := filepath.Base(path)
-	text := withoutCommentLines(data)
+	text := withoutComments(name, data)
 	if name == "build.gradle" || name == "build.gradle.kts" {
 		text = withoutProjectVersion(text)
 	}
@@ -225,7 +226,10 @@ var (
 	// `apply from: '...'`, `apply(from = ...)`, `apply { from(...) }`; not a Kotlin `.apply { }` scope function.
 	applyFromRe = regexp.MustCompile(`(?:^|[^.\w])apply\s*(?:\(|\{|\s)\s*(?:[^()\n]*?,\s*)?from\s*(?:=|:|\()\s*`)
 	applyArgRe  = regexp.MustCompile(`^((?:rootProject\.|project\.)?file\s*\(\s*)?(?:"([^"\\\n]*)"|'([^'\\\n]*)')`)
-	rootDirRefs = []string{"$rootDir/", "${rootDir}/", "${rootProject.rootDir}/", "${rootProject.projectDir}/"}
+	// What may follow the literal on its line: closing brackets, a semicolon, blanks. Anything else (`+ suffix`,
+	// `.toString()`, `, to: x`) means the argument is an expression.
+	applyArgEndRe = regexp.MustCompile(`^[ \t)};]*(?:\r?\n|$)`)
+	rootDirRefs   = []string{"$rootDir/", "${rootDir}/", "${rootProject.rootDir}/", "${rootProject.projectDir}/"}
 )
 
 // appliedScripts lists the `apply from` targets of a Gradle script.
@@ -233,7 +237,7 @@ func appliedScripts(data []byte) []appliedScript {
 	if !contains(data, "apply") || !contains(data, "from") {
 		return nil
 	}
-	text := string(withoutCommentLines(data))
+	text := string(withoutCommentSpans(data))
 	var out []appliedScript
 	for _, loc := range applyFromRe.FindAllStringIndex(text, -1) {
 		out = append(out, parseAppliedScript(text[loc[1]:]))
@@ -243,7 +247,7 @@ func appliedScripts(data []byte) []appliedScript {
 
 func parseAppliedScript(arg string) appliedScript {
 	m := applyArgRe.FindStringSubmatch(arg)
-	if m == nil {
+	if m == nil || !applyArgEndRe.MatchString(arg[len(m[0]):]) {
 		return appliedScript{}
 	}
 	target := appliedScript{path: m[2] + m[3], rootRel: strings.HasPrefix(m[1], "rootProject.")}
@@ -272,6 +276,15 @@ func readsApplies(name string) bool {
 
 func contains(text []byte, lit string) bool { return bytes.Contains(text, []byte(lit)) }
 
+// withoutComments returns data without its comments. A script or source is read lexically, so `/* x */ apply ...`
+// keeps the statement. Any other file (properties, TOML, lockfiles) loses only the lines that are a comment.
+func withoutComments(name string, data []byte) []byte {
+	if strings.HasSuffix(name, ".properties") || strings.HasSuffix(name, ".toml") || !scriptOrSource(name) {
+		return withoutCommentLines(data)
+	}
+	return withoutCommentSpans(data)
+}
+
 // withoutCommentLines returns data without the lines that are only a comment (//, /*, *, #).
 func withoutCommentLines(data []byte) []byte {
 	var code bytes.Buffer
@@ -284,6 +297,60 @@ func withoutCommentLines(data []byte) []byte {
 		code.Write(line)
 	}
 	return code.Bytes()
+}
+
+// withoutCommentSpans returns data without its `//` and `/* */` comments, which it finds outside string literals. A
+// block comment becomes one space and a line comment keeps its newline. It over-keeps on an odd literal (a slashy
+// string), which only keeps text a scan reads.
+func withoutCommentSpans(data []byte) []byte {
+	out := make([]byte, 0, len(data))
+	for i := 0; i < len(data); {
+		c := data[i]
+		switch {
+		case c == '/' && i+1 < len(data) && data[i+1] == '/':
+			for i < len(data) && data[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < len(data) && data[i+1] == '*':
+			end := bytes.Index(data[i+2:], []byte("*/"))
+			if end < 0 {
+				return append(out, ' ')
+			}
+			i += end + 4
+			out = append(out, ' ')
+		case c == '"' || c == '\'':
+			end := stringEnd(data, i)
+			out = append(out, data[i:end]...)
+			i = end
+		default:
+			out = append(out, c)
+			i++
+		}
+	}
+	return out
+}
+
+// stringEnd returns the index after the string literal that starts at data[start]. A triple-quoted string may span
+// lines; any other ends at its closing quote or at the end of its line.
+func stringEnd(data []byte, start int) int {
+	quote := data[start]
+	if bytes.HasPrefix(data[start:], bytes.Repeat([]byte{quote}, 3)) {
+		if end := bytes.Index(data[start+3:], bytes.Repeat([]byte{quote}, 3)); end >= 0 {
+			return start + 3 + end + 3
+		}
+		return len(data)
+	}
+	for i := start + 1; i < len(data); i++ {
+		switch data[i] {
+		case '\\':
+			i++
+		case quote:
+			return i + 1
+		case '\n':
+			return i
+		}
+	}
+	return len(data)
 }
 
 // scriptOrSource reports whether a file name is a Gradle script or a JVM source build logic may hold.

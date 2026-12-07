@@ -113,6 +113,28 @@ class KritExportModelTest {
         assertFalse(marker.exists(), "every model was up to date: ${hit.output}")
     }
 
+    // #2108: @Classpath ignores jar names, so a coordinate change with byte-identical jars must still rerun the export.
+    @Test
+    fun `a coordinate change with a byte-identical jar reruns the export`() {
+        val root = fixture()
+        val first = File(root, "repo/com/example/testlib/1.0/testlib-1.0.jar")
+        val second = File(root, "repo/com/example/otherlib/1.0/otherlib-1.0.jar")
+        second.parentFile.mkdirs()
+        first.copyTo(second)
+        second.resolveSibling("otherlib-1.0.pom").writeText("""
+            <project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId>
+            <artifactId>otherlib</artifactId><version>1.0</version></project>
+        """.trimIndent())
+        run(root, ":app:kritExportModel")
+        assertTrue(File(root, ".krit/gradle-model/app.json").readText().contains("testlib-1.0.jar"))
+        File(root, "app/build.gradle.kts").writeText(File(root, "app/build.gradle.kts").readText()
+            .replace("com.example:testlib:1.0", "com.example:otherlib:1.0"))
+        val changed = run(root, ":app:kritExportModel")
+        assertEquals(TaskOutcome.SUCCESS, changed.task(":app:kritExportModel")?.outcome, changed.output)
+        val json = File(root, ".krit/gradle-model/app.json").readText()
+        assertTrue(json.contains("otherlib-1.0.jar") && !json.contains("testlib-1.0.jar"), json)
+    }
+
     // #2108: a failed export confirms nothing, so the marker stays.
     @Test
     fun `a failed export keeps the partial export marker`() {

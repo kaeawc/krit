@@ -248,7 +248,10 @@ func (a appliedScript) inside(root, script string) (string, bool) {
 	if !filepath.IsAbs(path) {
 		base := filepath.Dir(script)
 		if a.rootRel {
-			base = root
+			var ok bool
+			if base, ok = applyingBuildRoot(root, script); !ok {
+				return "", false
+			}
 		}
 		path = filepath.Join(base, path)
 	}
@@ -260,6 +263,26 @@ func (a appliedScript) inside(root, script string) (string, bool) {
 		return "", false
 	}
 	return filepath.ToSlash(rel), true
+}
+
+// applyingBuildRoot returns the root of the build that script belongs to: the nearest directory at or above the script
+// with a settings script, or a `buildSrc`/`build-logic` directory, which Gradle builds without one. `rootProject` and
+// `$rootDir` in the script mean that directory, so an included build's differs from the outer root. It returns false
+// when no directory up to root qualifies, so the caller treats the path as unpinned.
+func applyingBuildRoot(root, script string) (string, bool) {
+	for dir := filepath.Dir(script); ; dir = filepath.Dir(dir) {
+		for _, name := range []string{"settings.gradle", "settings.gradle.kts"} {
+			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Mode().IsRegular() {
+				return dir, true
+			}
+		}
+		if dir != root && slices.Contains(buildLogicRoots, filepath.Base(dir)) {
+			return dir, true
+		}
+		if dir == root || !strings.HasPrefix(dir, root) {
+			return "", false
+		}
+	}
 }
 
 // inputsWalk collects build configuration files, the directories of nested

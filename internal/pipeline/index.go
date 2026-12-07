@@ -1707,7 +1707,7 @@ func (p IndexPhase) runAutoDetectOracle(in IndexInput, oracleRules []*api.Rule, 
 		perf.AddEntryDetails(oracleTracker, "freshnessGateFresh", 0, map[string]int64{
 			"path": 1,
 		}, nil)
-		if in.InputTypesPath == "" && modshard.Setting() == modshard.GroupsSetting {
+		if in.InputTypesPath == "" && os.Getenv(modshard.ShardsEnv) == modshard.GroupsSetting {
 			jvmTracker := oracleTracker.Serial("jvmAnalyze")
 			p.refreshGroupShards(in, scanPaths, oraclePath, jvmTracker)
 			jvmTracker.End()
@@ -2070,19 +2070,16 @@ type SettingsGroupsInput struct {
 // runModuleShards produces the oracle by analyzing modules independently on worker JVMs, when the
 // KRIT_MODULE_SHARDS environment variable asks for it (its value is the worker count, "auto",
 // "isolate", which also needs several scanned source sets in one project and complete context, or
-// "groups", one compile per settings group that also answers the FIR check, and the default when it
-// is unset) and the repository has the Gradle build outputs that needs. It returns the oracle path,
-// or "" to let the caller run the whole-repository compile, as "0" and "merged" always do.
+// "groups", one compile per settings group that also answers the FIR check) and the repository has
+// the Gradle build outputs that needs. It returns the oracle path, or "" to let the caller run the
+// whole-repository compile, as unset, "0" and "merged" always do.
 func (p IndexPhase) runModuleShards(in IndexInput, scanPaths, sourceDirs []string, jarPath, outputPath string, tracker perf.Tracker) string {
-	setting := modshard.Setting()
-	if setting == "0" || setting == "merged" {
+	setting := os.Getenv(modshard.ShardsEnv)
+	if setting == "" || setting == "0" || setting == "merged" {
 		return ""
 	}
 	workers, _ := strconv.Atoi(setting)
 	groups := setting == modshard.GroupsSetting
-	if groups && in.FIRCheckRider == nil && modshard.GroupsByDefault() {
-		return "" // groups needs --fir; the default stays quiet for the scans it does not cover
-	}
 	notGroups := func(reason string) string {
 		groupShardsDeclined(in, tracker, groups, reason)
 		return ""

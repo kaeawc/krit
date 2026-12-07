@@ -182,14 +182,10 @@ order.
 ### Settings-group shards (`KRIT_MODULE_SHARDS=groups`)
 
 On a large build almost every source set differs from the merged session, so
-the whole-repository flow compiles nearly every file twice: once in the merged
+the default flow compiles nearly every file twice: once in the merged
 whole-repository compile, which serves the type oracle and the FIR check, and
-again in its settings group's session (#2130). Settings-group shards compile
-each file once, and they are the default for `krit --fir` scans with a Gradle
-model: an unset `KRIT_MODULE_SHARDS` selects them, as `KRIT_MODULE_SHARDS=groups`
-does. To use the whole-repository flow instead, set `KRIT_MODULE_SHARDS=0`; it
-keeps the merged compile, the settings split and the duplicate-declaration
-recheck. Scans without `--fir` are not affected. The shards' units are the
+again in its settings group's session (#2130). `KRIT_MODULE_SHARDS=groups`
+is an opt-in `krit --fir` mode that compiles each file once. Its units are the
 settings groups the split compiles on its own, plus one unit, compiled with the
 merged session's settings, for every other scanned source set: groups whose
 settings the merged session applies, groups that differ from it only in JVM
@@ -204,7 +200,7 @@ an edit recompiles only its unit and a run in either mode reuses the other's
 groups. An unchanged rerun takes every unit from that cache, so nothing
 compiles, and the FIR check rides on the cached units again. When the cached
 `types.json` is fresh and the FIR cache answers every file (after a
-`KRIT_MODULE_SHARDS=0` `--fir` run, say), the mode does not run and the pass takes its
+default-flow `--fir` run, say), the mode does not run and the pass takes its
 verdicts from the FIR cache; when the FIR cache misses, the mode runs over its
 cached units instead of the merged FIR compile. Files the model's source sets
 do not own (a source root it does not export, or a directory outside every
@@ -213,7 +209,7 @@ and the request's classpath, as the whole-repository compile covers them; one
 under a project also sees that project's module sources. Each such file is in
 the unit of its deepest source root only.
 
-Verdicts differ from the whole-repository flow in one case: a file whose group session
+Verdicts differ from the default flow in one case: a file whose group session
 gates it for a reason other than a missing opt-in or its own JVM target stays
 gated, since there is no merged answer to keep for it (the `kept` count of the
 split's log line). The type oracle also sees other groups as dependencies
@@ -221,9 +217,8 @@ rather than as sources of one module, with the differences
 [module sharding](module-sharding.md#how-results-differ-from-the-whole-compile)
 lists.
 
-The scan runs the whole-repository flow, and `-v` logs one line with the reason, when
-the mode cannot apply: no `--fir` check rides on the oracle (with an explicit
-`KRIT_MODULE_SHARDS=groups`; unset, a scan without `--fir` logs nothing), no settings group
+The scan runs the default flow, and `-v` logs one line with the reason, when
+the mode cannot apply: no `--fir` check rides on the oracle, no settings group
 differs from the merged session, a scanned source set is multiplatform or lost
 its dependency context (more unbuilt dependency sources than the limit), more
 than 0.5% of the files have no facts, the workers' heaps do not fit in three
@@ -593,11 +588,11 @@ uses a temporary directory instead.
 
 | Value | Compile |
 |---|---|
-| unset or `groups` | With `--fir`, one unit per settings group (see [settings-group shards](#settings-group-shards-krit_module_shardsgroups)); otherwise, or when the shards do not apply, as `0`. |
-| `0` | Scanned source sets together; the source sets holding a file gated on a cross-source-set duplicate declaration are rechecked one source set at a time. |
+| unset | Scanned source sets together; the source sets holding a file gated on a cross-source-set duplicate declaration are rechecked one source set at a time. |
 | `merged` | Scanned source sets together, with no recheck. |
-| `isolate` | Every scanned source set on its own, when a project has several scanned sets and every set has its full dependency context; otherwise as `0`. |
+| `isolate` | Every scanned source set on its own, when a project has several scanned sets and every set has its full dependency context; otherwise the default. |
 | a number or `auto` | Module sharding (see [module sharding](module-sharding.md)). |
+| `groups` | One unit per settings group, with `--fir` (see [settings-group shards](#settings-group-shards-krit_module_shardsgroups)); otherwise the default. |
 
 Compiling every set on its own is not the default because it costs much more
 than the merged compile. In cold `--fir` scans of a small public multi-module

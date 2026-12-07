@@ -4,9 +4,7 @@ Krit's type oracle normally compiles the whole repository in one JVM. Module
 sharding is an opt-in alternative for Gradle projects: it analyzes each module
 on its own, in several worker JVMs, against the dependency jars Gradle already
 built, and merges the per-module facts into the same oracle file. The default
-is unchanged; nothing uses sharding by module unless you ask for it. The
-settings-group shards of `krit --fir` scans run on the same worker JVMs by
-default (see [Kotlin compiler settings](kotlin-compiler-settings.md#settings-group-shards-krit_module_shardsgroups)).
+is unchanged; nothing uses sharding unless you ask for it.
 
 ## When it is used
 
@@ -32,10 +30,10 @@ Sharding applies only when all of these hold. Otherwise krit logs the reason
 | --- | --- |
 | `KRIT_MODULE_SHARDS=auto` | Use sharding with the default worker count: half the CPUs, between 2 and 8. |
 | `KRIT_MODULE_SHARDS=<n>` | Use sharding with `n` modules compiling at a time. `1` compiles one module at a time, which is slower than the whole compile. |
-| `KRIT_MODULE_SHARDS=0` | Whole-repository compile. With `--fir`, the source sets holding a file the compile gates on a duplicate declaration between source sets are rechecked one source set at a time (see [Kotlin compiler settings](kotlin-compiler-settings.md#known-limits)). |
+| `KRIT_MODULE_SHARDS=0` or unset | Whole-repository compile (default). With `--fir`, the source sets holding a file the compile gates on a duplicate declaration between source sets are rechecked one source set at a time (see [Kotlin compiler settings](kotlin-compiler-settings.md#known-limits)). |
 | `KRIT_MODULE_SHARDS=merged` | Whole-repository compile with no source-set recheck and no settings-group sessions (see [Kotlin compiler settings](kotlin-compiler-settings.md#settings-group-sessions---fir)). |
 | `KRIT_MODULE_SHARDS=isolate` | Compile every scanned source set on its own (see [Kotlin compiler settings](kotlin-compiler-settings.md#known-limits)). |
-| `KRIT_MODULE_SHARDS=groups` or unset | With `--fir`, compile one unit per settings group (default; without `--fir`, or when it does not apply, as `0`), with no whole-repository compile (see [Kotlin compiler settings](kotlin-compiler-settings.md#settings-group-shards-krit_module_shardsgroups)). |
+| `KRIT_MODULE_SHARDS=groups` | With `--fir`, compile one unit per settings group, with no whole-repository compile (see [Kotlin compiler settings](kotlin-compiler-settings.md#settings-group-shards-krit_module_shardsgroups)). |
 | `KRIT_WORKER_AOT=0` | Do not use a JDK 25+ ahead-of-time cache for the workers. |
 | `KRIT_WORKER_JAVA` | Path to the `java` the workers use. By default a JDK 25+ is preferred when one is installed. |
 | `KRIT_WORKER_THREADS=<n>` | Modules one worker JVM compiles at a time (default 4). `1` starts a JVM per concurrent module. |

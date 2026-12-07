@@ -1,8 +1,11 @@
 package pipeline
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
@@ -104,6 +107,27 @@ func TestBundleDeltaFollowsDeclarationsAnotherRunRefreshed(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Sources older than racyCleanWindow when a run reads them get real stats in
+// its manifest, so the next unchanged run is served before parse and records
+// no dispatchPath. On a loaded host every source ages past the window, and
+// the harness reported that hit as no path at all (#2275).
+func TestResolverHarnessReportsPreParseBundleHit(t *testing.T) {
+	h := newResolverHarness(t, false, map[string]string{"KView.kt": "package p\n\nclass KView\n", "Use.kt": "package p\n\nfun KView.f() = 1\n"})
+	h.rules = []*api.Rule{aliasUseRule()}
+	h.bundle = true
+	old := time.Now().Add(-time.Minute)
+	for _, name := range []string{"KView.kt", "Use.kt"} {
+		if err := os.Chtimes(filepath.Join(h.dir, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.run(true)
+	h.run(true)
+	if h.lastPath != "cacheHitPreParseBundle" {
+		t.Errorf("unchanged run over aged sources took %q, want the pre-parse bundle hit", h.lastPath)
 	}
 }
 

@@ -6,6 +6,7 @@ package modshard
 // file in one compile, those projects' files among them, so its files resolve their declarations.
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,8 +21,8 @@ const outsideResidualPrefix = ":krit-residual:"
 // addOutsideContext gives each unit whose source set depends, directly or through its model
 // dependencies' main source sets, on a project the model does not export the source roots of the
 // files outside every model project as context, as the merged session compiles them. Other units
-// keep their specs, and so their cache keys. Roots holding more than maxContextFiles files are left
-// out, as a dependency's are.
+// keep their specs, and so their cache keys. A unit whose context would then exceed maxContextFiles,
+// its dependencies' sources counted, is left as it was, as a dependency over the limit is.
 func addOutsideContext(units []Unit, model *gradlemodel.Model, files []string, logf func(string, ...any)) {
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -31,41 +32,81 @@ func addOutsideContext(units []Unit, model *gradlemodel.Model, files []string, l
 		return
 	}
 	needs := outsideDependents(model)
-	var got []string
+	count := rootCounter()
+	var got, over []string
 	for i := range units {
-		if needs[units[i].Spec.ID] {
-			got = append(got, units[i].Spec.ID)
+		if !needs[units[i].Spec.ID] {
+			continue
 		}
-	}
-	if len(got) == 0 {
-		return
-	}
-	if n := len(sourceFiles(roots)); n > maxContextFiles {
-		logf("verbose: module oracle: %d sources outside every model project exceed the context limit; %d units depend on a project the model does not export\n", n, len(got))
-		return
-	}
-	for i := range units {
-		if needs[units[i].Spec.ID] {
-			addContextRoots(&units[i], roots)
+		if !addContextRootsWithin(&units[i], roots, count) {
+			over = append(over, units[i].Spec.ID)
+			continue
 		}
+		got = append(got, units[i].Spec.ID)
 	}
-	logf("verbose: module oracle: %d source roots outside every model project as context of %d units that depend on a project the model does not export: %s\n",
-		len(roots), len(got), summarizeIDs(got))
+	if len(over) > 0 {
+		logf("verbose: module oracle: the sources outside every model project would take %d units that depend on a project the model does not export over the context limit: %s\n",
+			len(over), summarizeIDs(over))
+	}
+	if len(got) > 0 {
+		logf("verbose: module oracle: %d source roots outside every model project as context of %d units that depend on a project the model does not export: %s\n",
+			len(roots), len(got), summarizeIDs(got))
+	}
 }
 
-// addContextRoots appends the roots u does not compile yet to its context and counts their files.
-func addContextRoots(u *Unit, roots []string) {
+// addContextRootsWithin appends the roots u does not compile yet to its context and counts their
+// files, unless that takes its context over maxContextFiles; it reports whether u stayed within it.
+// count gives a root's file count.
+func addContextRootsWithin(u *Unit, roots []string, count func(string) int) bool {
 	var added []string
+	n := 0
 	for _, root := range roots {
 		if !slices.Contains(u.Spec.ContextSourceRoots, root) && !slices.Contains(u.Spec.SourceRoots, root) {
 			added = append(added, root)
+			n += count(root)
 		}
 	}
 	if len(added) == 0 {
-		return
+		return true
+	}
+	if u.ContextFiles+n > maxContextFiles {
+		return false
 	}
 	u.Spec.ContextSourceRoots = append(slices.Clone(u.Spec.ContextSourceRoots), added...)
-	u.ContextFiles += len(sourceFiles(added))
+	u.ContextFiles += n
+	return true
+}
+
+// rootCounter returns a function that counts the source files under a root, walking each root once.
+func rootCounter() func(string) int {
+	counts := map[string]int{}
+	return func(root string) int {
+		n, ok := counts[root]
+		if !ok {
+			n = len(sourceFiles([]string{root}))
+			counts[root] = n
+		}
+		return n
+	}
+}
+
+// contextFileCount is the number of files u compiles as context: those under its context roots that
+// are not its own sources, each once. krit-fir leaves a unit's own files out of its context.
+func contextFileCount(u Unit) int {
+	if len(u.Spec.ContextSourceRoots) == 0 {
+		return 0
+	}
+	own := map[string]bool{}
+	for _, f := range slices.Concat(u.Sources, u.Spec.SourceFiles) {
+		own[f] = true
+	}
+	n := 0
+	for _, f := range slices.Compact(sourceFiles(u.Spec.ContextSourceRoots)) {
+		if !own[f] {
+			n++
+		}
+	}
+	return n
 }
 
 // outsideRoots are the sorted source roots (sourceRootOf) of the Kotlin and Java files outside every
@@ -85,6 +126,11 @@ func outsideRoots(model *gradlemodel.Model, files []string) []string {
 			continue
 		}
 		root := filepath.Clean(sourceRootOf(f))
+		if root == filepath.Dir(f) && holdsBuildOutput(root) {
+			// A directory of loose sources would compile the generated sources under its build
+			// output too; the source roots under it stay roots of their own.
+			continue
+		}
 		if seen[root] || slices.ContainsFunc(dirs, func(d string) bool { return d == root || underRoot(d, []string{root}) }) {
 			continue
 		}
@@ -95,6 +141,19 @@ func outsideRoots(model *gradlemodel.Model, files []string) []string {
 	return slices.DeleteFunc(roots, func(r string) bool {
 		return slices.ContainsFunc(roots, func(o string) bool { return o != r && underRoot(r, []string{o}) })
 	})
+}
+
+// buildOutputDirs are the directory names of build output a loose sources directory may hold.
+var buildOutputDirs = []string{"build", "out"}
+
+// holdsBuildOutput reports whether dir has a build output directory directly under it.
+func holdsBuildOutput(dir string) bool {
+	for _, name := range buildOutputDirs {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // underRoot reports whether path is one of roots or under one.

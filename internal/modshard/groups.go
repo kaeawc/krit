@@ -62,6 +62,11 @@ func groupShardUnits(units []Unit, model *gradlemodel.Model, check *checkContext
 		merged.Spec.ID = mergedUnitID
 		out = append(out, merged)
 	}
+	// A group unit compiles its members' context, its own files left out: the memory gate and the
+	// shard balancing count it (#2288).
+	for i := range out {
+		out[i].ContextFiles = contextFileCount(out[i])
+	}
 	logf("verbose: module oracle: settings groups: %d units, %d with their own settings and %d with the merged session's (%d source sets)\n",
 		len(out), len(ownGroups), len(out)-len(ownGroups), len(units))
 	return out, len(ownGroups), ""
@@ -145,8 +150,9 @@ func groupShardsFit(workers int, units []Unit, logf func(string, ...any)) (bool,
 
 // groupResiduals is a Groups run's residual units for the uncovered files: those no planned source set
 // owns, analyzed with the merged session's settings (check), which the default flow compiles them with.
+// workers sizes the memory gate the outside residuals' extra context must pass.
 // A planned source set's file without facts is its group unit's failure, which the uncovered gate counts.
-func groupResiduals(model *gradlemodel.Model, planned, units []Unit, uncovered []string, check *checkContext) []Unit {
+func groupResiduals(model *gradlemodel.Model, planned, units []Unit, uncovered []string, check *checkContext, workers int, logf func(string, ...any)) []Unit {
 	var stray []string
 	for _, f := range uncovered {
 		if !ownedBy(planned, f) {
@@ -155,13 +161,38 @@ func groupResiduals(model *gradlemodel.Model, planned, units []Unit, uncovered [
 	}
 	residual := residualUnits(model, planned, stray, residualFallback(units))
 	withSettings(residual, check)
-	// The merged compile also gives a file outside every project the other such files (#2288).
-	if roots := outsideRoots(model, stray); len(roots) > 0 {
-		for i := range residual {
-			if strings.HasPrefix(residual[i].Spec.ID, outsideResidualPrefix) {
-				addContextRoots(&residual[i], roots)
-			}
+	for i := range residual {
+		residual[i].ContextFiles = contextFileCount(residual[i])
+	}
+	// The merged compile also gives a file outside every project the other such files (#2288), within
+	// the context limit and the memory gate; else the residual units keep the template's context.
+	roots := outsideRoots(model, stray)
+	if len(roots) == 0 {
+		return residual
+	}
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	plain := slices.Clone(residual)
+	count := rootCounter()
+	added := 0
+	for i := range residual {
+		if !strings.HasPrefix(residual[i].Spec.ID, outsideResidualPrefix) {
+			continue
 		}
+		before := len(residual[i].Spec.ContextSourceRoots)
+		if !addContextRootsWithin(&residual[i], roots, count) {
+			logf("verbose: module oracle: the other sources outside every model project would take residual %s over the context limit\n", residual[i].Spec.ID)
+		} else if len(residual[i].Spec.ContextSourceRoots) > before {
+			added++
+		}
+	}
+	if added == 0 {
+		return residual
+	}
+	if fits, why := groupShardsFit(workers, residual, logf); !fits {
+		logf("verbose: module oracle: residual units outside every model project compile without each other: %s\n", why)
+		return plain
 	}
 	return residual
 }

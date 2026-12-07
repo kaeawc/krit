@@ -416,7 +416,7 @@ func addResidualUnits(ctx context.Context, in Input, model *gradlemodel.Model, s
 	units, keys := st.units, st.keys
 	var residual []Unit
 	if st.settings != nil {
-		residual = groupResiduals(model, st.templates, st.units, uncovered, st.settings)
+		residual = groupResiduals(model, st.templates, st.units, uncovered, st.settings, in.Workers, logf)
 	} else {
 		residual = ResidualUnits(model, st.templates, uncovered)
 	}

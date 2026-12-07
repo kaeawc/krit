@@ -850,7 +850,7 @@ func (r *runner) setupAndroidProviders() {
 			return
 		}
 		deps := pipeline.CollectAndroidDependenciesV2(r.activeRules)
-		r.androidProviders = pipeline.NewAndroidProjectProviders(r.sess.AndroidProject, deps, *r.f.Jobs)
+		r.androidProviders = pipeline.NewAndroidProjectProviders(r.sess.AndroidProject, deps, *r.f.Jobs, r.tracker.IsEnabled())
 	})
 }
 

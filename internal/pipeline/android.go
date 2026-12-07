@@ -29,6 +29,7 @@ import (
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/sysres"
+	"github.com/kaeawc/krit/internal/threadcpu"
 )
 
 // AndroidInput is the entry value for the Android phase.
@@ -217,23 +218,42 @@ func hasResourceSourceRules(activeRules []*api.Rule) bool {
 
 // androidResourceTimings accumulates per-directory resource scan durations.
 type androidResourceTimings struct {
-	scanDur         time.Duration
-	waitDur         time.Duration
-	layoutScanDur   time.Duration
-	valuesScanDur   time.Duration
-	drawableScanDur time.Duration
-	valuesReadDur   time.Duration
-	valuesParseDur  time.Duration
-	valuesIndexDur  time.Duration
-	mergeDur        time.Duration
-	maxLayoutDur    time.Duration
-	maxValuesDur    time.Duration
-	maxDrawableDur  time.Duration
-	rulesDur        time.Duration
-	sourceRulesDur  time.Duration
-	iconScanDur     time.Duration
-	iconWaitDur     time.Duration
-	iconRulesDur    time.Duration
+	scanDur time.Duration
+	waitDur time.Duration
+	// scanCPUTime, rulesCPUTime and iconRulesCPUTime are the CPU time the
+	// per-dir tasks used (threadcpu), which waiting for a core does not add to
+	// the way it adds to the summed wall times (#2151).
+	scanCPUTime      time.Duration
+	rulesCPUTime     time.Duration
+	iconRulesCPUTime time.Duration
+	iconScanCPUTime  time.Duration
+	layoutScanDur    time.Duration
+	valuesScanDur    time.Duration
+	drawableScanDur  time.Duration
+	valuesReadDur    time.Duration
+	valuesParseDur   time.Duration
+	valuesIndexDur   time.Duration
+	mergeDur         time.Duration
+	maxLayoutDur     time.Duration
+	maxValuesDur     time.Duration
+	maxDrawableDur   time.Duration
+	rulesDur         time.Duration
+	sourceRulesDur   time.Duration
+	iconScanDur      time.Duration
+	iconWaitDur      time.Duration
+	iconRulesDur     time.Duration
+	// measureCPU is set when the perf tracker is on. Without it the CPUTime
+	// fields stay 0 and no task is locked to an OS thread.
+	measureCPU bool
+}
+
+// cpuCounter returns a Counter for one task, or nil (run unmeasured) unless
+// measureCPU is set.
+func (t *androidResourceTimings) cpuCounter() *threadcpu.Counter {
+	if !t.measureCPU {
+		return nil
+	}
+	return new(threadcpu.Counter)
 }
 
 // resourceDirResult holds one resDir's output so dirs can run concurrently
@@ -251,6 +271,10 @@ type resourceDirResult struct {
 func (t *androidResourceTimings) add(o *androidResourceTimings) {
 	t.scanDur += o.scanDur
 	t.waitDur += o.waitDur
+	t.scanCPUTime += o.scanCPUTime
+	t.rulesCPUTime += o.rulesCPUTime
+	t.iconRulesCPUTime += o.iconRulesCPUTime
+	t.iconScanCPUTime += o.iconScanCPUTime
 	t.layoutScanDur += o.layoutScanDur
 	t.valuesScanDur += o.valuesScanDur
 	t.drawableScanDur += o.drawableScanDur
@@ -311,10 +335,11 @@ func (AndroidPhase) scanLayoutDir(resDir string, providers *AndroidProjectProvid
 		idx, stats, err = future.Await()
 		t.scanDur += future.Duration()
 	} else {
-		idx, stats, err = android.ScanLayoutResourcesWithStatsWorkers(resDir, sysres.CPUs())
+		idx, stats, err = android.ScanLayoutResourcesWithStatsWorkersCPU(resDir, sysres.CPUs(), t.measureCPU)
 		t.scanDur += time.Since(start)
 	}
 	t.waitDur += time.Since(start)
+	t.scanCPUTime += time.Duration(stats.CPUTimeNs)
 	if err != nil {
 		return nil, true
 	}
@@ -343,10 +368,11 @@ func (AndroidPhase) scanValuesDir(resDir string, providers *AndroidProjectProvid
 		idx, stats, err = future.Await()
 		t.scanDur += future.Duration()
 	} else {
-		idx, stats, err = android.ScanValuesResourcesWithStatsKindsWorkers(resDir, sysres.CPUs(), valueKinds)
+		idx, stats, err = android.ScanValuesResourcesWithStatsKindsWorkersCPU(resDir, sysres.CPUs(), valueKinds, t.measureCPU)
 		t.scanDur += time.Since(start)
 	}
 	t.waitDur += time.Since(start)
+	t.scanCPUTime += time.Duration(stats.CPUTimeNs)
 	if err != nil {
 		return nil, true
 	}
@@ -372,9 +398,12 @@ func (AndroidPhase) scanIconDir(resDir string, providers *AndroidProjectProvider
 	if future := providers.icon(resDir); future != nil {
 		iconIdx, err = future.Await()
 		t.iconScanDur += future.Duration()
+		t.iconScanCPUTime += future.CPUTime()
 	} else {
-		iconIdx, err = android.ScanIconDirs(resDir)
+		cpu := t.cpuCounter()
+		cpu.Run(func() { iconIdx, err = android.ScanIconDirsCounted(resDir, sysres.CPUs(), cpu) })
 		t.iconScanDur += time.Since(start)
+		t.iconScanCPUTime += cpu.Total()
 	}
 	t.iconWaitDur += time.Since(start)
 	return iconIdx, err != nil
@@ -491,6 +520,20 @@ func (p AndroidPhase) mergeResourceIndexes(in AndroidInput, resDir, resDirFP str
 	}
 
 	start := time.Now()
+	var cacheable bool
+	cpu := t.cpuCounter()
+	cpu.Run(func() {
+		cacheable = p.dispatchResourceRules(in, resDir, resDirFP, resourceDeps, valueKinds, resourceKey, mergedIdx, stats, collector, resourceBundleCollector)
+	})
+	t.rulesCPUTime += cpu.Total()
+	t.rulesDur += time.Since(start)
+	return mergedIdx, cacheable
+}
+
+// dispatchResourceRules runs the resource rules over one dir's merged index,
+// adds their findings to collector and caches them. It reports whether the
+// findings are cacheable.
+func (p AndroidPhase) dispatchResourceRules(in AndroidInput, resDir, resDirFP string, resourceDeps rules.AndroidDataDependency, valueKinds android.ValuesScanKind, resourceKey string, mergedIdx *android.ResourceIndex, stats *resourceCacheStats, collector, resourceBundleCollector *scanner.FindingCollector) bool {
 	file := &scanner.File{
 		Path:     resDir,
 		Language: scanner.LangXML,
@@ -523,9 +566,7 @@ func (p AndroidPhase) mergeResourceIndexes(in AndroidInput, resDir, resDirFP str
 	if canCache && cacheable {
 		in.CacheWriter.Save(in.CacheDir, resourceKey, cols)
 	}
-
-	t.rulesDur += time.Since(start)
-	return mergedIdx, cacheable
+	return cacheable
 }
 
 func (p AndroidPhase) scanResourceIcons(in AndroidInput, resDir string, scanIcons bool, providers *AndroidProjectProviders, collector *scanner.FindingCollector, t *androidResourceTimings) {
@@ -546,18 +587,22 @@ func (p AndroidPhase) scanResourceIcons(in AndroidInput, resDir string, scanIcon
 		return
 	}
 	start := time.Now()
-	file := &scanner.File{
-		Path:     resDir,
-		Language: scanner.LangXML,
-		Metadata: iconIdx,
-	}
-	installAndroidSuppression(file, in.Dispatcher.ProjectRoot())
-	raw, cacheable := in.Dispatcher.RunIcons(file, iconIdx)
-	iconColumns := filterAndroidSuppressedFindings(file, raw)
-	collector.AppendColumns(&iconColumns)
-	if key != "" && cacheable {
-		in.CacheWriter.Save(in.CacheDir, key, iconColumns)
-	}
+	cpu := t.cpuCounter()
+	cpu.Run(func() {
+		file := &scanner.File{
+			Path:     resDir,
+			Language: scanner.LangXML,
+			Metadata: iconIdx,
+		}
+		installAndroidSuppression(file, in.Dispatcher.ProjectRoot())
+		raw, cacheable := in.Dispatcher.RunIcons(file, iconIdx)
+		iconColumns := filterAndroidSuppressedFindings(file, raw)
+		collector.AppendColumns(&iconColumns)
+		if key != "" && cacheable {
+			in.CacheWriter.Save(in.CacheDir, key, iconColumns)
+		}
+	})
+	t.iconRulesCPUTime += cpu.Total()
 	t.iconRulesDur += time.Since(start)
 }
 
@@ -1306,7 +1351,7 @@ func (p AndroidPhase) runManifestSubphase(in AndroidInput, collector *scanner.Fi
 
 func (p AndroidPhase) runResourceSubphase(in AndroidInput, resourceDeps rules.AndroidDataDependency, valueKinds android.ValuesScanKind, needResources bool, needIcons bool, providers *AndroidProjectProviders, collector *scanner.FindingCollector, tracker perf.Tracker) {
 	resourceTracker := tracker.Serial("resourceAnalysis")
-	var t androidResourceTimings
+	t := androidResourceTimings{measureCPU: resourceTracker.IsEnabled()}
 	var resourceStats resourceCacheStats
 	var resourceSourceIndexes []*android.ResourceIndex
 	var resourceBundleCollector *scanner.FindingCollector
@@ -1334,6 +1379,7 @@ func (p AndroidPhase) runResourceSubphase(in AndroidInput, resourceDeps rules.An
 		}
 	}
 	perf.AddEntry(resourceTracker, "resourceDirScan", t.waitDur)
+	perf.AddEntry(resourceTracker, "resourceDirScanCPUTime", t.scanCPUTime)
 	perf.AddEntry(resourceTracker, "resourceDirScanCPU", t.scanDur)
 	perf.AddEntry(resourceTracker, "layoutDirScan", t.layoutScanDur)
 	perf.AddEntry(resourceTracker, "valuesDirScanCPU", t.valuesScanDur)
@@ -1346,6 +1392,7 @@ func (p AndroidPhase) runResourceSubphase(in AndroidInput, resourceDeps rules.An
 	perf.AddEntry(resourceTracker, "maxDrawableDirScan", t.maxDrawableDur)
 	perf.AddEntry(resourceTracker, "drawableDirScan", t.drawableScanDur)
 	perf.AddEntry(resourceTracker, "resourceRuleChecks", t.rulesDur)
+	perf.AddEntry(resourceTracker, "resourceRuleChecksCPUTime", t.rulesCPUTime)
 	if resourceStats.hits+resourceStats.misses+resourceStats.skips > 0 {
 		perf.AddEntryDetails(resourceTracker, "resourceCache", 0, map[string]int64{
 			"hits":   int64(resourceStats.hits),
@@ -1358,7 +1405,9 @@ func (p AndroidPhase) runResourceSubphase(in AndroidInput, resourceDeps rules.An
 	}
 	perf.AddEntry(resourceTracker, "iconScan", t.iconWaitDur)
 	perf.AddEntry(resourceTracker, "iconScanCPU", t.iconScanDur)
+	perf.AddEntry(resourceTracker, "iconScanCPUTime", t.iconScanCPUTime)
 	perf.AddEntry(resourceTracker, "iconRuleChecks", t.iconRulesDur)
+	perf.AddEntry(resourceTracker, "iconRuleChecksCPUTime", t.iconRulesCPUTime)
 	resourceTracker.End()
 }
 
@@ -1390,6 +1439,7 @@ func (p AndroidPhase) runResourceDirs(in AndroidInput, resourceDeps rules.Androi
 	results := make([]resourceDirResult, len(resDirs))
 	runOne := func(i int) {
 		r := &results[i]
+		r.t.measureCPU = t.measureCPU
 		r.collector = scanner.NewFindingCollector(8)
 		if resourceBundleCollector != nil {
 			r.bundle = scanner.NewFindingCollector(8)
@@ -1441,6 +1491,7 @@ func (p AndroidPhase) tryWarmResourceSubphase(in AndroidInput, resourceDeps rule
 	sourceStats.hits = sourceCount
 	sourceStats.bundles = 1
 	perf.AddEntry(resourceTracker, "resourceDirScan", 0)
+	perf.AddEntry(resourceTracker, "resourceDirScanCPUTime", 0)
 	perf.AddEntry(resourceTracker, "resourceDirScanCPU", 0)
 	perf.AddEntry(resourceTracker, "layoutDirScan", 0)
 	perf.AddEntry(resourceTracker, "valuesDirScanCPU", 0)
@@ -1453,6 +1504,7 @@ func (p AndroidPhase) tryWarmResourceSubphase(in AndroidInput, resourceDeps rule
 	perf.AddEntry(resourceTracker, "maxDrawableDirScan", 0)
 	perf.AddEntry(resourceTracker, "drawableDirScan", 0)
 	perf.AddEntry(resourceTracker, "resourceRuleChecks", 0)
+	perf.AddEntry(resourceTracker, "resourceRuleChecksCPUTime", 0)
 	if resourceStats.hits+resourceStats.misses+resourceStats.skips > 0 {
 		perf.AddEntryDetails(resourceTracker, "resourceCache", 0, map[string]int64{
 			"hits":   int64(resourceStats.hits),
@@ -1469,7 +1521,9 @@ func (p AndroidPhase) tryWarmResourceSubphase(in AndroidInput, resourceDeps rule
 	}, nil)
 	perf.AddEntry(resourceTracker, "iconScan", 0)
 	perf.AddEntry(resourceTracker, "iconScanCPU", 0)
+	perf.AddEntry(resourceTracker, "iconScanCPUTime", 0)
 	perf.AddEntry(resourceTracker, "iconRuleChecks", 0)
+	perf.AddEntry(resourceTracker, "iconRuleChecksCPUTime", 0)
 	resourceTracker.End()
 	return true
 }
@@ -1971,14 +2025,13 @@ func (p AndroidPhase) Run(ctx context.Context, in AndroidInput) (AndroidResult, 
 
 	resourceDeps := p.androidResourceDeps(in.ActiveRules)
 	valueKinds := androidValuesScanKinds(resourceDeps)
-	providers := in.Providers
-	if providers == nil {
-		providers = NewAndroidProjectProviders(in.Project, CollectAndroidDependenciesV2(in.ActiveRules), sysres.CPUs())
-	}
-
 	tracker := in.Tracker
 	if tracker == nil {
 		tracker = perf.New(false)
+	}
+	providers := in.Providers
+	if providers == nil {
+		providers = NewAndroidProjectProviders(in.Project, CollectAndroidDependenciesV2(in.ActiveRules), sysres.CPUs(), tracker.IsEnabled())
 	}
 
 	projectBundleKey := ""
@@ -2058,8 +2111,10 @@ type AndroidProjectProviders struct {
 // NewAndroidProjectProviders constructs a provider bundle for the given
 // Android project and rule dependency mask. The bundle's futures are
 // created (but not started) and sized via maxWorkers — call Start() to
-// kick them off.
-func NewAndroidProjectProviders(project *android.Project, deps rules.AndroidDataDependency, maxWorkers int) *AndroidProjectProviders {
+// kick them off. measureCPU makes the scans report their CPU time for perf;
+// it locks every scan goroutine to an OS thread, so pass it only when the perf
+// tracker is on.
+func NewAndroidProjectProviders(project *android.Project, deps rules.AndroidDataDependency, maxWorkers int, measureCPU bool) *AndroidProjectProviders {
 	p := &AndroidProjectProviders{
 		project:       project,
 		deps:          deps,
@@ -2082,17 +2137,17 @@ func NewAndroidProjectProviders(project *android.Project, deps rules.AndroidData
 	if deps&rules.AndroidDepValues != 0 {
 		valueKinds := androidValuesScanKinds(deps)
 		for _, resDir := range scanDirs {
-			p.valuesFutures[resDir] = android.NewValuesScanFuture(resDir, resourceLimiter, valueKinds, resourceWorkers)
+			p.valuesFutures[resDir] = android.NewValuesScanFuture(resDir, resourceLimiter, valueKinds, resourceWorkers).MeasureCPU(measureCPU)
 		}
 	}
 	if deps&rules.AndroidDepLayout != 0 {
 		for _, resDir := range scanDirs {
-			p.layoutFutures[resDir] = android.NewLayoutScanFuture(resDir, resourceLimiter, resourceWorkers)
+			p.layoutFutures[resDir] = android.NewLayoutScanFuture(resDir, resourceLimiter, resourceWorkers).MeasureCPU(measureCPU)
 		}
 	}
 	if deps&rules.AndroidDepIcons != 0 {
 		for _, resDir := range project.ResDirs {
-			p.iconFutures[resDir] = android.NewIconScanFuture(resDir, iconLimiter, iconWorkers)
+			p.iconFutures[resDir] = android.NewIconScanFuture(resDir, iconLimiter, iconWorkers).MeasureCPU(measureCPU)
 		}
 	}
 	return p

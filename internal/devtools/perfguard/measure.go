@@ -248,10 +248,14 @@ type summary struct {
 	Leaves  map[string]bool
 	Rules   map[string]float64
 	Shares  map[string]float64
+	// PhaseShares is, for a sub-phase of a concurrentParents phase, the
+	// median over runs of its wall time divided by the parent's in the same
+	// run, so contention that slows both in one run cancels out (#2151).
+	PhaseShares map[string]float64
 }
 
 func summarize(ss series) summary {
-	out := summary{Phases: map[string]float64{}, Leaves: map[string]bool{}, Rules: map[string]float64{}, Shares: map[string]float64{}}
+	out := summary{Phases: map[string]float64{}, Leaves: map[string]bool{}, Rules: map[string]float64{}, Shares: map[string]float64{}, PhaseShares: map[string]float64{}}
 	var totals []float64
 	phaseKeys, ruleKeys := map[string]bool{}, map[string]bool{}
 	for _, s := range ss {
@@ -273,6 +277,17 @@ func summarize(ss series) summary {
 			xs = append(xs, s.Phases[k])
 		}
 		out.Phases[k] = median(xs)
+		if parent := concurrentParent(k); parent != "" {
+			var shares []float64
+			for _, s := range ss {
+				if p := s.Phases[parent]; p > 0 {
+					shares = append(shares, s.Phases[k]/p)
+				}
+			}
+			if len(shares) > 0 {
+				out.PhaseShares[k] = median(shares)
+			}
+		}
 	}
 	for k := range ruleKeys {
 		var xs, shares []float64

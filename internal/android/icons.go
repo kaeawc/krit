@@ -15,6 +15,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/hashutil"
 	"github.com/kaeawc/krit/internal/sysres"
+	"github.com/kaeawc/krit/internal/threadcpu"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -73,6 +74,13 @@ func ScanIconDirs(resDir string) (*IconIndex, error) {
 }
 
 func ScanIconDirsWithWorkers(resDir string, maxWorkers int) (*IconIndex, error) {
+	return ScanIconDirsCounted(resDir, maxWorkers, nil)
+}
+
+// ScanIconDirsCounted is ScanIconDirsWithWorkers with the goroutines it
+// starts reporting their CPU time to cpu, which may be nil. The calling
+// goroutine's own time is the caller's to measure.
+func ScanIconDirsCounted(resDir string, maxWorkers int, cpu *threadcpu.Counter) (*IconIndex, error) {
 	idx := &IconIndex{
 		Densities: make(map[string][]*IconFile),
 	}
@@ -128,28 +136,30 @@ func ScanIconDirsWithWorkers(resDir string, maxWorkers int) (*IconIndex, error) 
 	for i, input := range inputs {
 		i, input := i, input
 		g.Go(func() error {
-			files, err := os.ReadDir(input.path)
-			if err != nil {
-				return nil //nolint:nilerr // skip-and-continue: density-dir unreadable, other dirs proceed
-			}
-			isKnown := isKnownDensity(input.density) || input.density == "nodpi"
-			var res dirResult
-			for _, f := range files {
-				if f.IsDir() {
-					continue
+			cpu.Run(func() {
+				files, err := os.ReadDir(input.path)
+				if err != nil {
+					return // skip-and-continue: density-dir unreadable, other dirs proceed
 				}
-				filePath := filepath.Join(input.path, f.Name())
-				icon := parseIconFile(filePath, input.density)
-				if icon == nil {
-					continue
+				isKnown := isKnownDensity(input.density) || input.density == "nodpi"
+				var res dirResult
+				for _, f := range files {
+					if f.IsDir() {
+						continue
+					}
+					filePath := filepath.Join(input.path, f.Name())
+					icon := parseIconFile(filePath, input.density)
+					if icon == nil {
+						continue
+					}
+					if isKnown {
+						res.icons = append(res.icons, icon)
+					} else {
+						res.configIcons = append(res.configIcons, icon)
+					}
 				}
-				if isKnown {
-					res.icons = append(res.icons, icon)
-				} else {
-					res.configIcons = append(res.configIcons, icon)
-				}
-			}
-			results[i] = res
+				results[i] = res
+			})
 			return nil
 		})
 	}

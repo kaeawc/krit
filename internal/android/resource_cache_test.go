@@ -155,7 +155,7 @@ func TestResourceIndexCache_RoundTripFindingEquivalence(t *testing.T) {
 	// Cold run (no cache)
 	prev := ActiveResourceIndexCache()
 	SetActiveResourceIndexCache(nil)
-	cold, _, err := scanValuesDirIndexKinds(valuesDir, runtime.NumCPU(), ValuesScanAll)
+	cold, _, err := scanValuesDirIndexKinds(valuesDir, runtime.NumCPU(), ValuesScanAll, nil)
 	if err != nil {
 		t.Fatalf("cold scan: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestResourceIndexCache_RoundTripFindingEquivalence(t *testing.T) {
 	repo := t.TempDir()
 	cache := withResourceCache(t, repo)
 
-	warm1, _, err := scanValuesDirIndexKinds(valuesDir, runtime.NumCPU(), ValuesScanAll)
+	warm1, _, err := scanValuesDirIndexKinds(valuesDir, runtime.NumCPU(), ValuesScanAll, nil)
 	if err != nil {
 		t.Fatalf("prime scan: %v", err)
 	}
@@ -177,7 +177,7 @@ func TestResourceIndexCache_RoundTripFindingEquivalence(t *testing.T) {
 	}
 
 	// Warm hit
-	warm2, _, err := scanValuesDirIndexKinds(valuesDir, runtime.NumCPU(), ValuesScanAll)
+	warm2, _, err := scanValuesDirIndexKinds(valuesDir, runtime.NumCPU(), ValuesScanAll, nil)
 	if err != nil {
 		t.Fatalf("warm scan: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestResourceIndexCache_LayoutRoundTripFindingEquivalence(t *testing.T) {
 	prev := ActiveResourceIndexCache()
 	SetActiveResourceIndexCache(nil)
 	cold := newResourceIndex()
-	if err := cold.scanLayoutDir(layoutDir, runtime.NumCPU()); err != nil {
+	if err := cold.scanLayoutDir(layoutDir, runtime.NumCPU(), nil); err != nil {
 		t.Fatalf("cold scan: %v", err)
 	}
 	SetActiveResourceIndexCache(prev)
@@ -257,7 +257,7 @@ func TestResourceIndexCache_LayoutRoundTripFindingEquivalence(t *testing.T) {
 	cache := withResourceCache(t, repo)
 
 	warm1 := newResourceIndex()
-	if err := warm1.scanLayoutDir(layoutDir, runtime.NumCPU()); err != nil {
+	if err := warm1.scanLayoutDir(layoutDir, runtime.NumCPU(), nil); err != nil {
 		t.Fatalf("prime scan: %v", err)
 	}
 	if err := cache.Close(); err != nil {
@@ -268,7 +268,7 @@ func TestResourceIndexCache_LayoutRoundTripFindingEquivalence(t *testing.T) {
 	}
 
 	warm2 := newResourceIndex()
-	if err := warm2.scanLayoutDir(layoutDir, runtime.NumCPU()); err != nil {
+	if err := warm2.scanLayoutDir(layoutDir, runtime.NumCPU(), nil); err != nil {
 		t.Fatalf("warm scan: %v", err)
 	}
 	if s := cache.Stats(); s.Hits != 1 || s.Misses != 1 {
@@ -292,14 +292,14 @@ func TestResourceIndexCache_DrawableRoundTripFindingEquivalence(t *testing.T) {
 	prev := ActiveResourceIndexCache()
 	SetActiveResourceIndexCache(nil)
 	cold := newResourceIndex()
-	cold.scanDrawableDir(drawableDir, runtime.NumCPU())
+	cold.scanDrawableDir(drawableDir, runtime.NumCPU(), nil)
 	SetActiveResourceIndexCache(prev)
 
 	repo := t.TempDir()
 	cache := withResourceCache(t, repo)
 
 	warm1 := newResourceIndex()
-	warm1.scanDrawableDir(drawableDir, runtime.NumCPU())
+	warm1.scanDrawableDir(drawableDir, runtime.NumCPU(), nil)
 	if err := cache.Close(); err != nil {
 		t.Fatalf("Close after prime scan: %v", err)
 	}
@@ -308,7 +308,7 @@ func TestResourceIndexCache_DrawableRoundTripFindingEquivalence(t *testing.T) {
 	}
 
 	warm2 := newResourceIndex()
-	warm2.scanDrawableDir(drawableDir, runtime.NumCPU())
+	warm2.scanDrawableDir(drawableDir, runtime.NumCPU(), nil)
 	if s := cache.Stats(); s.Hits != 1 || s.Misses != 1 {
 		t.Errorf("after warm hit: hits=%d misses=%d (want 1/1)", s.Hits, s.Misses)
 	}
@@ -386,13 +386,13 @@ func TestResourceIndexCache_InvalidatesOnFileChange(t *testing.T) {
 	repo := t.TempDir()
 	cache := withResourceCache(t, repo)
 
-	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll); err != nil {
+	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll, nil); err != nil {
 		t.Fatalf("prime: %v", err)
 	}
 	if err := cache.Close(); err != nil {
 		t.Fatalf("Close after prime: %v", err)
 	}
-	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll); err != nil {
+	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll, nil); err != nil {
 		t.Fatalf("warm1: %v", err)
 	}
 	if s := cache.Stats(); s.Hits != 1 {
@@ -408,7 +408,7 @@ func TestResourceIndexCache_InvalidatesOnFileChange(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(valuesDir, "strings.xml"), []byte(mutated), 0o644); err != nil {
 		t.Fatalf("mutate: %v", err)
 	}
-	idx, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll)
+	idx, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll, nil)
 	if err != nil {
 		t.Fatalf("after-mutate: %v", err)
 	}
@@ -426,14 +426,14 @@ func TestResourceIndexCache_LayoutInvalidatesOnFileChange(t *testing.T) {
 	cache := withResourceCache(t, repo)
 
 	idx := newResourceIndex()
-	if err := idx.scanLayoutDir(layoutDir, 2); err != nil {
+	if err := idx.scanLayoutDir(layoutDir, 2, nil); err != nil {
 		t.Fatalf("prime: %v", err)
 	}
 	if err := cache.Close(); err != nil {
 		t.Fatalf("Close after prime: %v", err)
 	}
 	warm := newResourceIndex()
-	if err := warm.scanLayoutDir(layoutDir, 2); err != nil {
+	if err := warm.scanLayoutDir(layoutDir, 2, nil); err != nil {
 		t.Fatalf("warm1: %v", err)
 	}
 	if s := cache.Stats(); s.Hits != 1 {
@@ -444,7 +444,7 @@ func TestResourceIndexCache_LayoutInvalidatesOnFileChange(t *testing.T) {
 		t.Fatalf("mutate layout: %v", err)
 	}
 	after := newResourceIndex()
-	if err := after.scanLayoutDir(layoutDir, 2); err != nil {
+	if err := after.scanLayoutDir(layoutDir, 2, nil); err != nil {
 		t.Fatalf("after-mutate: %v", err)
 	}
 	if !after.IDs["changed_title"] {
@@ -464,12 +464,12 @@ func TestResourceIndexCache_DrawableInvalidatesOnSelectorChange(t *testing.T) {
 	cache := withResourceCache(t, repo)
 
 	idx := newResourceIndex()
-	idx.scanDrawableDir(drawableDir, runtime.NumCPU())
+	idx.scanDrawableDir(drawableDir, runtime.NumCPU(), nil)
 	if err := cache.Close(); err != nil {
 		t.Fatalf("Close after prime: %v", err)
 	}
 	warm := newResourceIndex()
-	warm.scanDrawableDir(drawableDir, runtime.NumCPU())
+	warm.scanDrawableDir(drawableDir, runtime.NumCPU(), nil)
 	if s := cache.Stats(); s.Hits != 1 {
 		t.Fatalf("warm1 hits: got %d want 1", s.Hits)
 	}
@@ -478,7 +478,7 @@ func TestResourceIndexCache_DrawableInvalidatesOnSelectorChange(t *testing.T) {
 		t.Fatalf("mutate selector: %v", err)
 	}
 	after := newResourceIndex()
-	after.scanDrawableDir(drawableDir, runtime.NumCPU())
+	after.scanDrawableDir(drawableDir, runtime.NumCPU(), nil)
 	items := after.DrawableSelectors["button"]
 	if len(items) == 0 {
 		t.Fatalf("selector metadata missing after mutation: %#v", after.DrawableSelectors)
@@ -499,7 +499,7 @@ func TestResourceIndexCache_InvalidatesOnNewFile(t *testing.T) {
 	repo := t.TempDir()
 	cache := withResourceCache(t, repo)
 
-	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll); err != nil {
+	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll, nil); err != nil {
 		t.Fatalf("prime: %v", err)
 	}
 
@@ -512,7 +512,7 @@ func TestResourceIndexCache_InvalidatesOnNewFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(valuesDir, "late.xml"), []byte(extra), 0o644); err != nil {
 		t.Fatalf("add file: %v", err)
 	}
-	idx, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll)
+	idx, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll, nil)
 	if err != nil {
 		t.Fatalf("post-add: %v", err)
 	}
@@ -529,11 +529,11 @@ func TestResourceIndexCache_KindMaskInKey(t *testing.T) {
 	repo := t.TempDir()
 	cache := withResourceCache(t, repo)
 
-	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll); err != nil {
+	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll, nil); err != nil {
 		t.Fatalf("scan all: %v", err)
 	}
 	// Different kinds mask → should miss, not reuse the all-kinds entry.
-	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanStrings); err != nil {
+	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanStrings, nil); err != nil {
 		t.Fatalf("scan strings: %v", err)
 	}
 	if s := cache.Stats(); s.Hits != 0 || s.Misses != 2 {
@@ -547,7 +547,7 @@ func TestResourceIndexCache_SaveAsyncFlushesClonedIndex(t *testing.T) {
 	repo := t.TempDir()
 	cache := withResourceCache(t, repo)
 
-	files, err := readValuesDirFiles(valuesDir, 2)
+	files, err := readValuesDirFiles(valuesDir, 2, nil)
 	if err != nil {
 		t.Fatalf("readValuesDirFiles: %v", err)
 	}
@@ -590,10 +590,10 @@ func TestResourceIndexCache_ResDirInKey(t *testing.T) {
 		return values
 	}
 	a, b := make(), make()
-	if _, _, err := scanValuesDirIndexKinds(a, 2, ValuesScanAll); err != nil {
+	if _, _, err := scanValuesDirIndexKinds(a, 2, ValuesScanAll, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := scanValuesDirIndexKinds(b, 2, ValuesScanAll); err != nil {
+	if _, _, err := scanValuesDirIndexKinds(b, 2, ValuesScanAll, nil); err != nil {
 		t.Fatal(err)
 	}
 	if s := cache.Stats(); s.Misses != 2 {
@@ -606,7 +606,7 @@ func TestResourceIndexCache_ClearWipesEntries(t *testing.T) {
 	repo := t.TempDir()
 	cache := withResourceCache(t, repo)
 
-	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll); err != nil {
+	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := cache.Close(); err != nil {
@@ -622,7 +622,7 @@ func TestResourceIndexCache_ClearWipesEntries(t *testing.T) {
 		t.Errorf("Clear should zero entries, got %d", s.Entries)
 	}
 	// A post-Clear scan must miss.
-	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll); err != nil {
+	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll, nil); err != nil {
 		t.Fatal(err)
 	}
 	// 1 prime-miss + 1 post-clear miss = 2 total misses; hits stays 0.
@@ -635,7 +635,7 @@ func TestClearResourceIndexCache_RegisteredClearsDir(t *testing.T) {
 	valuesDir := writeSampleValuesDir(t)
 	repo := t.TempDir()
 	_ = withResourceCache(t, repo)
-	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll); err != nil {
+	if _, _, err := scanValuesDirIndexKinds(valuesDir, 2, ValuesScanAll, nil); err != nil {
 		t.Fatal(err)
 	}
 	cacheDir := filepath.Join(repo, ".krit", resourceCacheDirName)

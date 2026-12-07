@@ -5,9 +5,12 @@ import (
 	"time"
 
 	"github.com/kaeawc/krit/internal/sysres"
+	"github.com/kaeawc/krit/internal/threadcpu"
 )
 
-type resourceScanFunc func(string, int) (*ResourceIndex, ResourceScanStats, error)
+// resourceScanFunc scans a res/ dir with a worker cap, measuring CPU time when
+// asked.
+type resourceScanFunc func(dir string, workers int, measureCPU bool) (*ResourceIndex, ResourceScanStats, error)
 
 // ResourceScanFuture memoizes a background resource scan for a single res/ dir.
 type ResourceScanFuture struct {
@@ -15,6 +18,7 @@ type ResourceScanFuture struct {
 	maxWorkers   int
 	startLimiter chan struct{}
 	scan         resourceScanFunc
+	measureCPU   bool
 
 	once sync.Once
 	done chan struct{}
@@ -34,21 +38,35 @@ func NewResourceScanFuture(resDir string, startLimiter chan struct{}, maxWorkers
 		resDir:       resDir,
 		maxWorkers:   workers,
 		startLimiter: startLimiter,
-		scan:         ScanResourceDirWithStatsWorkers,
+		scan:         scanEveryResource,
 		done:         make(chan struct{}),
 	}
 }
 
+func scanEveryResource(dir string, workers int, measureCPU bool) (*ResourceIndex, ResourceScanStats, error) {
+	return scanResourceDirWithStatsWorkers(dir, workers, true, true, true, ValuesScanEvery, measureCPU)
+}
+
+// MeasureCPU makes the scan fill ResourceScanStats.CPUTimeNs. Call it before
+// Start; it returns f. Measuring locks the scan goroutines to OS threads, so
+// only perf runs should ask for it.
+func (f *ResourceScanFuture) MeasureCPU(measure bool) *ResourceScanFuture {
+	if f != nil {
+		f.measureCPU = measure
+	}
+	return f
+}
+
 func NewLayoutScanFuture(resDir string, startLimiter chan struct{}, maxWorkers ...int) *ResourceScanFuture {
 	f := NewResourceScanFuture(resDir, startLimiter, maxWorkers...)
-	f.scan = ScanLayoutResourcesWithStatsWorkers
+	f.scan = ScanLayoutResourcesWithStatsWorkersCPU
 	return f
 }
 
 func NewValuesScanFuture(resDir string, startLimiter chan struct{}, kinds ValuesScanKind, maxWorkers ...int) *ResourceScanFuture {
 	f := NewResourceScanFuture(resDir, startLimiter, maxWorkers...)
-	f.scan = func(dir string, workers int) (*ResourceIndex, ResourceScanStats, error) {
-		return ScanValuesResourcesWithStatsKindsWorkers(dir, workers, kinds)
+	f.scan = func(dir string, workers int, measureCPU bool) (*ResourceIndex, ResourceScanStats, error) {
+		return ScanValuesResourcesWithStatsKindsWorkersCPU(dir, workers, kinds, measureCPU)
 	}
 	return f
 }
@@ -66,9 +84,9 @@ func (f *ResourceScanFuture) Start() {
 			start := time.Now()
 			scan := f.scan
 			if scan == nil {
-				scan = ScanResourceDirWithStatsWorkers
+				scan = scanEveryResource
 			}
-			f.idx, f.stats, f.err = scan(f.resDir, f.maxWorkers)
+			f.idx, f.stats, f.err = scan(f.resDir, f.maxWorkers, f.measureCPU)
 			f.dur = time.Since(start)
 			close(f.done)
 		}()
@@ -105,6 +123,8 @@ type IconScanFuture struct {
 	idx *IconIndex
 	err error
 	dur time.Duration
+	// cpu is nil unless MeasureCPU asked for CPU time.
+	cpu *threadcpu.Counter
 }
 
 func NewIconScanFuture(resDir string, startLimiter chan struct{}, maxWorkers ...int) *IconScanFuture {
@@ -120,6 +140,19 @@ func NewIconScanFuture(resDir string, startLimiter chan struct{}, maxWorkers ...
 	}
 }
 
+// MeasureCPU makes CPUTime report the scan's CPU time. Call it before Start;
+// it returns f.
+func (f *IconScanFuture) MeasureCPU(measure bool) *IconScanFuture {
+	if f == nil {
+		return f
+	}
+	f.cpu = nil
+	if measure {
+		f.cpu = new(threadcpu.Counter)
+	}
+	return f
+}
+
 func (f *IconScanFuture) Start() {
 	if f == nil {
 		return
@@ -131,7 +164,9 @@ func (f *IconScanFuture) Start() {
 				defer func() { <-f.startLimiter }()
 			}
 			start := time.Now()
-			f.idx, f.err = ScanIconDirsWithWorkers(f.resDir, f.maxWorkers)
+			f.cpu.Run(func() {
+				f.idx, f.err = ScanIconDirsCounted(f.resDir, f.maxWorkers, f.cpu)
+			})
 			f.dur = time.Since(start)
 			close(f.done)
 		}()
@@ -154,4 +189,15 @@ func (f *IconScanFuture) Duration() time.Duration {
 	f.Start()
 	<-f.done
 	return f.dur
+}
+
+// CPUTime waits for the scan and returns the CPU time its goroutines used, or
+// 0 unless MeasureCPU was set.
+func (f *IconScanFuture) CPUTime() time.Duration {
+	if f == nil {
+		return 0
+	}
+	f.Start()
+	<-f.done
+	return f.cpu.Total()
 }

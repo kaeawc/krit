@@ -185,6 +185,7 @@ func cmdScale(args []string) (bool, error) {
 	fs.Float64Var(&g.Factor, "factor", 0, "how many times larger the large corpus is (required)")
 	fs.Float64Var(&g.Slack, "slack", g.Slack, "allowed growth over linear")
 	fs.Float64Var(&g.MinMs, "min-ms", g.MinMs, "ignore metrics below this on the large corpus")
+	fs.Float64Var(&g.CPUMinMs, "cpu-min-ms", g.CPUMinMs, "ignore summed CPU time entries below this on the large corpus")
 	rounds := fs.Int("rounds", 3, "runs per corpus (median)")
 	confirm := fs.Int("confirm-rounds", 6, "when a metric fails, this many more interleaved runs per binary and corpus before judging again (0 disables)")
 	extra := fs.String("args", "", "extra krit arguments")

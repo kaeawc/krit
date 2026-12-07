@@ -587,6 +587,37 @@ The **scaling check** times head on the synthetic project at two sizes, 6×
 apart. It fails when a leaf phase or a rule that costs >= 500ms grows more
 than 12× (2× worse than linear). It times the base binary at both sizes too, and a metric the base already scales as badly (exponent within 0.15) is reported but doesn't fail. A PR fails only for scaling it made worse, not for a borderline phase already on main. That catches O(n²) work, such as #1658's
 per-call class map, independently of runner speed.
+`androidPhase` runs its manifest, resource and Gradle sub-phases concurrently,
+so on the large corpus a sub-phase's wall time also grows by waiting for a
+core. Each leaf under `androidPhase` is judged instead by its share of
+`androidPhase`'s wall time in the same run (median over runs): it fails when
+that share grows more than 1.75× (a constant share is 1×), and `androidPhase`
+itself keeps the 12× growth check (#2151). Linear leaves moved their share by
+up to 1.55× across rounds, so the margin is thin; the median over rounds and
+the confirmation rounds keep one noisy round from failing.
+A few `resourceAnalysis` entries add up the wall times of the res-dir tasks
+that run in parallel (`resourceDirScan`, `resourceRuleChecks`, `iconScan`,
+`iconRuleChecks`, the scan breakdowns, and the older `...CPU` entries, which
+are summed wall times too). Waiting for a core inflates such a sum, so the
+gate judges each on the growth of its tasks' summed CPU time instead, the
+`resourceDirScanCPUTime`, `resourceRuleChecksCPUTime`, `iconScanCPUTime` and
+`iconRuleChecksCPUTime` entries, with the usual 12× check; the wall entry is
+still listed. CPU time leaves out waiting, so it is far smaller than the wall
+entries (about 65ms for the scan and 220ms for the resource rules on the
+60-module corpus): a CPU entry is judged from 50ms on the large corpus
+(`-cpu-min-ms`), not 500ms. While a CPU entry is under 50ms, its wall entries
+are judged by their share of `androidPhase` instead, so they are never
+unjudged.
+CPU time comes from each goroutine's OS thread clock
+(`CLOCK_THREAD_CPUTIME_ID`, with the goroutine locked to its thread) on Linux
+and macOS, and only with `--perf`: locking a goroutine to its thread costs
+an OS thread per blocked task, so a run without `--perf` measures nothing.
+On other platforms Measure falls back to wall
+time, and the totals double count: a res-dir scan measures itself and the
+per-dir and per-file goroutines it waits on, so the parent's wall time
+(mostly waiting) and each child's wall time are both added, and the icon
+scan does the same with its file goroutines. Those totals overstate CPU time
+by about the scan's nesting depth, so judge scaling on Linux or macOS.
 `internal/devtools/perfguard/known-superlinear.txt` lists the phases already
 known to be super-linear, each with its issue. The list only shrinks: when
 the fix lands, the guard fails until the fix's PR deletes the line.

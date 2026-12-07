@@ -1,37 +1,92 @@
 package lsp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"sort"
+	"unicode/utf8"
 
 	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
-// renameFileLoader returns the parsed current text of the file at uri.
-type renameFileLoader func(uri string) (*scanner.File, error)
+// renameFileLoader returns the URI and parsed current text of the file at
+// path. The URI is the open buffer's when there is one, so edits are keyed
+// the way the client names the document.
+type renameFileLoader func(path string) (uri string, file *scanner.File, err error)
 
-// loadRenameFile returns the open buffer for uri when there is one, and the
-// file on disk otherwise.
-func (s *Server) loadRenameFile(uri string) (*scanner.File, error) {
-	if file, ok := s.getDocumentFlatFile(uri); ok {
-		return file, nil
-	}
+// errRenameStale refuses a rename whose oracle records may not match the text.
+var errRenameStale = errors.New("the file changed since it was indexed; save it and wait for indexing to finish")
+
+// openDocument returns the open document for path, matching URIs by decoded
+// path so that percent-encoded client URIs are found.
+func (s *Server) openDocument(path string) *Document {
 	s.docsMu.Lock()
-	_, open := s.docs[uri]
-	s.docsMu.Unlock()
-	if open {
-		return nil, errors.New("the open buffer does not parse")
+	defer s.docsMu.Unlock()
+	if doc, ok := s.docs[pathToURI(path)]; ok {
+		return doc
 	}
-	path := uriToPath(uri)
+	want := canonicalDocPath(path)
+	for uri, doc := range s.docs {
+		if canonicalDocPath(uri) == want {
+			return doc
+		}
+	}
+	return nil
+}
+
+// loadRenameFile returns the open buffer for path when there is one, and the
+// file on disk otherwise. It refuses a file the oracle may not have seen in
+// its current state, since its recorded positions could name other calls.
+func (s *Server) loadRenameFile(path string) (string, *scanner.File, error) {
+	if doc := s.openDocument(path); doc != nil {
+		s.docsMu.Lock()
+		uri, content, stale, refreshed := doc.URI, doc.Content, doc.oracleStale, doc.oracleRefreshed
+		s.docsMu.Unlock()
+		if stale {
+			return uri, nil, errRenameStale
+		}
+		if !refreshed {
+			// The oracle indexed the file on disk.
+			if s.changedSinceIndexed(path) {
+				return uri, nil, errRenameStale
+			}
+			if disk, err := os.ReadFile(path); err == nil && !bytes.Equal(disk, content) {
+				return uri, nil, errRenameStale
+			}
+		}
+		file, ok := s.getDocumentFlatFile(uri)
+		if ok && !bytes.Equal(file.Content, content) {
+			// A parse of an older version can still be cached on the document.
+			var err error
+			file, err = s.workspace.ParseFile(context.Background(), path, content)
+			ok = err == nil
+		}
+		if !ok {
+			return uri, nil, errors.New("the open buffer does not parse")
+		}
+		return uri, file, nil
+	}
+	uri := pathToURI(path)
+	if s.changedSinceIndexed(path) {
+		return uri, nil, errRenameStale
+	}
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return uri, nil, err
 	}
-	return s.workspace.ParseFile(context.Background(), path, content)
+	file, err := s.workspace.ParseFile(context.Background(), path, content)
+	return uri, file, err
+}
+
+// changedSinceIndexed reports whether the file at path was modified after the
+// oracle read its input.
+func (s *Server) changedSinceIndexed(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.ModTime().UnixNano() > s.oracleIndexedAt.Load()
 }
 
 // calleeCandidate is the callee identifier of a call expression, with the
@@ -42,23 +97,83 @@ type calleeCandidate struct {
 }
 
 // renameFile is a file a workspace rename edits, with its calls indexed by the
-// byte offset where the call expression starts.
+// byte offsets where the call expression and its callee start.
 type renameFile struct {
-	file  *scanner.File
-	calls map[int][]calleeCandidate
+	uri        string
+	file       *scanner.File
+	calls      map[int][]calleeCandidate
+	callees    map[int]calleeCandidate
+	lineStarts []int
 }
 
-func newRenameFile(file *scanner.File) *renameFile {
-	rf := &renameFile{file: file, calls: map[int][]calleeCandidate{}}
+func newRenameFile(uri string, file *scanner.File) *renameFile {
+	rf := &renameFile{uri: uri, file: file, calls: map[int][]calleeCandidate{}, callees: map[int]calleeCandidate{}, lineStarts: []int{0}}
 	file.FlatWalkAllNodes(0, func(idx uint32) {
 		ident := calleeIdentifier(file, idx)
 		if ident == 0 {
 			return
 		}
 		start := int(file.FlatStartByte(idx))
-		rf.calls[start] = append(rf.calls[start], calleeCandidate{ident: ident, callStart: start, callEnd: int(file.FlatEndByte(idx))})
+		c := calleeCandidate{ident: ident, callStart: start, callEnd: int(file.FlatEndByte(idx))}
+		rf.calls[start] = append(rf.calls[start], c)
+		rf.callees[int(file.FlatStartByte(ident))] = c
 	})
+	for i, b := range file.Content {
+		if b == '\n' {
+			rf.lineStarts = append(rf.lineStarts, i+1)
+		}
+	}
 	return rf
+}
+
+// lineEnd returns the byte offset where line ends, before any CR LF.
+func (rf *renameFile) lineEnd(line int) int {
+	end := len(rf.file.Content)
+	if line+1 < len(rf.lineStarts) {
+		end = rf.lineStarts[line+1] - 1
+	}
+	if end > rf.lineStarts[line] && rf.file.Content[end-1] == '\r' {
+		end--
+	}
+	return end
+}
+
+// offset returns the byte offset of a 0-based line and UTF-16 column, or -1
+// when the line does not exist or is shorter than the column.
+func (rf *renameFile) offset(line, col int) int {
+	if line < 0 || line >= len(rf.lineStarts) || col < 0 {
+		return -1
+	}
+	content := rf.file.Content
+	off, end := rf.lineStarts[line], rf.lineEnd(line)
+	for units := 0; units < col; {
+		if off >= end {
+			return -1
+		}
+		r, size := utf8.DecodeRune(content[off:end])
+		units++
+		if r > 0xffff {
+			units++
+		}
+		off += size
+	}
+	return off
+}
+
+// position returns the LSP position of a byte offset.
+func (rf *renameFile) position(offset int) Position {
+	line := sort.Search(len(rf.lineStarts), func(i int) bool { return rf.lineStarts[i] > offset }) - 1
+	col := 0
+	content := rf.file.Content
+	for off := rf.lineStarts[line]; off < offset; {
+		r, size := utf8.DecodeRune(content[off:])
+		col++
+		if r > 0xffff {
+			col++
+		}
+		off += size
+	}
+	return Position{Line: uint32(line), Character: uint32(col)}
 }
 
 // calleeIdentifier returns the identifier naming the function a call node
@@ -100,41 +215,32 @@ func calleeIdentifier(file *scanner.File, idx uint32) uint32 {
 // calleeSpan returns the byte span of the identifier named name that a call
 // reference recorded at ref calls. FIR keys a call by the start of the whole
 // call expression, which for `repo.load()` is the receiver, so the span is
-// found from the call expression that starts there, never from the column alone.
+// found from the call expression that starts there, never from the column
+// alone. A recorded byte span must match the call exactly.
 func (rf *renameFile) calleeSpan(ref oracle.ReferenceLocation, name string) (start, end int, err error) {
-	content := rf.file.Content
-	line := ref.Line - 1
-	col := ref.Column - 1
-	if line < 0 || col < 0 || (line > 0 && lineStartOffset(content, line) >= len(content)) {
-		return 0, 0, errors.New("the position is past the end of the file")
+	offset := rf.offset(ref.Line-1, ref.Column-1)
+	if offset < 0 {
+		return 0, 0, errors.New("the position is past the end of the line or file")
 	}
-	offset := PositionToByteOffset(content, Position{Line: uint32(line), Character: uint32(col)})
-
+	span := ref.EndByte - ref.StartByte
 	var named []calleeCandidate
 	for _, c := range rf.calls[offset] {
-		if rf.file.FlatNodeText(c.ident) == name {
+		if rf.file.FlatNodeText(c.ident) == name && (span <= 0 || c.callEnd-c.callStart == span) {
 			named = append(named, c)
 		}
 	}
-	if span := ref.EndByte - ref.StartByte; span > 0 && len(named) > 1 {
-		var sized []calleeCandidate
-		for _, c := range named {
-			if c.callEnd-c.callStart == span {
-				sized = append(sized, c)
-			}
-		}
-		if len(sized) > 0 {
-			named = sized
+	if len(named) == 0 {
+		// The oracle may key a call at its callee, as for a call FIR records alone.
+		if c, ok := rf.callees[offset]; ok && rf.file.FlatNodeText(c.ident) == name && (span <= 0 || c.callEnd-offset == span) {
+			named = append(named, c)
 		}
 	}
 	switch len(named) {
 	case 1:
 		return int(rf.file.FlatStartByte(named[0].ident)), int(rf.file.FlatEndByte(named[0].ident)), nil
 	case 0:
-		// The oracle may key a call at its callee, as for a call FIR records alone.
-		if node := flatIdentifierNodeAtOffset(rf.file, offset); node != 0 &&
-			int(rf.file.FlatStartByte(node)) == offset && rf.file.FlatNodeText(node) == name {
-			return offset, int(rf.file.FlatEndByte(node)), nil
+		if span > 0 {
+			return 0, 0, fmt.Errorf("no %d-byte call to %q starts there", span, name)
 		}
 		return 0, 0, fmt.Errorf("no call to %q starts there", name)
 	default:
@@ -163,34 +269,29 @@ func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name,
 			if ref.File == "" || ref.Line == 0 {
 				continue
 			}
-			uri := pathToURI(ref.File)
-			rf, ok := files[uri]
+			rf, ok := files[ref.File]
 			if !ok {
-				file, err := load(uri)
+				uri, file, err := load(ref.File)
 				if err != nil {
 					return nil, fmt.Errorf("cannot rename %q: %s:%d: %w", name, ref.File, ref.Line, err)
 				}
 				if file == nil || file.FlatTree == nil {
 					return nil, fmt.Errorf("cannot rename %q: %s:%d: the file does not parse", name, ref.File, ref.Line)
 				}
-				rf = newRenameFile(file)
-				files[uri] = rf
-				seen[uri] = map[[2]int]bool{}
+				rf = newRenameFile(uri, file)
+				files[ref.File] = rf
+				seen[ref.File] = map[[2]int]bool{}
 			}
 			start, end, err := rf.calleeSpan(ref, name)
 			if err != nil {
 				return nil, fmt.Errorf("cannot rename %q: %s:%d: %w", name, ref.File, ref.Line, err)
 			}
-			if seen[uri][[2]int{start, end}] {
+			if seen[ref.File][[2]int{start, end}] {
 				continue
 			}
-			seen[uri][[2]int{start, end}] = true
-			content := string(rf.file.Content)
-			changes[uri] = append(changes[uri], TextEdit{
-				Range: Range{
-					Start: byteOffsetToPosition(content, start),
-					End:   byteOffsetToPosition(content, end),
-				},
+			seen[ref.File][[2]int{start, end}] = true
+			changes[rf.uri] = append(changes[rf.uri], TextEdit{
+				Range:   Range{Start: rf.position(start), End: rf.position(end)},
 				NewText: newName,
 			})
 		}
@@ -198,9 +299,10 @@ func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name,
 	if len(changes) == 0 {
 		return nil, nil
 	}
-	for uri, edits := range changes {
-		if err := verifyRenameEdits(files[uri].file, edits, name); err != nil {
-			return nil, fmt.Errorf("cannot rename %q: %s:%w", name, uriToPath(uri), err)
+	for path, rf := range files {
+		edits := changes[rf.uri]
+		if err := rf.verifyEdits(edits, name); err != nil {
+			return nil, fmt.Errorf("cannot rename %q: %s:%w", name, path, err)
 		}
 		sort.Slice(edits, func(i, j int) bool {
 			a, b := edits[i].Range.Start, edits[j].Range.Start
@@ -210,13 +312,14 @@ func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name,
 	return changes, nil
 }
 
-// verifyRenameEdits checks that every edit range covers exactly name in the
-// file's current text.
-func verifyRenameEdits(file *scanner.File, edits []TextEdit, name string) error {
+// verifyEdits checks that every edit range covers exactly name in the file's
+// current text.
+func (rf *renameFile) verifyEdits(edits []TextEdit, name string) error {
+	content := rf.file.Content
 	for _, e := range edits {
-		start := PositionToByteOffset(file.Content, e.Range.Start)
-		end := PositionToByteOffset(file.Content, e.Range.End)
-		if start > end || end > len(file.Content) || string(file.Content[start:end]) != name {
+		start := rf.offset(int(e.Range.Start.Line), int(e.Range.Start.Character))
+		end := rf.offset(int(e.Range.End.Line), int(e.Range.End.Character))
+		if start < 0 || start > end || string(content[start:end]) != name {
 			return fmt.Errorf("%d: the edit range does not cover %q", e.Range.Start.Line+1, name)
 		}
 	}

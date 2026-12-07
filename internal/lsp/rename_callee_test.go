@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/kaeawc/krit/internal/oracle"
@@ -224,5 +225,183 @@ func TestRenameMethodChainOfSameCalleeUsesRecordedSpans(t *testing.T) {
 	edit := runRename(t, server, renameUseURI, src, cursorAt(t, src, "load()", 0), "fetch")
 	if got, want := applyEdits(t, src, edit.Changes[renameUseURI]), strings.ReplaceAll(src, "load()", "fetch()"); got != want {
 		t.Fatalf("renamed source = %q, want %q", got, want)
+	}
+}
+
+const (
+	renameOtherURI  = "file:///tmp/proj/app/Other.kt"
+	renameOtherPath = "/tmp/proj/app/Other.kt"
+	renameOtherDecl = "package com.app\n\nimport com.beta.Repository\n\nfun other(repo: Repository) {\n"
+)
+
+// renameOtherServer indexes Use.kt and Other.kt, with Other.kt's calls given
+// by indexedSrc and calls, each a marker that is also the recorded call text.
+func renameOtherServer(t *testing.T, otherPath, indexedSrc string, calls ...string) *Server {
+	t.Helper()
+	exprs := map[string]*oracle.ExpressionType{}
+	for _, c := range calls {
+		key, et := firCallKey(t, indexedSrc, c, 0, c, "com.beta.Repository.load")
+		exprs[key] = et
+	}
+	server := &Server{docs: make(map[string]*Document), fir: newFIRDiagnostics()}
+	server.SetOracleIndex(buildSameNameFixture(map[string]*oracle.File{
+		"/tmp/proj/app/Use.kt": {Package: "com.app", Expressions: renameUseExpressions(t)},
+		otherPath:              {Package: "com.app", Expressions: exprs},
+	}))
+	return server
+}
+
+func renameFromUse(t *testing.T, server *Server) *RPCError {
+	t.Helper()
+	return renameError(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
+}
+
+func TestRenameMethodRefusesStaleOffsetOnAnotherSameNameCall(t *testing.T) {
+	indexed := renameOtherDecl + "    repo.load()\n}\n"
+	server := renameOtherServer(t, renameOtherPath, indexed, "repo.load()")
+	// A call was inserted above, so the stale 6:5 record now lands on `cache.load()`.
+	current := renameOtherDecl + "    cache.load()\n    repo.load()\n}\n"
+	server.docs[renameOtherURI] = &Document{URI: renameOtherURI, Content: []byte(current)}
+	rpcErr := renameFromUse(t, server)
+	if rpcErr == nil || !strings.Contains(rpcErr.Message, renameOtherPath+":6") {
+		t.Fatalf("want the rename refused naming %s:6, got %+v", renameOtherPath, rpcErr)
+	}
+}
+
+func TestRenameMethodEditsCallWithMatchingSpan(t *testing.T) {
+	src := renameOtherDecl + "    repo.load()\n}\n"
+	server := renameOtherServer(t, renameOtherPath, src, "repo.load()")
+	server.docs[renameOtherURI] = &Document{URI: renameOtherURI, Content: []byte(src)}
+	edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
+	if got, want := applyEdits(t, src, edit.Changes[renameOtherURI]), strings.Replace(src, "load()", "fetch()", 1); got != want {
+		t.Fatalf("renamed Other.kt = %q, want %q", got, want)
+	}
+}
+
+func TestRenameMethodRefusesBufferEditedSinceIndexing(t *testing.T) {
+	indexed := renameOtherDecl + "    repo.load()\n}\n"
+	server := renameOtherServer(t, renameOtherPath, indexed, "repo.load()")
+	server.docs[renameOtherURI] = &Document{URI: renameOtherURI, Content: []byte(indexed)}
+	// The inserted call has the same length as the recorded one, so only freshness catches it.
+	current := renameOtherDecl + "    reap.load()\n    repo.load()\n}\n"
+	params, _ := json.Marshal(DidChangeTextDocumentParams{
+		TextDocument:   VersionedTextDocumentIdentifier{URI: renameOtherURI, Version: 2},
+		ContentChanges: []TextDocumentContentChangeEvent{{Text: current}},
+	})
+	server.handleDidChange(&Request{JSONRPC: "2.0", Method: "textDocument/didChange", Params: params})
+	rpcErr := renameFromUse(t, server)
+	if rpcErr == nil || !strings.Contains(rpcErr.Message, renameOtherPath+":6") || !strings.Contains(rpcErr.Message, "save") {
+		t.Fatalf("want a save-and-wait refusal naming %s:6, got %+v", renameOtherPath, rpcErr)
+	}
+}
+
+func TestRenameMethodRefusesOpenBufferThatDiffersFromIndexedDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Other.kt")
+	indexed := renameOtherDecl + "    repo.load()\n}\n"
+	if err := os.WriteFile(path, []byte(indexed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := renameOtherServer(t, path, indexed, "repo.load()")
+	uri := pathToURI(path)
+	server.docs[uri] = &Document{URI: uri, Content: []byte(renameOtherDecl + "    reap.load()\n    repo.load()\n}\n")}
+	if rpcErr := renameFromUse(t, server); rpcErr == nil || !strings.Contains(rpcErr.Message, "save") {
+		t.Fatalf("want a save-and-wait refusal, got %+v", rpcErr)
+	}
+}
+
+func TestRenameMethodRefusesDiskFileChangedAfterIndexing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Other.kt")
+	src := renameOtherDecl + "    repo.load()\n}\n"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := renameOtherServer(t, path, src, "repo.load()")
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if rpcErr := renameFromUse(t, server); rpcErr == nil || !strings.Contains(rpcErr.Message, "save") {
+		t.Fatalf("want a save-and-wait refusal, got %+v", rpcErr)
+	}
+}
+
+func TestRenameMethodFindsOpenBufferByPercentEncodedURI(t *testing.T) {
+	cases := []struct{ name, path, uri string }{
+		{"space", "/tmp/My Proj/app/Other.kt", "file:///tmp/My%20Proj/app/Other.kt"},
+		{"windows drive", `C:\proj\app\Other.kt`, "file:///c%3A/proj/app/Other.kt"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := renameOtherDecl + "    repo.load()\n}\n"
+			server := renameOtherServer(t, tc.path, src, "repo.load()")
+			server.docs[tc.uri] = &Document{URI: tc.uri, Content: []byte(src)}
+			edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
+			edits, ok := edit.Changes[tc.uri]
+			if !ok {
+				t.Fatalf("want edits keyed by the open buffer's URI %s, got %v", tc.uri, mapKeys(edit.Changes))
+			}
+			if got, want := applyEdits(t, src, edits), strings.Replace(src, "load()", "fetch()", 1); got != want {
+				t.Fatalf("renamed Other.kt = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestPathToURIPercentEncodes(t *testing.T) {
+	cases := map[string]string{
+		"/tmp/My Proj/A.kt":    "file:///tmp/My%20Proj/A.kt",
+		"/tmp/a#b/A.kt":        "file:///tmp/a%23b/A.kt",
+		`C:\proj\A.kt`:         "file:///C:/proj/A.kt",
+		"file:///tmp/a%20b.kt": "file:///tmp/a%20b.kt",
+	}
+	for in, want := range cases {
+		if got := pathToURI(in); got != want {
+			t.Errorf("pathToURI(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := uriToPath(pathToURI("/tmp/My Proj/A.kt")); got != "/tmp/My Proj/A.kt" {
+		t.Errorf("uriToPath(pathToURI) = %q, want the path back", got)
+	}
+}
+
+func TestRenameMethodEditsInfixGenericAndTrailingLambdaCalls(t *testing.T) {
+	src := renameOtherDecl + "    repo load 1\n    repo.load<Int>()\n    repo.load { 1 }\n}\n"
+	server := renameOtherServer(t, renameOtherPath, src, "repo load 1", "repo.load<Int>()", "repo.load { 1 }")
+	server.docs[renameOtherURI] = &Document{URI: renameOtherURI, Content: []byte(src)}
+	edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
+	want := strings.NewReplacer(" load ", " fetch ", ".load<", ".fetch<", ".load {", ".fetch {").Replace(src)
+	if got := applyEdits(t, src, edit.Changes[renameOtherURI]); got != want {
+		t.Fatalf("renamed Other.kt = %q, want %q", got, want)
+	}
+}
+
+func TestRenameMethodRefusesCallsItCannotEdit(t *testing.T) {
+	cases := []struct{ name, line, call, at string }{
+		{"backticked", "    repo.`load`()\n", "repo.`load`()", ""},
+		{"operator", "    repo + 1\n", "repo + 1", ""},
+		// FIR keys this record at the label, which is not a callee.
+		{"named argument label", "    println(load = 1)\n", "load = 1", "load"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := renameOtherDecl + tc.line + "}\n"
+			exprs := map[string]*oracle.ExpressionType{}
+			if tc.at == "" {
+				key, et := firCallKey(t, src, tc.call, 0, tc.call, "com.beta.Repository.load")
+				exprs[key] = et
+			} else {
+				key, _ := firCallKey(t, src, tc.call, 0, tc.at, "com.beta.Repository.load")
+				exprs[key] = &oracle.ExpressionType{Type: "kotlin.Unit", CallTarget: "com.beta.Repository.load"}
+			}
+			server := &Server{docs: make(map[string]*Document)}
+			server.SetOracleIndex(buildSameNameFixture(map[string]*oracle.File{
+				"/tmp/proj/app/Use.kt": {Package: "com.app", Expressions: renameUseExpressions(t)},
+				renameOtherPath:        {Package: "com.app", Expressions: exprs},
+			}))
+			server.docs[renameOtherURI] = &Document{URI: renameOtherURI, Content: []byte(src)}
+			if rpcErr := renameFromUse(t, server); rpcErr == nil || !strings.Contains(rpcErr.Message, renameOtherPath+":6") {
+				t.Fatalf("want the rename refused naming %s:6, got %+v", renameOtherPath, rpcErr)
+			}
+		})
 	}
 }

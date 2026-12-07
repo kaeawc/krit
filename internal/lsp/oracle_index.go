@@ -19,6 +19,12 @@ func (s *Server) oracleIndex() *oracle.Index {
 // SetOracleIndex installs a new index. Tests use this directly; production
 // callers will route through the workspace-init path in a later milestone.
 func (s *Server) SetOracleIndex(idx *oracle.Index) {
+	s.setOracleIndexReadAt(idx, time.Now())
+}
+
+// setOracleIndexReadAt installs idx, built from files read no earlier than readAt.
+func (s *Server) setOracleIndexReadAt(idx *oracle.Index, readAt time.Time) {
+	s.oracleIndexedAt.Store(readAt.UnixNano())
 	s.oracleIdx.Store(idx)
 }
 

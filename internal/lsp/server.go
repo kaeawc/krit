@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -98,7 +100,10 @@ type Server struct {
 	// loaded. Reads use atomic.Pointer.Load so navigation handlers can
 	// race with refreshes from didChange. nil means oracle is unavailable
 	// — handlers fall back to the single-file textual walkers.
-	oracleIdx         oracleIndexHolder
+	oracleIdx oracleIndexHolder
+	// oracleIndexedAt is the UnixNano time the current index's input was
+	// read; a file modified later may not match the index.
+	oracleIndexedAt   atomic.Int64
 	indexMu           sync.Mutex
 	indexer           WorkspaceIndexer
 	userSetIndexer    bool
@@ -154,6 +159,12 @@ type Document struct {
 	File           *scanner.File
 	debounce       *time.Timer // debounce timer for diagnostic re-analysis
 	oracleDebounce *time.Timer // debounce timer for oracle re-analysis
+	// oracleStale is set while the buffer has edits OracleRefresh has not
+	// processed, so the oracle's records for the file may not match it.
+	oracleStale bool
+	// oracleRefreshed is set once OracleRefresh has processed the buffer, so
+	// the oracle's records no longer come from the file on disk.
+	oracleRefreshed bool
 }
 
 // defaultUseOracleDaemon is the oracle daemon setting of a new server before
@@ -544,6 +555,9 @@ func (s *Server) handleDidChange(req *Request) {
 		doc = &Document{URI: uri}
 		s.docs[uri] = doc
 	}
+	if !bytes.Equal(doc.Content, content) {
+		doc.oracleStale = true
+	}
 	doc.Content = content
 	doc.Version = params.TextDocument.Version
 	doc.File = nil
@@ -579,6 +593,12 @@ func (s *Server) handleDidChange(req *Request) {
 			s.docsMu.Unlock()
 			if currentDoc != nil {
 				s.OracleRefresh(uri, content)
+				s.docsMu.Lock()
+				if bytes.Equal(currentDoc.Content, content) {
+					currentDoc.oracleStale = false
+					currentDoc.oracleRefreshed = true
+				}
+				s.docsMu.Unlock()
 			}
 		})
 	}
@@ -1457,16 +1477,41 @@ func byteOffsetToPosition(content string, offset int) Position {
 	return Position{Line: uint32(line), Character: uint32(col)}
 }
 
-// pathToURI converts a filesystem path to a file:// URI. Paths that already
-// look like a URI are returned unchanged.
+// pathToURI converts a filesystem path to a file:// URI, percent-encoded per
+// RFC 3986. Paths that already look like a URI are returned unchanged.
 func pathToURI(path string) string {
-	if strings.HasPrefix(path, "file://") || strings.Contains(path, "://") {
+	if strings.Contains(path, "://") {
 		return path
 	}
-	if strings.HasPrefix(path, "/") {
-		return "file://" + path
+	if isWindowsDrivePath(path) {
+		path = strings.ReplaceAll(path, `\`, "/")
 	}
-	return "file:///" + path
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
+}
+
+// isWindowsDrivePath reports whether p starts with a drive letter and colon.
+func isWindowsDrivePath(p string) bool {
+	return len(p) >= 2 && p[1] == ':' && (p[0] >= 'a' && p[0] <= 'z' || p[0] >= 'A' && p[0] <= 'Z')
+}
+
+// canonicalDocPath returns the path a URI or filesystem path names, decoded
+// and with a lower-case Windows drive letter, so that encodings of one file
+// such as `file:///c%3A/A.kt` and `C:\A.kt` compare equal.
+func canonicalDocPath(uriOrPath string) string {
+	p := uriOrPath
+	if strings.Contains(p, "://") {
+		p = uriToPath(p)
+	}
+	if len(p) >= 3 && p[0] == '/' && isWindowsDrivePath(p[1:]) {
+		p = p[1:]
+	}
+	if isWindowsDrivePath(p) {
+		p = strings.ToLower(p[:1]) + strings.ReplaceAll(p[1:], `\`, "/")
+	}
+	return filepath.ToSlash(filepath.Clean(p))
 }
 
 // uriToPath converts a file:// URI to a filesystem path.

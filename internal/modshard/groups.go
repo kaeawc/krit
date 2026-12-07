@@ -6,6 +6,7 @@ package modshard
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -68,6 +69,7 @@ func groupShardUnits(units []Unit, model *gradlemodel.Model, check *checkContext
 
 // groupShardPlan is groupShardUnits followed by the memory gate.
 func groupShardPlan(in Input, units []Unit, model *gradlemodel.Model, check *checkContext, logf func(string, ...any)) ([]Unit, int, string) {
+	addOutsideContext(units, model, slices.Sorted(maps.Keys(requiredFiles(in))), logf)
 	out, own, reason := groupShardUnits(units, model, check, logf)
 	if reason != "" {
 		return nil, 0, reason
@@ -153,6 +155,14 @@ func groupResiduals(model *gradlemodel.Model, planned, units []Unit, uncovered [
 	}
 	residual := residualUnits(model, planned, stray, residualFallback(units))
 	withSettings(residual, check)
+	// The merged compile also gives a file outside every project the other such files (#2288).
+	if roots := outsideRoots(model, stray); len(roots) > 0 {
+		for i := range residual {
+			if strings.HasPrefix(residual[i].Spec.ID, outsideResidualPrefix) {
+				addContextRoots(&residual[i], roots)
+			}
+		}
+	}
 	return residual
 }
 

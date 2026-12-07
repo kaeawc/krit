@@ -309,7 +309,7 @@ func residualUnits(model *gradlemodel.Model, units []Unit, files []string, fallb
 		spec := template.Spec
 		spec.ID = projectPath + ":residual:" + filepath.ToSlash(root)
 		if projectPath == "" {
-			spec.ID = ":krit-residual:" + filepath.ToSlash(root)
+			spec.ID = outsideResidualPrefix + filepath.ToSlash(root)
 		}
 		spec.SourceRoots = []string{root}
 		spec.SourceFiles = nil

@@ -18,6 +18,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/sysres"
+	"github.com/kaeawc/krit/internal/threadcpu"
 )
 
 func clampWorkers(maxWorkers, workItems int) int {
@@ -311,6 +312,9 @@ type ResourceScanStats struct {
 	LayoutDirCount    int64
 	ValuesDirCount    int64
 	DrawableDirCount  int64
+	// CPUTimeNs is the CPU time every goroutine of the scan used, summed
+	// (threadcpu.Measure), so it leaves out time spent waiting for a core.
+	CPUTimeNs int64
 }
 
 type ValuesScanKind uint32
@@ -373,6 +377,8 @@ type LazyValuesScan struct {
 	dir        string
 	maxWorkers int
 	kinds      ValuesScanKind
+	// cpu, when set, collects the CPU time of the scan's goroutines.
+	cpu *threadcpu.Counter
 
 	once  sync.Once
 	done  chan struct{}
@@ -402,7 +408,9 @@ func (p *LazyValuesScan) Start() {
 	}
 	p.once.Do(func() {
 		go func() {
-			p.index, p.stats, p.err = scanValuesDirIndexKinds(p.dir, p.maxWorkers, p.kinds)
+			p.cpu.Run(func() {
+				p.index, p.stats, p.err = scanValuesDirIndexKinds(p.dir, p.maxWorkers, p.kinds, p.cpu)
+			})
 			close(p.done)
 		}()
 	})
@@ -723,6 +731,7 @@ func (stats *ResourceScanStats) add(other ResourceScanStats) {
 	stats.LayoutDirCount += other.LayoutDirCount
 	stats.ValuesDirCount += other.ValuesDirCount
 	stats.DrawableDirCount += other.DrawableDirCount
+	stats.CPUTimeNs += other.CPUTimeNs
 	if other.MaxLayoutScanMs > stats.MaxLayoutScanMs {
 		stats.MaxLayoutScanMs = other.MaxLayoutScanMs
 	}
@@ -749,20 +758,55 @@ func ScanResourceDirWithStats(resDir string) (*ResourceIndex, ResourceScanStats,
 // ScanResourceDirWithStatsWorkers scans an Android res/ directory with an
 // explicit worker cap and returns the resource index plus coarse timing.
 func ScanResourceDirWithStatsWorkers(resDir string, maxWorkers int) (*ResourceIndex, ResourceScanStats, error) {
-	return scanResourceDirWithStatsWorkers(resDir, maxWorkers, true, true, true, ValuesScanEvery)
+	return scanResourceDirWithStatsWorkers(resDir, maxWorkers, true, true, true, ValuesScanEvery, false)
 }
 
 // ScanLayoutResourcesWithStatsWorkers scans only layout and drawable-like resource
 // directories from an Android res/ directory.
 func ScanLayoutResourcesWithStatsWorkers(resDir string, maxWorkers int) (*ResourceIndex, ResourceScanStats, error) {
-	return scanResourceDirWithStatsWorkers(resDir, maxWorkers, true, false, true, ValuesScanEvery)
+	return ScanLayoutResourcesWithStatsWorkersCPU(resDir, maxWorkers, false)
+}
+
+// ScanLayoutResourcesWithStatsWorkersCPU is ScanLayoutResourcesWithStatsWorkers
+// that also fills CPUTimeNs when measureCPU is set. Measuring locks each scan
+// goroutine to its OS thread, so only perf runs ask for it.
+func ScanLayoutResourcesWithStatsWorkersCPU(resDir string, maxWorkers int, measureCPU bool) (*ResourceIndex, ResourceScanStats, error) {
+	return scanResourceDirWithStatsWorkers(resDir, maxWorkers, true, false, true, ValuesScanEvery, measureCPU)
 }
 
 func ScanValuesResourcesWithStatsKindsWorkers(resDir string, maxWorkers int, kinds ValuesScanKind) (*ResourceIndex, ResourceScanStats, error) {
-	return scanResourceDirWithStatsWorkers(resDir, maxWorkers, false, true, false, kinds)
+	return ScanValuesResourcesWithStatsKindsWorkersCPU(resDir, maxWorkers, kinds, false)
 }
 
-func scanResourceDirWithStatsWorkers(resDir string, maxWorkers int, includeLayouts, includeValues, includeDrawables bool, valueKinds ValuesScanKind) (*ResourceIndex, ResourceScanStats, error) {
+// ScanValuesResourcesWithStatsKindsWorkersCPU is
+// ScanValuesResourcesWithStatsKindsWorkers that also fills CPUTimeNs when
+// measureCPU is set.
+func ScanValuesResourcesWithStatsKindsWorkersCPU(resDir string, maxWorkers int, kinds ValuesScanKind, measureCPU bool) (*ResourceIndex, ResourceScanStats, error) {
+	return scanResourceDirWithStatsWorkers(resDir, maxWorkers, false, true, false, kinds, measureCPU)
+}
+
+// scanResourceDirWithStatsWorkers scans resDir. With measureCPU unset it passes
+// a nil Counter, so no goroutine is locked to a thread or reads a CPU clock.
+func scanResourceDirWithStatsWorkers(resDir string, maxWorkers int, includeLayouts, includeValues, includeDrawables bool, valueKinds ValuesScanKind, measureCPU bool) (*ResourceIndex, ResourceScanStats, error) {
+	var cpu *threadcpu.Counter
+	if measureCPU {
+		cpu = new(threadcpu.Counter)
+	}
+	var (
+		idx   *ResourceIndex
+		stats ResourceScanStats
+		err   error
+	)
+	cpu.Run(func() {
+		idx, stats, err = scanResourceDirCounted(resDir, maxWorkers, includeLayouts, includeValues, includeDrawables, valueKinds, cpu)
+	})
+	stats.CPUTimeNs = int64(cpu.Total())
+	return idx, stats, err
+}
+
+// scanResourceDirCounted is scanResourceDirWithStatsWorkers with every
+// goroutine it starts reporting its CPU time to cpu.
+func scanResourceDirCounted(resDir string, maxWorkers int, includeLayouts, includeValues, includeDrawables bool, valueKinds ValuesScanKind, cpu *threadcpu.Counter) (*ResourceIndex, ResourceScanStats, error) {
 	idx := newResourceIndex()
 	var stats ResourceScanStats
 
@@ -788,7 +832,9 @@ func scanResourceDirWithStatsWorkers(resDir string, maxWorkers int, includeLayou
 	for jobIdx, job := range jobs {
 		resultIdx, order, entry := jobIdx, job.order, entries[job.order]
 		g.Go(func() error {
-			results[resultIdx] = processResourceDirJob(resDir, entry, order, maxWorkers, includeLayouts, includeValues, includeDrawables, valueKinds)
+			cpu.Run(func() {
+				results[resultIdx] = processResourceDirJob(resDir, entry, order, maxWorkers, includeLayouts, includeValues, includeDrawables, valueKinds, cpu)
+			})
 			return nil
 		})
 	}
@@ -847,7 +893,7 @@ func buildResourceJobs(entries []os.DirEntry, includeLayouts, includeValues, inc
 	return jobs
 }
 
-func processResourceDirJob(resDir string, entry os.DirEntry, order int, maxWorkers int, includeLayouts, includeValues, includeDrawables bool, valueKinds ValuesScanKind) resourceDirResult {
+func processResourceDirJob(resDir string, entry os.DirEntry, order int, maxWorkers int, includeLayouts, includeValues, includeDrawables bool, valueKinds ValuesScanKind, cpu *threadcpu.Counter) resourceDirResult {
 	dirName := entry.Name()
 	dirPath := filepath.Join(resDir, dirName)
 	partial := newResourceIndex()
@@ -856,14 +902,14 @@ func processResourceDirJob(resDir string, entry os.DirEntry, order int, maxWorke
 	switch {
 	case includeLayouts && (strings.HasPrefix(dirName, "layout") || isMenuDirName(dirName)):
 		start := time.Now()
-		err := partial.scanLayoutDir(dirPath, maxWorkers)
+		err := partial.scanLayoutDir(dirPath, maxWorkers, cpu)
 		partialStats.LayoutScanMs = time.Since(start).Milliseconds()
 		partialStats.MaxLayoutScanMs = partialStats.LayoutScanMs
 		partialStats.LayoutDirCount = 1
 		return resourceDirResult{order: order, index: partial, stats: partialStats, err: err}
 	case includeValues && strings.HasPrefix(dirName, "values"):
 		start := time.Now()
-		valuesStats, err := partial.scanValuesDirKinds(dirPath, maxWorkers, valueKinds)
+		valuesStats, err := partial.scanValuesDirKinds(dirPath, maxWorkers, valueKinds, cpu)
 		for name := range partial.Plurals {
 			partial.PluralSources[name] = dirName
 		}
@@ -874,7 +920,7 @@ func processResourceDirJob(resDir string, entry os.DirEntry, order int, maxWorke
 		return resourceDirResult{order: order, index: partial, stats: partialStats, err: err}
 	case includeDrawables && (strings.HasPrefix(dirName, "drawable") || strings.HasPrefix(dirName, "mipmap")):
 		start := time.Now()
-		partial.scanDrawableDir(dirPath, maxWorkers)
+		partial.scanDrawableDir(dirPath, maxWorkers, cpu)
 		partialStats.DrawableScanMs = time.Since(start).Milliseconds()
 		partialStats.MaxDrawableScanMs = partialStats.DrawableScanMs
 		partialStats.DrawableDirCount = 1
@@ -888,9 +934,10 @@ func isMenuDirName(name string) bool {
 	return name == "menu" || strings.HasPrefix(name, "menu-")
 }
 
-// scanLayoutDir parses all XML files in a layout or menu directory.
-func (idx *ResourceIndex) scanLayoutDir(dir string, maxWorkers int) error {
-	files, err := readLayoutDirFiles(dir, maxWorkers)
+// scanLayoutDir parses all XML files in a layout or menu directory. Its
+// goroutines report their CPU time to cpu, which may be nil.
+func (idx *ResourceIndex) scanLayoutDir(dir string, maxWorkers int, cpu *threadcpu.Counter) error {
+	files, err := readLayoutDirFiles(dir, maxWorkers, cpu)
 	if err != nil {
 		return fmt.Errorf("cannot read layout dir %s: %w", dir, err)
 	}
@@ -928,8 +975,10 @@ func (idx *ResourceIndex) scanLayoutDir(dir string, maxWorkers int) error {
 	for i, input := range files {
 		i, input := i, input
 		g.Go(func() error {
-			layout, err := parseLayoutBytes(input.content)
-			results[i] = layoutResult{layout: layout, err: err}
+			cpu.Run(func() {
+				layout, err := parseLayoutBytes(input.content)
+				results[i] = layoutResult{layout: layout, err: err}
+			})
 			return nil
 		})
 	}
@@ -991,16 +1040,20 @@ func collectIDs(v *View, ids map[string]bool) {
 // — callers that need a worker pool use NewLazyValuesScan / scanValuesDirKinds
 // directly.
 func (idx *ResourceIndex) scanValuesDir(dir string) (ResourceScanStats, error) {
-	return idx.scanValuesDirKinds(dir, 1, ValuesScanEvery)
+	return idx.scanValuesDirKinds(dir, 1, ValuesScanEvery, nil)
 }
 
-func (idx *ResourceIndex) scanValuesDirKinds(dir string, maxWorkers int, kinds ValuesScanKind) (ResourceScanStats, error) {
-	return NewLazyValuesScan(dir, maxWorkers, kinds).LoadInto(idx)
+// scanValuesDirKinds scans dir's values files into idx. The scan's goroutines
+// report their CPU time to cpu, which may be nil.
+func (idx *ResourceIndex) scanValuesDirKinds(dir string, maxWorkers int, kinds ValuesScanKind, cpu *threadcpu.Counter) (ResourceScanStats, error) {
+	scan := NewLazyValuesScan(dir, maxWorkers, kinds)
+	scan.cpu = cpu
+	return scan.LoadInto(idx)
 }
 
-func scanValuesDirIndexKinds(dir string, maxWorkers int, kinds ValuesScanKind) (*ResourceIndex, ResourceScanStats, error) {
+func scanValuesDirIndexKinds(dir string, maxWorkers int, kinds ValuesScanKind, cpu *threadcpu.Counter) (*ResourceIndex, ResourceScanStats, error) {
 	readStart := time.Now()
-	files, err := readValuesDirFiles(dir, maxWorkers)
+	files, err := readValuesDirFiles(dir, maxWorkers, cpu)
 	if err != nil {
 		return nil, ResourceScanStats{}, err
 	}
@@ -1032,9 +1085,11 @@ func scanValuesDirIndexKinds(dir string, maxWorkers int, kinds ValuesScanKind) (
 	for i, input := range files {
 		i, input := i, input
 		g.Go(func() error {
-			tmp := newResourceIndex()
-			stats, err := tmp.parseValuesBytesKinds(input.path, input.content, kinds)
-			results[i] = valuesResult{index: tmp, stats: stats, err: err}
+			cpu.Run(func() {
+				tmp := newResourceIndex()
+				stats, err := tmp.parseValuesBytesKinds(input.path, input.content, kinds)
+				results[i] = valuesResult{index: tmp, stats: stats, err: err}
+			})
 			return nil
 		})
 	}
@@ -1072,8 +1127,9 @@ func (idx *ResourceIndex) parseValuesBytesKinds(path string, data []byte, kinds 
 }
 
 // scanDrawableDir records drawable resource names from a drawable directory.
-func (idx *ResourceIndex) scanDrawableDir(dir string, maxWorkers int) {
-	files, err := readDrawableDirFiles(dir, maxWorkers)
+// Its goroutines report their CPU time to cpu, which may be nil.
+func (idx *ResourceIndex) scanDrawableDir(dir string, maxWorkers int, cpu *threadcpu.Counter) {
+	files, err := readDrawableDirFiles(dir, maxWorkers, cpu)
 	if err != nil {
 		return
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/kaeawc/krit/internal/cacheutil"
 	"github.com/kaeawc/krit/internal/fsutil"
 	"github.com/kaeawc/krit/internal/hashutil"
+	"github.com/kaeawc/krit/internal/threadcpu"
 )
 
 // Bump the version whenever a cached type (View, Layout, ...) gains a field, or a
@@ -594,7 +595,7 @@ func hexEncode(b []byte) string {
 // returning the slice sorted by path. Files are read in parallel up to
 // maxWorkers. The returned slice is suitable for both fingerprinting
 // and parsing without a second read.
-func readValuesDirFiles(dir string, maxWorkers int) ([]valuesDirFile, error) {
+func readValuesDirFiles(dir string, maxWorkers int, cpu *threadcpu.Counter) ([]valuesDirFile, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read values dir %s: %w", dir, err)
@@ -622,12 +623,14 @@ func readValuesDirFiles(dir string, maxWorkers int) ([]valuesDirFile, error) {
 		go func(i int, p string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			data, rerr := os.ReadFile(p)
-			if rerr != nil {
-				errs[i] = rerr
-				return
-			}
-			out[i] = valuesDirFile{path: p, content: data}
+			cpu.Run(func() {
+				data, rerr := os.ReadFile(p)
+				if rerr != nil {
+					errs[i] = rerr
+					return
+				}
+				out[i] = valuesDirFile{path: p, content: data}
+			})
 		}(i, p)
 	}
 	wg.Wait()
@@ -643,7 +646,7 @@ func readValuesDirFiles(dir string, maxWorkers int) ([]valuesDirFile, error) {
 // returning the slice sorted by path. Files are read in parallel up to
 // maxWorkers. The returned slice is suitable for both fingerprinting
 // and parsing without a second read.
-func readLayoutDirFiles(dir string, maxWorkers int) ([]layoutDirFile, error) {
+func readLayoutDirFiles(dir string, maxWorkers int, cpu *threadcpu.Counter) ([]layoutDirFile, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -671,17 +674,19 @@ func readLayoutDirFiles(dir string, maxWorkers int) ([]layoutDirFile, error) {
 		go func(i int, p string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			data, rerr := os.ReadFile(p)
-			if rerr != nil {
-				errs[i] = rerr
-				return
-			}
-			base := filepath.Base(p)
-			out[i] = layoutDirFile{
-				name:    base[:len(base)-len(filepath.Ext(base))],
-				path:    p,
-				content: data,
-			}
+			cpu.Run(func() {
+				data, rerr := os.ReadFile(p)
+				if rerr != nil {
+					errs[i] = rerr
+					return
+				}
+				base := filepath.Base(p)
+				out[i] = layoutDirFile{
+					name:    base[:len(base)-len(filepath.Ext(base))],
+					path:    p,
+					content: data,
+				}
+			})
 		}(i, p)
 	}
 	wg.Wait()
@@ -696,7 +701,7 @@ func readLayoutDirFiles(dir string, maxWorkers int) ([]layoutDirFile, error) {
 // readDrawableDirFiles lists every drawable/mipmap file in dir and reads XML
 // content only. Binary drawable content does not affect ResourceIndex; names
 // do, so this keeps warm fingerprinting cheap for large image directories.
-func readDrawableDirFiles(dir string, maxWorkers int) ([]drawableDirFile, error) {
+func readDrawableDirFiles(dir string, maxWorkers int, cpu *threadcpu.Counter) ([]drawableDirFile, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -741,12 +746,14 @@ func readDrawableDirFiles(dir string, maxWorkers int) ([]drawableDirFile, error)
 		go func(jobPos, fileIdx int) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			data, rerr := os.ReadFile(out[fileIdx].path)
-			if rerr != nil {
-				errs[jobPos] = rerr
-				return
-			}
-			out[fileIdx].content = data
+			cpu.Run(func() {
+				data, rerr := os.ReadFile(out[fileIdx].path)
+				if rerr != nil {
+					errs[jobPos] = rerr
+					return
+				}
+				out[fileIdx].content = data
+			})
 		}(jobPos, fileIdx)
 	}
 	wg.Wait()

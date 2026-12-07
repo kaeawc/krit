@@ -1,10 +1,13 @@
 package android
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kaeawc/krit/internal/threadcpu"
 )
 
 // setupTestResDir creates a temporary res/ directory with sample XML fixtures.
@@ -1177,7 +1180,7 @@ func TestScanValuesDir_PluralsOnlyRecordsLineAndTranslatable(t *testing.T) {
 </resources>
 `)
 	idx := newResourceIndex()
-	if _, err := idx.scanValuesDirKinds(valuesDir, 1, ValuesScanPlurals); err != nil {
+	if _, err := idx.scanValuesDirKinds(valuesDir, 1, ValuesScanPlurals, nil); err != nil {
 		t.Fatalf("scanValuesDirKinds: %v", err)
 	}
 	if loc := idx.PluralsLocation["songs"]; loc.Line != 2 || loc.FilePath == "" {
@@ -1203,7 +1206,7 @@ func TestScanValuesDir_StringTextIncludesChildElements(t *testing.T) {
 </resources>
 `)
 	idx := newResourceIndex()
-	if _, err := idx.scanValuesDirKinds(valuesDir, 1, ValuesScanStrings); err != nil {
+	if _, err := idx.scanValuesDirKinds(valuesDir, 1, ValuesScanStrings, nil); err != nil {
 		t.Fatalf("scanValuesDirKinds: %v", err)
 	}
 	if got := idx.Strings["greet"]; got != "Hello %1$s, %2$d" {
@@ -1229,7 +1232,7 @@ func TestScanValuesDir_StringsWithMarkup(t *testing.T) {
 </resources>
 `)
 	idx := newResourceIndex()
-	if _, err := idx.scanValuesDirKinds(valuesDir, 1, ValuesScanStrings); err != nil {
+	if _, err := idx.scanValuesDirKinds(valuesDir, 1, ValuesScanStrings, nil); err != nil {
 		t.Fatalf("scanValuesDirKinds: %v", err)
 	}
 	if !idx.StringsWithMarkup["styled"] || idx.StringsWithMarkup["placeholder"] || idx.StringsWithMarkup["plain"] {
@@ -1343,5 +1346,96 @@ func TestPluralsDefinitionLineIsWhereTheTagOpens(t *testing.T) {
 	}
 	if len(idx.PluralDefinitions) != 1 || idx.PluralDefinitions[0].Line != 2 {
 		t.Fatalf("expected the plurals definition at line 2, got %+v", idx.PluralDefinitions)
+	}
+}
+
+// writeCPUTestRes writes a res dir with enough layouts and values for the
+// scan's worker goroutines to use measurable CPU time.
+func writeCPUTestRes(t *testing.T) string {
+	t.Helper()
+	res := t.TempDir()
+	for _, d := range []string{"layout", "values"} {
+		if err := os.MkdirAll(filepath.Join(res, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var strs strings.Builder
+	strs.WriteString("<resources>")
+	for i := range 500 {
+		fmt.Fprintf(&strs, `<string name="s%d">Hello %d</string>`, i, i)
+	}
+	strs.WriteString("</resources>")
+	for i := range 40 {
+		layout := fmt.Sprintf(`<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/root%d"><TextView android:id="@+id/title%d"/></LinearLayout>`, i, i)
+		if err := os.WriteFile(filepath.Join(res, "layout", fmt.Sprintf("screen%d.xml", i)), []byte(layout), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(res, "values", fmt.Sprintf("strings%d.xml", i)), []byte(strs.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return res
+}
+
+// The scan reports the CPU time its goroutines used when asked, so perf can
+// judge summed parallel scans on CPU rather than summed wall time (#2151).
+func TestScanResourceDirReportsCPUTime(t *testing.T) {
+	if !threadcpu.Supported() {
+		t.Skip("no per-thread CPU clock on this platform")
+	}
+	res := writeCPUTestRes(t)
+	_, stats, err := ScanLayoutResourcesWithStatsWorkersCPU(res, 4, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.CPUTimeNs <= 0 {
+		t.Fatalf("CPUTimeNs = %d, want > 0", stats.CPUTimeNs)
+	}
+	_, stats, err = ScanValuesResourcesWithStatsKindsWorkersCPU(res, 4, ValuesScanEvery, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.CPUTimeNs <= 0 {
+		t.Fatalf("values CPUTimeNs = %d, want > 0", stats.CPUTimeNs)
+	}
+}
+
+// The worker goroutines report into the Counter themselves: with no outer
+// Measure around the scan, the Counter still collects their CPU time.
+func TestScanResourceDirChildGoroutinesReportCPUTime(t *testing.T) {
+	if !threadcpu.Supported() {
+		t.Skip("no per-thread CPU clock on this platform")
+	}
+	var cpu threadcpu.Counter
+	if _, _, err := scanResourceDirCounted(writeCPUTestRes(t), 4, true, true, true, ValuesScanEvery, &cpu); err != nil {
+		t.Fatal(err)
+	}
+	if cpu.Total() <= 0 {
+		t.Fatalf("child goroutines reported %v CPU time, want > 0", cpu.Total())
+	}
+}
+
+// Without measureCPU, which callers set only for perf runs, the scan reports
+// no CPU time: it passed a nil Counter, so nothing was measured.
+func TestScanResourceDirSkipsCPUTimeUnlessAsked(t *testing.T) {
+	res := writeCPUTestRes(t)
+	for name, scan := range map[string]func() (ResourceScanStats, error){
+		"default": func() (ResourceScanStats, error) { _, s, err := ScanResourceDirWithStatsWorkers(res, 4); return s, err },
+		"layouts": func() (ResourceScanStats, error) {
+			_, s, err := ScanLayoutResourcesWithStatsWorkersCPU(res, 4, false)
+			return s, err
+		},
+		"values": func() (ResourceScanStats, error) {
+			_, s, err := ScanValuesResourcesWithStatsKindsWorkersCPU(res, 4, ValuesScanEvery, false)
+			return s, err
+		},
+	} {
+		stats, err := scan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats.CPUTimeNs != 0 {
+			t.Errorf("%s: CPUTimeNs = %d, want 0 when CPU time was not asked for", name, stats.CPUTimeNs)
+		}
 	}
 }

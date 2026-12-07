@@ -212,6 +212,262 @@ func TestCheckScaling(t *testing.T) {
 	}
 }
 
+// androidRounds builds one sample per round of a perf tree with an androidPhase
+// parent and its concurrent sub-phases (#2151).
+func androidRounds(parent []float64, subs map[string][]float64) series {
+	var out series
+	for i, p := range parent {
+		s := sample{TotalMs: 2 * p, Phases: map[string]float64{
+			"androidPhase": p, "androidPhase/manifestAnalysis": p, "androidPhase/resourceAnalysis": p,
+		}, Leaves: map[string]bool{}}
+		for k, vs := range subs {
+			s.Phases[k] = vs[i]
+			s.Leaves[k] = true
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func superKeys(results []scaleResult) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range results {
+		if r.Super {
+			out[r.Key] = true
+		}
+	}
+	return out
+}
+
+const (
+	manifestSource = "androidPhase/manifestAnalysis/manifestSourceRuleChecks"
+	resourceScan   = "androidPhase/resourceAnalysis/resourceDirScan"
+)
+
+// A concurrent sub-phase whose wall time grows past 12x because the large
+// corpus keeps every core busy, while its share of androidPhase stays about
+// the same, is contention and not super-linear work (#2151).
+func TestConcurrentSubPhaseWithFlatShareOfParentPasses(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500}
+	// Per-round shares of androidPhase: manifestSource 0.40 small, about 0.46
+	// large; resourceScan 0.30 both. Wall medians grow 13x and 11x.
+	small := androidRounds([]float64{150, 160, 140}, map[string][]float64{
+		manifestSource: {60, 64, 56}, resourceScan: {45, 48, 42},
+	})
+	large := androidRounds([]float64{1700, 1900, 1650}, map[string][]float64{
+		manifestSource: {780, 870, 760}, resourceScan: {510, 570, 495},
+	})
+	results, _ := checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
+	if got := superKeys(results); len(got) != 0 {
+		t.Fatalf("contention with a flat share failed the check: %v\n%+v", got, results)
+	}
+	var share *scaleResult
+	for i := range results {
+		if results[i].Key == manifestSource {
+			share = &results[i]
+		}
+	}
+	if share == nil || share.Parent != "androidPhase" {
+		t.Fatalf("%s should be judged by its share of androidPhase: %+v", manifestSource, results)
+	}
+	var buf bytes.Buffer
+	if writeScaleReport(&buf, "s", "l", results, nil, g, knownSuperlinear{}) {
+		t.Fatalf("report failed:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "of `androidPhase`") {
+		t.Errorf("report should show the share of the parent:\n%s", buf.String())
+	}
+}
+
+// A sub-phase whose share of androidPhase doubles from the small corpus to
+// the large one fails, even though its own wall time stays within 12x.
+func TestConcurrentSubPhaseWhoseShareDoublesFails(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500}
+	small := androidRounds([]float64{1000, 1050, 950}, map[string][]float64{
+		manifestSource: {100, 105, 95}, resourceScan: {300, 315, 285},
+	})
+	large := androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{
+		manifestSource: {1200, 1260, 1140}, resourceScan: {1800, 1890, 1710},
+	})
+	results, _ := checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
+	got := superKeys(results)
+	if !got[manifestSource] || len(got) != 1 {
+		t.Fatalf("super-linear = %v, want only %s", got, manifestSource)
+	}
+	var buf bytes.Buffer
+	if !writeScaleReport(&buf, "s", "l", results, nil, g, knownSuperlinear{}) {
+		t.Fatalf("a doubling share must fail:\n%s", buf.String())
+	}
+}
+
+// The parent keeps its own absolute growth check: when the whole androidPhase
+// grows super-linearly, every share stays flat and the parent fails.
+func TestConcurrentParentStillFailsOnItsOwnGrowth(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500}
+	small := androidRounds([]float64{200, 210, 190}, map[string][]float64{
+		manifestSource: {100, 105, 95}, resourceScan: {80, 84, 76},
+	})
+	large := androidRounds([]float64{4000, 4200, 3800}, map[string][]float64{
+		manifestSource: {2000, 2100, 1900}, resourceScan: {1600, 1680, 1520},
+	})
+	results, _ := checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
+	got := superKeys(results)
+	if !got["androidPhase"] || len(got) != 1 {
+		t.Fatalf("super-linear = %v, want only androidPhase", got)
+	}
+}
+
+const (
+	resourceScanCPU = resourceScan + "CPUTime"
+	// resourceScanOwnWall is the older summed wall entry of the same tasks.
+	resourceScanOwnWall = resourceScan + "CPU"
+)
+
+// Summed wall time of the parallel res-dir tasks grows 15x because the large
+// corpus makes them wait for a core, while their summed CPU time grows about
+// 6x: the gate judges the CPU time and passes, and still lists the wall
+// entry (#2151).
+func TestSummedParallelWallGrowthFromContentionPasses(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500}
+	small := androidRounds([]float64{170, 180, 160}, map[string][]float64{
+		resourceScan: {110, 115, 105}, resourceScanCPU: {100, 104, 96}, resourceScanOwnWall: {60, 62, 58},
+	})
+	large := androidRounds([]float64{730, 760, 700}, map[string][]float64{
+		resourceScan: {1700, 1770, 1630}, resourceScanCPU: {620, 650, 600}, resourceScanOwnWall: {900, 940, 860},
+	})
+	results, _ := checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
+	if got := superKeys(results); len(got) != 0 {
+		t.Fatalf("contention in summed wall time failed the check: %v\n%+v", got, results)
+	}
+	var wall, cpu *scaleResult
+	for i := range results {
+		switch results[i].Key {
+		case resourceScan:
+			wall = &results[i]
+		case resourceScanOwnWall:
+			if results[i].CPUKey != resourceScanCPU {
+				t.Errorf("%s should be judged on %s: %+v", resourceScanOwnWall, resourceScanCPU, results[i])
+			}
+		case resourceScanCPU:
+			cpu = &results[i]
+		}
+	}
+	if wall == nil || wall.CPUKey != resourceScanCPU {
+		t.Fatalf("wall entry should be listed and judged on %s: %+v", resourceScanCPU, results)
+	}
+	if cpu == nil || cpu.Parent != "" {
+		t.Fatalf("CPU entry should be judged on its own growth: %+v", results)
+	}
+	var buf bytes.Buffer
+	if writeScaleReport(&buf, "s", "l", results, nil, g, knownSuperlinear{}) {
+		t.Fatalf("report failed:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "CPU time: `resourceDirScanCPUTime`") {
+		t.Errorf("report should name the CPU entry the wall entry is judged on:\n%s", buf.String())
+	}
+}
+
+// Summed CPU time that grows past 12x is super-linear work, and fails.
+func TestSummedParallelCPUGrowingSuperLinearlyFails(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500}
+	small := androidRounds([]float64{170, 180, 160}, map[string][]float64{
+		resourceScan: {110, 115, 105}, resourceScanCPU: {100, 104, 96},
+	})
+	large := androidRounds([]float64{2000, 2100, 1900}, map[string][]float64{
+		resourceScan: {1700, 1770, 1630}, resourceScanCPU: {1500, 1560, 1440},
+	})
+	results, _ := checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
+	got := superKeys(results)
+	if !got[resourceScanCPU] || got[resourceScan] {
+		t.Fatalf("super-linear = %v, want %s and not the wall entry", got, resourceScanCPU)
+	}
+	var buf bytes.Buffer
+	if !writeScaleReport(&buf, "s", "l", results, nil, g, knownSuperlinear{}) {
+		t.Fatalf("super-linear CPU time must fail:\n%s", buf.String())
+	}
+}
+
+// CPU time is far below the wall entries it stands for, so it has its own
+// lower floor: an 80ms CPU entry that grew 16x fails though it is under the
+// 500ms wall floor.
+func TestSummedParallelCPUUnderWallFloorIsStillJudged(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500, CPUMinMs: 50}
+	small := androidRounds([]float64{170, 180, 160}, map[string][]float64{
+		resourceScan: {110, 115, 105}, resourceScanCPU: {5, 5, 5},
+	})
+	large := androidRounds([]float64{730, 760, 700}, map[string][]float64{
+		resourceScan: {700, 720, 680}, resourceScanCPU: {80, 82, 78},
+	})
+	results, _ := checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
+	if got := superKeys(results); !got[resourceScanCPU] || len(got) != 1 {
+		t.Fatalf("super-linear = %v, want only %s\n%+v", got, resourceScanCPU, results)
+	}
+}
+
+// A CPU entry under its floor cannot judge its wall entry, so the wall entry
+// falls back to its share of androidPhase, and a share that grows 2.5x fails.
+func TestSummedParallelWallFallsBackToShareWhenCPUUnderFloor(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500, CPUMinMs: 50}
+	small := androidRounds([]float64{1000, 1050, 950}, map[string][]float64{
+		resourceScan: {100, 105, 95}, resourceScanCPU: {2, 2, 2},
+	})
+	large := androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{
+		resourceScan: {1500, 1575, 1425}, resourceScanCPU: {20, 21, 19},
+	})
+	results, _ := checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
+	got := superKeys(results)
+	if !got[resourceScan] || len(got) != 1 {
+		t.Fatalf("super-linear = %v, want only %s\n%+v", got, resourceScan, results)
+	}
+	for _, r := range results {
+		if r.Key == resourceScan && (r.Parent != "androidPhase" || r.CPUKey != "") {
+			t.Fatalf("%s should be judged by its share of androidPhase: %+v", resourceScan, r)
+		}
+	}
+	// The same run with a flat share passes.
+	large = androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{
+		resourceScan: {600, 630, 570}, resourceScanCPU: {20, 21, 19},
+	})
+	results, _ = checkScaling(summarize(small), summarize(large), g, knownSuperlinear{})
+	if got := superKeys(results); len(got) != 0 {
+		t.Fatalf("a flat share failed: %v\n%+v", got, results)
+	}
+}
+
+// Base measured enough CPU time to gate on it, head did not: both must judge
+// the summed wall entry by share, so the base's equally super-linear share
+// exempts head instead of failing it.
+func TestSummedParallelJudgmentMatchesAcrossBaseAndHead(t *testing.T) {
+	g := scaleGates{Factor: 6, Slack: 2, MinMs: 500, CPUMinMs: 50}
+	small := androidRounds([]float64{1000, 1050, 950}, map[string][]float64{
+		resourceScan: {100, 105, 95}, resourceScanCPU: {5, 5, 5},
+	})
+	headLarge := androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{
+		resourceScan: {1800, 1890, 1710}, resourceScanCPU: {49, 49, 49},
+	})
+	baseLarge := androidRounds([]float64{6000, 6300, 5700}, map[string][]float64{
+		resourceScan: {1800, 1890, 1710}, resourceScanCPU: {60, 60, 60},
+	})
+	hl, bl := summarize(headLarge), summarize(baseLarge)
+	hg, bg := g, g
+	hg.peer, bg.peer = &bl, &hl
+	head, _ := checkScaling(summarize(small), hl, hg, knownSuperlinear{})
+	base, _ := checkScaling(summarize(small), bl, bg, knownSuperlinear{})
+	head = applyBase(head, base)
+	for _, r := range head {
+		if r.Key == resourceScan {
+			if r.Parent != "androidPhase" {
+				t.Fatalf("%s should be judged by share on head: %+v", resourceScan, r)
+			}
+			if r.Super && !r.PreExisting {
+				t.Fatalf("%s fails head although base scales the same: %+v", resourceScan, r)
+			}
+			return
+		}
+	}
+	t.Fatalf("%s was not judged on head: %+v", resourceScan, head)
+}
+
 func TestLoadKnown(t *testing.T) {
 	dir := t.TempDir()
 	good := filepath.Join(dir, "good.txt")

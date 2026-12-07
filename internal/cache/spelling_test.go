@@ -87,9 +87,9 @@ func TestCheckFilesLeavesOtherFilesInAnEntryAlone(t *testing.T) {
 	}
 }
 
-// The content-keyed store holds one entry per content, so two files with the
-// same bytes must each get their own name back from a hit, not the name of
-// whichever file wrote the entry (#2144).
+// A store hit names the file as the request spells it, not as the writer did
+// (#2144). Another file with the same bytes keys its own entry, so it misses
+// instead of replaying this file's findings (#2243).
 func TestStoreHitNamesTheRequestedFile(t *testing.T) {
 	repo := t.TempDir()
 	a := filepath.Join(repo, "a", "Dup.kt")
@@ -115,13 +115,17 @@ func TestStoreHitNamesTheRequestedFile(t *testing.T) {
 
 	for name, spelling := range map[string]struct{ file, want, wantOther string }{
 		"relative a": {"a/Dup.kt", "a/Dup.kt", "gradle.properties"},
-		"relative b": {"b/Dup.kt", "b/Dup.kt", "gradle.properties"},
-		"absolute b": {b, b, filepath.Join(repo, "gradle.properties")},
+		"absolute a": {a, a, filepath.Join(repo, "gradle.properties")},
 	} {
 		res := writer.CheckFiles([]string{spelling.file}, "rules", repo)
 		got := res.CachedColumns.Findings()
 		if len(got) != 2 || got[0].File != spelling.want || got[1].File != spelling.wantOther {
 			t.Errorf("%s: hit names %+v, want %s and %s", name, got, spelling.want, spelling.wantOther)
+		}
+	}
+	for _, file := range []string{"b/Dup.kt", b} {
+		if res := writer.CheckFiles([]string{file}, "rules", repo); res.TotalCached != 0 {
+			t.Errorf("%s: served a's entry for the same content at another path", file)
 		}
 	}
 }

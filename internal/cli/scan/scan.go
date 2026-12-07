@@ -107,6 +107,10 @@ func storeCacheBackend(storeDirFlag *string, paths []string) *store.FileStore {
 	if storeDirFlag != nil && *storeDirFlag != "" {
 		return store.New(*storeDirFlag)
 	}
+	// No paths scans ".", so the store is the one under its project root.
+	if len(paths) == 0 {
+		paths = []string{"."}
+	}
 	return store.New(filepath.Join(fsutil.ProjectStateDir(oracle.FindRepoDir(paths)), "store"))
 }
 

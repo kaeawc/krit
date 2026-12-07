@@ -1213,13 +1213,13 @@ func TestAttachStore_CheckFilesRoutesThroughStore_Hit(t *testing.T) {
 	}
 
 	s := store.New(t.TempDir())
-	key := store.Key{FileHash: fh, RuleSetHash: ruleSetHash, Kind: store.KindIncremental}
+	c := &Cache{Files: make(map[string]FileEntry)}
+	c.AttachStore(s, ruleSetHash)
+	// With no marked root the key also folds the file's absolute path.
+	key := store.Key{FileHash: c.storeFileHash(fh, filePath), RuleSetHash: ruleSetHash, Kind: store.KindIncremental}
 	if err := s.Put(key, payload); err != nil {
 		t.Fatalf("store.Put: %v", err)
 	}
-
-	c := &Cache{Files: make(map[string]FileEntry)}
-	c.AttachStore(s, ruleSetHash)
 
 	result := c.CheckFiles([]string{filePath}, "anyhash")
 	if result.TotalCached != 1 {
@@ -1373,13 +1373,13 @@ func TestUpdateEntryColumns_WithBackingStore(t *testing.T) {
 	cols := scanner.CollectFindings(findings)
 	c.UpdateEntryColumns(filePath, &cols)
 
-	// After UpdateEntryColumns, the store should contain the entry.
-	// Retrieve it using the file's hash.
+	// After UpdateEntryColumns, the store should contain the entry, keyed on
+	// the file's hash and, with no marked root, its absolute path.
 	fh, err := computeFileHash32(filePath)
 	if err != nil {
 		t.Fatalf("computeFileHash32: %v", err)
 	}
-	key := store.Key{FileHash: fh, RuleSetHash: ruleSetHash, Kind: store.KindIncremental}
+	key := store.Key{FileHash: c.storeFileHash(fh, filePath), RuleSetHash: ruleSetHash, Kind: store.KindIncremental}
 	data, ok := s.Get(key)
 	if !ok {
 		t.Fatal("expected store to contain the entry after UpdateEntryColumns")
@@ -1402,8 +1402,8 @@ func TestUpdateEntryColumns_WithBackingStore(t *testing.T) {
 	// The Files entry records which store entry this cache wrote, never the findings.
 	absPath, _ := filepath.Abs(filePath)
 	entry := c.Files[absPath]
-	if entry.Hash != storeEntryHash(fh, data) {
-		t.Errorf("Files entry hash = %q, want %q", entry.Hash, storeEntryHash(fh, data))
+	if entry.Hash != storeEntryHash(c.storeRuleSetHash, fh, data) {
+		t.Errorf("Files entry hash = %q, want %q", entry.Hash, storeEntryHash(c.storeRuleSetHash, fh, data))
 	}
 	if entry.Columns.Len() != 0 {
 		t.Errorf("Files entry holds %d findings, want none with a backing store", entry.Columns.Len())

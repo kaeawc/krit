@@ -353,9 +353,11 @@ near-zero on a warm run.
 per-file analysis findings in the unified store (`--store-dir`, else
 `.krit/store` under the project root, created on first write) instead of the
 `cache/` file, for the CLI and the daemon alike. The `cache/` file then keeps
-only declaration facts and, when a rule reads the resolver, the content each
-path last held: a store hit for other content (an edit reverted) misses, so the
-files that resolve through it are re-checked. `--clear-cache` empties the
+only declaration facts and the rule set and content each path last held: a
+store hit for a path another rule set last analyzed misses, and when a rule
+reads the resolver so does a hit for other content (an edit reverted), so the
+files that resolve through it are re-checked. Outside a marked project root,
+entries key on each file's absolute path. `--clear-cache` empties the
 store; nothing prunes it yet. Findings match the default backend; a scan with
 the switch set runs in-process (#2243).
 

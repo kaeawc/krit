@@ -461,3 +461,29 @@ func TestWatchedRunWithoutStoreIgnoresStoreWrittenEntries(t *testing.T) {
 		})
 	}
 }
+
+// Two rule sets sharing one store and cache file each write their own entry
+// for a path. A run of the first rule set must not accept its old entry
+// because the second rule set's record for the path holds the same bytes
+// (#2243).
+func TestStoreBackendIgnoresARecordAnotherRuleSetWrote(t *testing.T) {
+	h := newResolverHarness(t, true, map[string]string{
+		"BaseView.kt": baseViewNotView, "MyView.kt": myView,
+	})
+	h.storeDir = filepath.Join(t.TempDir(), "store")
+	r1 := h.rules
+	r2 := []*api.Rule{
+		api.FakeRule("ResolverNoop", api.WithNodeTypes("class_declaration"), api.WithNeeds(api.NeedsResolver), api.WithCheck(func(*api.Context) {})),
+		r1[1],
+	}
+	if got, _ := h.run(true); len(got) != 0 {
+		t.Fatalf("R1 cold findings = %v, want none", got)
+	}
+	h.write("BaseView.kt", baseViewIsView)
+	h.rules = r2
+	if got, _ := h.run(true); len(got) != 0 {
+		t.Fatalf("R2 findings = %v, want none", got)
+	}
+	h.rules = r1
+	h.wantWarmMatchesCold("R1 after R2 refreshed the path records")
+}

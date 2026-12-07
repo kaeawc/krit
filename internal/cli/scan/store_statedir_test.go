@@ -124,3 +124,31 @@ func TestStoreCacheRunsInProcess(t *testing.T) {
 		t.Fatal("KRIT_STORE_CACHE=1 did not keep the scan in-process")
 	}
 }
+
+// --clear-cache with no paths, run from a project subdirectory, empties the
+// project root's store, the one a scan with no paths reads (#2243).
+func TestClearStoreCacheBackendDefaultsToTheCurrentDirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "app", "src")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	t.Setenv(fsutil.StateDirEnv, "")
+	t.Setenv(pipeline.StoreCacheEnv, "1")
+	key := store.Key{Kind: store.KindIncremental}
+	rootStore := filepath.Join(root, ".krit", "store")
+	if err := store.New(rootStore).Put(key, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	empty := ""
+	if err := clearStoreCacheBackend(&empty, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.New(rootStore).Get(key); ok {
+		t.Fatal("--clear-cache with no paths left the project root's store entry")
+	}
+}

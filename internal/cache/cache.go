@@ -247,7 +247,8 @@ type Cache struct {
 	backingStore     *store.FileStore
 	storeRuleSetHash [16]byte
 	// storeRoot is the scan's marked project root, "" when unmarked. Store
-	// keys then fold each file's root-relative path (SetStoreRoot).
+	// keys fold each file's root-relative path, else its absolute path
+	// (SetStoreRoot).
 	storeRoot string
 	// storeNeedsPathRecord limits store hits to paths whose Files entry
 	// records the same content (RequireStorePathRecord).
@@ -676,7 +677,7 @@ func (c *Cache) AttachStore(s *store.FileStore, ruleSetHash [16]byte) {
 }
 
 // SetStoreRoot keys every store entry on its file's path relative to root,
-// the scan's marked project root ("" when unmarked keeps content-only keys).
+// the scan's marked project root ("" when unmarked keys on the absolute path).
 // Rule excludes match root-relative paths, so a root that moves between
 // nested markers must miss entries written under the earlier root, while a
 // checkout moved whole, or workspaces at different absolute paths sharing a
@@ -700,10 +701,15 @@ func (c *Cache) RequireStorePathRecord(on bool) {
 // content-hash compare never matches it either.
 const storeEntryHashPrefix = "store:"
 
-// storeEntryHash records the content a path held and a digest of the store
-// entry this cache file wrote for it.
-func storeEntryHash(contentHash [32]byte, data []byte) string {
-	return storeEntryHashPrefix + hex.EncodeToString(contentHash[:]) + ":" + storeDataDigest(data)
+// storeEntryHash records the rule set that analyzed a path, the content the
+// path held and a digest of the store entry this cache file wrote for it.
+func storeEntryHash(ruleSetHash [16]byte, contentHash [32]byte, data []byte) string {
+	return storeRecordPrefix(ruleSetHash) + hex.EncodeToString(contentHash[:]) + ":" + storeDataDigest(data)
+}
+
+// storeRecordPrefix is the start of every record ruleSetHash writes.
+func storeRecordPrefix(ruleSetHash [16]byte) string {
+	return storeEntryHashPrefix + hex.EncodeToString(ruleSetHash[:]) + ":"
 }
 
 func storeDataDigest(data []byte) string {
@@ -714,13 +720,19 @@ func storeDataDigest(data []byte) string {
 // storeHitAllowed reports whether data, the store entry for contentHash, may
 // serve path. Another cache file sharing the store can overwrite the entry
 // with findings from another file set, so an entry other than the one this
-// cache file recorded misses. Without a record for contentHash, it misses
-// only under RequireStorePathRecord.
+// cache file recorded misses. A record another rule set wrote misses too: its
+// declaration facts are not the ones this rule set's last run compared, and
+// two rule sets can write identical entries. Without a record for contentHash,
+// it misses only under RequireStorePathRecord.
 func (c *Cache) storeHitAllowed(path string, contentHash [32]byte, data []byte) bool {
 	c.filesMu.RLock()
 	prior, ok := c.Files[absPath(path)]
 	c.filesMu.RUnlock()
-	content := storeEntryHashPrefix + hex.EncodeToString(contentHash[:]) + ":"
+	ruleSet := storeRecordPrefix(c.storeRuleSetHash)
+	if ok && strings.HasPrefix(prior.Hash, storeEntryHashPrefix) && !strings.HasPrefix(prior.Hash, ruleSet) {
+		return false
+	}
+	content := ruleSet + hex.EncodeToString(contentHash[:]) + ":"
 	if !ok || !strings.HasPrefix(prior.Hash, content) {
 		return !c.storeNeedsPathRecord
 	}
@@ -728,14 +740,14 @@ func (c *Cache) storeHitAllowed(path string, contentHash [32]byte, data []byte) 
 }
 
 // storeFileHash returns the store-key FileHash for path's content hash,
-// folding in the root-relative path when a marked root is set.
+// folding in the root-relative path when a marked root is set, else the
+// absolute path, so files with the same content never share an entry.
 func (c *Cache) storeFileHash(contentHash [32]byte, path string) [32]byte {
-	if c.storeRoot == "" {
-		return contentHash
-	}
-	rel, err := filepath.Rel(c.storeRoot, absPath(path))
-	if err != nil {
-		rel = absPath(path)
+	rel := absPath(path)
+	if c.storeRoot != "" {
+		if r, err := filepath.Rel(c.storeRoot, rel); err == nil {
+			rel = r
+		}
 	}
 	h := hashutil.Hasher().New()
 	_, _ = h.Write(contentHash[:])
@@ -1222,7 +1234,7 @@ func (c *Cache) updateEntry(path string, content []byte, columns scanner.Finding
 		if c.Files == nil {
 			c.Files = make(map[string]FileEntry)
 		}
-		c.Files[abs] = FileEntry{Hash: storeEntryHash(analyzed, data), ModTime: racyModTime, Decls: decls}
+		c.Files[abs] = FileEntry{Hash: storeEntryHash(c.storeRuleSetHash, analyzed, data), ModTime: racyModTime, Decls: decls}
 		c.filesMu.Unlock()
 		c.mutated.Store(true)
 		return

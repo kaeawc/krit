@@ -142,11 +142,13 @@ func TestStoreNestedMarkerMoveMisses(t *testing.T) {
 	}
 }
 
-// Without a marked root the key stays the content hash, as before #1855.
-func TestStoreUnmarkedKeepsContentKey(t *testing.T) {
+// Without a marked root the key folds the absolute path, so files with the
+// same content at two paths never share an entry (#2243).
+func TestStoreUnmarkedKeysOnTheAbsolutePath(t *testing.T) {
 	c := &Cache{}
 	h := [32]byte{1, 2, 3}
-	if got := c.storeFileHash(h, "/any/A.kt"); got != h {
-		t.Fatalf("unmarked store key = %x, want the content hash %x", got, h)
+	a, b := c.storeFileHash(h, "/any/A.kt"), c.storeFileHash(h, "/other/A.kt")
+	if a == h || a == b {
+		t.Fatalf("unmarked store keys = %x and %x for content %x, want two path-folded keys", a, b, h)
 	}
 }

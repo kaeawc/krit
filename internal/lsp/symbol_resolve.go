@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"strings"
+	"unicode/utf16"
 
 	"github.com/kaeawc/krit/internal/oracle"
 	"github.com/kaeawc/krit/internal/scanner"
@@ -88,6 +89,8 @@ func resolveSymbol(idx *oracle.Index, file *scanner.File, path string, sym symbo
 		return out
 	}
 	if fqn, ok := oracleTargetAt(idx, file, path, sym); ok {
+		// A constructor call names its class, so it resolves to the class.
+		fqn = strings.TrimSuffix(fqn, oracle.ConstructorSuffix)
 		if decl, ok := idx.FindDeclarationByFQN(fqn); ok {
 			out.decls = []*oracle.DeclLocation{decl}
 			return out
@@ -138,17 +141,66 @@ func finish(out resolvedSymbol, decls []*oracle.DeclLocation) resolvedSymbol {
 	return out
 }
 
-// oracleTargetAt returns the FQN the oracle resolved for a call at sym.
+// oracleTargetAt returns the FQN the oracle resolved for the call whose callee
+// is sym. FIR keys a call by the start of the whole expression, which for
+// `repo.load()` is the receiver, so the lookup spans from the start of sym's
+// receiver chain and keeps only calls whose callee name is sym. A receiver or
+// qualifier (`repo` in `repo.load()`) is never a callee.
 func oracleTargetAt(idx *oracle.Index, file *scanner.File, path string, sym symbolAtCursor) (string, bool) {
 	content := file.Content
-	if sym.start > len(content) {
+	if sym.start > len(content) || sym.end > len(content) || isReceiver(content, sym.end) {
 		return "", false
 	}
 	line := strings.Count(string(content[:sym.start]), "\n")
 	lineStart := lineStartOffset(content, line)
-	startCol := sym.start - lineStart + 1
-	endCol := sym.end - lineStart + 1
-	return idx.CallTargetAt(path, line+1, startCol, endCol)
+	from := receiverChainStart(content, sym.start, lineStart)
+	startCol := utf16Column(content, lineStart, from)
+	endCol := utf16Column(content, lineStart, sym.end)
+	return idx.CallTargetAt(path, line+1, startCol, endCol, sym.name)
+}
+
+// isReceiver reports whether the identifier ending at end is followed by `.`
+// or `?.`, which makes it the receiver or qualifier of what follows.
+func isReceiver(content []byte, end int) bool {
+	i := end
+	for i < len(content) && (content[i] == ' ' || content[i] == '\t' || content[i] == '\r' || content[i] == '\n') {
+		i++
+	}
+	if i < len(content) && content[i] == '?' {
+		i++
+	}
+	return i < len(content) && content[i] == '.'
+}
+
+// receiverChainStart returns the start of the identifier chain (`a.b?.c`)
+// that ends just before start, without crossing lineStart.
+func receiverChainStart(content []byte, start, lineStart int) int {
+	i := start
+	for i > lineStart && content[i-1] == '.' {
+		dot := i - 1
+		if dot > lineStart && content[dot-1] == '?' {
+			dot--
+		}
+		k := dot
+		for k > lineStart && isIdentifierChar(content[k-1]) {
+			k--
+		}
+		if k == dot {
+			break
+		}
+		i = k
+	}
+	return i
+}
+
+// utf16Column returns the 1-based UTF-16 column of offset on the line that
+// starts at lineStart, the unit FIR uses for oracle positions.
+func utf16Column(content []byte, lineStart, offset int) int {
+	col := 1
+	for _, r := range string(content[lineStart:offset]) {
+		col += utf16.RuneLen(r)
+	}
+	return col
 }
 
 // qualifierBefore returns the dotted identifier chain directly before start

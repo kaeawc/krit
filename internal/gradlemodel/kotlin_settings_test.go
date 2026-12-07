@@ -16,7 +16,7 @@ func TestLoadParsesKotlinSettingsPerSourceSet(t *testing.T) {
 	dir := filepath.Join(root, "model")
 	write(t, filepath.Join(dir, "app.json"), fmt.Sprintf(`{"schema":2,"projects":[{"path":":app","dir":%q,"sourceSets":[
 		{"name":"main","kind":"main","kotlin":{"languageVersion":"2.1","apiVersion":"2.0","optIn":["kotlin.RequiresOptIn"],
-			"freeCompilerArgs":["-Xcontext-receivers"],"progressiveMode":true,"pluginVersion":"2.1.20"}},
+			"freeCompilerArgs":["-Xcontext-parameters"],"progressiveMode":true,"pluginVersion":"2.1.20"}},
 		{"name":"test","kind":"test","kotlin":{"languageVersion":"","pluginVersion":"2.1.20"}}]}]}`, root))
 	write(t, filepath.Join(dir, "lib.json"), fmt.Sprintf(`{"schema":1,"projects":[{"path":":lib","dir":%q,"sourceSets":[{"name":"main","kind":"main"}]}]}`, root))
 	write(t, filepath.Join(dir, "future.json"), `{"schema":3,"projects":[]}`)
@@ -54,7 +54,7 @@ func TestLoadParsesKotlinSettingsPerSourceSet(t *testing.T) {
 	}
 	app := got[":app:main"]
 	if app.LanguageVersion != "2.1" || app.APIVersion != "2.0" || !app.Progressive ||
-		!reflect.DeepEqual(app.Flags, []string{"-Xcontext-receivers"}) {
+		!reflect.DeepEqual(app.Flags, []string{"-Xcontext-parameters"}) {
 		t.Fatalf("app main = %+v", app)
 	}
 	// The test source set pins nothing: Gradle compiled it with the plugin's
@@ -368,6 +368,17 @@ func TestKotlinSettingsMatchHelpers(t *testing.T) {
 		if !reflect.DeepEqual(gotAllow, wantAllow) {
 			t.Errorf("%s allowlist (name -> takes a value) differs from Go:\n got %v\nwant %v", name, gotAllow, wantAllow)
 		}
+		gotSuperseded := map[string]bool{}
+		for _, m := range regexp.MustCompile(`"(-[A-Za-z][A-Za-z0-9:+-]*)" to [A-Z_]+, // superseded:`).FindAllStringSubmatch(text, -1) {
+			gotSuperseded[m[1]] = true
+		}
+		wantSuperseded := map[string]bool{}
+		for arg := range supersededKotlinArgs {
+			wantSuperseded[arg] = true
+		}
+		if !reflect.DeepEqual(gotSuperseded, wantSuperseded) {
+			t.Errorf("%s superseded set differs from Go:\n got %v\nwant %v", name, gotSuperseded, wantSuperseded)
+		}
 		if got := kotlinStringSet(t, text, "REPEATABLE"); !reflect.DeepEqual(got, wantRepeatable) {
 			t.Errorf("%s repeatable set differs from Go:\n got %v\nwant %v", name, got, wantRepeatable)
 		}
@@ -408,6 +419,37 @@ func TestKotlinSettingsNullabilityValuesAllowAtSigns(t *testing.T) {
 	}
 	if len(got.Rejected) != 1 {
 		t.Fatalf("only the argument starting with '@' is rejected: %v", got.Rejected)
+	}
+}
+
+// Regression for #2286: the embedded compiler rejects every file of a session
+// that enables context receivers, so a source set whose model enables them is
+// classified the way the merged session ends up compiling it: without them.
+func TestKotlinSettingsDropContextReceivers(t *testing.T) {
+	got := ClassifyKotlinArgs([]string{"-Xcontext-receivers", "-XXLanguage:+ContextReceivers", "-Xcontext-parameters"})
+	if want := []string{"-Xcontext-parameters"}; !reflect.DeepEqual(got.Flags, want) {
+		t.Fatalf("flags = %v want %v", got.Flags, want)
+	}
+	if len(got.Rejected) != 2 {
+		t.Fatalf("rejected = %v", got.Rejected)
+	}
+	for i, arg := range []string{"-Xcontext-receivers", "-XXLanguage:+ContextReceivers"} {
+		if !strings.HasPrefix(got.Rejected[i], arg+" (") || !strings.Contains(got.Rejected[i], "superseded by context parameters") {
+			t.Errorf("rejected[%d] = %q, want %s reported as superseded", i, got.Rejected[i], arg)
+		}
+	}
+	// Turning the feature off is still applied.
+	if off := ClassifyKotlinArgs([]string{"-XXLanguage:-ContextReceivers"}); !reflect.DeepEqual(off.Flags, []string{"-XXLanguage:-ContextReceivers"}) {
+		t.Fatalf("-XXLanguage:-ContextReceivers flags = %v", off.Flags)
+	}
+	resolved := ResolveKotlinSettings(&KotlinOptions{LanguageVersion: "2.3", FreeCompilerArgs: []string{"-Xcontext-receivers", "-Xwhen-guards"}})
+	if !reflect.DeepEqual(resolved.Flags, []string{"-Xwhen-guards"}) || !reflect.DeepEqual(resolved.CompilerArgs(),
+		[]string{"-language-version=2.3", "-api-version=2.3", "-Xwhen-guards"}) {
+		t.Fatalf("resolved = %+v args %v", resolved, resolved.CompilerArgs())
+	}
+	// A source set without the flag keeps its flags.
+	if plain := ResolveKotlinSettings(&KotlinOptions{LanguageVersion: "2.3", FreeCompilerArgs: []string{"-Xwhen-guards"}}); !reflect.DeepEqual(plain.Flags, []string{"-Xwhen-guards"}) || len(plain.Rejected) != 0 {
+		t.Fatalf("plain = %+v", plain)
 	}
 }
 

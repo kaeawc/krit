@@ -94,6 +94,23 @@ class AnalysisSessionKotlinSettingsTest {
         assertEquals(emptyMap(), errorsFor(NAME_BASED_DESTRUCTURING, listOf("-Xname-based-destructuring=only-syntax")))
     }
 
+    // Regression for #2286: the embedded compiler reports a sourceless error for every file once context
+    // receivers are on, so a model that enables them is analyzed without them and the flag is reported.
+    @Test fun contextReceiversFromTheModelAreReportedNotApplied() {
+        val code = "package p\n\nfun plain(): Int = 1\n"
+        for (flag in listOf("-Xcontext-receivers", "-XXLanguage:+ContextReceivers")) {
+            val dir = sourceDir(code)
+            val s = session(dir, listOf("-language-version=2.3", "-api-version=2.3", flag))
+            try {
+                assertEquals(emptyList(), s.kotlinSettings.flags)
+                assertTrue(s.kotlinSettingsWarnings.any { flag in it && "superseded by context parameters" in it },
+                    s.kotlinSettingsWarnings.toString())
+                assertEquals(emptyMap(), s.check(1, listOf(FileRef(File(dir, "A.kt").path)), setOf("ProtocolProbe")).errorFiles)
+            } finally { s.dispose() }
+        }
+        assertEquals(emptyMap(), errorsFor(code, listOf("-language-version=2.3", "-api-version=2.3")), "without the flag")
+    }
+
     @Test fun optInMarkersAreAppliedFromTheProjectSettings() {
         assertEquals(setOf("A.kt"), errorsFor(OPT_IN, emptyList()).keys)
         assertEquals(emptyMap(), errorsFor(OPT_IN, listOf("-opt-in=p.Experimental")))

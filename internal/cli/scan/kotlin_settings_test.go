@@ -40,14 +40,14 @@ func writeKotlinModel(t *testing.T, root string, sets map[string]string) string 
 }
 
 func TestLoadGradleKotlinSettings(t *testing.T) {
-	pinned := `{"languageVersion":"2.1","apiVersion":"2.1","optIn":["kotlin.RequiresOptIn"],"freeCompilerArgs":["-Xcontext-receivers","-Werror","-Xplugin=/x.jar"]}`
+	pinned := `{"languageVersion":"2.1","apiVersion":"2.1","optIn":["kotlin.RequiresOptIn"],"freeCompilerArgs":["-Xcontext-parameters","-Werror","-Xplugin=/x.jar"]}`
 	root := t.TempDir()
 	writeKotlinModel(t, root, map[string]string{"main": pinned, "test": pinned})
 
 	var out bytes.Buffer
 	got := loadGradleKotlinSettings([]string{root}, "", false, true, &out)
 	want := gradlemodel.KotlinSettings{
-		LanguageVersion: "2.1", APIVersion: "2.1", OptIns: []string{"kotlin.RequiresOptIn"}, Flags: []string{"-Xcontext-receivers"},
+		LanguageVersion: "2.1", APIVersion: "2.1", OptIns: []string{"kotlin.RequiresOptIn"}, Flags: []string{"-Xcontext-parameters"},
 	}
 	gotCore := got
 	gotCore.Notes, gotCore.Rejected = nil, nil

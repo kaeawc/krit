@@ -227,7 +227,6 @@ var kotlinFlagAllowlist = map[string]kotlinFlagKind{
 	"-Xcollection-literals":                              flagBoolean,
 	"-Xcompanion-blocks-and-extensions":                  flagBoolean,
 	"-Xcontext-parameters":                               flagBoolean,
-	"-Xcontext-receivers":                                flagBoolean,
 	"-Xcontext-sensitive-resolution":                     flagBoolean,
 	"-Xconsistent-data-class-copy-visibility":            flagBoolean,
 	"-Xdata-flow-based-exhaustiveness":                   flagBoolean,
@@ -255,6 +254,19 @@ var kotlinFlagAllowlist = map[string]kotlinFlagKind{
 	"-Xwhen-guards":                                      flagBoolean,
 	"-jvm-default":                                       flagValued,
 }
+
+// supersededKotlinArgs are model arguments the embedded compiler cannot honor.
+// With context receivers on, its frontend reports a sourceless error that gates
+// every file of the session (#2286). They are reported and left out, so a
+// settings group compiles its files the way the merged session does, which
+// intersects the flag away when any source set lacks it. The JVM helpers keep
+// the same list; a Go test keeps them equal.
+var supersededKotlinArgs = map[string]string{
+	"-Xcontext-receivers":           contextReceiversSuperseded, // superseded:
+	"-XXLanguage:+ContextReceivers": contextReceiversSuperseded, // superseded:
+}
+
+const contextReceiversSuperseded = "superseded by context parameters; the embedded compiler rejects it"
 
 // protectedKotlinArgs are arguments krit owns: output, classpath, plugin, JDK,
 // module-identity, friend-path and HMPP fragment settings. A model can never
@@ -395,6 +407,8 @@ func (p *kotlinArgParser) one(arg string) {
 		p.progressive(arg, value, hasValue)
 	case IsProtectedKotlinArg(arg):
 		p.protected(arg, name, hasValue)
+	case supersededKotlinArgs[arg] != "":
+		p.reject(arg, supersededKotlinArgs[arg])
 	case languageRe.MatchString(arg):
 		p.out.flags = appendFlag(p.out.flags, p.seenFlag, arg, arg)
 	default:

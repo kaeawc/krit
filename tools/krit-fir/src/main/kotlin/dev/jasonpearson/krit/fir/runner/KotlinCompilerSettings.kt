@@ -4,6 +4,8 @@ import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
 import org.jetbrains.kotlin.cli.common.arguments.parseCommandLineArguments
 import org.jetbrains.kotlin.config.LanguageVersion
 
+private const val CONTEXT_RECEIVERS = "superseded by context parameters; the embedded compiler rejects it"
+
 /**
  * The project's effective Kotlin compiler settings, as krit's Gradle model
  * exporter and Go pipeline resolved them. Without any, the embedded compiler's
@@ -78,7 +80,6 @@ data class KotlinCompilerSettings(
             "-Xcollection-literals" to false, // allowlist:
             "-Xcompanion-blocks-and-extensions" to false, // allowlist:
             "-Xcontext-parameters" to false, // allowlist:
-            "-Xcontext-receivers" to false, // allowlist:
             "-Xcontext-sensitive-resolution" to false, // allowlist:
             "-Xconsistent-data-class-copy-visibility" to false, // allowlist:
             "-Xdata-flow-based-exhaustiveness" to false, // allowlist:
@@ -113,6 +114,15 @@ data class KotlinCompilerSettings(
          * replace each other.
          */
         internal val REPEATABLE = setOf("-Xjsr305", "-Xnullability-annotations")
+
+        /**
+         * Arguments the embedded compiler cannot honor, with the reason: context receivers make its frontend
+         * report a sourceless error that gates every file of the session (#2286).
+         */
+        internal val SUPERSEDED: Map<String, String> = mapOf(
+            "-Xcontext-receivers" to CONTEXT_RECEIVERS, // superseded:
+            "-XXLanguage:+ContextReceivers" to CONTEXT_RECEIVERS, // superseded:
+        )
 
         /** Arguments krit owns; the valued ones take the next token in split form. */
         private val PROTECTED = setOf(
@@ -170,6 +180,7 @@ data class KotlinCompilerSettings(
                         if (name in PROTECTED_VALUED && !hasValue && i < args.size) reject("$arg ${args[i++]}", "managed by krit")
                         else reject(arg, "managed by krit")
                     }
+                    arg in SUPERSEDED -> reject(arg, SUPERSEDED.getValue(arg))
                     LANGUAGE_TOGGLE.matches(arg) -> {
                         replaceFlag(flags, flagKeys, "-XXLanguage:" + arg.substring("-XXLanguage:".length + 1), arg)
                     }

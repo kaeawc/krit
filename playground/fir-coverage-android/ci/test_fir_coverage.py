@@ -78,6 +78,44 @@ class ParityTest(unittest.TestCase):
         self.assertTrue(result["passed"])
         self.assertEqual(result["gradleOnlyFindings"], 1)
 
+    def test_empty_gradle_side_fails(self):
+        result = self.run_parity(sarif(), sarif())
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["matched"], 0)
+
+    def test_bazel_finding_under_a_gradle_only_prefix_fails(self):
+        shared = ("style/UnusedVariable", "shared/S.kt", 1)
+        result = self.run_parity(sarif(self.MARK, shared), sarif(self.MARK, shared), gradle_only=("shared/",))
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["bazelInGradleOnly"], ["UnusedVariable shared/S.kt:1"])
+        self.assertEqual(result["onlyBazel"], [])
+
+    def run_main(self, *options):
+        out = os.path.join(self.dir.name, "main.json")
+        gradle = self.write("g.sarif", sarif(self.MARK))
+        bazel = self.write("b.sarif", sarif(self.MARK, self.UNUSED))
+        code = fir_coverage.main(["fir_coverage.py", "parity", out, *options, "--gradle", gradle, "--bazel", bazel])
+        if code != 0:
+            return code, None
+        with open(out, encoding="utf-8") as f:
+            return code, json.load(f)
+
+    def test_main_reads_thresholds_then_allowlist(self):
+        thresholds = self.write("t.json", {"checks": {"findings-parity": {
+            "required": True, "requiredRules": ["firsample.ParityMarker"], "gradleOnly": ["rules/"]}}})
+        allow = self.write("allow.json", {"entries": [
+            {"side": "bazel", "key": "UnusedVariable app/P.kt:4", "reason": "explained"}]})
+        code, result = self.run_main("--thresholds", thresholds, "--allowlist", allow)
+        self.assertEqual(code, 0)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["allowed"], ["bazel: UnusedVariable app/P.kt:4 (explained)"])
+
+    def test_main_rejects_allowlist_before_thresholds(self):
+        thresholds = self.write("t.json", {"checks": {}})
+        allow = self.write("allow.json", {"entries": []})
+        code, _ = self.run_main("--allowlist", allow, "--thresholds", thresholds)
+        self.assertEqual(code, 2)
+
     def test_allowlist_entry_without_a_reason_is_rejected(self):
         path = self.write("allow.json", {"entries": [{"side": "gradle", "key": "R a.kt:1", "reason": " "}]})
         with self.assertRaises(ValueError):

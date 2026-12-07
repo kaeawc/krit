@@ -1409,6 +1409,49 @@ class KritPlugin : Plugin<Project> {
             })
         }
         wireBuiltDependencies(project, extension, specs)
+        wireDependencyModels(project, extension, specs)
+    }
+
+    /**
+     * A dependency's identity is its build-tree path: an included build's `:lib` is not this
+     * build's `:lib` (Gradle 8.2+; older Gradle falls back to the project path).
+     */
+    private fun sameBuildFilter(project: Project): (ProjectComponentIdentifier) -> Boolean {
+        val buildPrefix = runCatching { project.buildTreePath.removeSuffix(project.path) }.getOrDefault("")
+        return { id ->
+            runCatching {
+                id.buildTreePath == if (id.projectPath == ":") buildPrefix.ifEmpty { ":" } else buildPrefix + id.projectPath
+            }.getOrDefault(true)
+        }
+    }
+
+    /**
+     * Every check task of this project runs after the `kritExportModel` of each project in the
+     * exported source sets' compile classpaths, transitive ones included. krit reads every model
+     * file in the model directory and compiles the dependency projects' sources those models
+     * list, so a cold `kritCheck` that scanned before they were written compiled this project
+     * without them (#2140). The view reselects each project's `kritModelElements` variant, which
+     * only the export builds, so nothing upstream is compiled; it is lenient because a project
+     * without the krit plugin has no model.
+     */
+    private fun wireDependencyModels(project: Project, extension: KritExtension, specs: List<ModelSpec>) {
+        val self = project.path
+        val sameBuild = sameBuildFilter(project)
+        val category = project.objects.named(Category::class.java, KRIT_GRADLE_MODEL_CATEGORY)
+        val models = specs.map { spec ->
+            spec.configuration.incoming.artifactView {
+                withVariantReselection()
+                lenient(true)
+                attributes {
+                    attribute(Category.CATEGORY_ATTRIBUTE, category)
+                    attribute(KRIT_GENERATED_ATTRIBUTE, false)
+                }
+                componentFilter { id -> id is ProjectComponentIdentifier && sameBuild(id) && id.projectPath != self }
+            }.files
+        }
+        project.tasks.withType(KritCheckTask::class.java).configureEach {
+            dependsOn(extension.exportModel.map { enabled -> if (enabled) models else emptyList() })
+        }
     }
 
     /**
@@ -1421,13 +1464,8 @@ class KritPlugin : Plugin<Project> {
      */
     private fun wireBuiltDependencies(project: Project, extension: KritExtension, specs: List<ModelSpec>) {
         val enabled = extension.firOptions.useBuiltDependencies
-        // A dependency's identity is its build-tree path: an included build's `:lib` is not
-        // this build's `:lib` (Gradle 8.2+; older Gradle falls back to the project path).
-        val buildPrefix = runCatching { project.buildTreePath.removeSuffix(project.path) }.getOrDefault("")
         val self = project.path
-        fun sameBuild(id: ProjectComponentIdentifier): Boolean = runCatching {
-            id.buildTreePath == if (id.projectPath == ":") buildPrefix.ifEmpty { ":" } else buildPrefix + id.projectPath
-        }.getOrDefault(true)
+        val sameBuild = sameBuildFilter(project)
         val views = specs.map { spec ->
             spec.configuration.incoming.artifactView {
                 if (spec.platform == "android") {

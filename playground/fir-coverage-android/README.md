@@ -93,7 +93,7 @@ scripts/fir-coverage-parity.sh --compare gradle-kritCheckAll.sarif bazel-sarif/
 
 A difference that is understood and not a bug goes in
 `ci/findings-parity-allowlist.json`, one entry per key with `side`
-(`gradle` or `bazel`) and `reason`. `python3 -m unittest discover -s ci`
+(`gradle` or `bazel`) and `reason`. `python3 -m unittest discover -s playground/fir-coverage-android/ci`
 tests the comparison.
 
 Use `--no-daemon` (or stop `krit serve`) when you change `KRIT_FIR_JAR`: a

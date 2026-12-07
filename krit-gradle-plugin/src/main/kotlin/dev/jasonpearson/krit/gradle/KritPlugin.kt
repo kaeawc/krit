@@ -1426,16 +1426,24 @@ class KritPlugin : Plugin<Project> {
 
     /**
      * A dependency's identity is its build-tree path: an included build's `:lib` is not this
-     * build's `:lib` (Gradle 8.2+; older Gradle falls back to the project path).
+     * build's `:lib` (Gradle 8.2+; older Gradle falls back to the build identifier).
      */
     private fun sameBuildFilter(project: Project): (ProjectComponentIdentifier) -> Boolean {
         val buildPrefix = runCatching { project.buildTreePath.removeSuffix(project.path) }.getOrDefault("")
         return { id ->
             runCatching {
                 id.buildTreePath == if (id.projectPath == ":") buildPrefix.ifEmpty { ":" } else buildPrefix + id.projectPath
-            }.getOrDefault(true)
+            }.getOrElse { inCurrentBuild(id) }
         }
     }
+
+    /** Without `buildTreePath` (Gradle < 8.2) the build identifier still tells included builds apart. */
+    private fun inCurrentBuild(id: ProjectComponentIdentifier): Boolean =
+        runCatching {
+            // Reflection: `getBuild()` is gone from newer Gradle APIs this plugin compiles against.
+            val build = id.javaClass.getMethod("getBuild").invoke(id)
+            build.javaClass.getMethod("isCurrentBuild").invoke(build) as Boolean
+        }.getOrDefault(true)
 
     /**
      * Every check task and `kritBaseline` of this project run after the `kritExportModel` of each

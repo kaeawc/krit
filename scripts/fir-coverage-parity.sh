@@ -50,6 +50,7 @@ fi
 
 out=${1:-${TMPDIR:-/tmp}/krit-fir-parity}
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
 dist="$sample/.krit-bin/dist"
 for f in "$dist/krit" "$dist/krit-fir.jar"; do
   [ -e "$f" ] || { echo "fir-coverage-parity: missing $f (see the header of $0)" >&2; exit 2; }
@@ -68,11 +69,16 @@ cp build/reports/krit/all/krit.sarif "$out/gradle-kritCheckAll.sarif"
 echo "== Bazel: krit_aspect with --@krit//:custom_rules=//rules"
 # --keep_going and no exit on failure, as in the workflow: the known failed
 # Krit actions (#1688) leave no report for their target.
+# Remove reports from earlier runs: a failed //rules build leaves its dependents'
+# old SARIF in bazel-bin, which would pass as current.
+bazel_bin=$(bazel "${bazel_startup[@]}" info bazel-bin 2>/dev/null)
+if [ -d "$bazel_bin" ]; then
+  find -L "$bazel_bin" -name '*.krit.sarif' -not -path '*.runfiles/*' -exec rm -f {} + 2>/dev/null || true
+fi
 bazel "${bazel_startup[@]}" build --keep_going //... --aspects=@krit//:defs.bzl%krit_aspect --output_groups=krit \
   --@krit//:config=//:krit.yml --@krit//:custom_rules=//rules > "$out/bazel-krit-aspect.log" 2>&1 || true
 rm -rf "$out/bazel-sarif"
 mkdir -p "$out/bazel-sarif"
-bazel_bin=$(bazel "${bazel_startup[@]}" info bazel-bin 2>/dev/null)
 while IFS= read -r f; do
   mkdir -p "$out/bazel-sarif/$(dirname "$f")"
   cp "$bazel_bin/$f" "$out/bazel-sarif/$f"

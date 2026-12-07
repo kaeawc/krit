@@ -6,13 +6,16 @@ load("@krit//:defs.bzl", "krit_rules_library")
 krit_rules_library(
     name = "rules",
     srcs = glob(["src/main/kotlin/**/*.kt"]),
-    rules = ["dev.krit.firsample.rules.ParityMarkerRule"],
+    rules = [
+        "dev.krit.firsample.rules.ParityMarkerRule",
+        "dev.krit.firsample.rules.ParityResolvedTypeRule",
+    ],
     sdk_version = "0.5.0",
     vendor_id = "firsample",
     visibility = ["//visibility:public"],
     deps = [
         "@krit_rule_api_maven//:dev_jasonpearson_krit_krit_rule_api",
-        # The PSI types of KritFile.ktFile; neverlink, so not in the jar.
+        # The PSI types of KritFile.ktFile and Resolver; neverlink, so not in the jar.
         "@rules_kotlin//kotlin/compiler:kotlin-compiler",
     ],
 )

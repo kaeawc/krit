@@ -230,23 +230,22 @@ def _krit_aspect_impl(target, ctx):
     if jvm:
         env["KRIT_FIR_JAR"] = ctx.file._krit_fir_jar.path
         inputs.append(ctx.file._krit_fir_jar)
-    if _flag(ctx, "_fir"):
+    if jvm:
+        # The target's compile classpath, for FIR and for the compile that
+        # NEEDS_RESOLVER custom rules resolve against, with FIR off too.
         model_set = target_source_set(ctx, target, path = _exec_path, srcjars = srcjars)
         model = ctx.actions.declare_file(name + ".krit-model/model.json")
         ctx.actions.write(
             output = model,
             content = krit_model_json(label = target.label, source_sets = [model_set.source_set]),
         )
-
-        # No --no-fir-daemon: `krit bazel-worker` adds it unless it runs as
-        # a persistent worker, whose krit-fir daemon serves every request.
-        krit_args += [
-            "--fail-on-degraded",
-            "--gradle-model",
-            model.dirname,
-        ]
+        krit_args += ["--gradle-model", model.dirname]
         inputs.append(model)
         transitive.append(model_set.inputs)
+    if _flag(ctx, "_fir"):
+        # No --no-fir-daemon: `krit bazel-worker` adds it unless it runs as
+        # a persistent worker, whose krit-fir daemon serves every request.
+        krit_args.append("--fail-on-degraded")
     else:
         krit_args += ["--no-fir", "--no-type-oracle"]
 
@@ -362,7 +361,7 @@ Flags:
   per-target actions run the file-scope custom rules; those declaring
   `NEEDS_CROSS_FILE` or `NEEDS_MODULE_INDEX` run in krit_project_report.
 - `--@krit//:fir=false`: Go-only analysis, without the JDK or krit-fir
-  (custom rules still run in krit-fir).
+  (custom rules still run in krit-fir, against the target's classpath).
 - `--@krit//:worker=false`: no persistent worker; every action starts its
   own krit-fir JVM (as with `--strategy=Krit=sandboxed` or remote execution).
   With workers, `--worker_max_instances=Krit=N` bounds the JVMs (one per

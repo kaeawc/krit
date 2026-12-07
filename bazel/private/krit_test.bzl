@@ -144,7 +144,9 @@ def _krit_test_impl(ctx):
     else:
         setup = _GO_ONLY_SETUP
 
-    if ctx.attr.type_aware:
+    if ctx.attr.type_aware or rule_jars:
+        # The targets' compile classpath, for FIR and for the compile that
+        # NEEDS_RESOLVER custom rules resolve against, with type_aware off too.
         source_sets = [i.source_set for i in infos]
         model_inputs = [i.model_inputs for i in infos]
         if ctx.attr.deps:
@@ -160,17 +162,13 @@ def _krit_test_impl(ctx):
             output = model,
             content = krit_model_json(label = ctx.label, source_sets = source_sets),
         )
-
-        # A FIR pass that cannot run fails the test instead of passing on a
-        # Go-only result that Bazel would then cache.
-        flags += [
-            "--no-fir-daemon",
-            "--fail-on-degraded",
-            "--gradle-model",
-            _dirname(model.short_path),
-        ]
+        flags += ["--gradle-model", _dirname(model.short_path)]
         inputs.append(model)
         transitive_inputs += model_inputs
+    if ctx.attr.type_aware:
+        # A FIR pass that cannot run fails the test instead of passing on a
+        # Go-only result that Bazel would then cache.
+        flags += ["--no-fir-daemon", "--fail-on-degraded"]
     else:
         flags += ["--no-fir", "--no-type-oracle"]
 
@@ -298,7 +296,9 @@ def krit_test(name, type_aware = False, deps = None, custom_rules = None, **kwar
     jar (a rule's other dependencies must be inside it), a `.jar` file or
     filegroup its jars. They run in krit-fir, so the test needs the JDK and
     the krit-fir jar as with `type_aware`, and every custom rule runs,
-    whatever its scope.
+    whatever its scope. Their compile, which a `NEEDS_RESOLVER` rule's
+    resolver reads, has the targets' compile classpath, with or without
+    `type_aware`.
 
     Args:
       name: target name.

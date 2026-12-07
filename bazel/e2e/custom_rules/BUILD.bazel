@@ -109,6 +109,48 @@ custom_rules_report_test(
     target = ":iso_b",
 )
 
+# With FIR off the custom rules still compile against each target's classpath,
+# so the dependency's Probe type still decides e2e.PingType's verdict.
+custom_rules_report_test(
+    name = "iso_a_no_fir_aspect_report_test",
+    custom_rules = ":rules",
+    expect = ["ping() returns kotlin.Int"],
+    fir = False,
+    reject = [
+        "kotlin.String",
+        "<error>",
+    ],
+    target = ":iso_a",
+)
+
+custom_rules_report_test(
+    name = "iso_b_no_fir_aspect_report_test",
+    custom_rules = ":rules",
+    expect = ["ping() returns kotlin.String"],
+    fir = False,
+    reject = [
+        "kotlin.Int",
+        "<error>",
+    ],
+    target = ":iso_b",
+)
+
+# A krit_test with custom_rules and no type_aware gives the resolver the
+# targets' classpath too; it fails on the finding, so only the sh_test runs it.
+krit_test(
+    name = "iso_a_krit_test",
+    custom_rules = [":rules"],
+    tags = ["manual"],
+    targets = [":iso_a"],
+)
+
+sh_test(
+    name = "custom_rules_krit_test_resolver_test",
+    srcs = ["custom_rules_krit_test_resolver_test.sh"],
+    args = ["$(rootpath :iso_a_krit_test)"],
+    data = [":iso_a_krit_test"],
+)
+
 # A target with no .kt file skips custom rules and still gets a report, with
 # and without FIR.
 java_library(

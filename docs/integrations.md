@@ -472,11 +472,14 @@ runs in `krit_project_report`; every other one is file scope and runs in
 `krit_aspect`'s per-target actions. The krit-fir host compiles only the
 action's own `.kt` files, never their undeclared neighbours, its deps'
 sources or the build's Java files, and a `NEEDS_RESOLVER` rule's `resolver`
-comes from that compile. Only a `krit_aspect` action with FIR on (the
-default) gives the compile a classpath, its target's deps' jars. In
-`krit_project_report` and in `krit_aspect` with `--@krit//:fir=false` it has
-none, so the resolver knows only the declarations of those `.kt` files:
-a call into a Java class or a library type resolves to null. An action with
+comes from that compile. In `krit_aspect` and `krit_test` the compile has
+the target's compile classpath, its deps' header or ABI jars, as under Gradle,
+with or without FIR (`--@krit//:fir=false`, `type_aware = False`): the jars
+are then action inputs whenever custom rules are set, so a dependency's ABI
+change re-runs the custom-rule actions above it. `krit_project_report` spans
+targets with different classpaths and gives the compile none, so there a
+project-scope rule's resolver knows only the declarations of those `.kt`
+files: a call into a Java class or a library type resolves to null. An action with
 no `.kt` file (a Java-only or resource-only target, or only `.kts` files)
 skips custom rules and reports the built-in rules' findings.
 

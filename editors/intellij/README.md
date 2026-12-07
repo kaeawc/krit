@@ -62,5 +62,11 @@ opened and each time it is saved; while you type, the editor shows the faster so
 3. Leave `fir` at `auto`, or set it to `on` or `off`. `firLatencyBudgetSeconds` bounds one check; past it the
    source-only findings stay.
 
+In a Bazel workspace (`MODULE.bazel`, `WORKSPACE` or `WORKSPACE.bazel` at the root), the IDE shows one warning
+when `.krit/bazel-model/` is missing, cannot be read, or lists classpath jars that are gone (after `bazel clean` or a
+BUILD change). It names `bazel run @krit//:export_model -- //...`; `krit-lsp` never runs Bazel itself. A change to a
+`BUILD`, `BUILD.bazel`, `MODULE.bazel` or `.bazelrc` file, or to the model directory, re-reads the model and re-runs
+the check, and a warning appears again only when the problem changes.
+
 If FIR cannot compile a file, the IDE shows one message per session naming the main cause, such as an unresolved
 reference from a library missing from the model.

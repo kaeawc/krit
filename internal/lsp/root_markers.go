@@ -28,6 +28,10 @@ func (s *Server) registerRootMarkerWatchers() {
 	for _, name := range names {
 		watchers = append(watchers, FileSystemWatcher{GlobPattern: "**/" + name})
 	}
+	for _, name := range bazelWatchedNames {
+		watchers = append(watchers, FileSystemWatcher{GlobPattern: "**/" + name})
+	}
+	watchers = append(watchers, FileSystemWatcher{GlobPattern: bazelModelGlob})
 	jsonrpc.WriteMessage(s.writer, &s.mu, struct {
 		JSONRPC string             `json:"jsonrpc"`
 		ID      string             `json:"id"`
@@ -55,9 +59,13 @@ func (s *Server) handleDidChangeWatchedFiles(req *Request) {
 	}
 	markers := projectroot.MarkerNames()
 	dirs := map[string]bool{}
+	bazelChanged := false
 	for _, change := range params.Changes {
 		path := uriToPath(change.URI)
 		name := filepath.Base(path)
+		if isBazelModelInput(path) {
+			bazelChanged = true
+		}
 		if !slices.Contains(markers, name) {
 			continue
 		}
@@ -70,6 +78,9 @@ func (s *Server) handleDidChangeWatchedFiles(req *Request) {
 	if len(dirs) > 0 {
 		s.logInfo("didChangeWatchedFiles: root markers changed in %d directories", len(dirs))
 		s.rootsChanged(dirs)
+	}
+	if bazelChanged {
+		s.refreshBazelModel()
 	}
 }
 

@@ -13,23 +13,11 @@ import (
 	"github.com/kaeawc/krit/internal/oracle"
 )
 
-// ShardsEnv selects how the oracle and the FIR check compile: unset or "groups" compiles one unit per
-// settings group for --fir scans (#2130), "0" compiles the scanned source sets together and rechecks
-// only projects with a duplicate declaration between them, "merged" never rechecks, "isolate"
-// compiles every scanned source set on its own, and a number or "auto" shards the oracle by module.
+// ShardsEnv selects how the oracle and the FIR check compile: unset compiles the scanned source sets
+// together and rechecks only projects with a duplicate declaration between them, "merged" never
+// rechecks, "isolate" compiles every scanned source set on its own, and a number or "auto" shards
+// the oracle by module.
 const ShardsEnv = "KRIT_MODULE_SHARDS"
-
-// Setting returns the KRIT_MODULE_SHARDS value in effect: GroupsSetting when it is unset or empty.
-func Setting() string {
-	if v := os.Getenv(ShardsEnv); v != "" {
-		return v
-	}
-	return GroupsSetting
-}
-
-// GroupsByDefault reports whether settings-group shards are selected only because KRIT_MODULE_SHARDS
-// is unset or empty.
-func GroupsByDefault() bool { return os.Getenv(ShardsEnv) == "" }
 
 // MergedOnly reports whether KRIT_MODULE_SHARDS=merged turns source-set isolation off.
 func MergedOnly() bool { return os.Getenv(ShardsEnv) == "merged" }

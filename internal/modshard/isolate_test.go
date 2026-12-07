@@ -285,25 +285,3 @@ func TestIsolationUnitsSkipProjectsSharingASourceFile(t *testing.T) {
 		t.Fatalf("projects listing the same file keep their merged verdicts: %+v %v", kept, skipped)
 	}
 }
-
-// Settings-group shards are the default (#2130): unset or empty selects groups, and every explicit
-// value keeps its own meaning, so "0" still opts out to the whole-repository compile.
-func TestSettingDefaultsToGroups(t *testing.T) {
-	for _, tc := range []struct{ env, want string }{
-		{"", GroupsSetting},
-		{"groups", GroupsSetting},
-		{"0", "0"},
-		{"merged", "merged"},
-		{"isolate", "isolate"},
-		{"auto", "auto"},
-		{"4", "4"},
-	} {
-		t.Setenv(ShardsEnv, tc.env)
-		if got := Setting(); got != tc.want {
-			t.Errorf("KRIT_MODULE_SHARDS=%q: Setting() = %q; want %q", tc.env, got, tc.want)
-		}
-		if got, want := GroupsByDefault(), tc.env == ""; got != want {
-			t.Errorf("KRIT_MODULE_SHARDS=%q: GroupsByDefault() = %v; want %v", tc.env, got, want)
-		}
-	}
-}

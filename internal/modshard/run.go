@@ -147,7 +147,7 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		return res, nil
 	}
 	if len(stale) > 0 {
-		failed, workers, _, err := analyze(ctx, in, stale, keyOf)
+		failed, workers, _, err := analyze(ctx, in, stale, keyOf, requested)
 		if err != nil {
 			return res, err
 		}
@@ -426,7 +426,7 @@ func addResidualUnits(ctx context.Context, in Input, model *gradlemodel.Model, s
 	rkeys, rstale, rkeyOf, rrequested := keyUnits(in, residual, ident, parseCheckContext(in.CheckRequest))
 	logf("verbose: module oracle: %d residual source roots for %d uncovered files (%d to analyze)\n", len(residual), len(uncovered), len(rstale))
 	if len(rstale) > 0 {
-		failed, _, _, err := analyze(ctx, in, rstale, rkeyOf)
+		failed, _, _, err := analyze(ctx, in, rstale, rkeyOf, rrequested)
 		if err != nil {
 			return units, keys, nil, nil, err
 		}
@@ -459,7 +459,7 @@ func reportUncovered(logf func(string, ...any), files []string) {
 // analyze runs the stale units on worker JVMs. It returns how many units failed
 // and, as workerErr, the first worker JVM that exited abnormally (a unit can
 // also fail inside a JVM that finishes normally, such as a compiler exception).
-func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]string) (failed, workers int, workerErr, err error) {
+func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]string, requested map[string][]string) (failed, workers int, workerErr, err error) {
 	workers = in.Workers
 	if workers <= 0 {
 		workers = defaultWorkers()
@@ -487,6 +487,7 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 	var mu sync.Mutex
 	var firstErr error
 	noCheck := map[string]string{}
+	checkFailed := map[string]string{}
 	for i, group := range weightedShards(stale, threads) {
 		if len(group) == 0 {
 			continue
@@ -500,10 +501,11 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			reasons, err := runWorker(ctx, in, jvm, i, workers, threads[i], len(group), request, factsDir, checkPath)
+			reasons, failedReasons, err := runWorker(ctx, in, jvm, i, workers, threads[i], len(group), request, factsDir, checkPath)
 			mu.Lock()
 			defer mu.Unlock()
 			maps.Copy(noCheck, reasons)
+			maps.Copy(checkFailed, failedReasons)
 			if err != nil && firstErr == nil {
 				firstErr = err
 			}
@@ -516,13 +518,17 @@ func analyze(ctx context.Context, in Input, stale []Unit, keyOf map[string]strin
 	if firstErr != nil && in.Logf != nil {
 		in.Logf("verbose: module worker failed; its unfinished modules have no facts: %v\n", firstErr)
 	}
-	return storeUnits(in, stale, keyOf, factsDir, checkPath != "", noCheck), workers, firstErr, nil
+	if in.Logf != nil {
+		logNoCheck(in.Logf, stale, requested, noCheck, checkFailed)
+	}
+	return storeUnits(in, stale, keyOf, factsDir, checkPath != "", requested, noCheck, checkFailed), workers, firstErr, nil
 }
 
 // storeUnits moves the stale units' facts and check responses from factsDir into the cache, and
-// returns how many units have no facts. A unit asked for a check that has none gets the no-check
-// marker with the reason krit-fir gave in noCheck.
-func storeUnits(in Input, stale []Unit, keyOf map[string]string, factsDir string, withCheck bool, noCheck map[string]string) (failed int) {
+// returns how many units have no facts. A unit with requested files and no check gets the no-check
+// marker with the reason krit-fir gave in noCheck, unless krit-fir listed it in checkFailed: its check
+// crashed or its compile fell back, so it stays uncached and the next scan retries it.
+func storeUnits(in Input, stale []Unit, keyOf map[string]string, factsDir string, withCheck bool, requested map[string][]string, noCheck, checkFailed map[string]string) (failed int) {
 	for _, u := range stale {
 		src := filepath.Join(factsDir, factsFileName(u.Spec.ID))
 		dst := filepath.Join(in.CacheDir, keyOf[u.Spec.ID]+".json")
@@ -537,7 +543,7 @@ func storeUnits(in Input, stale []Unit, keyOf map[string]string, factsDir string
 			if err := os.Rename(checkSrc, checkDst); err != nil {
 				_ = copyFile(checkSrc, checkDst)
 			}
-		} else if withCheck {
+		} else if _, retry := checkFailed[u.Spec.ID]; withCheck && !retry && len(requested[u.Spec.ID]) > 0 {
 			writeNoCheck(in.CacheDir, keyOf[u.Spec.ID], noCheck[u.Spec.ID])
 		}
 	}
@@ -571,8 +577,9 @@ func writeRequest(dir string, shard int, group []Unit) (string, error) {
 
 // runWorker runs a krit-fir JVM over a request, compiling threads of the parallel concurrent modules. A JVM
 // that exits abnormally is an error; modules it did not finish simply have no facts file. noCheck maps
-// each module krit-fir analyzed without a check response to the reason it reported.
-func runWorker(ctx context.Context, in Input, jvm workerJVM, shard, parallel, threads, modules int, request, factsDir, checkPath string) (noCheck map[string]string, err error) {
+// each module krit-fir analyzed without a check response, for a reason that repeats, to that reason;
+// checkFailed maps each one whose check failed in a way a rerun may fix.
+func runWorker(ctx context.Context, in Input, jvm workerJVM, shard, parallel, threads, modules int, request, factsDir, checkPath string) (noCheck, checkFailed map[string]string, err error) {
 	args := []string{
 		"-Xms256m", "-Xmx" + strconv.Itoa(workerHeapMB(parallel, threads)) + "m", "-XX:+UseG1GC", "-XX:ParallelGCThreads=2", "-XX:ConcGCThreads=1",
 		"-XX:CICompilerCount=2", "-Djava.awt.headless=true",
@@ -592,7 +599,7 @@ func runWorker(ctx context.Context, in Input, jvm workerJVM, shard, parallel, th
 	began := time.Now()
 	runErr := cmd.Run()
 	jvmaot.FinalizeRecording(cmd.Args, runErr == nil)
-	noCheck = noCheckReasons(stderr.String())
+	noCheck, checkFailed = noCheckReasons(stderr.String(), "no-check"), noCheckReasons(stderr.String(), "check-failed")
 	if in.Logf != nil {
 		var moduleMS int
 		for _, line := range strings.Split(stderr.String(), "\n") {
@@ -601,23 +608,35 @@ func runWorker(ctx context.Context, in Input, jvm workerJVM, shard, parallel, th
 				moduleMS += ms
 			}
 		}
-		for _, id := range slices.Sorted(maps.Keys(noCheck)) {
-			in.Logf("verbose: module oracle: %s wrote no check response: %s\n", id, noCheck[id])
-		}
 		in.Logf("verbose: module worker %d: %d modules on %d threads, wall %s, module time %dms\n", shard, modules, threads, time.Since(began).Round(time.Millisecond), moduleMS)
 		_ = os.WriteFile(filepath.Join(in.CacheDir, "worker-"+strconv.Itoa(shard)+".log"), stderr.Bytes(), 0o644)
 	}
 	if runErr != nil {
-		return noCheck, fmt.Errorf("module worker %d: %w: %s", shard, runErr, tail(stderr.String(), 400))
+		return noCheck, checkFailed, fmt.Errorf("module worker %d: %w: %s", shard, runErr, tail(stderr.String(), 400))
 	}
-	return noCheck, nil
+	return noCheck, checkFailed, nil
 }
 
-// noCheckReasons reads krit-fir's `FACTS <id> no-check <reason>` lines from a worker's stderr.
-func noCheckReasons(stderr string) map[string]string {
+// logNoCheck logs each stale unit with requested files that has no check response; other units have none to answer.
+func logNoCheck(logf func(string, ...any), stale []Unit, requested map[string][]string, noCheck, checkFailed map[string]string) {
+	for _, u := range stale {
+		id := u.Spec.ID
+		if len(requested[id]) == 0 {
+			continue
+		}
+		if reason, ok := checkFailed[id]; ok {
+			logf("verbose: module oracle: %s check failed, retried on the next scan: %s\n", id, reason)
+		} else if reason, ok := noCheck[id]; ok {
+			logf("verbose: module oracle: %s wrote no check response: %s\n", id, reason)
+		}
+	}
+}
+
+// noCheckReasons reads krit-fir's `FACTS <id> <kind> <reason>` lines of one kind from a worker's stderr.
+func noCheckReasons(stderr, kind string) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.Split(stderr, "\n") {
-		if f := strings.SplitN(line, "\t", 4); len(f) == 4 && f[0] == "FACTS" && f[2] == "no-check" {
+		if f := strings.SplitN(line, "\t", 4); len(f) == 4 && f[0] == "FACTS" && f[2] == kind {
 			out[f[1]] = f[3]
 		}
 	}
@@ -694,7 +713,9 @@ func merge(in Input, units []Unit, keys []string) (map[string]bool, error) {
 		paths := make([]string, 0, len(facts.Files))
 		for p := range facts.Files {
 			sp := spell(p)
-			spelled[sp] = p
+			if prev, dup := spelled[sp]; !dup || prefersKey(p, prev, sp) {
+				spelled[sp] = p
+			}
 			paths = append(paths, sp)
 		}
 		sort.Strings(paths)
@@ -924,6 +945,15 @@ func ownSources(spec firchecks.ModuleSpec) []string {
 	return slices.Compact(files)
 }
 
+// prefersKey reports whether key p beats prev when both spell the path sp: the key already in the scan's
+// spelling wins, else the lexically smallest, so the merged body does not depend on map order.
+func prefersKey(p, prev, sp string) bool {
+	if (p == sp) != (prev == sp) {
+		return p == sp
+	}
+	return p < prev
+}
+
 // mergeCached is merge, skipped when the output already holds the merge of exactly these units: the
 // merged oracle is hundreds of MB, and an unchanged repository would otherwise rewrite it every run.
 // The marker records the output file's size and time, so an output replaced by anything else
@@ -932,6 +962,10 @@ func mergeCached(in Input, units []Unit, keys []string) (map[string]bool, error)
 	h := sha256.New()
 	for _, k := range keys {
 		fmt.Fprintf(h, "%d:%s;", len(k), k)
+	}
+	// The merge respells keys through the scan paths, so the same units merge differently under another spelling.
+	for _, sp := range scanSpellings(in.ScanPaths) {
+		fmt.Fprintf(h, "scan:%d:%s=%d:%s;", len(sp.abs), sp.abs, len(sp.resolved), sp.resolved)
 	}
 	id := hex.EncodeToString(h.Sum(nil))[:32]
 	markerPath, coveredPath := in.OutputPath+".merged", in.OutputPath+".covered"

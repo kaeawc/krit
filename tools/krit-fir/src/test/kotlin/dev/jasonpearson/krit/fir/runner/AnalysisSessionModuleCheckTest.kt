@@ -44,6 +44,7 @@ class AnalysisSessionModuleCheckTest {
         val facts = analyze(spec, request)
 
         assertNull(facts.noCheck)
+        assertTrue(!facts.retry)
         val check = assertNotNull(facts.check)
         assertEquals(1, check.succeeded, "$check")
     }
@@ -59,6 +60,7 @@ class AnalysisSessionModuleCheckTest {
         assertNull(facts.check)
         val reason = assertNotNull(facts.noCheck)
         assertTrue(reason.startsWith("none of the 1 requested files is among its 1 sources"), reason)
+        assertTrue(!facts.retry, "a reason that repeats for the same inputs is cached, not retried")
     }
 
     /** The check's spelling of a requested file names its facts; the module's own sources are canonical (#2284). */

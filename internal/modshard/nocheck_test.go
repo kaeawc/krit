@@ -17,6 +17,13 @@ import (
 // runs file beside it.
 func answeringWorker(t *testing.T, files map[string][]string, noCheck map[string]string) (java, runs string) {
 	t.Helper()
+	return answeringWorkerKind(t, files, noCheck, "no-check")
+}
+
+// answeringWorkerKind is answeringWorker with the FACTS line kind of the modules in noCheck: "no-check"
+// for a reason that repeats, "check-failed" for a fallback krit retries.
+func answeringWorkerKind(t *testing.T, files map[string][]string, noCheck map[string]string, kind string) (java, runs string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake worker is a shell script")
 	}
@@ -33,7 +40,7 @@ func answeringWorker(t *testing.T, files map[string][]string, noCheck map[string
 		data, _ := json.Marshal(facts)
 		name := strings.TrimSuffix(factsFileName(id), ".json")
 		if reason, ok := noCheck[id]; ok {
-			fmt.Fprintf(&script, "printf 'FACTS\\t%s\\tno-check\\t%s\\n' >&2\n", id, reason)
+			fmt.Fprintf(&script, "printf 'FACTS\\t%s\\t%s\\t%s\\n' >&2\n", id, kind, reason)
 		} else {
 			script.WriteString("printf '%s' '{\"succeeded\":1,\"findings\":[],\"rules\":[\"R\"],\"errorFiles\":{}}' > \"$dir/" + name + ".check.json\"\n")
 		}
@@ -166,5 +173,73 @@ func TestRunThroughASymlinkCoversTheCanonicallyKeyedFacts(t *testing.T) {
 	direct, directFiles := scan(resolvedRoot)
 	if !direct.Applied || direct.Units != 2 || direct.Uncovered != 0 || len(directFiles) != 2 {
 		t.Fatalf("canonical scan = %+v", direct)
+	}
+}
+
+// A shared compile that fell back to the oracle alone may succeed on a rerun, so the unit gets no
+// marker and the next scan analyzes it again (#2285).
+func TestRunDoesNotCacheAUnitWhoseCheckFailed(t *testing.T) {
+	t.Setenv("KRIT_WORKER_AOT", "0")
+	model, root := fixtureModel(t)
+	writeModel(t, root, model)
+	app := filepath.Join(root, "app", "src", "main", "kotlin", "A.kt")
+	java, runs := answeringWorkerKind(t, map[string][]string{":app:release": {app}},
+		map[string]string{":app:release": "its shared compile fell back to the oracle alone"}, "check-failed")
+	request, _ := json.Marshal(map[string]any{"id": 1, "files": []map[string]string{{"path": app}}, "rules": []string{"R"}})
+	cache := filepath.Join(t.TempDir(), "cache")
+	run := func() (Result, string) {
+		var log strings.Builder
+		res, err := Run(context.Background(), Input{
+			ScanPaths: []string{root}, JarPath: filepath.Join(root, "krit-fir.jar"), JavaPath: java, Workers: 1,
+			CacheDir: cache, OutputPath: filepath.Join(t.TempDir(), "types.json"),
+			Required: []string{app}, Only: []string{app}, CheckRequest: request,
+			Logf: func(format string, args ...any) { fmt.Fprintf(&log, format, args...) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, log.String()
+	}
+
+	_, log := run()
+	if want := ":app:release check failed, retried on the next scan"; !strings.Contains(log, want) {
+		t.Fatalf("log lacks %q:\n%s", want, log)
+	}
+	if markers, _ := filepath.Glob(filepath.Join(cache, "*"+noCheckSuffix)); len(markers) != 0 {
+		t.Fatalf("a failed check wrote markers %v", markers)
+	}
+	warm, _ := run()
+	if warm.AnalyzedUnits != 1 || workerRuns(t, runs) != 2 {
+		t.Fatalf("warm run = %+v after %d worker runs, want the unit analyzed again", warm, workerRuns(t, runs))
+	}
+}
+
+// Only a unit with requested files logs and caches a no-check answer; the others had no check to answer (#2285).
+func TestStoreUnitsMarksOnlyUnitsWithRequestedFiles(t *testing.T) {
+	cache, facts := t.TempDir(), t.TempDir()
+	units := []Unit{{}, {}, {}}
+	units[0].Spec.ID, units[1].Spec.ID, units[2].Spec.ID = ":a:main", ":b:main", ":c:main"
+	keyOf := map[string]string{":a:main": "ka", ":b:main": "kb", ":c:main": "kc"}
+	for id := range keyOf {
+		if err := os.WriteFile(filepath.Join(facts, factsFileName(id)), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requested := map[string][]string{":a:main": {"/a/A.kt"}, ":c:main": {"/c/C.kt"}}
+	noCheck := map[string]string{":a:main": "r", ":b:main": "r", ":c:main": "r"}
+	failed := map[string]string{":c:main": "f"}
+	if n := storeUnits(Input{CacheDir: cache}, units, keyOf, facts, true, requested, noCheck, failed); n != 0 {
+		t.Fatalf("%d units failed", n)
+	}
+	for key, want := range map[string]bool{"ka": true, "kb": false, "kc": false} {
+		if got := fileExists(filepath.Join(cache, key+noCheckSuffix)); got != want {
+			t.Errorf("marker for %s = %v, want %v", key, got, want)
+		}
+	}
+	var log strings.Builder
+	logNoCheck(func(f string, a ...any) { fmt.Fprintf(&log, f, a...) }, units, requested, noCheck, failed)
+	if got := log.String(); !strings.Contains(got, ":a:main wrote no check response") ||
+		strings.Contains(got, ":b:main") || !strings.Contains(got, ":c:main check failed") {
+		t.Fatalf("log = %q", got)
 	}
 }

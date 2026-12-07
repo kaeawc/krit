@@ -214,7 +214,7 @@ internal fun runModuleFacts(
         val name = module.id.replace(Regex("[^A-Za-z0-9._-]"), "_")
         // Compiler failures are not a closed set; one bad module must not stop the others.
         @Suppress("TooGenericExceptionCaught")
-        val (outcome, checked, noCheck) = try {
+        val (outcome, checked, noCheck, retry) = try {
             session.analyzeModuleFacts(module, check)
         } catch (e: Exception) {
             val reason = e.message?.lineSequence()?.firstOrNull()
@@ -222,7 +222,12 @@ internal fun runModuleFacts(
             return
         }
         if (checked != null) writeWhole(JavaFile(dir, "$name.check.json"), buildCheckResponse(checked))
-        if (noCheck != null) System.err.println("FACTS\t${module.id}\tno-check\t$noCheck")
+        // The FACTS lines on stderr are the protocol krit reads; this is not diagnostic logging.
+        @Suppress("PrintlnInProduction")
+        if (noCheck != null) {
+            val kind = if (retry) "check-failed" else "no-check"
+            System.err.println("FACTS\t${module.id}\t$kind\t$noCheck")
+        }
         val facts = dev.jasonpearson.krit.fir.oracle.OracleResponse.buildOneShot(outcome.result)
         writeWhole(JavaFile(dir, "$name.json"), facts)
         System.err.println("FACTS\t${module.id}\tok\t${(System.nanoTime() - started) / 1_000_000}")

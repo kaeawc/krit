@@ -1248,7 +1248,7 @@ class AnalysisSession(
 
     private fun sharesCompileContext(request: CheckRequest): Boolean = compileContextDifference(request) == null
 
-    /** The first compile setting [request] names that this session compiles differently, or null when it shares them. */
+    /** The first compile setting [request] names that this session compiles differently, or null if it shares them. */
     private fun compileContextDifference(request: CheckRequest): String? {
         fun sameFiles(requested: List<String>, own: List<String>) =
             requested.isEmpty() || requested.map { canonicalOrSelf(File(it)) } == own.map { canonicalOrSelf(File(it)) }
@@ -1257,7 +1257,8 @@ class AnalysisSession(
             !sameFiles(request.classpath, classpath) -> "classpath"
             request.jvmTarget.isNotEmpty() && request.jvmTarget != jvmTarget -> "JVM target"
             request.kotlinArgs.isNotEmpty() &&
-                KotlinCompilerSettings.parse(request.kotlinArgs).identity != kotlinSettings.identity -> "Kotlin settings"
+                KotlinCompilerSettings.parse(request.kotlinArgs).identity != kotlinSettings.identity ->
+                "Kotlin settings"
             request.compilerPluginClasspath.isNotEmpty() &&
                 request.compilerPlugins().identity != compilerPlugins.identity -> "compiler plugins"
             !sameFiles(request.friendPaths, friendPaths) -> "friend paths"
@@ -1273,7 +1274,8 @@ class AnalysisSession(
     internal fun riderCheckDeclined(checkRequest: CheckRequest): String? {
         val probe = CheckPlan(
             checkRequest.id, checkRequest.files, checkRequest.rules.toSet(), checkRequest.ruleConfigs,
-            checkRequest.testFiles, checkRequest.scanPaths, checkRequest.sdkLevels, module = null, ownedSources = emptySet(),
+            checkRequest.testFiles, checkRequest.scanPaths, checkRequest.sdkLevels,
+            module = null, ownedSources = emptySet(),
         )
         if (probe.compiled.isEmpty()) return "none of its ${checkRequest.files.size} requested files is compiled"
         return compileContextDifference(checkRequest)?.let { "the check request's $it differ from the module's" }
@@ -1479,7 +1481,8 @@ class AnalysisSession(
     fun analyzeModuleFacts(spec: ModuleSpec, check: ModuleCheckIndex? = null): ModuleFacts {
         val own = moduleSources(spec)
         if (own.isEmpty()) {
-            val empty = AnalyzeOutcome(AnalyzeResult.EMPTY, OracleResponse.CacheDepsView(emptyMap(), emptyMap(), emptyMap()))
+            val noDeps = OracleResponse.CacheDepsView(emptyMap(), emptyMap(), emptyMap())
+            val empty = AnalyzeOutcome(AnalyzeResult.EMPTY, noDeps)
             return ModuleFacts(empty, null, check?.let { "the module has no source files" })
         }
         // Dependencies without built output are compiled from source alongside the module, as context only.
@@ -1502,20 +1505,26 @@ class AnalysisSession(
             val narrowed = check?.let { moduleCheckRequest(it, own, spec.generatedSourceRoots) }
             val (outcome, checked) =
                 if (narrowed == null) session.analyzeFull(sources) to null else session.analyzeWithCheck(sources, narrowed)
+            val declined = narrowed?.takeIf { check != null && checked == null }?.let(session::riderCheckDeclined)
             val noCheck = when {
                 check == null || checked != null -> null
-                narrowed == null -> "none of the ${check.request.files.size} requested files is among its ${own.size} sources " +
-                    "(first: ${own.first()})"
-                else -> session.riderCheckDeclined(narrowed) ?: "its shared compile fell back to the oracle alone"
+                narrowed == null ->
+                    "none of the ${check.request.files.size} requested files is among its ${own.size} sources " +
+                        "(first: ${own.first()})"
+                else -> declined ?: "its shared compile fell back to the oracle alone"
             }
-            if (context.isEmpty()) return ModuleFacts(outcome, checked, noCheck)
+            // A fallback may not repeat, so krit retries it; the other reasons do repeat for the same key.
+            val retry = check != null && checked == null && narrowed != null && declined == null
+            if (context.isEmpty()) return ModuleFacts(outcome, checked, noCheck, retry)
             // Facts for context files belong to their own modules. The facts keep the spelling the compile was given,
             // a symlinked scan path's among them, while [own] is canonical (#2284).
             val ownSet = own.toSet()
             val ownFacts = outcome.copy(
-                result = outcome.result.copy(files = outcome.result.files.filterKeys { canonicalOrSelf(File(it)) in ownSet }),
+                result = outcome.result.copy(
+                    files = outcome.result.files.filterKeys { canonicalOrSelf(File(it)) in ownSet },
+                ),
             )
-            return ModuleFacts(ownFacts, checked, noCheck)
+            return ModuleFacts(ownFacts, checked, noCheck, retry)
         } finally {
             session.dispose()
         }
@@ -1523,9 +1532,15 @@ class AnalysisSession(
 
     /**
      * One module's [analyzeModuleFacts] answer: its oracle facts and its check response. [noCheck] says why a module
-     * asked to run a check has no response; null when it has one or none was asked for.
+     * asked to run a check has no response; null when it has one or none was asked for. [retry] marks a reason that
+     * a rerun may not repeat (a failed shared compile), so krit does not cache the module as unchecked.
      */
-    data class ModuleFacts(val outcome: AnalyzeOutcome, val check: BatchResult?, val noCheck: String? = null)
+    data class ModuleFacts(
+        val outcome: AnalyzeOutcome,
+        val check: BatchResult?,
+        val noCheck: String? = null,
+        val retry: Boolean = false,
+    )
 
     /**
      * A check request prepared for many modules: the requested files indexed by canonical path once, so
@@ -1541,7 +1556,11 @@ class AnalysisSession(
      * The index's request narrowed to the requested files that are among [sources], or null when none. The module's
      * [generatedRoots] and friends (set on its compile, not the request) replace the whole-repo request's (#2285).
      */
-    private fun moduleCheckRequest(index: ModuleCheckIndex, sources: List<String>, generatedRoots: List<String>): CheckRequest? {
+    private fun moduleCheckRequest(
+        index: ModuleCheckIndex,
+        sources: List<String>,
+        generatedRoots: List<String>,
+    ): CheckRequest? {
         val request = index.request
         val own = sources.mapNotNull { index.byCanonical[canonicalOrSelf(File(it))] }.distinctBy { it.path }
         if (own.isEmpty()) return null

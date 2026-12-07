@@ -354,7 +354,7 @@ func CheckSettingsGroups(ctx context.Context, in Input) ([]byte, []string, Split
 	// so it does not make the run incomplete.
 	var incomplete error
 	if len(stale) > 0 {
-		failed, _, workerErr, err := analyze(ctx, in, stale, keyOf)
+		failed, _, workerErr, err := analyze(ctx, in, stale, keyOf, requested)
 		if err != nil {
 			return nil, nil, split, err
 		}

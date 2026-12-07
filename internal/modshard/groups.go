@@ -6,6 +6,7 @@ package modshard
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -61,6 +62,11 @@ func groupShardUnits(units []Unit, model *gradlemodel.Model, check *checkContext
 		merged.Spec.ID = mergedUnitID
 		out = append(out, merged)
 	}
+	// A group unit compiles its members' context, its own files left out: the memory gate and the
+	// shard balancing count it (#2288).
+	for i := range out {
+		out[i].ContextFiles = contextFileCount(out[i])
+	}
 	logf("verbose: module oracle: settings groups: %d units, %d with their own settings and %d with the merged session's (%d source sets)\n",
 		len(out), len(ownGroups), len(out)-len(ownGroups), len(units))
 	return out, len(ownGroups), ""
@@ -68,6 +74,7 @@ func groupShardUnits(units []Unit, model *gradlemodel.Model, check *checkContext
 
 // groupShardPlan is groupShardUnits followed by the memory gate.
 func groupShardPlan(in Input, units []Unit, model *gradlemodel.Model, check *checkContext, logf func(string, ...any)) ([]Unit, int, string) {
+	addOutsideContext(units, model, slices.Sorted(maps.Keys(requiredFiles(in))), logf)
 	out, own, reason := groupShardUnits(units, model, check, logf)
 	if reason != "" {
 		return nil, 0, reason
@@ -143,8 +150,13 @@ func groupShardsFit(workers int, units []Unit, logf func(string, ...any)) (bool,
 
 // groupResiduals is a Groups run's residual units for the uncovered files: those no planned source set
 // owns, analyzed with the merged session's settings (check), which the default flow compiles them with.
+// The residual set passes the memory gate, sized by workers and its own unit count, with the context its
+// units inherit from the fallback template; reason says why groups does not apply when it does not fit.
 // A planned source set's file without facts is its group unit's failure, which the uncovered gate counts.
-func groupResiduals(model *gradlemodel.Model, planned, units []Unit, uncovered []string, check *checkContext) []Unit {
+func groupResiduals(model *gradlemodel.Model, planned, units []Unit, uncovered []string, check *checkContext, workers int, logf func(string, ...any)) (out []Unit, reason string) {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
 	var stray []string
 	for _, f := range uncovered {
 		if !ownedBy(planned, f) {
@@ -153,7 +165,49 @@ func groupResiduals(model *gradlemodel.Model, planned, units []Unit, uncovered [
 	}
 	residual := residualUnits(model, planned, stray, residualFallback(units))
 	withSettings(residual, check)
-	return residual
+	for i := range residual {
+		residual[i].ContextFiles = contextFileCount(residual[i])
+	}
+	plain := slices.Clone(residual)
+	// The merged compile also gives a file outside every project the other such files (#2288), within
+	// the context limit and the memory gate; else the residual units keep the template's context.
+	if withOutside(residual, outsideRoots(model, stray), logf) {
+		fits, why := groupShardsFit(workers, residual, logf)
+		if fits {
+			return residual, ""
+		}
+		logf("verbose: module oracle: residual units outside every model project compile without each other: %s\n", why)
+	}
+	if len(plain) == 0 {
+		return plain, ""
+	}
+	if fits, why := groupShardsFit(workers, plain, logf); !fits {
+		logf("verbose: module oracle: %d residual units do not fit, so groups does not apply: %s\n", len(plain), why)
+		return nil, fmt.Sprintf("%d residual units: %s", len(plain), why)
+	}
+	return plain, ""
+}
+
+// withOutside adds the outside roots to the context of the residual units outside every project, each
+// within the context limit, and reports whether it added any.
+func withOutside(residual []Unit, roots []string, logf func(string, ...any)) bool {
+	if len(roots) == 0 {
+		return false
+	}
+	count := rootCounter()
+	added := false
+	for i := range residual {
+		if !strings.HasPrefix(residual[i].Spec.ID, outsideResidualPrefix) {
+			continue
+		}
+		before := len(residual[i].Spec.ContextSourceRoots)
+		if !addContextRootsWithin(&residual[i], roots, count) {
+			logf("verbose: module oracle: the other sources outside every model project would take residual %s over the context limit\n", residual[i].Spec.ID)
+		} else if len(residual[i].Spec.ContextSourceRoots) > before {
+			added = true
+		}
+	}
+	return added
 }
 
 // ownedBy reports whether one of units compiles file as its own source.

@@ -440,3 +440,59 @@ func TestFirGroupShardsOutsideFilesSeeTheFallbackSources(t *testing.T) {
 		t.Fatalf("groups findings differ from the default flow's\ndefault:\n%s\ngroups:\n%s", strings.Join(want, "\n"), strings.Join(got, "\n"))
 	}
 }
+
+// A source set that depends on a project of an included build, which the Gradle model does not export
+// and nothing built, sees that project's sources in groups mode, as in the merged compile: here
+// :feature:main, a settings group of its own, calls kitName() of :parts:kit (#2288).
+func TestFirGroupShardsSeeAnUnexportedProjectsSources(t *testing.T) {
+	root := repoRoot(t)
+	jar := firchecks.FindFirJar([]string{root})
+	if jar == "" || !isExecutableJar(jar) {
+		t.Skip("krit-fir executable jar not found; run `cd tools/krit-fir && ./gradlew shadowJar`")
+	}
+	bin := buildVerdictKrit(t, root)
+	name := "feature/src/main/kotlin/feature/UseKit.kt"
+	project := writeGroupShardsProjectWith(t, map[string]string{
+		"parts/kit/src/main/kotlin/kit/Kit.kt": "package kit\n\nfun kitName(): String = \"x\"\n",
+		name:                                   "package feature\n\nimport kit.kitName\n\nfun kitLen(): Int = kitName()!!.length\n",
+	})
+	modelPath := filepath.Join(project, ".krit", "gradle-model", "root.json")
+	model, err := os.ReadFile(modelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	featureDeps := fmt.Sprintf(`"sourceDirs":[%q],"jvmTarget":"17","projectDeps":[":core"]`, filepath.Join(project, "feature", "src", "main", "kotlin"))
+	withKit := strings.Replace(string(model), featureDeps, strings.Replace(featureDeps, `[":core"]`, `[":core",":parts:kit"]`, 1), 1)
+	if withKit == string(model) {
+		t.Fatal("model: :feature:main not found")
+	}
+	if err := os.WriteFile(modelPath, []byte(withKit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gated := "verbose: FIR gated: " + filepath.Join(project, filepath.FromSlash(name))
+
+	want, def := runGroupShardsKrit(t, bin, jar, project, "")
+	if strings.Contains(def, gated) {
+		t.Fatalf("default flow gated %s; stderr:\n%s", name, def)
+	}
+	got, groups := runGroupShardsKrit(t, bin, jar, project, "groups")
+	for _, line := range []string{
+		"verbose: fir check: reusing the settings-group shards' check of ",
+		"verbose: module oracle: 1 source roots outside every model project as context of 1 units that depend on a project the model does not export: :feature:main",
+	} {
+		if !strings.Contains(groups, line) {
+			t.Fatalf("groups: missing %q; stderr:\n%s", line, groups)
+		}
+	}
+	if strings.Contains(groups, gated) {
+		t.Fatalf("groups gated %s; want it resolved against the unexported project's sources; stderr:\n%s", name, groups)
+	}
+	if !slices.ContainsFunc(got, func(l string) bool {
+		return strings.HasPrefix(l, name+":5:") && strings.Contains(l, " UnnecessaryNotNullOperator ")
+	}) {
+		t.Fatalf("groups: no UnnecessaryNotNullOperator at %s:5, which needs oracle facts:\n%s", name, strings.Join(got, "\n"))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("groups findings differ from the default flow's\ndefault:\n%s\ngroups:\n%s", strings.Join(want, "\n"), strings.Join(got, "\n"))
+	}
+}

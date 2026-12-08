@@ -2,13 +2,15 @@ package dev.jasonpearson.krit.fir.plugins
 
 import dev.jasonpearson.krit.fir.oracle.ExpressionPayload
 import dev.jasonpearson.krit.fir.oracle.FileOffsetTable
-import org.jetbrains.kotlin.psi.KtCallExpression
-import org.jetbrains.kotlin.psi.KtFile
-import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
+import org.junit.jupiter.api.Test
 
 class FirOracleResolverTest {
 
@@ -146,7 +148,7 @@ class FirOracleResolverTest {
         val parsed = KtFileParser.parse(source, pathHint = "/tmp/Source.kt")
         parsed.use {
             var ref: org.jetbrains.kotlin.psi.KtNameReferenceExpression? = null
-            parsed.ktFile.accept(object : org.jetbrains.kotlin.psi.KtTreeVisitorVoid() {
+            parsed.ktFile.accept(object : KtTreeVisitorVoid() {
                 override fun visitReferenceExpression(expression: org.jetbrains.kotlin.psi.KtReferenceExpression) {
                     super.visitReferenceExpression(expression)
                     if (
@@ -170,6 +172,76 @@ class FirOracleResolverTest {
             )
             val resolver = FirOracleResolver(expressions, table)
             assertEquals("kotlin.String", resolver.expressionType(nameRef))
+        }
+    }
+
+    @Test
+    fun expressionTypeOfReceiverDiffersFromQualifiedExpressionSharingItsStart() {
+        // `profile.id` and its receiver `profile` start at the same line:col; the oracle files the later one by range.
+        val source = "package x\n\nfun caller(profile: Profile) {\n    profile.id\n}\n"
+        val table = FileOffsetTable(source)
+        val parsed = KtFileParser.parse(source, pathHint = "/tmp/Source.kt")
+        parsed.use {
+            var qualified: KtDotQualifiedExpression? = null
+            parsed.ktFile.accept(object : KtTreeVisitorVoid() {
+                override fun visitDotQualifiedExpression(expression: KtDotQualifiedExpression) {
+                    super.visitDotQualifiedExpression(expression)
+                    if (qualified == null) qualified = expression
+                }
+            })
+            val whole = qualified ?: error("source has no qualified expression: $source")
+            val receiver = whole.receiverExpression
+            val (line, col) = table.lineColAt(whole.textRange.startOffset)
+            val key = "$line:$col"
+            val receiverEnd = table.byteOffsetAt(receiver.textRange.endOffset)
+            val wholeEnd = table.byteOffsetAt(whole.textRange.endOffset)
+            val start = table.byteOffsetAt(whole.textRange.startOffset)
+            val expressions = mapOf(
+                key to ExpressionPayload(type = "x.Profile", startByte = start, endByte = receiverEnd),
+                "$key@$wholeEnd" to ExpressionPayload(type = "kotlin.String", startByte = start, endByte = wholeEnd),
+            )
+            val resolver = FirOracleResolver(expressions, table)
+            assertEquals("x.Profile", resolver.expressionType(receiver))
+            assertEquals("kotlin.String", resolver.expressionType(whole))
+        }
+    }
+
+    @Test
+    fun expressionTypeMatchesByStartOnlyForAnEntryWithoutAnEnd() {
+        val source = "package x\n\nfun caller() {\n    target()\n}\n"
+        val table = FileOffsetTable(source)
+        val expressions = mapOf(
+            "4:5" to ExpressionPayload(type = "kotlin.String", callTargetResolved = true),
+        )
+        val (parsed, call) = parseSourceAndFirstCall(source)
+        parsed.use {
+            assertEquals("kotlin.String", FirOracleResolver(expressions, table).expressionType(call))
+        }
+    }
+
+    @Test
+    fun expressionTypeIgnoresAnEntryWhoseEndDiffersFromTheNode() {
+        // Only `profile.id` is recorded; its receiver `profile` shares the start but not the end.
+        val source = "package x\n\nfun caller(profile: Profile) {\n    profile.id\n}\n"
+        val table = FileOffsetTable(source)
+        val parsed = KtFileParser.parse(source, pathHint = "/tmp/Source.kt")
+        parsed.use {
+            var qualified: KtDotQualifiedExpression? = null
+            parsed.ktFile.accept(object : KtTreeVisitorVoid() {
+                override fun visitDotQualifiedExpression(expression: KtDotQualifiedExpression) {
+                    super.visitDotQualifiedExpression(expression)
+                    if (qualified == null) qualified = expression
+                }
+            })
+            val whole = qualified ?: error("source has no qualified expression: $source")
+            val (line, col) = table.lineColAt(whole.textRange.startOffset)
+            val start = table.byteOffsetAt(whole.textRange.startOffset)
+            val end = table.byteOffsetAt(whole.textRange.endOffset)
+            val payload = ExpressionPayload(type = "kotlin.String", startByte = start, endByte = end)
+            val expressions = mapOf("$line:$col" to payload)
+            val resolver = FirOracleResolver(expressions, table)
+            assertEquals(null, resolver.expressionType(whole.receiverExpression))
+            assertEquals("kotlin.String", resolver.expressionType(whole))
         }
     }
 
@@ -225,7 +297,7 @@ class FirOracleResolverTest {
 
     private fun firstCallExpression(ktFile: KtFile): KtCallExpression? {
         var found: KtCallExpression? = null
-        ktFile.accept(object : org.jetbrains.kotlin.psi.KtTreeVisitorVoid() {
+        ktFile.accept(object : KtTreeVisitorVoid() {
             override fun visitCallExpression(expression: KtCallExpression) {
                 if (found == null) found = expression
             }
@@ -235,7 +307,7 @@ class FirOracleResolverTest {
 
     private fun firstLambdaExpression(ktFile: KtFile): org.jetbrains.kotlin.psi.KtLambdaExpression? {
         var found: org.jetbrains.kotlin.psi.KtLambdaExpression? = null
-        ktFile.accept(object : org.jetbrains.kotlin.psi.KtTreeVisitorVoid() {
+        ktFile.accept(object : KtTreeVisitorVoid() {
             override fun visitLambdaExpression(expression: org.jetbrains.kotlin.psi.KtLambdaExpression) {
                 if (found == null) found = expression
             }

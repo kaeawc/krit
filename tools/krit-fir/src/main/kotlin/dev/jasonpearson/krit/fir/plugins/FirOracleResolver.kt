@@ -3,6 +3,7 @@ package dev.jasonpearson.krit.fir.plugins
 import dev.jasonpearson.krit.api.Resolver
 import dev.jasonpearson.krit.fir.oracle.ExpressionPayload
 import dev.jasonpearson.krit.fir.oracle.FileOffsetTable
+import dev.jasonpearson.krit.fir.oracle.rangeKey
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
@@ -67,7 +68,21 @@ internal class FirOracleResolver(
         // resolver contract.
         val range = expression.textRange ?: return null
         val (line, col) = offsets.lineColAt(range.startOffset)
-        return expressionsByKey["$line:$col"]?.type?.takeIf { it.isNotBlank() }
+        val key = "$line:$col"
+        val endByte = offsets.byteOffsetAt(range.endOffset)
+        return expressionAt(key, endByte)?.type?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Picks the payload that spans exactly the node. A receiver and its qualified expression share a start, so
+     * the oracle files the later one under [rangeKey]. An entry with a recorded end that differs from the node's
+     * belongs to another expression and is not this node's type; only a legacy entry without an end matches by
+     * start alone.
+     */
+    private fun expressionAt(key: String, endByte: Int): ExpressionPayload? {
+        val plain = expressionsByKey[key]
+        if (plain != null && (plain.endByte == 0 || plain.endByte == endByte)) return plain
+        return expressionsByKey[rangeKey(key, endByte)]
     }
 
     private fun lookupCall(call: KtCallExpression): ExpressionPayload? {

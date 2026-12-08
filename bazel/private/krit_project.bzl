@@ -26,15 +26,19 @@ target cycles itself.
 
 The action is Go-only (no JVM) unless it loads Kotlin custom rules, and
 cacheable: Bazel re-runs it when one of the collected sources, manifests,
-resources, the config, a custom rule jar or the targets' deps change.
+resources, the config, a custom rule jar or the targets' deps change. With
+custom rules it also gets a krit model (--gradle-model) with each target as
+its own project and its deps' header jars as its classpath, so a
+NEEDS_RESOLVER rule resolves a dependency's types.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_java//java/common:java_common.bzl", "java_common")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
-load(":android.bzl", "resource_dirs_build_file", "sdk_level_args")
+load(":android.bzl", "krit_android_sdk_aspect", "resource_dirs_build_file", "sdk_level_args")
 load(":custom_rules.bzl", "custom_rule_jars", "custom_rule_jars_arg")
-load(":model.bzl", "build_file", "krit_exports_aspect", "module_graph_edges", "module_graph_json", "module_graph_project", "project_labels")
+load(":kotlin.bzl", "KT_TOOLCHAIN")
+load(":model.bzl", "build_file", "krit_exports_aspect", "krit_projects_model_json", "label_name", "module_graph_edges", "module_graph_json", "module_graph_project", "project_labels", "render_source_set", "target_model_parts")
 load(":toolchain.bzl", "KRIT_TOOLCHAIN_TYPE")
 
 _SOURCE_EXTENSIONS = ["kt", "kts", "java"]
@@ -46,13 +50,14 @@ _KritProjectSourcesInfo = provider(
         "manifests": "depset of File",
         "resources": "depset of File",
         "projects": "depset of string: one krit model project (JSON) per main-repository JVM target",
+        "models": "depset of struct(parts, srcs, project_deps): what each main-repository JVM target compiles with, rendered only when custom rules load",
     },
 )
 
 _DEP_ATTRS = ["deps", "exports", "runtime_deps", "associates", "srcs"]
 
 def _project_sources_aspect_impl(target, ctx):
-    srcs, manifests, resources, projects = [], [], [], []
+    srcs, manifests, resources, projects, models = [], [], [], [], []
 
     # Only the main repository's own sources: external repositories are
     # dependencies, not part of the project.
@@ -71,13 +76,24 @@ def _project_sources_aspect_impl(target, ctx):
         # the target (module_graph_edges); exports alone are the targets a
         # dependent compiles against through this one.
         if JavaInfo in target:
+            edges = module_graph_edges(target, ctx.rule.attr)
             projects = [module_graph_project(
                 target.label,
                 testonly = getattr(ctx.rule.attr, "testonly", False),
                 srcs = srcs,
-                project_deps = module_graph_edges(target, ctx.rule.attr),
+                project_deps = edges,
                 exports = project_labels(ctx.rule.attr, ["exports"]),
                 build_file = build_file(ctx),
+            )]
+
+        # The compile classpath of a target with sources krit scans, for
+        # custom rules (#2302). One with none compiles nothing in the action.
+        if JavaInfo in target and srcs:
+            srcjars = [f for f in getattr(ctx.rule.files, "srcs", []) if f.extension == "srcjar"]
+            models = [struct(
+                parts = target_model_parts(ctx, target, srcjars = srcjars),
+                srcs = tuple([f.path for f in srcs]),
+                project_deps = tuple(edges),
             )]
     deps = []
     for attr in _DEP_ATTRS:
@@ -89,14 +105,49 @@ def _project_sources_aspect_impl(target, ctx):
         manifests = depset(manifests, transitive = [d.manifests for d in deps]),
         resources = depset(resources, transitive = [d.resources for d in deps]),
         projects = depset(projects, transitive = [d.projects for d in deps]),
+        models = depset(models, transitive = [d.models for d in deps]),
     )]
 
 _project_sources_aspect = aspect(
     implementation = _project_sources_aspect_impl,
     attr_aspects = _DEP_ATTRS,
-    requires = [krit_exports_aspect],
+    toolchains = [KT_TOOLCHAIN],
+    requires = [krit_android_sdk_aspect, krit_exports_aspect],
     doc = "Collects the main-repository sources, manifests and resources of a target and its dependencies.",
 )
+
+def _exec_path(f):
+    return f.path
+
+def _custom_rules_model(models):
+    """The krit model of the targets with sources, for --gradle-model: one project and source set each.
+
+    It is the shape krit-gradle-plugin exports, so krit gives custom rules
+    the compile classpath of the target a file belongs to, as under Gradle.
+    Every project's dir is ".": krit drops a project whose dir is missing,
+    and an action's sandbox has a package's directory only when one of the
+    action's inputs is in it.
+
+    Returns:
+      struct(json, inputs): the model file's text and a depset of the files
+      it names.
+    """
+    projects, inputs = [], []
+    for model in models:
+        rendered = render_source_set(model.parts, _exec_path)
+        source_set = dict(rendered.source_set)
+        source_set["sourceFiles"] = sorted(model.srcs)
+        source_set["projectDeps"] = list(model.project_deps)
+        projects.append({
+            "path": label_name(model.parts.label),
+            "dir": ".",
+            "sourceSets": [source_set],
+        })
+        inputs.append(rendered.inputs)
+    return struct(
+        json = krit_projects_model_json(projects),
+        inputs = depset(transitive = inputs),
+    )
 
 _VALIDATE = """\
 set -euo pipefail
@@ -201,6 +252,17 @@ def _krit_project_report_impl(ctx):
         env["JAVA_HOME"] = runtime.java_home
         inputs.append(fir_jar)
         transitive.append(runtime.files)
+
+        # Each target's compile classpath (its deps' header jars), so a
+        # NEEDS_RESOLVER rule resolves a dependency's types (#2302).
+        models = depset(transitive = [i.models for i in infos]).to_list()
+        if models:
+            classpath = _custom_rules_model(models)
+            gradle_model = ctx.actions.declare_file(ctx.label.name + ".krit-project/model/model.json")
+            ctx.actions.write(output = gradle_model, content = classpath.json)
+            args.add("--gradle-model", gradle_model.dirname)
+            inputs.append(gradle_model)
+            transitive.append(classpath.inputs)
     args.add("--")
     args.add_all(scan)
 

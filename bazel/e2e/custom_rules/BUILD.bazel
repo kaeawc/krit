@@ -6,7 +6,8 @@ load(":custom_rules_report_test.bzl", "custom_rules_report_test", "with_custom_r
 
 # Three Kotlin custom rules built against krit-rule-api from Maven Central:
 # e2e.NoFixme (file scope), e2e.UnusedMarker (NEEDS_CROSS_FILE, project
-# scope) and e2e.PingType (NEEDS_RESOLVER). krit_rules_library writes the
+# scope), e2e.PingType (NEEDS_RESOLVER) and e2e.CrossPingType (NEEDS_CROSS_FILE
+# and NEEDS_RESOLVER, project scope). krit_rules_library writes the
 # manifest attributes and the META-INF/services file. krit-fir provides
 # krit-rule-api, the Kotlin stdlib and the compiler's PSI at run time, so
 # only this jar loads.
@@ -19,6 +20,7 @@ krit_rules_library(
         "e2e.rules.NoFixmeRule",
         "e2e.rules.UnusedMarkerRule",
         "e2e.rules.PingTypeRule",
+        "e2e.rules.CrossPingTypeRule",
     ],
     vendor_id = "e2e",
     deps = [
@@ -247,4 +249,38 @@ sh_test(
     srcs = ["custom_rules_empty_project_report_test.sh"],
     args = ["$(rootpaths :empty_project_report_files)"],
     data = [":empty_project_report_files"],
+)
+
+# A project-scope resolver rule resolves a dependency's type from the target's
+# own classpath. Beacon.kt is a genrule output, so the report does not scan
+# it: crossPing() resolves only through :reach_api's header jar.
+genrule(
+    name = "reach_api_src",
+    outs = ["reach/api/Beacon.kt"],
+    cmd = "printf 'package e2e.reach.api\\n\\nclass Beacon {\\n    fun crossPing(): Int = 1\\n}\\n' > $@",
+)
+
+kt_jvm_library(
+    name = "reach_api",
+    srcs = [":reach_api_src"],
+)
+
+kt_jvm_library(
+    name = "reach_use",
+    srcs = ["reach/use/Reacher.kt"],
+    deps = [":reach_api"],
+)
+
+krit_project_report(
+    name = "reach_project_report",
+    custom_rules = [":rules"],
+    fail_on_findings = "false",
+    deps = [":reach_use"],
+)
+
+sh_test(
+    name = "custom_rules_project_report_resolver_test",
+    srcs = ["custom_rules_project_report_resolver_test.sh"],
+    args = ["$(rootpaths :reach_project_report)"],
+    data = [":reach_project_report"],
 )

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -322,12 +321,16 @@ func refuseRename(idx *oracle.Index, fs *renameFiles, candidates []*oracle.DeclL
 	return refuseOverrideFamily(fs, candidates, name)
 }
 
-// refuseOverrideFamily returns an error when a candidate is in an override
-// family, whose other members a rename would leave unchanged.
+// refuseOverrideFamily returns an error when a candidate has no indexed
+// declaration, so its declaration and other uses cannot be found, or is in an
+// override family, whose other members a rename would leave unchanged.
 func refuseOverrideFamily(fs *renameFiles, candidates []*oracle.DeclLocation, name string) error {
 	for _, decl := range candidates {
-		if decl == nil || decl.File == "" {
+		if decl == nil {
 			continue
+		}
+		if decl.File == "" {
+			return fmt.Errorf("cannot rename %s: its declaration is not indexed; krit renames top-level functions only within the current file", name)
 		}
 		if rf, err := fs.get(decl.File); err == nil && rf.inOverrideFamily(decl, name) {
 			return fmt.Errorf("cannot rename %s: it is part of an override family (open, abstract, interface or override member); krit does not rename overrides yet", name)
@@ -525,6 +528,9 @@ func (rf *renameFile) inOverrideFamily(decl *oracle.DeclLocation, name string) b
 			}
 		}
 		for p, ok := rf.file.FlatParent(d.node); ok; p, ok = rf.file.FlatParent(p) {
+			if rf.file.FlatType(p) == "object_declaration" || rf.file.FlatType(p) == "companion_object" {
+				break
+			}
 			if rf.file.FlatType(p) == "class_declaration" {
 				if rf.file.FlatHasChildOfType(p, "interface") {
 					return true
@@ -619,13 +625,12 @@ func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, n
 		return nil, nil
 	}
 	for _, decl := range decls {
-		rf, start, end, err := fs.declarationEdit(idx, decl, name)
+		rf, start, end, err := fs.declarationEdit(decl, name)
 		if err != nil {
 			return nil, err
 		}
 		add(rf, start, end)
 	}
-	addImportEdits(fs, decls, changes, add)
 	for path, rf := range fs.files {
 		edits := changes[rf.uri]
 		if err := rf.verifyEdits(edits, name); err != nil {
@@ -639,55 +644,13 @@ func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, n
 	return changes, nil
 }
 
-// addImportEdits edits the name in each `import <fqn>` of a declaration with no
-// recorded file, such as a top-level function, in the files already edited.
-func addImportEdits(fs *renameFiles, decls []*oracle.DeclLocation, changes map[string][]TextEdit, add func(*renameFile, int, int)) {
-	for _, decl := range decls {
-		if decl.File != "" {
-			continue
-		}
-		pattern := regexp.MustCompile(`(?m)^[ \t]*import[ \t]+` + regexp.QuoteMeta(decl.FQN) + `([ \t;]|$)`)
-		for _, rf := range fs.files {
-			if len(changes[rf.uri]) == 0 {
-				continue
-			}
-			for _, m := range pattern.FindAllIndex(rf.file.Content, -1) {
-				end := m[0] + strings.Index(string(rf.file.Content[m[0]:m[1]]), decl.FQN) + len(decl.FQN)
-				add(rf, end-len(simpleNameOf(decl.FQN)), end)
-			}
-		}
-	}
-}
-
 // declarationEdit returns the file and span of the name in decl's declaration.
-// When the index records no file for decl, as for a top-level function, it
-// searches the files the index knows and refuses unless exactly one declares
-// decl, so no rename edits only the calls.
-func (fs *renameFiles) declarationEdit(idx *oracle.Index, decl *oracle.DeclLocation, name string) (*renameFile, int, int, error) {
-	if decl.File != "" {
-		rf, start, end, err := fs.referenceSpan(decl, oracle.ReferenceLocation{FQN: decl.FQN, File: decl.File, IsDeclaration: true}, name)
-		if err != nil {
-			err = fmt.Errorf("cannot rename %q: %s: the declaration: %w", name, decl.File, err)
-		}
-		return rf, start, end, err
+func (fs *renameFiles) declarationEdit(decl *oracle.DeclLocation, name string) (*renameFile, int, int, error) {
+	rf, start, end, err := fs.referenceSpan(decl, oracle.ReferenceLocation{FQN: decl.FQN, File: decl.File, IsDeclaration: true}, name)
+	if err != nil {
+		err = fmt.Errorf("cannot rename %q: %s: the declaration: %w", name, decl.File, err)
 	}
-	var found *renameFile
-	var span [2]int
-	n := 0
-	for _, path := range idx.Files() {
-		rf, err := fs.get(path)
-		if err != nil {
-			continue
-		}
-		if start, end, err := rf.declarationSpan(decl, name); err == nil {
-			found, span = rf, [2]int{start, end}
-			n++
-		}
-	}
-	if n != 1 {
-		return nil, 0, 0, fmt.Errorf("cannot rename %s: its declaration is not indexed", name)
-	}
-	return found, span[0], span[1], nil
+	return rf, start, end, err
 }
 
 // replacement returns newName, backticked when the identifier at start is.

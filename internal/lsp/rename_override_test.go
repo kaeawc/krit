@@ -71,32 +71,40 @@ func TestRenameFinalMemberStillRenamesAcrossFiles(t *testing.T) {
 	}
 }
 
-func TestRenameTopLevelFunctionEditsDeclarationAndCalls(t *testing.T) {
-	src := "package com.shop\n\nfun load() {}\n"
-	useSrc := "package com.app\n\nimport com.shop.load\n\nfun use() = load()\n"
-	server, repo, use := overrideFixture(t, src, useSrc, "", "com.shop.load")
-	edit := runRename(t, server, pathToURI(use), useSrc, cursorAt(t, useSrc, "load()", 0), "fetch")
-	if got, want := applyEdits(t, src, edit.Changes[pathToURI(repo)]), strings.Replace(src, "load", "fetch", 1); got != want {
-		t.Fatalf("renamed declaration = %q, want %q", got, want)
+// A top-level function has no indexed declaration, so no file of the workspace
+// is edited: an import-only file, an alias, an extension overload in an
+// unindexed file, or CRLF text would otherwise be left uncompilable.
+func TestRenameTopLevelFunctionRefusesWithoutWorkspaceEdits(t *testing.T) {
+	cases := map[string]struct{ decl, use string }{
+		"declared":           {"package com.shop\n\nfun load() {}\n", "package com.app\n\nimport com.shop.load\n\nfun use() = load()\n"},
+		"callable reference": {"package com.shop\n\nfun load() {}\n", "package com.app\n\nimport com.shop.load\n\nval f = ::load\nfun use() = load()\n"},
+		"aliased import":     {"package com.shop\n\nfun load() {}\n", "package com.app\n\nimport com.shop.load\nimport com.shop.load as l\n\nfun use() = load()\n"},
+		"extension overload": {"package com.shop\n\nfun load() {}\nfun Int.load() {}\n", "package com.app\n\nimport com.shop.load\n\nfun use() = load() + 1.load()\n"},
+		"crlf":               {"package com.shop\r\n\r\nfun load() {}\r\n", "package com.app\r\n\r\nimport com.shop.load\r\n\r\nfun use() = load()\r\n"},
 	}
-	if len(edit.Changes[pathToURI(use)]) != 2 {
-		t.Fatalf("want the import and call edited, got %+v", edit.Changes)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			server, _, use := overrideFixture(t, c.decl, c.use, "", "com.shop.load")
+			rpcErr := renameError(t, server, pathToURI(use), c.use, cursorAt(t, c.use, "load()", 0), "fetch")
+			if rpcErr == nil || !strings.Contains(rpcErr.Message, "cannot rename load: its declaration is not indexed; krit renames top-level functions only within the current file") {
+				t.Fatalf("want the not-indexed refusal, got %+v", rpcErr)
+			}
+		})
 	}
 }
 
-// A declaration the files do not show once is never skipped while its calls are
-// edited.
-func TestRenameTopLevelFunctionRefusesWhenDeclarationNotFound(t *testing.T) {
-	useSrc := "package com.app\n\nimport com.shop.load\n\nfun use() = load()\n"
-	for name, src := range map[string]string{
-		"missing":    "package com.shop\n\nfun other() {}\n",
-		"overloaded": "package com.shop\n\nfun load() {}\nfun load(id: Int) {}\n",
+// Members of an object nested in an interface are final, so they rename.
+func TestRenameFinalMemberOfObjectInInterfaceRenames(t *testing.T) {
+	for name, c := range map[string]struct{ src, owner string }{
+		"object":    {"package com.shop\n\ninterface Repository {\n  object Impl {\n    fun load() {}\n  }\n}\n", "com.shop.Repository.Impl"},
+		"companion": {"package com.shop\n\ninterface Repository {\n  companion object {\n    fun load() {}\n  }\n}\n", "com.shop.Repository.Companion"},
 	} {
+		src := c.src
 		t.Run(name, func(t *testing.T) {
-			server, _, use := overrideFixture(t, src, useSrc, "", "com.shop.load")
-			rpcErr := renameError(t, server, pathToURI(use), useSrc, cursorAt(t, useSrc, "load()", 0), "fetch")
-			if rpcErr == nil || !strings.Contains(rpcErr.Message, "cannot rename load: its declaration is not indexed") {
-				t.Fatalf("want the not-indexed refusal, got %+v", rpcErr)
+			server, repo, use := overrideFixture(t, src, overrideUseSrc, c.owner, c.owner+".load")
+			edit := runRename(t, server, pathToURI(use), overrideUseSrc, cursorAt(t, overrideUseSrc, "load()", 0), "fetch")
+			if got, want := applyEdits(t, src, edit.Changes[pathToURI(repo)]), strings.Replace(src, "load", "fetch", 1); got != want {
+				t.Fatalf("renamed declaration = %q, want %q", got, want)
 			}
 		})
 	}

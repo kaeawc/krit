@@ -126,27 +126,39 @@ type calleeCandidate struct {
 	callStart, callEnd int
 }
 
-// renameFile is a file a workspace rename edits, with its calls indexed by the
-// byte offsets where the call expression and its callee start.
+// renameFile is a file a workspace rename edits, with its calls and callable
+// references indexed by the byte offsets where the expression and its name
+// start.
 type renameFile struct {
 	uri        string
 	file       *scanner.File
 	calls      map[int][]calleeCandidate
 	callees    map[int][]calleeCandidate
+	refs       map[int][]calleeCandidate
+	refNames   map[int][]calleeCandidate
 	lineStarts []int
 }
 
 func newRenameFile(uri string, file *scanner.File) *renameFile {
-	rf := &renameFile{uri: uri, file: file, calls: map[int][]calleeCandidate{}, callees: map[int][]calleeCandidate{}, lineStarts: []int{0}}
+	rf := &renameFile{
+		uri: uri, file: file,
+		calls: map[int][]calleeCandidate{}, callees: map[int][]calleeCandidate{},
+		refs: map[int][]calleeCandidate{}, refNames: map[int][]calleeCandidate{},
+		lineStarts: []int{0},
+	}
 	file.FlatWalkAllNodes(0, func(idx uint32) {
+		byStart, byName := rf.calls, rf.callees
 		ident := calleeIdentifier(file, idx)
 		if ident == 0 {
-			return
+			if ident = callableRefIdentifier(file, idx); ident == 0 {
+				return
+			}
+			byStart, byName = rf.refs, rf.refNames
 		}
 		start := int(file.FlatStartByte(idx))
 		c := calleeCandidate{ident: ident, callStart: start, callEnd: int(file.FlatEndByte(idx))}
-		rf.calls[start] = append(rf.calls[start], c)
-		rf.callees[int(file.FlatStartByte(ident))] = append(rf.callees[int(file.FlatStartByte(ident))], c)
+		byStart[start] = append(byStart[start], c)
+		byName[int(file.FlatStartByte(ident))] = append(byName[int(file.FlatStartByte(ident))], c)
 	})
 	for i, b := range file.Content {
 		if b == '\n' {
@@ -251,6 +263,32 @@ func calleeIdentifier(file *scanner.File, idx uint32) uint32 {
 	return 0
 }
 
+// callableRefIdentifier returns the identifier a callable reference names:
+// `load` in `::load`, `Int::load` and `1::load`. It returns 0 for any other
+// node, and for `::class`.
+func callableRefIdentifier(file *scanner.File, idx uint32) uint32 {
+	switch file.FlatType(idx) {
+	case "callable_reference":
+		if ident, ok := file.FlatFindChild(idx, "simple_identifier"); ok {
+			return ident
+		}
+	case "navigation_expression":
+		// A bound reference `1::load` is a navigation whose suffix starts with `::`.
+		n := file.FlatNamedChildCount(idx)
+		if n == 0 {
+			return 0
+		}
+		suffix := file.FlatNamedChild(idx, n-1)
+		if file.FlatType(suffix) != "navigation_suffix" || !file.FlatHasChildOfType(suffix, "::") {
+			return 0
+		}
+		if ident, ok := file.FlatFindChild(suffix, "simple_identifier"); ok {
+			return ident
+		}
+	}
+	return 0
+}
+
 // isTrailingLambdaSuffix reports whether the call node's suffix holds only a
 // trailing lambda, so the node extends the call before it rather than calling
 // its result.
@@ -272,6 +310,18 @@ func isTrailingLambdaSuffix(file *scanner.File, idx uint32) bool {
 // found from the call expression that starts there, never from the column
 // alone. A recorded byte span must match the call exactly.
 func (rf *renameFile) calleeSpan(ref oracle.ReferenceLocation, name string) (start, end int, err error) {
+	return rf.useSpan(rf.calls, rf.callees, ref, name, "call")
+}
+
+// callableRefSpan returns the byte span of the identifier named name that a
+// callable reference recorded at ref names, found the way calleeSpan finds a
+// callee.
+func (rf *renameFile) callableRefSpan(ref oracle.ReferenceLocation, name string) (start, end int, err error) {
+	return rf.useSpan(rf.refs, rf.refNames, ref, name, "callable reference")
+}
+
+// useSpan is calleeSpan over the uses in byStart and byName, which kind names.
+func (rf *renameFile) useSpan(byStart, byName map[int][]calleeCandidate, ref oracle.ReferenceLocation, name, kind string) (start, end int, err error) {
 	offset := rf.offset(ref.Line-1, ref.Column-1)
 	if offset < 0 {
 		return 0, 0, errors.New("the position is past the end of the line or file")
@@ -286,14 +336,14 @@ func (rf *renameFile) calleeSpan(ref oracle.ReferenceLocation, name string) (sta
 			named = append(named, c)
 		}
 	}
-	for _, c := range rf.calls[offset] {
+	for _, c := range byStart[offset] {
 		if rf.file.FlatNodeText(c.ident) == name && matches(c.callStart, c.callEnd) {
 			add(c)
 		}
 	}
 	if len(named) == 0 {
 		// The oracle may key a call at its callee, as for a call FIR records alone.
-		for _, c := range rf.callees[offset] {
+		for _, c := range byName[offset] {
 			if rf.file.FlatNodeText(c.ident) == name && matches(offset, c.callEnd) {
 				add(c)
 			}
@@ -304,11 +354,11 @@ func (rf *renameFile) calleeSpan(ref oracle.ReferenceLocation, name string) (sta
 		return int(rf.file.FlatStartByte(named[0].ident)), int(rf.file.FlatEndByte(named[0].ident)), nil
 	case 0:
 		if span > 0 {
-			return 0, 0, fmt.Errorf("no %d-byte call to %q starts there", span, name)
+			return 0, 0, fmt.Errorf("no %d-byte %s to %q starts there", span, kind, name)
 		}
-		return 0, 0, fmt.Errorf("no call to %q starts there", name)
+		return 0, 0, fmt.Errorf("no %s to %q starts there", kind, name)
 	default:
-		return 0, 0, fmt.Errorf("%d calls to %q start there", len(named), name)
+		return 0, 0, fmt.Errorf("%d %ss to %q start there", len(named), kind, name)
 	}
 }
 
@@ -332,6 +382,13 @@ func refuseOverrideFamily(fs *renameFiles, candidates []*oracle.DeclLocation, na
 		}
 		if decl.File == "" {
 			return fmt.Errorf("cannot rename %s: its declaration is not indexed; krit renames top-level functions only within the current file", name)
+		}
+		if decl.OverloadKey != "" {
+			// A top-level function cannot be open, and topLevelEdits checks the rest.
+			if rf, err := fs.get(decl.File); err == nil && rf.isExpectOrActual(decl, name) {
+				return fmt.Errorf("cannot rename %s: it is an expect or actual declaration, and krit does not rename the other declarations of the pair yet", name)
+			}
+			continue
 		}
 		if strings.EqualFold(filepath.Ext(decl.File), ".java") {
 			return fmt.Errorf("cannot rename %s: it is declared in Java (%s), and krit renames only Kotlin declarations", name, decl.File)
@@ -358,6 +415,9 @@ type renameFiles struct {
 	errs  map[string]error
 	// uris maps each loaded path to the URI the loader named it by.
 	uris map[string]string
+	// sources lists the workspace's Kotlin files, for a top-level rename's
+	// imports; nil when the server has none.
+	sources *renameSources
 }
 
 func newRenameFiles(load renameFileLoader) *renameFiles {
@@ -398,9 +458,12 @@ func (fs *renameFiles) referenceSpan(decl *oracle.DeclLocation, ref oracle.Refer
 		return nil, 0, 0, err
 	}
 	var start, end int
-	if ref.IsDeclaration {
+	switch {
+	case ref.IsDeclaration:
 		start, end, err = rf.declarationSpan(decl, name)
-	} else {
+	case ref.IsCallableRef:
+		start, end, err = rf.callableRefSpan(ref, name)
+	default:
 		start, end, err = rf.calleeSpan(ref, name)
 	}
 	return rf, start, end, err
@@ -601,10 +664,10 @@ var errRenameIndexUpdated = errors.New("the index was updated while the rename r
 // index removed the records of a file that used the symbol, so no edit is
 // written blind and no use is skipped. The edits come from one generation of
 // idx: an attempt during which idx changed is retried once, then refused.
-func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader) (map[string][]TextEdit, error) {
+func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader, sources *renameSources) (map[string][]TextEdit, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		gen := idx.Generation()
-		changes, err := workspaceRenameOnce(idx, candidates, name, newName, load)
+		changes, err := workspaceRenameOnce(idx, candidates, name, newName, load, sources)
 		if idx.Generation() == gen {
 			return changes, err
 		}
@@ -614,11 +677,12 @@ func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name,
 
 // workspaceRenameOnce is one attempt of workspaceRename, without the check
 // that idx did not change meanwhile.
-func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader) (map[string][]TextEdit, error) {
+func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader, sources *renameSources) (map[string][]TextEdit, error) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}
 	fs := newRenameFiles(load)
+	fs.sources = sources
 	if err := refuseRename(idx, fs, candidates, name); err != nil {
 		return nil, err
 	}
@@ -642,15 +706,14 @@ func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, n
 		if decl == nil {
 			continue
 		}
-		for _, ref := range idx.FindReferencesByFQN(decl.FQN) {
-			if ref.File == "" || ref.IsDeclaration || ref.Line == 0 {
-				continue
+		if decl.OverloadKey != "" {
+			if err := fs.topLevelEdits(idx, decl, name, add); err != nil {
+				return nil, err
 			}
-			rf, start, end, err := fs.referenceSpan(decl, ref, name)
-			if err != nil {
-				return nil, fmt.Errorf("cannot rename %q: %s:%d: %w", name, ref.File, ref.Line, err)
-			}
-			add(rf, start, end)
+			continue
+		}
+		if err := fs.callEdits(idx, decl, name, add); err != nil {
+			return nil, err
 		}
 		decls = append(decls, decl)
 	}
@@ -675,6 +738,21 @@ func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, n
 		})
 	}
 	return changes, nil
+}
+
+// callEdits adds, through add, the edit of the callee in every recorded call of decl.
+func (fs *renameFiles) callEdits(idx *oracle.Index, decl *oracle.DeclLocation, name string, add func(*renameFile, int, int)) error {
+	for _, ref := range idx.FindReferencesByFQN(decl.FQN) {
+		if ref.File == "" || ref.IsDeclaration || ref.Line == 0 {
+			continue
+		}
+		rf, start, end, err := fs.referenceSpan(decl, ref, name)
+		if err != nil {
+			return fmt.Errorf("cannot rename %q: %s:%d: %w", name, ref.File, ref.Line, err)
+		}
+		add(rf, start, end)
+	}
+	return nil
 }
 
 // declarationEdit returns the file and span of the name in decl's declaration.

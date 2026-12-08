@@ -614,6 +614,23 @@ func (idx *Index) FindCallableReferencesByFQN(fqn string) []ReferenceLocation {
 	return idx.referencesByFQN(fqn, true)
 }
 
+// TopLevelUsesInFile returns every recorded call and callable reference in
+// path that names a top-level overload (OverloadKey set), in no order. The
+// returned slice is a copy.
+func (idx *Index) TopLevelUsesInFile(path string) []ReferenceLocation {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	var out []ReferenceLocation
+	for _, fqn := range idx.fileFQNs[path] {
+		for _, ref := range idx.refs[fqn] {
+			if ref.File == path && !ref.IsDeclaration && ref.OverloadKey != "" {
+				out = append(out, ref)
+			}
+		}
+	}
+	return out
+}
+
 func (idx *Index) referencesByFQN(fqn string, callableRefs bool) []ReferenceLocation {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()

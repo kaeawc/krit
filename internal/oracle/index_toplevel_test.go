@@ -311,3 +311,28 @@ func TestOverloadKeysAreInterned(t *testing.T) {
 		}
 	}
 }
+
+func TestTopLevelUsesInFileListsSignedCallsAndReferences(t *testing.T) {
+	data := topLevelTestData()
+	data.Files["/p/Use.kt"].Expressions["6:1"] = &ExpressionType{Type: "kotlin.Unit", CallTarget: "com.acme.Repo.load", CallTargetResolved: true}
+	idx := BuildIndex(data)
+	uses := idx.TopLevelUsesInFile("/p/Use.kt")
+	if len(uses) != 3 {
+		t.Fatalf("TopLevelUsesInFile = %+v, want the two signed calls and the reference", uses)
+	}
+	refs := 0
+	for _, u := range uses {
+		if u.OverloadKey == "" || u.File != "/p/Use.kt" {
+			t.Fatalf("use %+v", u)
+		}
+		if u.IsCallableRef {
+			refs++
+		}
+	}
+	if refs != 1 {
+		t.Fatalf("callable references = %d, want 1", refs)
+	}
+	if got := idx.TopLevelUsesInFile("/p/Load.kt"); len(got) != 0 {
+		t.Fatalf("declarations listed as uses: %+v", got)
+	}
+}

@@ -168,6 +168,35 @@ func (m *Model) CompileContext(scanPaths []string) *Model {
 	return selection.contextModel()
 }
 
+// SourceSetsAt returns the part of the model whose source sets have a root overlapping one of
+// paths, the source sets CompileContext starts from, without their dependency context. It
+// returns nil when no source set matches.
+func (m *Model) SourceSetsAt(paths []string) *Model {
+	if m == nil {
+		return nil
+	}
+	selection := newCompileSourceSelection(m)
+	selection.match(paths)
+	if len(selection.queue) == 0 {
+		return nil
+	}
+	return selection.contextModel()
+}
+
+// SourceSetIDs lists the model's source sets as "<project>:<source set>", in model order.
+func (m *Model) SourceSetIDs() []string {
+	if m == nil {
+		return nil
+	}
+	var ids []string
+	for _, project := range m.Projects {
+		for _, set := range project.SourceSets {
+			ids = append(ids, project.Path+":"+set.Name)
+		}
+	}
+	return ids
+}
+
 func (selection *compileSourceSelection) sourceDirs() []string {
 	return selection.contextModel().SourceDirs()
 }

@@ -113,7 +113,7 @@ func (s *Server) oracleHoverSection(uri string, pos Position) string {
 	if !ok {
 		return ""
 	}
-	res, ok := resolveSymbolAtPosition(idx, file, uri, pos)
+	res, ok := s.resolveVisibleSymbol(idx, file, uri, pos)
 	if !ok {
 		return ""
 	}

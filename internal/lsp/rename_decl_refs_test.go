@@ -249,7 +249,7 @@ func TestReferencesUseOneURIPerFile(t *testing.T) {
 		return spelled, file, err
 	}
 	var n int
-	for _, loc := range workspaceReferences(idx, []*oracle.DeclLocation{decl}, false, "load", load) {
+	for _, loc := range workspaceReferences(idx, []*oracle.DeclLocation{decl}, false, "load", load, nil) {
 		if uriToPath(loc.URI) != path {
 			continue
 		}

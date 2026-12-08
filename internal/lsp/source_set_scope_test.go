@@ -1,0 +1,260 @@
+package lsp
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kaeawc/krit/internal/oracle"
+)
+
+const (
+	scopeWidgetSrc   = "package com.%s\n\nclass Widget {\n  fun render() {}\n}\n"
+	scopeCallerSrc   = "package com.%s\n\nfun draw(w: Widget) {\n  w.render()\n}\n"
+	scopeConsumerSrc = "package com.consumer\n\nfun use() = make().render()\n"
+)
+
+// scopeFixture is a workspace of two independent modules, alpha and beta,
+// each declaring a Widget with a render member and calling it, and a
+// consumer module that depends on alpha only.
+type scopeFixture struct {
+	server   *Server
+	paths    map[string]string
+	consumer string
+}
+
+// newScopeFixture writes the fixture's sources and its build model in the
+// Gradle or Bazel shape, and indexes it. betaCallsAlpha records beta's call
+// with alpha's FQN, the way a class with alpha's FQN declared in beta would.
+func newScopeFixture(t *testing.T, modelName string, betaCallsAlpha bool) *scopeFixture {
+	t.Helper()
+	root := t.TempDir()
+	f := &scopeFixture{paths: map[string]string{}}
+	srcDir := func(module string) string { return filepath.Join(root, module, "src", "main", "kotlin") }
+	texts := map[string]string{}
+	for _, module := range []string{"alpha", "beta"} {
+		widget := filepath.Join(srcDir(module), "Widget.kt")
+		caller := filepath.Join(srcDir(module), "Caller.kt")
+		f.paths[module+"/Widget"], f.paths[module+"/Caller"] = widget, caller
+		texts[widget] = strings.ReplaceAll(scopeWidgetSrc, "%s", module)
+		texts[caller] = strings.ReplaceAll(scopeCallerSrc, "%s", module)
+	}
+	f.consumer = filepath.Join(srcDir("consumer"), "Use.kt")
+	texts[f.consumer] = scopeConsumerSrc
+
+	marker, projectPath := "settings.gradle.kts", func(module string) string { return ":" + module }
+	if modelName == "bazel-model" {
+		marker, projectPath = "MODULE.bazel", func(module string) string { return "//" + module + ":" + module }
+	}
+	var projects []map[string]any
+	for _, module := range []string{"alpha", "beta", "consumer"} {
+		set := map[string]any{"name": "main", "kind": "main", "platform": "jvm", "sourceDirs": []string{srcDir(module)}}
+		if module == "consumer" {
+			set["projectDeps"] = []string{projectPath("alpha")}
+		}
+		if modelName == "bazel-model" {
+			var files []string
+			for path := range texts {
+				if filepath.Dir(path) == srcDir(module) {
+					files = append(files, path)
+				}
+			}
+			slices.Sort(files)
+			set["sourceFiles"] = files
+		}
+		projects = append(projects, map[string]any{"path": projectPath(module), "dir": filepath.Join(root, module), "sourceSets": []map[string]any{set}})
+	}
+	model, err := json.Marshal(map[string]any{"schema": 2, "projects": projects})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{filepath.Join(root, marker): "", filepath.Join(root, ".krit", modelName, "model.json"): string(model)}
+	for path, text := range texts {
+		files[path] = text
+	}
+	for path, body := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	indexed := map[string]*oracle.File{}
+	for _, module := range []string{"alpha", "beta"} {
+		indexed[f.paths[module+"/Widget"]] = &oracle.File{
+			Package: "com." + module,
+			Declarations: []*oracle.Class{{
+				FQN: "com." + module + ".Widget", Kind: "class",
+				Members: []*oracle.Member{{Name: "render", Kind: "function", Line: 4, Column: 3}},
+			}},
+		}
+		target := "com." + module + ".Widget.render"
+		if module == "beta" && betaCallsAlpha {
+			target = "com.alpha.Widget.render"
+		}
+		caller := f.paths[module+"/Caller"]
+		key, et := firCallKey(t, texts[caller], "w.render()", 0, "w.render()", target)
+		indexed[caller] = &oracle.File{Package: "com." + module, Expressions: map[string]*oracle.ExpressionType{key: et}}
+	}
+	f.server = &Server{docs: make(map[string]*Document), fir: newFIRDiagnostics()}
+	f.server.setOracleIndexReadAt(oracle.BuildIndex(&oracle.Data{Version: 1, Files: indexed}), time.Now().Add(time.Minute))
+	for path, text := range texts {
+		putDoc(f.server, indexedDoc(pathToURI(path), text))
+	}
+	return f
+}
+
+// request runs one handler on the consumer's render call and returns its response.
+func (f *scopeFixture) request(t *testing.T, method string, params any) Response {
+	t.Helper()
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	f.server.writer = &output
+	req := &Request{JSONRPC: "2.0", ID: float64(1), Method: method, Params: raw}
+	if method == "textDocument/rename" {
+		f.server.handleRename(req)
+	} else {
+		f.server.handleReferences(req)
+	}
+	msgs, _ := collectMessages(output.Bytes())
+	if len(msgs) == 0 {
+		t.Fatal("no response")
+	}
+	var resp Response
+	if err := json.Unmarshal(msgs[0], &resp); err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func (f *scopeFixture) cursor(t *testing.T) Position {
+	return cursorAt(t, scopeConsumerSrc, "render()", 0)
+}
+
+// A member call the oracle did not type resolves by simple name; references
+// and rename from the consumer keep only the render that the consumer's
+// module can see (#2313).
+func TestReferencesFromSimpleNameKeepTheVisibleDeclaration(t *testing.T) {
+	for _, modelName := range []string{"gradle-model", "bazel-model"} {
+		t.Run(modelName, func(t *testing.T) {
+			f := newScopeFixture(t, modelName, false)
+			resp := f.request(t, "textDocument/references", ReferenceParams{
+				TextDocument: TextDocumentIdentifier{URI: pathToURI(f.consumer)},
+				Position:     f.cursor(t),
+				Context:      ReferenceContext{IncludeDeclaration: true},
+			})
+			raw, _ := json.Marshal(resp.Result)
+			var locs []Location
+			if err := json.Unmarshal(raw, &locs); err != nil {
+				t.Fatal(err)
+			}
+			got := locURIs(locs)
+			want := []string{pathToURI(f.paths["alpha/Caller"]), pathToURI(f.paths["alpha/Widget"])}
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("references = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestRenameFromSimpleNameEditsTheVisibleDeclaration(t *testing.T) {
+	for _, modelName := range []string{"gradle-model", "bazel-model"} {
+		t.Run(modelName, func(t *testing.T) {
+			f := newScopeFixture(t, modelName, false)
+			resp := f.request(t, "textDocument/rename", RenameParams{
+				TextDocument: TextDocumentIdentifier{URI: pathToURI(f.consumer)},
+				Position:     f.cursor(t),
+				NewName:      "paint",
+			})
+			if resp.Error != nil {
+				t.Fatalf("rename error: %v", resp.Error)
+			}
+			raw, _ := json.Marshal(resp.Result)
+			var edit WorkspaceEdit
+			if err := json.Unmarshal(raw, &edit); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for uri := range edit.Changes {
+				got = append(got, uri)
+			}
+			slices.Sort(got)
+			want := []string{pathToURI(f.paths["alpha/Caller"]), pathToURI(f.paths["alpha/Widget"])}
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("rename edits %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// A use of the visible declaration's FQN in a module that cannot see it
+// belongs to another declaration of that FQN, so it is not a reference.
+func TestReferencesFromSimpleNameSkipFilesThatCannotSeeTheDeclaration(t *testing.T) {
+	f := newScopeFixture(t, "gradle-model", true)
+	resp := f.request(t, "textDocument/references", ReferenceParams{
+		TextDocument: TextDocumentIdentifier{URI: pathToURI(f.consumer)},
+		Position:     f.cursor(t),
+		Context:      ReferenceContext{IncludeDeclaration: false},
+	})
+	raw, _ := json.Marshal(resp.Result)
+	var locs []Location
+	if err := json.Unmarshal(raw, &locs); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := locURIs(locs), []string{pathToURI(f.paths["alpha/Caller"])}; !slices.Equal(got, want) {
+		t.Fatalf("references = %v, want %v", got, want)
+	}
+}
+
+// A reference the oracle resolved by FQN is exact and is not filtered.
+func TestReferencesFromOracleTargetAreNotScoped(t *testing.T) {
+	f := newScopeFixture(t, "gradle-model", true)
+	caller := f.paths["beta/Caller"]
+	src := strings.ReplaceAll(scopeCallerSrc, "%s", "beta")
+	resp := f.request(t, "textDocument/references", ReferenceParams{
+		TextDocument: TextDocumentIdentifier{URI: pathToURI(caller)},
+		Position:     cursorAt(t, src, "render()", 0),
+		Context:      ReferenceContext{IncludeDeclaration: false},
+	})
+	raw, _ := json.Marshal(resp.Result)
+	var locs []Location
+	if err := json.Unmarshal(raw, &locs); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{pathToURI(f.paths["alpha/Caller"]), pathToURI(caller)}
+	slices.Sort(want)
+	if got := locURIs(locs); !slices.Equal(got, want) {
+		t.Fatalf("references = %v, want %v", got, want)
+	}
+}
+
+// Definition and hover of a simple-name match show only the declaration the
+// consumer's module can see.
+func TestDefinitionAndHoverFromSimpleNamePickTheVisibleDeclaration(t *testing.T) {
+	for _, modelName := range []string{"gradle-model", "bazel-model"} {
+		t.Run(modelName, func(t *testing.T) {
+			f := newScopeFixture(t, modelName, false)
+			uri := pathToURI(f.consumer)
+			locs := runDefinition(t, f.server, uri, scopeConsumerSrc, f.cursor(t))
+			if got, want := locURIs(locs), []string{pathToURI(f.paths["alpha/Widget"])}; !slices.Equal(got, want) {
+				t.Fatalf("definition = %v, want %v", got, want)
+			}
+			hover := runHover(t, f.server, uri, scopeConsumerSrc, f.cursor(t))
+			if !strings.Contains(hover, "com.alpha.Widget.render") || strings.Contains(hover, "com.beta") || strings.Contains(hover, "Ambiguous") {
+				t.Fatalf("hover = %q, want only com.alpha.Widget.render", hover)
+			}
+		})
+	}
+}

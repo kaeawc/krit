@@ -3,6 +3,7 @@ package lsp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/kaeawc/krit/internal/oracle"
+	"github.com/kaeawc/krit/internal/scanner"
 )
 
 const renameUseURI = "file:///tmp/proj/app/Use.kt"
@@ -124,7 +126,7 @@ func indexedDoc(uri, src string) *Document {
 func renameError(t *testing.T, server *Server, uri, src string, pos Position, newName string) *RPCError {
 	t.Helper()
 	openDeclaringFile(server)
-	server.docs[uri] = indexedDoc(uri, src)
+	putDoc(server, indexedDoc(uri, src))
 	paramsBytes, _ := json.Marshal(RenameParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos, NewName: newName})
 	var output bytes.Buffer
 	server.writer = &output
@@ -745,5 +747,72 @@ func TestSourceChangeDuringIndexBuildDropsRecordsOnInstall(t *testing.T) {
 	wantDroppedRefusal(t, renameFromUse(t, server), path)
 	if refs := server.oracleIndex().FindReferencesByFQN("com.beta.Repository.load"); slices.ContainsFunc(refs, func(r oracle.ReferenceLocation) bool { return r.File == path }) {
 		t.Fatalf("records for %s kept after a change reported during the build", path)
+	}
+}
+
+// renameAppendedSrc is Other.kt saved with a second call below the indexed one,
+// so the indexed span still names a call.
+const renameAppendedSrc = renameOtherDecl + "    repo.load()\n    repo.load()\n}\n"
+
+// appendedOtherRecords returns the re-indexed records of renameAppendedSrc,
+// with both calls.
+func appendedOtherRecords(t *testing.T) *oracle.File {
+	t.Helper()
+	exprs := map[string]*oracle.ExpressionType{}
+	for nth := 0; nth < 2; nth++ {
+		key, et := firCallKey(t, renameAppendedSrc, "repo.load()", nth, "repo.load()", "com.beta.Repository.load")
+		exprs[key] = et
+	}
+	return &oracle.File{Package: "com.app", Expressions: exprs}
+}
+
+// reindexingRenameServer indexes Other.kt with its first call only, with every
+// rename file open, and returns the declaration a rename of load resolves to.
+func reindexingRenameServer(t *testing.T) (*Server, []*oracle.DeclLocation) {
+	t.Helper()
+	server := renameOtherServer(t, renameOtherPath, renameAppendedSrc, "repo.load()")
+	openDeclaringFile(server)
+	putDoc(server, indexedDoc(renameUseURI, renameUseSrc))
+	putDoc(server, indexedDoc(renameOtherURI, renameAppendedSrc))
+	decl, ok := server.oracleIndex().FindDeclarationByFQN("com.beta.Repository.load")
+	if !ok {
+		t.Fatal("no declaration of com.beta.Repository.load")
+	}
+	return server, []*oracle.DeclLocation{decl}
+}
+
+// A re-index installed after the rename read its references is seen: the
+// rename runs again and edits the call only the new records name.
+func TestWorkspaceRenameRetriesWhenIndexUpdatedDuringLoad(t *testing.T) {
+	server, decls := reindexingRenameServer(t)
+	idx := server.oracleIndex()
+	reindexed := false
+	load := func(path string) (string, *scanner.File, error) {
+		if !reindexed {
+			reindexed = true
+			idx.ApplyFileUpdate(renameOtherPath, appendedOtherRecords(t))
+		}
+		return server.loadRenameFile(path)
+	}
+	changes, err := workspaceRename(idx, decls, "load", "fetch", load)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := applyEdits(t, renameAppendedSrc, changes[renameOtherURI]), strings.ReplaceAll(renameAppendedSrc, "repo.load()", "repo.fetch()"); got != want {
+		t.Fatalf("renamed Other.kt = %q, want %q", got, want)
+	}
+}
+
+// An index that changes during every attempt is refused, not used.
+func TestWorkspaceRenameRefusesIndexUpdatedDuringEveryAttempt(t *testing.T) {
+	server, decls := reindexingRenameServer(t)
+	idx := server.oracleIndex()
+	load := func(path string) (string, *scanner.File, error) {
+		idx.ApplyFileUpdate(renameOtherPath, appendedOtherRecords(t))
+		return server.loadRenameFile(path)
+	}
+	changes, err := workspaceRename(idx, decls, "load", "fetch", load)
+	if !errors.Is(err, errRenameIndexUpdated) || changes != nil {
+		t.Fatalf("workspaceRename = %v, %v; want the index-updated refusal", changes, err)
 	}
 }

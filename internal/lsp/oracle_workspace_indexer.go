@@ -14,6 +14,9 @@ type OracleWorkspaceIndexer struct {
 	Verbose   bool
 	Fallback  WorkspaceIndexer
 	Ready     func(*oracle.Daemon)
+	// Built, when set, receives the index the daemon built, before
+	// BuildWorkspaceIndex returns it. It is not called for a fallback index.
+	Built func(*oracle.Daemon, *oracle.Index)
 }
 
 func (o OracleWorkspaceIndexer) BuildWorkspaceIndex(ctx context.Context, root string, progress WorkspaceIndexProgress) (*oracle.Index, error) {
@@ -66,5 +69,9 @@ func (o OracleWorkspaceIndexer) BuildWorkspaceIndex(ctx context.Context, root st
 	if progress != nil {
 		progress(1, 1)
 	}
-	return oracle.BuildIndex(data), nil
+	idx := oracle.BuildIndex(data)
+	if o.Built != nil {
+		o.Built(d, idx)
+	}
+	return idx, nil
 }

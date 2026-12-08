@@ -28,6 +28,8 @@ func (s *Server) setOracleIndexReadAt(idx *oracle.Index, readAt time.Time) {
 	s.sourceMu.Lock()
 	s.oracleIndexedAt.Store(readAt.UnixNano())
 	s.oracleIdx.Store(idx)
+	// Re-index times describe the records of the index this one replaces.
+	s.fileIndexedAt = nil
 	var changed []string
 	for path, at := range s.sourceChanges {
 		if !at.Before(readAt) {
@@ -35,11 +37,24 @@ func (s *Server) setOracleIndexReadAt(idx *oracle.Index, readAt time.Time) {
 		}
 	}
 	s.sourceChanges = nil
+	// Saved files keep their records: rename refuses them by mtime until a re-index.
+	var saved []string
+	for path, at := range s.savedSources {
+		if !at.Before(readAt) {
+			saved = append(saved, path)
+		}
+	}
+	s.savedSources = nil
 	s.sourceMu.Unlock()
+	s.unbindReindexUnless(idx)
 	if idx != nil && len(changed) > 0 {
 		// The build may have read these files before the change it was told about.
 		removeIndexedFiles(idx, changed)
 		s.logInfo("oracle index: dropped records of %d sources changed during the build", len(changed))
+	}
+	// Re-index runs for these files found no index, or an older one, to install into.
+	if idx != nil {
+		s.reindexSources(append(changed, saved...), nil)
 	}
 	s.refreshEditedDocuments(idx)
 }
@@ -64,7 +79,7 @@ func (s *Server) refreshEditedDocuments(idx *oracle.Index) {
 			docs = append(docs, edited{doc, doc.Content})
 		}
 	}
-	refresh := s.OracleRefresh
+	refresh := s.oracleRefresh()
 	s.docsMu.Unlock()
 	if refresh == nil {
 		return

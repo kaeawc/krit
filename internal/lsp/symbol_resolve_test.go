@@ -503,15 +503,24 @@ const betaRepoSrc = "package com.beta\n\nclass Repository {\n  fun load() {}\n}\
 // openDeclaringFile opens the file declaring com.beta.Repository.load, which a
 // workspace rename edits, unless the test opened it already.
 func openDeclaringFile(server *Server) {
+	server.docsMu.Lock()
+	defer server.docsMu.Unlock()
 	if _, ok := server.docs[betaRepoURI]; !ok {
 		server.docs[betaRepoURI] = indexedDoc(betaRepoURI, betaRepoSrc)
 	}
 }
 
+// putDoc opens doc under docsMu, which a diagnostic timer may read meanwhile.
+func putDoc(server *Server, doc *Document) {
+	server.docsMu.Lock()
+	defer server.docsMu.Unlock()
+	server.docs[doc.URI] = doc
+}
+
 func runRename(t *testing.T, server *Server, uri, src string, pos Position, newName string) WorkspaceEdit {
 	t.Helper()
 	openDeclaringFile(server)
-	server.docs[uri] = indexedDoc(uri, src)
+	putDoc(server, indexedDoc(uri, src))
 	paramsBytes, _ := json.Marshal(RenameParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos, NewName: newName})
 	var output bytes.Buffer
 	server.writer = &output

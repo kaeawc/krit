@@ -416,7 +416,8 @@ func findAllIdentifiersFlat(file *scanner.File, name string, uri string) []Locat
 //
 // With the oracle index loaded, rename targets every reference across the
 // workspace. The new name is validated against Kotlin identifier rules
-// before the edit is emitted. When the oracle is unavailable the rename
+// before the edit is emitted. A workspace edit that leaves the use under the
+// cursor unchanged, as for a call the oracle did not index, is refused. When the oracle is unavailable the rename
 // degrades to a single-file walker AND a window/showMessage warning so the
 // user knows the edit only touched the open file — silent partial renames
 // are worse than a failed rename.
@@ -458,17 +459,7 @@ func (s *Server) handleRename(req *Request) {
 		if idx == nil {
 			break
 		}
-		// The oracle's own target wins over the resolver's heuristics: a call to an
-		// unindexed function must not fall back to a same-named indexed member.
-		res, ok := unindexedCallTarget(idx, file, uri, params.Position)
-		if ok {
-			if _, indexed := idx.FindDeclarationByFQN(res.decls[0].FQN); indexed {
-				ok = false
-			}
-		}
-		if !ok {
-			res, ok = s.resolveVisibleSymbol(idx, file, uri, params.Position)
-		}
+		res, ok := s.renameTarget(idx, file, uri, params.Position)
 		if !ok {
 			break
 		}
@@ -482,6 +473,10 @@ func (s *Server) handleRename(req *Request) {
 				continue
 			}
 			err = fmt.Errorf("cannot rename %q: %w", name, errRenameIndexUpdated)
+		}
+		if err == nil && len(changes) > 0 && !editsCover(changes, uri, params.Position) {
+			// The use under the cursor would keep the old name.
+			err = fmt.Errorf("cannot rename %q: the use under the cursor is not indexed", name)
 		}
 		if err != nil {
 			// LSP RequestFailed: the request is valid but no safe edit exists.
@@ -519,6 +514,42 @@ func (s *Server) handleRename(req *Request) {
 		Type:    MessageTypeWarning,
 		Message: "Rename limited to the current file: workspace index unavailable. Public symbols may need manual updates in other files.",
 	})
+}
+
+// renameTarget resolves the declarations a rename at pos edits. The oracle's
+// own target wins over the resolver's heuristics: a call to an unindexed
+// function must not fall back to a same-named indexed member.
+func (s *Server) renameTarget(idx *oracle.Index, file *scanner.File, uri string, pos Position) (resolvedSymbol, bool) {
+	if res, ok := unindexedCallTarget(idx, file, uri, pos); ok {
+		if _, indexed := idx.FindDeclarationByFQN(res.decls[0].FQN); !indexed {
+			return res, true
+		}
+	}
+	return s.resolveVisibleSymbol(idx, file, uri, pos)
+}
+
+// editsCover reports whether changes holds an edit of the document uri whose
+// range contains pos, its ends included.
+func editsCover(changes map[string][]TextEdit, uri string, pos Position) bool {
+	path := uriToPath(uri)
+	win := windowsPathSemantics(path)
+	want := canonicalDocPath(path, win)
+	for editURI, edits := range changes {
+		if canonicalDocPath(editURI, win) != want {
+			continue
+		}
+		for _, e := range edits {
+			if !positionBefore(pos, e.Range.Start) && !positionBefore(e.Range.End, pos) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// positionBefore reports whether a comes before b.
+func positionBefore(a, b Position) bool {
+	return a.Line < b.Line || a.Line == b.Line && a.Character < b.Character
 }
 
 func isKotlinIdentifier(s string) bool {

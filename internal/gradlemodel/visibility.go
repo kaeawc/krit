@@ -3,21 +3,50 @@ package gradlemodel
 // visibility.go — which source sets can see a declaration (#2313): the
 // inverse of the dependency context CompileContext adds to a source set.
 
+import "path/filepath"
+
 // SourceSetIDsFor lists, as "<project>:<source set>", the source sets that
-// compile path (see Project.SourceSetsFor), in model order. It does not
-// resolve symlinks.
+// compile path, in model order. It does not resolve symlinks.
 func (m *Model) SourceSetIDsFor(path string) []string {
-	if m == nil {
+	if m == nil || path == "" {
 		return nil
 	}
 	var ids []string
 	for i := range m.Projects {
 		project := &m.Projects[i]
-		for _, set := range project.SourceSetsFor(path) {
+		for _, set := range project.sourceSetsCompiling(path) {
 			ids = append(ids, project.Path+":"+set.Name)
 		}
 	}
 	return ids
+}
+
+// sourceSetsCompiling is the source sets of p that compile path. Unlike
+// SourceSetsFor it keeps every source set with a root holding path, not only
+// the deepest, as a main source set whose root holds another set's root also
+// compiles that set's files. Source sets whose SourceFiles list path win over
+// roots, as such a list is exact. A file under no root falls back to
+// SourceSetsFor.
+func (p *Project) sourceSetsCompiling(path string) []*SourceSet {
+	path = filepath.Clean(path)
+	var listed, rooted []*SourceSet
+	for i := range p.SourceSets {
+		set := &p.SourceSets[i]
+		switch {
+		case set.rootDepth(path) < 0:
+		case len(set.SourceFiles) > 0:
+			listed = append(listed, set)
+		default:
+			rooted = append(rooted, set)
+		}
+	}
+	switch {
+	case listed != nil:
+		return listed
+	case rooted != nil:
+		return rooted
+	}
+	return p.SourceSetsFor(path)
 }
 
 // visibilityState is a source set reached with or without the test-fixtures

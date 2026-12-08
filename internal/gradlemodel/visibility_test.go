@@ -107,3 +107,40 @@ func TestSourceSetIDsForUsesSourceFiles(t *testing.T) {
 		t.Fatalf("SourceSetIDsFor of a file in no source set = %v, want nil", got)
 	}
 }
+
+// A file under a test root nested in main's root is compiled by both, so a
+// consumer of the project's main still sees it. A SourceFiles list stays exact.
+func TestSourceSetIDsForKeepsEveryRootHoldingTheFile(t *testing.T) {
+	root := t.TempDir()
+	mainDir := filepath.Join(root, "p", "src", "main", "kotlin")
+	fixturesDir := filepath.Join(mainDir, "fixtures")
+	fixture, plain := filepath.Join(fixturesDir, "Fixture.kt"), filepath.Join(mainDir, "Plain.kt")
+	listedDir := filepath.Join(root, "listed")
+	listed := filepath.Join(listedDir, "Listed.kt")
+	model := &Model{Projects: []Project{
+		{Path: ":p", Dir: filepath.Join(root, "p"), SourceSets: []SourceSet{
+			{Name: "main", Kind: "main", Platform: "jvm", SourceDirs: []string{mainDir}},
+			{Name: "test", Kind: "test", Platform: "jvm", SourceDirs: []string{fixturesDir}},
+		}},
+		{Path: ":consumer", Dir: filepath.Join(root, "consumer"), SourceSets: []SourceSet{
+			{Name: "main", Kind: "main", Platform: "jvm", SourceDirs: []string{filepath.Join(root, "consumer", "src")}, ProjectDeps: []string{":p"}},
+		}},
+		{Path: "//listed:lib", Dir: listedDir, SourceSets: []SourceSet{
+			{Name: "main", Kind: "main", SourceDirs: []string{listedDir}, SourceFiles: []string{listed}},
+			{Name: "test", Kind: "test", SourceDirs: []string{listedDir}},
+		}},
+	}}
+	for path, want := range map[string][]string{
+		fixture: {":p:main", ":p:test"},
+		plain:   {":p:main"},
+		listed:  {"//listed:lib:main"},
+	} {
+		if got := model.SourceSetIDsFor(path); !reflect.DeepEqual(got, want) {
+			t.Errorf("SourceSetIDsFor(%s) = %v, want %v", path, got, want)
+		}
+	}
+	seeing, ok := model.SourceSetsSeeing(":p:main")
+	if !ok || !seeing[":consumer:main"] {
+		t.Fatalf("SourceSetsSeeing(:p:main) = %v, %v; want :consumer:main in it", sortedKeys(seeing), ok)
+	}
+}

@@ -24,8 +24,10 @@ import (
 // TestFIRPassOptionsOfScanMatchModelHelpers pins the pass options a
 // `krit --fir <file>` scan builds (loadScanGradleContext, then the runner's
 // firPassOptions) to those LoadFIRModelContext, NewModelFIRChecker and
-// FIRPassOptions build for the same file, as the LSP does. The source set has
-// a compiler plugin, which must reach the checker.
+// FIRPassOptions build for the same file, as the LSP does. They match only
+// when the file's source sets and their dependencies are the whole model, as
+// here; otherwise the LSP scopes the classpath and settings to them. The source set has a compiler
+// plugin, which must reach the checker.
 func TestFIRPassOptionsOfScanMatchModelHelpers(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

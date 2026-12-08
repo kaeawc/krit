@@ -601,10 +601,10 @@ var errRenameIndexUpdated = errors.New("the index was updated while the rename r
 // index removed the records of a file that used the symbol, so no edit is
 // written blind and no use is skipped. The edits come from one generation of
 // idx: an attempt during which idx changed is retried once, then refused.
-func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader, keep referenceFilter) (map[string][]TextEdit, error) {
+func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader) (map[string][]TextEdit, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		gen := idx.Generation()
-		changes, err := workspaceRenameOnce(idx, candidates, name, newName, load, keep)
+		changes, err := workspaceRenameOnce(idx, candidates, name, newName, load)
 		if idx.Generation() == gen {
 			return changes, err
 		}
@@ -614,7 +614,7 @@ func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name,
 
 // workspaceRenameOnce is one attempt of workspaceRename, without the check
 // that idx did not change meanwhile.
-func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader, keep referenceFilter) (map[string][]TextEdit, error) {
+func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader) (map[string][]TextEdit, error) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}
@@ -643,7 +643,7 @@ func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, n
 			continue
 		}
 		for _, ref := range idx.FindReferencesByFQN(decl.FQN) {
-			if ref.File == "" || ref.IsDeclaration || ref.Line == 0 || !keep.keeps(decl, ref) {
+			if ref.File == "" || ref.IsDeclaration || ref.Line == 0 {
 				continue
 			}
 			rf, start, end, err := fs.referenceSpan(decl, ref, name)

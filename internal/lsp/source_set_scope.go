@@ -1,9 +1,10 @@
 package lsp
 
-// source_set_scope.go — limits definition, hover, references and rename that resolved a symbol
-// by its simple name to the source sets of the build model that can see each
-// candidate declaration (#2313). A declaration the oracle resolved by FQN is
-// exact already and is not filtered.
+// source_set_scope.go — when definition, hover, references or rename resolve a
+// symbol by its simple name, the declarations it can mean are limited to those
+// the build model lets the open file's source set see (#2313). The references
+// of the chosen declarations are not filtered: the oracle tied them to its FQN.
+// A declaration the oracle resolved by FQN is exact already and is not narrowed.
 
 import (
 	"path/filepath"
@@ -14,11 +15,12 @@ import (
 )
 
 // resolveVisibleSymbol is resolveSymbolAtPosition with simple-name
-// candidates narrowed to those the document's source set can see.
+// candidates narrowed to those the document's source set can see. The build
+// model is read only for a simple-name resolution.
 func (s *Server) resolveVisibleSymbol(idx *oracle.Index, file *scanner.File, uri string, pos Position) (resolvedSymbol, bool) {
 	res, ok := resolveSymbolAtPosition(idx, file, uri, pos)
-	if !ok {
-		return res, false
+	if !ok || !res.bySimpleName || len(res.decls) < 2 {
+		return res, ok
 	}
 	path := uriToPath(uri)
 	return s.sourceSetScope(path).narrow(res, path), true
@@ -118,24 +120,4 @@ func (sc *sourceSetScope) narrow(res resolvedSymbol, path string) resolvedSymbol
 		return res
 	}
 	return finish(res, visible)
-}
-
-// referenceFilter keeps the references of res's declarations in files that
-// can see them, or returns nil, which keeps every reference, when res is not a
-// simple-name resolution.
-func (sc *sourceSetScope) referenceFilter(res resolvedSymbol) referenceFilter {
-	if sc == nil || !res.bySimpleName {
-		return nil
-	}
-	return func(decl *oracle.DeclLocation, ref oracle.ReferenceLocation) bool {
-		return sc.sees(ref.File, decl.File)
-	}
-}
-
-// referenceFilter reports whether a reference of decl is kept. A nil filter
-// keeps every reference.
-type referenceFilter func(decl *oracle.DeclLocation, ref oracle.ReferenceLocation) bool
-
-func (keep referenceFilter) keeps(decl *oracle.DeclLocation, ref oracle.ReferenceLocation) bool {
-	return keep == nil || keep(decl, ref)
 }

@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -49,7 +50,7 @@ func TestSourceSetsSeeingListsTheDependents(t *testing.T) {
 		":beta:main":             {":beta:main"},
 		":consumer:test":         {":consumer:test"},
 		":fixtured:main":         {":alpha:main", ":alpha:test", ":consumer:main", ":consumer:test", ":fixtured:main", ":fixtured:testFixtures"},
-		":fixtured:testFixtures": {":alpha:test", ":consumer:test", ":fixtured:testFixtures"},
+		":fixtured:testFixtures": {":alpha:main", ":alpha:test", ":consumer:main", ":consumer:test", ":fixtured:testFixtures"},
 	} {
 		got, ok := model.SourceSetsSeeing(id)
 		if !ok || !reflect.DeepEqual(sortedKeys(got), want) {
@@ -64,7 +65,8 @@ func TestSourceSetsSeeingListsTheDependents(t *testing.T) {
 }
 
 // SourceSetsSeeing is the inverse of CompileContext: S sees D exactly when
-// CompileContext of a file in S includes D.
+// CompileContext of a file in S includes D, except that a main source set may
+// also see the testFixtures of a project it depends on.
 func TestSourceSetsSeeingInvertsCompileContext(t *testing.T) {
 	root := t.TempDir()
 	model := visibilityModel(root)
@@ -78,7 +80,11 @@ func TestSourceSetsSeeingInvertsCompileContext(t *testing.T) {
 				if !ok {
 					continue
 				}
-				if seeing[viewer] != slices.Contains(context, target) {
+				inContext := slices.Contains(context, target)
+				if seeing[viewer] && !inContext && set.Kind == "main" && strings.HasSuffix(target, ":testFixtures") {
+					continue
+				}
+				if seeing[viewer] != inContext {
 					t.Errorf("%s sees %s = %v, but CompileContext(%s) = %v", viewer, target, seeing[viewer], viewer, context)
 				}
 			}

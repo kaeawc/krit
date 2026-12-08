@@ -794,7 +794,7 @@ func TestWorkspaceRenameRetriesWhenIndexUpdatedDuringLoad(t *testing.T) {
 		}
 		return server.loadRenameFile(path)
 	}
-	changes, err := workspaceRename(idx, decls, "load", "fetch", load, nil)
+	changes, err := workspaceRename(idx, decls, "load", "fetch", load)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -811,7 +811,7 @@ func TestWorkspaceRenameRefusesIndexUpdatedDuringEveryAttempt(t *testing.T) {
 		idx.ApplyFileUpdate(renameOtherPath, appendedOtherRecords(t))
 		return server.loadRenameFile(path)
 	}
-	changes, err := workspaceRename(idx, decls, "load", "fetch", load, nil)
+	changes, err := workspaceRename(idx, decls, "load", "fetch", load)
 	if !errors.Is(err, errRenameIndexUpdated) || changes != nil {
 		t.Fatalf("workspaceRename = %v, %v; want the index-updated refusal", changes, err)
 	}

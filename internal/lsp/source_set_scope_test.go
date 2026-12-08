@@ -199,9 +199,9 @@ func TestRenameFromSimpleNameEditsTheVisibleDeclaration(t *testing.T) {
 	}
 }
 
-// A use of the visible declaration's FQN in a module that cannot see it
-// belongs to another declaration of that FQN, so it is not a reference.
-func TestReferencesFromSimpleNameSkipFilesThatCannotSeeTheDeclaration(t *testing.T) {
+// The references of the chosen declaration are the oracle's uses of its FQN,
+// kept even in a module the build model says cannot see it.
+func TestReferencesFromSimpleNameKeepEveryUseOfTheChosenFQN(t *testing.T) {
 	f := newScopeFixture(t, "gradle-model", true)
 	resp := f.request(t, "textDocument/references", ReferenceParams{
 		TextDocument: TextDocumentIdentifier{URI: pathToURI(f.consumer)},
@@ -213,7 +213,119 @@ func TestReferencesFromSimpleNameSkipFilesThatCannotSeeTheDeclaration(t *testing
 	if err := json.Unmarshal(raw, &locs); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := locURIs(locs), []string{pathToURI(f.paths["alpha/Caller"])}; !slices.Equal(got, want) {
+	want := []string{pathToURI(f.paths["alpha/Caller"]), pathToURI(f.paths["beta/Caller"])}
+	slices.Sort(want)
+	if got := locURIs(locs); !slices.Equal(got, want) {
+		t.Fatalf("references = %v, want %v", got, want)
+	}
+}
+
+// fixturesScope is :p declaring Widget.render in its testFixtures and calling
+// it from its tests, and :q calling it from main through
+// implementation(testFixtures(project(":p"))), which the model records as a
+// plain dependency on :p.
+type fixturesScope struct {
+	server                     *Server
+	widget, pTest, qCall, qUse string
+}
+
+const fixturesUseSrc = "package com.q\n\nfun use() = make().render()\n"
+
+func newFixturesScope(t *testing.T) *fixturesScope {
+	t.Helper()
+	root := t.TempDir()
+	dir := func(module, set string) string { return filepath.Join(root, module, "src", set, "kotlin") }
+	f := &fixturesScope{
+		widget: filepath.Join(dir("p", "testFixtures"), "Widget.kt"),
+		pTest:  filepath.Join(dir("p", "test"), "Caller.kt"),
+		qCall:  filepath.Join(dir("q", "main"), "Caller.kt"),
+		qUse:   filepath.Join(dir("q", "main"), "Use.kt"),
+	}
+	texts := map[string]string{
+		f.widget: strings.ReplaceAll(scopeWidgetSrc, "%s", "p"),
+		f.pTest:  strings.ReplaceAll(scopeCallerSrc, "%s", "p"),
+		f.qCall:  "package com.q\n\nimport com.p.Widget\n\nfun draw(w: Widget) {\n  w.render()\n}\n",
+		f.qUse:   fixturesUseSrc,
+	}
+	set := func(module, name string, deps ...string) map[string]any {
+		return map[string]any{"name": name, "kind": name, "platform": "jvm", "sourceDirs": []string{dir(module, name)}, "projectDeps": deps}
+	}
+	model, err := json.Marshal(map[string]any{"schema": 2, "projects": []map[string]any{
+		{"path": ":p", "dir": filepath.Join(root, "p"), "sourceSets": []map[string]any{set("p", "main"), set("p", "test"), set("p", "testFixtures")}},
+		{"path": ":q", "dir": filepath.Join(root, "q"), "sourceSets": []map[string]any{set("q", "main", ":p")}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{filepath.Join(root, "settings.gradle.kts"): "", filepath.Join(root, ".krit", "gradle-model", "model.json"): string(model)}
+	for path, text := range texts {
+		files[path] = text
+	}
+	for path, body := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	indexed := map[string]*oracle.File{f.widget: {
+		Package: "com.p",
+		Declarations: []*oracle.Class{{
+			FQN: "com.p.Widget", Kind: "class",
+			Members: []*oracle.Member{{Name: "render", Kind: "function", Line: 4, Column: 3}},
+		}},
+	}}
+	for _, caller := range []string{f.pTest, f.qCall} {
+		key, et := firCallKey(t, texts[caller], "w.render()", 0, "w.render()", "com.p.Widget.render")
+		pkg := "com.p"
+		if caller == f.qCall {
+			pkg = "com.q"
+		}
+		indexed[caller] = &oracle.File{Package: pkg, Expressions: map[string]*oracle.ExpressionType{key: et}}
+	}
+	f.server = &Server{docs: make(map[string]*Document), fir: newFIRDiagnostics()}
+	f.server.setOracleIndexReadAt(oracle.BuildIndex(&oracle.Data{Version: 1, Files: indexed}), time.Now().Add(time.Minute))
+	for path, text := range texts {
+		putDoc(f.server, indexedDoc(pathToURI(path), text))
+	}
+	return f
+}
+
+// Rename and references from an untyped call in :q:main cover every use of
+// the testFixtures declaration, in :p:test and :q:main alike.
+func TestRenameFromSimpleNameReachesTestFixturesUsesInMain(t *testing.T) {
+	f := newFixturesScope(t)
+	sf := &scopeFixture{server: f.server}
+	pos := cursorAt(t, fixturesUseSrc, "render()", 0)
+	want := []string{pathToURI(f.widget), pathToURI(f.pTest), pathToURI(f.qCall)}
+	slices.Sort(want)
+
+	resp := sf.request(t, "textDocument/rename", RenameParams{TextDocument: TextDocumentIdentifier{URI: pathToURI(f.qUse)}, Position: pos, NewName: "paint"})
+	if resp.Error != nil {
+		t.Fatalf("rename error: %v", resp.Error)
+	}
+	raw, _ := json.Marshal(resp.Result)
+	var edit WorkspaceEdit
+	if err := json.Unmarshal(raw, &edit); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for uri := range edit.Changes {
+		got = append(got, uri)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("rename edits %v, want %v", got, want)
+	}
+
+	resp = sf.request(t, "textDocument/references", ReferenceParams{TextDocument: TextDocumentIdentifier{URI: pathToURI(f.qUse)}, Position: pos, Context: ReferenceContext{IncludeDeclaration: true}})
+	raw, _ = json.Marshal(resp.Result)
+	var locs []Location
+	if err := json.Unmarshal(raw, &locs); err != nil {
+		t.Fatal(err)
+	}
+	if got := locURIs(locs); !slices.Equal(got, want) {
 		t.Fatalf("references = %v, want %v", got, want)
 	}
 }

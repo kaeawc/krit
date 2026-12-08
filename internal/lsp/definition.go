@@ -300,10 +300,8 @@ func (s *Server) handleReferences(req *Request) {
 	}
 
 	if idx := s.waitForOracleIndex(500 * time.Millisecond); idx != nil {
-		if res, ok := resolveSymbolAtPosition(idx, file, uri, params.Position); ok {
-			scope := s.sourceSetScope(uriToPath(uri))
-			res = scope.narrow(res, uriToPath(uri))
-			if locs := workspaceReferences(idx, res.decls, params.Context.IncludeDeclaration, name, s.loadRenameFile, scope.referenceFilter(res)); locs != nil {
+		if res, ok := s.resolveVisibleSymbol(idx, file, uri, params.Position); ok {
+			if locs := workspaceReferences(idx, res.decls, params.Context.IncludeDeclaration, name, s.loadRenameFile); locs != nil {
 				s.sendResponse(req.ID, locs, nil)
 				return
 			}
@@ -338,7 +336,7 @@ func (s *Server) handleReferences(req *Request) {
 // rename finds it: the callee of a call, the name of a declaration. A
 // reference in a file that rename would refuse keeps the oracle's position,
 // sized by the length of name.
-func workspaceReferences(idx *oracle.Index, candidates []*oracle.DeclLocation, includeDecl bool, name string, load renameFileLoader, keep referenceFilter) []Location {
+func workspaceReferences(idx *oracle.Index, candidates []*oracle.DeclLocation, includeDecl bool, name string, load renameFileLoader) []Location {
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -352,7 +350,7 @@ func workspaceReferences(idx *oracle.Index, candidates []*oracle.DeclLocation, i
 			if !includeDecl && ref.IsDeclaration {
 				continue
 			}
-			if ref.File == "" || !keep.keeps(decl, ref) {
+			if ref.File == "" {
 				continue
 			}
 			if rf, start, end, err := fs.referenceSpan(decl, ref, name); err == nil {
@@ -468,12 +466,8 @@ func (s *Server) handleRename(req *Request) {
 				ok = false
 			}
 		}
-		var keep referenceFilter
 		if !ok {
-			res, ok = resolveSymbolAtPosition(idx, file, uri, params.Position)
-			scope := s.sourceSetScope(uriToPath(uri))
-			res = scope.narrow(res, uriToPath(uri))
-			keep = scope.referenceFilter(res)
+			res, ok = s.resolveVisibleSymbol(idx, file, uri, params.Position)
 		}
 		if !ok {
 			break
@@ -482,7 +476,7 @@ func (s *Server) handleRename(req *Request) {
 			s.sendResponse(req.ID, nil, &RPCError{Code: -32602, Message: fmt.Sprintf("symbol %q is ambiguous: it matches %d declarations", name, len(res.decls))})
 			return
 		}
-		changes, err := workspaceRename(idx, res.decls, name, newName, s.loadRenameFile, keep)
+		changes, err := workspaceRename(idx, res.decls, name, newName, s.loadRenameFile)
 		if s.oracleIndex() != idx {
 			if attempt == 0 {
 				continue

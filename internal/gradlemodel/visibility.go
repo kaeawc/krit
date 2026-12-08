@@ -30,7 +30,11 @@ type visibilityState struct {
 // SourceSetsSeeing returns the IDs of the source sets whose CompileContext
 // includes the source set id, id itself included: its dependents through
 // project dependencies, and the test source sets of its project when id is a
-// main or testFixtures source set. ok is false when id is not in the model or
+// main or testFixtures source set. A testFixtures source set is also seen by
+// every source set that depends on its project, as the model records
+// implementation(testFixtures(project(":p"))) the same as a plain dependency
+// on :p. The result may hold more source sets than really see id, never fewer.
+// ok is false when id is not in the model or
 // is a source set CompileContext never adds as a dependency (a non-JVM
 // platform), so the caller cannot tell who sees it.
 func (m *Model) SourceSetsSeeing(id string) (seeing map[string]bool, ok bool) {
@@ -55,20 +59,7 @@ func (m *Model) SourceSetsSeeing(id string) (seeing map[string]bool, ok bool) {
 	default:
 		start = []visibilityState{{target, true}}
 	}
-	// requirers[q] are the source sets whose expansion includes project q:
-	// q's own non-main source sets and the source sets that depend on q.
-	requirers := map[string][]compileSourceRef{}
-	for projectIndex, project := range m.Projects {
-		for setIndex, candidate := range project.SourceSets {
-			ref := compileSourceRef{projectIndex: projectIndex, setIndex: setIndex}
-			if candidate.Kind != "main" {
-				requirers[project.Path] = append(requirers[project.Path], ref)
-			}
-			for _, dependency := range candidate.ProjectDeps {
-				requirers[dependency] = append(requirers[dependency], ref)
-			}
-		}
-	}
+	requirers := m.projectRequirers()
 	seen := map[visibilityState]bool{}
 	queue := start
 	for _, state := range start {
@@ -88,15 +79,40 @@ func (m *Model) SourceSetsSeeing(id string) (seeing map[string]bool, ok bool) {
 		if !selection.includable(state.ref) || current.Kind == "testFixtures" && !state.fixtures {
 			continue
 		}
+		flags := []bool{state.fixtures}
+		if current.Kind == "testFixtures" {
+			// The model cannot tell a testFixtures dependency from a plain one, so a requirer may see it without the flag.
+			flags = []bool{true, false}
+		}
 		for _, requirer := range requirers[project.Path] {
-			next := visibilityState{requirer, state.fixtures}
-			if !seen[next] {
-				seen[next] = true
-				queue = append(queue, next)
+			for _, fixtures := range flags {
+				next := visibilityState{requirer, fixtures}
+				if !seen[next] {
+					seen[next] = true
+					queue = append(queue, next)
+				}
 			}
 		}
 	}
 	return seeing, true
+}
+
+// projectRequirers maps each project q to the source sets whose expansion
+// includes q: q's own non-main source sets and the source sets that depend on q.
+func (m *Model) projectRequirers() map[string][]compileSourceRef {
+	requirers := map[string][]compileSourceRef{}
+	for projectIndex, project := range m.Projects {
+		for setIndex, candidate := range project.SourceSets {
+			ref := compileSourceRef{projectIndex: projectIndex, setIndex: setIndex}
+			if candidate.Kind != "main" {
+				requirers[project.Path] = append(requirers[project.Path], ref)
+			}
+			for _, dependency := range candidate.ProjectDeps {
+				requirers[dependency] = append(requirers[dependency], ref)
+			}
+		}
+	}
+	return requirers
 }
 
 // sourceSetRef finds the source set named "<project>:<source set>".

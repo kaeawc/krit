@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // DeclLocation describes where a declaration was defined.
@@ -66,6 +67,9 @@ type Index struct {
 	// dropped[path] holds the FQNs path had records for when RemoveFile
 	// removed them, until ApplyFileUpdate indexes path again.
 	dropped map[string]map[string]struct{}
+
+	// gen counts the RemoveFile and ApplyFileUpdate calls (see Generation).
+	gen atomic.Uint64
 }
 
 // BuildIndex constructs the reverse lookup from an assembled Data. One
@@ -258,7 +262,15 @@ func (idx *Index) ingestFile(path string, file *File) {
 func (idx *Index) RemoveFile(path string) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	idx.gen.Add(1)
 	idx.dropFileLocked(path)
+}
+
+// Generation returns a number that changes whenever RemoveFile or
+// ApplyFileUpdate changes the index, so a reader can tell whether the records
+// it read are still the index's.
+func (idx *Index) Generation() uint64 {
+	return idx.gen.Load()
 }
 
 func (idx *Index) dropFileLocked(path string) {
@@ -341,6 +353,7 @@ func (idx *Index) removeFileLocked(path string) {
 func (idx *Index) ApplyFileUpdate(path string, file *File) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	idx.gen.Add(1)
 	if file == nil {
 		idx.dropFileLocked(path)
 		return

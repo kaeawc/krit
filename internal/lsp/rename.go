@@ -481,6 +481,10 @@ func droppedFiles(idx *oracle.Index, candidates []*oracle.DeclLocation) []string
 	return slices.Compact(out)
 }
 
+// errRenameIndexUpdated refuses a rename whose index changed while every
+// attempt read it, so the references it used may be out of date.
+var errRenameIndexUpdated = errors.New("the index was updated while the rename read it; retry")
+
 // workspaceRename builds the per-file edit groups for a workspace rename of
 // the resolved declarations, editing each call's callee identifier and, once
 // any call is edited, the name in each source declaration. It returns nil
@@ -488,8 +492,22 @@ func droppedFiles(idx *oracle.Index, candidates []*oracle.DeclLocation) []string
 // fallback, and an error naming the file when a reference or declaration
 // cannot be mapped to the old name in the file's current text, or when the
 // index removed the records of a file that used the symbol, so no edit is
-// written blind and no use is skipped.
+// written blind and no use is skipped. The edits come from one generation of
+// idx: an attempt during which idx changed is retried once, then refused.
 func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader) (map[string][]TextEdit, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		gen := idx.Generation()
+		changes, err := workspaceRenameOnce(idx, candidates, name, newName, load)
+		if idx.Generation() == gen {
+			return changes, err
+		}
+	}
+	return nil, fmt.Errorf("cannot rename %q: %w", name, errRenameIndexUpdated)
+}
+
+// workspaceRenameOnce is one attempt of workspaceRename, without the check
+// that idx did not change meanwhile.
+func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader) (map[string][]TextEdit, error) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}

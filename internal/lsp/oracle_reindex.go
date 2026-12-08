@@ -156,7 +156,9 @@ func (s *Server) reindexFile(analyzer oracleFileAnalyzer, idx *oracle.Index, st 
 	}
 	readAt := time.Now()
 	var file *oracle.File
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+	// disk is the text the analysis reads, nil for a deleted file.
+	disk, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
 		// No text of a deleted file uses anything.
 		file = &oracle.File{}
 	} else {
@@ -176,6 +178,17 @@ func (s *Server) reindexFile(analyzer oracleFileAnalyzer, idx *oracle.Index, st 
 	defer s.reindexMu.Unlock()
 	if st.gen != gen {
 		return false
+	}
+	// An open buffer edited away from the analyzed text uses what the records
+	// do not show, and didChange starts no re-index; its edit hook drops them.
+	if doc := s.openDocument(path); doc != nil {
+		s.docsMu.Lock()
+		differs := !bytes.Equal(doc.Content, disk)
+		s.docsMu.Unlock()
+		if differs {
+			s.logInfo("oracle re-index: %s has unsaved edits, records not installed", path)
+			return false
+		}
 	}
 	// sourceMu orders this against an index install, which clears fileIndexedAt.
 	s.sourceMu.Lock()
@@ -223,6 +236,10 @@ func analyzedFile(data *oracle.Data, path string) *oracle.File {
 // re-indexes the file. A buffer whose text is the file the records were read
 // from keeps them.
 func (s *Server) dropUnsavedRecords(uri string, content []byte) bool {
+	// reindexMu orders the disk comparison and removal against a re-index
+	// install, so an older hook cannot remove the records of a newer save.
+	s.reindexMu.Lock()
+	defer s.reindexMu.Unlock()
 	idx := s.oracleIndex()
 	if idx == nil {
 		return false
@@ -230,6 +247,9 @@ func (s *Server) dropUnsavedRecords(uri string, content []byte) bool {
 	path := uriToPath(uri)
 	if disk, err := os.ReadFile(path); err == nil && bytes.Equal(disk, content) && !s.changedSinceIndexed(path) {
 		return false
+	}
+	if s.dropDecided != nil {
+		s.dropDecided(path)
 	}
 	removeIndexedFiles(idx, []string{path})
 	return false

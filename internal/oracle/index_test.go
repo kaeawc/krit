@@ -434,3 +434,22 @@ func TestDroppedFilesTracksRemovedReferencesUntilReindexed(t *testing.T) {
 		t.Fatalf("DroppedPaths() after reindexing b.kt = %v, want [a.kt]", got)
 	}
 }
+
+// Every update changes the generation, and reads leave it alone.
+func TestGenerationChangesOnEveryUpdate(t *testing.T) {
+	idx := BuildIndex(newTestOracleData())
+	gen := idx.Generation()
+	idx.FindReferencesByFQN("com.example.A")
+	if idx.Generation() != gen {
+		t.Fatal("a read changed the generation")
+	}
+	idx.ApplyFileUpdate("a.kt", &File{Package: "com.example"})
+	afterApply := idx.Generation()
+	if afterApply == gen {
+		t.Fatal("ApplyFileUpdate left the generation unchanged")
+	}
+	idx.RemoveFile("a.kt")
+	if idx.Generation() == afterApply {
+		t.Fatal("RemoveFile left the generation unchanged")
+	}
+}

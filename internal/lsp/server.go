@@ -136,6 +136,9 @@ type Server struct {
 	// reindexDone, when set, is called after each re-index run of path ends.
 	// Tests use it to wait for a run without sleeping.
 	reindexDone func(path string, applied bool)
+	// dropDecided, when set, is called after the edit hook decides to remove a
+	// file's records and before it does. Tests use it to hold the hook there.
+	dropDecided func(path string)
 
 	// jarCache decompiles JAR-resident declarations on demand. nil until
 	// the first krit/jarContent request triggers lazy initialisation, so

@@ -88,6 +88,42 @@ func otherFile(t *testing.T, src string) *oracle.File {
 	return &oracle.File{Package: "com.app", Expressions: map[string]*oracle.ExpressionType{key: et}}
 }
 
+// awaitNotStale waits until the open buffer at uri has no edits pending for
+// the oracle.
+func awaitNotStale(t *testing.T, server *Server, uri string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		server.docsMu.Lock()
+		stale := server.docs[uri].oracleStale
+		server.docsMu.Unlock()
+		if !stale {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is still stale", uri)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// awaitRun returns the next finished re-index run on path.
+func awaitRun(t *testing.T, done <-chan reindexResult, path string) reindexResult {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case r := <-done:
+			if r.path == path {
+				return r
+			}
+		case <-timeout:
+			t.Fatalf("no re-index of %s finished", path)
+			return reindexResult{}
+		}
+	}
+}
+
 func recvWithin(t *testing.T, ch <-chan int) int {
 	t.Helper()
 	select {
@@ -148,13 +184,15 @@ func TestSaveReindexesEditedFileSoRenameEditsIt(t *testing.T) {
 	})
 	server.daemonRefresh.Store(&refresh)
 	uri := pathToURI(path)
-	server.docs[uri] = indexedDoc(uri, reindexIndexed)
+	putDoc(server, indexedDoc(uri, reindexIndexed))
 
 	notify(server, "textDocument/didChange", DidChangeTextDocumentParams{
 		TextDocument:   VersionedTextDocumentIdentifier{URI: uri, Version: 2},
 		ContentChanges: []TextDocumentContentChangeEvent{{Text: reindexEdited}},
 	})
 	<-hooked
+	// The hook signals before finishOracleRefresh clears the stale mark.
+	awaitNotStale(t, server, uri)
 	// The hook removed the records of the unsaved edit.
 	wantDroppedRefusal(t, renameFromUse(t, server), path)
 
@@ -431,5 +469,77 @@ func TestReindexCutShortByNewIndexRunsAgain(t *testing.T) {
 	edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
 	if got, want := applyEdits(t, reindexEdited, edit.Changes[pathToURI(path)]), strings.Replace(reindexEdited, "repo.load()", "repo.fetch()", 1); got != want {
 		t.Fatalf("renamed Other.kt = %q, want %q", got, want)
+	}
+}
+
+// A buffer edited while its saved file is analyzed no longer matches the
+// records, so the run installs none and the file stays dropped.
+func TestReindexKeepsFileDroppedWhenBufferEditedDuringAnalysis(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Other.kt")
+	writeSource(t, path, reindexEdited)
+	started := make(chan int, 4)
+	release := make(chan struct{})
+	server, done := reindexServer(t, path, reindexIndexed, func(n int, _ string) *oracle.File {
+		started <- n
+		<-release
+		return otherFile(t, reindexEdited)
+	})
+	uri := pathToURI(path)
+	putDoc(server, indexedDoc(uri, reindexEdited))
+	notify(server, "textDocument/didSave", DidSaveTextDocumentParams{TextDocument: TextDocumentIdentifier{URI: uri}})
+	recvWithin(t, started)
+	// The buffer loses the call while the saved text is analyzed, and the edit
+	// hook removes the records before the run finishes.
+	server.docsMu.Lock()
+	server.docs[uri].Content = []byte(renameOtherDecl + "}\n")
+	server.docsMu.Unlock()
+	server.dropUnsavedRecords(uri, []byte(renameOtherDecl+"}\n"))
+	close(release)
+	if r := awaitRun(t, done, path); r.applied {
+		t.Fatal("the run installed records of text the buffer no longer holds")
+	}
+	if got := server.oracleIndex().DroppedPaths(); !slices.Contains(got, path) {
+		t.Fatalf("dropped files = %v, want %s kept dropped", got, path)
+	}
+}
+
+// An edit hook that compared stale disk text before a save cannot remove the
+// records the save's re-index installs afterwards.
+func TestOlderEditHookCannotRemoveNewerReindex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Other.kt")
+	writeSource(t, path, reindexIndexed)
+	server, done := reindexServer(t, path, reindexIndexed, func(int, string) *oracle.File { return otherFile(t, reindexEdited) })
+	uri := pathToURI(path)
+	putDoc(server, indexedDoc(uri, reindexEdited))
+	decided := make(chan struct{})
+	resume := make(chan struct{})
+	server.dropDecided = func(string) {
+		close(decided)
+		<-resume
+	}
+	hookDone := make(chan struct{})
+	go func() {
+		defer close(hookDone)
+		server.dropUnsavedRecords(uri, []byte(reindexEdited))
+	}()
+	<-decided
+	server.dropDecided = nil
+	// The hook read the old disk text; the save of the buffer arrives now.
+	writeSource(t, path, reindexEdited)
+	go notify(server, "textDocument/didSave", DidSaveTextDocumentParams{TextDocument: TextDocumentIdentifier{URI: uri}})
+	// Without ordering against the hook, the re-index would install here.
+	installed := false
+	select {
+	case r := <-done:
+		installed = r.applied
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(resume)
+	<-hookDone
+	if !installed {
+		awaitReindex(t, done, path)
+	}
+	if got := server.oracleIndex().DroppedPaths(); slices.Contains(got, path) {
+		t.Fatalf("dropped files = %v, want the re-indexed %s kept", got, path)
 	}
 }

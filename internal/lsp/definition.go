@@ -446,23 +446,38 @@ func (s *Server) handleRename(req *Request) {
 		return
 	}
 
-	if idx := s.waitForOracleIndex(500 * time.Millisecond); idx != nil {
-		if res, ok := resolveSymbolAtPosition(idx, file, uri, params.Position); ok {
-			if res.ambiguous {
-				s.sendResponse(req.ID, nil, &RPCError{Code: -32602, Message: fmt.Sprintf("symbol %q is ambiguous: it matches %d declarations", name, len(res.decls))})
-				return
-			}
-			changes, err := workspaceRename(idx, res.decls, name, newName, s.loadRenameFile)
-			if err != nil {
-				// LSP RequestFailed: the request is valid but no safe edit exists.
-				s.sendResponse(req.ID, nil, &RPCError{Code: -32803, Message: err.Error()})
-				return
-			}
-			if len(changes) > 0 {
-				s.sendResponse(req.ID, WorkspaceEdit{Changes: changes}, nil)
-				return
-			}
+	// A new index installed while the rename read the old one may record other
+	// references, so the rename runs again against it, once.
+	for attempt := 0; attempt < 2; attempt++ {
+		idx := s.waitForOracleIndex(500 * time.Millisecond)
+		if idx == nil {
+			break
 		}
+		res, ok := resolveSymbolAtPosition(idx, file, uri, params.Position)
+		if !ok {
+			break
+		}
+		if res.ambiguous {
+			s.sendResponse(req.ID, nil, &RPCError{Code: -32602, Message: fmt.Sprintf("symbol %q is ambiguous: it matches %d declarations", name, len(res.decls))})
+			return
+		}
+		changes, err := workspaceRename(idx, res.decls, name, newName, s.loadRenameFile)
+		if s.oracleIndex() != idx {
+			if attempt == 0 {
+				continue
+			}
+			err = fmt.Errorf("cannot rename %q: %w", name, errRenameIndexUpdated)
+		}
+		if err != nil {
+			// LSP RequestFailed: the request is valid but no safe edit exists.
+			s.sendResponse(req.ID, nil, &RPCError{Code: -32803, Message: err.Error()})
+			return
+		}
+		if len(changes) > 0 {
+			s.sendResponse(req.ID, WorkspaceEdit{Changes: changes}, nil)
+			return
+		}
+		break
 	}
 
 	locations := findAllIdentifiersFlat(file, name, uri)

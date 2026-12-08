@@ -72,7 +72,7 @@ internal class BundleRejected(val reason: Reason, detail: String) : Exception(de
  * magic:int  version:int  compileKey  snapshotId  generation  verdictGeneration  bodyLength:int
  * body   = string table, state, verdicts, oracle facts (version 2; smart-cast declarations on diagnostics, version 3;
  *          calls sharing a start with another call, version 4; smart-cast declarations on expressions, version 5;
- *          top-level declarations, call and callable-reference signatures, version 6)
+ *          top-level declarations, call and callable-reference targets, version 6)
  * crc32:long  endMagic:int
  * ```
  * Every string of the body (paths, hashes, symbols, messages) is written once into the string table and referenced by
@@ -439,7 +439,8 @@ internal object BundleCodec {
         for ((key, suspend) in p.lambdaSuspendByLineCol) { w.varint(s.id(key)); w.varint(if (suspend) 1 else 0) }
         w.varint(p.topLevel.size)
         for (t in p.topLevel) {
-            w.varint(s.id(t.name)); w.varint(s.id(t.kind)); w.varint(s.id(t.fqn)); w.varint(s.id(t.signature))
+            w.varint(s.id(t.name)); w.varint(s.id(t.kind)); w.varint(s.id(t.visibility))
+            w.varint(s.id(t.fqn)); w.varint(s.id(t.signature))
             w.zigzag(t.nameStartByte); w.zigzag(t.nameEndByte)
         }
     }
@@ -475,7 +476,7 @@ internal object BundleCodec {
         val topLevel = ArrayList<TopLevelPayload>()
         repeat(r.count()) {
             topLevel += TopLevelPayload(
-                name = str(), kind = str(), fqn = str(), signature = str(),
+                name = str(), kind = str(), visibility = str(), fqn = str(), signature = str(),
                 nameStartByte = r.zigzag(), nameEndByte = r.zigzag(),
             )
         }

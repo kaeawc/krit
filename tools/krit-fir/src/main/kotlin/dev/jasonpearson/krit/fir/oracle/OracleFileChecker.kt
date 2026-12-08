@@ -55,6 +55,7 @@ internal object OracleFileChecker : FirFileChecker(MppCheckerKind.Common) {
         return TopLevelPayload(
             name = id.callableName.asString(),
             kind = kind,
+            visibility = declaration.status.visibility.name,
             fqn = id.asSingleFqName().asString(),
             signature = signature,
             nameStartByte = offsets.byteOffsetAt(name.startOffset),

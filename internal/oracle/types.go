@@ -23,10 +23,13 @@ type File struct {
 type TopLevel struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"` // "function" or "property"
-	FQN  string `json:"fqn"`
+	// Visibility is "public", "internal", "private" or "protected".
+	Visibility string `json:"visibility,omitempty"`
+	FQN        string `json:"fqn"`
 	// Signature tells overloads and extensions of one FQN apart
 	// ("id|typeParams|context|receiver|params"); a call or callable reference
-	// to the declaration records the same string.
+	// to the declaration records the same string. Two files' private
+	// declarations, or two modules' internal ones, can share it.
 	Signature string `json:"signature"`
 	// NameStartByte and NameEndByte are the UTF-8 byte span of the name as
 	// written, backticks included.
@@ -63,8 +66,8 @@ type ExpressionType struct {
 	// SmartCastDecls lists the other source files declaring the properties a
 	// stable smart cast behind Type relies on, like Diagnostic.SmartCastDecls.
 	SmartCastDecls []string `json:"smartCastDecls,omitempty"`
-	// CallTargetSignature is the TopLevel.Signature form of the resolved call
-	// target; empty when the call is unresolved or the payload predates it.
+	// CallTargetSignature is the TopLevel.Signature of a top-level call
+	// target; empty for a member, an unresolved call or an older payload.
 	CallTargetSignature string `json:"callTargetSignature,omitempty"`
 	// ReferenceTarget is the FQN a callable reference (`::load`) names. It is
 	// apart from CallTarget because rules read CallTarget as a call.

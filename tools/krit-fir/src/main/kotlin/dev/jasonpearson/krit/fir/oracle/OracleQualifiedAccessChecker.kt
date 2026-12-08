@@ -94,7 +94,7 @@ internal object OracleQualifiedAccessChecker :
                 callTargetSuspend = false,
                 annotations = emptyList(),
                 referenceTarget = referenceTarget,
-                referenceTargetSignature = referenced?.let(::calleeSignature),
+                referenceTargetSignature = referenced?.let(::topLevelSignature),
             ),
         )
     }

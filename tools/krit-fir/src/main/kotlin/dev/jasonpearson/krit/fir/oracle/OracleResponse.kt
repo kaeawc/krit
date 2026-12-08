@@ -188,6 +188,7 @@ object OracleResponse {
             if (i > 0) sb.append(",")
             sb.append("""{"name":""").append(jsonString(d.name))
             sb.append(""","kind":""").append(jsonString(d.kind))
+            sb.append(""","visibility":""").append(jsonString(d.visibility))
             sb.append(""","fqn":""").append(jsonString(d.fqn))
             sb.append(""","signature":""").append(jsonString(d.signature))
             sb.append(""","nameStartByte":""").append(d.nameStartByte)

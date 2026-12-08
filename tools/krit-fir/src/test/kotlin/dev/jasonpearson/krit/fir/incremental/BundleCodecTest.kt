@@ -119,9 +119,9 @@ class BundleCodecTest {
             ),
             lambdaSuspendByLineCol = mapOf("6:1" to true, "7:2" to false),
             topLevel = listOf(
-                TopLevelPayload("g", "function", "p$i.g", "p$i/g||||", 10, 11),
-                TopLevelPayload("g", "function", "p$i.g", "p$i/g|||kotlin.Int|", 40, 41),
-                TopLevelPayload("v", "property", "p$i.v", "p$i/v||||", 60, 61),
+                TopLevelPayload("g", "function", "private", "p$i.g", "p$i/g||||", 10, 11),
+                TopLevelPayload("g", "function", "public", "p$i.g", "p$i/g|||kotlin.Int|", 40, 41),
+                TopLevelPayload("v", "property", "internal", "p$i.v", "p$i/v||||", 60, 61),
             ),
         )
         val entries = files.withIndex().associate { (i, f) ->

@@ -355,7 +355,9 @@ class OracleResponseTest {
                             ),
                         ),
                         topLevel = listOf(
-                            TopLevelPayload("load", "function", "com.acme.load", "com/acme/load||||", 22, 26),
+                            TopLevelPayload(
+                                "load", "function", "private", "com.acme.load", "com/acme/load||||", 22, 26,
+                            ),
                         ),
                     ),
                     "/src/Bar.kt" to FilePayload(packageName = "com.acme"),
@@ -368,7 +370,8 @@ class OracleResponseTest {
             response,
         )
         assertTrue(
-            """"topLevel":[{"name":"load","kind":"function","fqn":"com.acme.load","signature":"com/acme/load||||",""" +
+            """"topLevel":[{"name":"load","kind":"function","visibility":"private","fqn":"com.acme.load",""" +
+                """"signature":"com/acme/load||||",""" +
                 """"nameStartByte":22,"nameEndByte":26}]""" in response,
             response,
         )

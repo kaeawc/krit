@@ -61,7 +61,7 @@ internal object OracleExpressionChecker : FirFunctionCallChecker(MppCheckerKind.
                 callTarget = fqn
                 callTargetResolved = true
                 callTargetSuspend = callee.isSuspend
-                callTargetSignature = calleeSignature(callee)
+                callTargetSignature = topLevelSignature(callee)
                 annotations = calleeAnnotationFqns(callee, context.session)
                 // A slice reads the module's other files as class files, which drop SOURCE-retention annotations:
                 // report the callee's source-side list instead (#740).

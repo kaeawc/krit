@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unique"
 )
 
 // DeclLocation describes where a declaration was defined.
@@ -78,7 +77,9 @@ type Index struct {
 	fileTopLevel map[string][]string
 	// fileMemberRefs[path] holds the FQNs path names only through callable
 	// references to members, which fileFQNs leaves out (see ingestFile).
-	fileMemberRefs map[string][]string
+	fileMemberRefs map[string]map[string]struct{}
+	// sigPool keeps one copy of each overload signature string.
+	sigPool map[string]string
 
 	// fileFQNs[path] holds every FQN that has either a declaration or a
 	// reference originating from path. Lets ApplyFileUpdate evict file
@@ -120,7 +121,8 @@ func BuildIndex(raw *Data) *Index {
 		simpleNames:    make(map[string][]*DeclLocation, declCap),
 		topLevel:       map[string][]*DeclLocation{},
 		fileTopLevel:   map[string][]string{},
-		fileMemberRefs: map[string][]string{},
+		fileMemberRefs: map[string]map[string]struct{}{},
+		sigPool:        map[string]string{},
 		fileFQNs:       make(map[string][]string),
 		fileExprKeys:   make(map[string][]string),
 		dropped:        map[string]map[string]struct{}{},
@@ -161,7 +163,8 @@ func newEmptyIndex() *Index {
 		simpleNames:    map[string][]*DeclLocation{},
 		topLevel:       map[string][]*DeclLocation{},
 		fileTopLevel:   map[string][]string{},
-		fileMemberRefs: map[string][]string{},
+		fileMemberRefs: map[string]map[string]struct{}{},
+		sigPool:        map[string]string{},
 		fileFQNs:       map[string][]string{},
 		fileExprKeys:   map[string][]string{},
 		dropped:        map[string]map[string]struct{}{},
@@ -285,14 +288,19 @@ func (idx *Index) ingestFile(path string, file *File) {
 				Column:        int(uint32(key)),
 				StartByte:     et.StartByte,
 				EndByte:       et.EndByte,
-				OverloadKey:   intern(overloadKey),
+				OverloadKey:   idx.intern(overloadKey),
 				IsCallableRef: callableRef,
 			})
 			// A callable reference to a member stays out of fileFQNs, so
 			// DroppedFiles answers a member rename as it did before callable
 			// references were recorded; fileMemberRefs still evicts it.
 			if callableRef && overloadKey == "" && !tracked(fqn) {
-				idx.fileMemberRefs[path] = append(idx.fileMemberRefs[path], fqn)
+				refs := idx.fileMemberRefs[path]
+				if refs == nil {
+					refs = map[string]struct{}{}
+					idx.fileMemberRefs[path] = refs
+				}
+				refs[fqn] = struct{}{}
 				return
 			}
 			track(fqn)
@@ -326,19 +334,24 @@ func (idx *Index) ingestTopLevel(path string, decls []*TopLevel, track func(stri
 			Signature:   renderTopLevelSignature(t),
 			NameStart:   t.NameStartByte,
 			NameEnd:     t.NameEndByte,
-			OverloadKey: intern(t.Signature),
+			OverloadKey: idx.intern(t.Signature),
 			Visibility:  t.Visibility,
 		})
 	}
 }
 
-// intern returns the one shared copy of s, so the many uses of one overload
-// do not each keep their own signature string.
-func intern(s string) string {
+// intern returns the index's one copy of s, so the many uses of one overload
+// do not each keep their own signature string. The caller holds the write
+// lock or is building the index.
+func (idx *Index) intern(s string) string {
 	if s == "" {
 		return ""
 	}
-	return unique.Make(s).Value()
+	if c, ok := idx.sigPool[s]; ok {
+		return c
+	}
+	idx.sigPool[s] = s
+	return s
 }
 
 // RemoveFile evicts every decl, ref, and expression entry that originated from
@@ -406,7 +419,11 @@ func (idx *Index) DroppedPaths() []string {
 }
 
 func (idx *Index) removeFileLocked(path string) {
-	for _, fqn := range slices.Concat(idx.fileFQNs[path], idx.fileMemberRefs[path]) {
+	memberRefs := make([]string, 0, len(idx.fileMemberRefs[path]))
+	for fqn := range idx.fileMemberRefs[path] {
+		memberRefs = append(memberRefs, fqn)
+	}
+	for _, fqn := range slices.Concat(idx.fileFQNs[path], memberRefs) {
 		if d, ok := idx.decls[fqn]; ok && d.File == path {
 			idx.unindexSimpleName(d)
 			delete(idx.decls, fqn)

@@ -71,7 +71,12 @@ func mergeExprs(maps ...map[string]*oracle.ExpressionType) map[string]*oracle.Ex
 // returns the server and each file's path by name.
 func tlServer(t *testing.T, files map[string]tlFile) (*Server, map[string]string) {
 	t.Helper()
-	dir := t.TempDir()
+	return tlServerIn(t, t.TempDir(), files)
+}
+
+// tlServerIn is tlServer with the files under dir.
+func tlServerIn(t *testing.T, dir string, files map[string]tlFile) (*Server, map[string]string) {
+	t.Helper()
 	paths := map[string]string{}
 	data := &oracle.Data{Version: 1, Files: map[string]*oracle.File{}}
 	for name, f := range files {
@@ -309,4 +314,107 @@ func TestRenameTopLevelRefusesWithoutWorkspaceRoot(t *testing.T) {
 	if rpcErr == nil || !strings.Contains(rpcErr.Message, "the workspace root is unknown") {
 		t.Fatalf("want the missing-root refusal, got %+v", rpcErr)
 	}
+}
+
+// wantUnrecordedRefusal checks that renaming load from Use.kt refuses because
+// of the file named culprit.
+func wantUnrecordedRefusal(t *testing.T, files map[string]tlFile, culprit, message string) {
+	t.Helper()
+	server, paths := tlServer(t, files)
+	use := files["Use.kt"].src
+	rpcErr := renameError(t, server, pathToURI(paths["Use.kt"]), use, cursorAt(t, use, "load()", 0), "fetch")
+	if rpcErr == nil || !strings.Contains(rpcErr.Message, message) || !strings.Contains(rpcErr.Message, culprit) {
+		t.Fatalf("want a refusal naming %s with %q, got %+v", culprit, message, rpcErr)
+	}
+}
+
+const noRecords = "uses it but has no oracle records"
+
+// A file without oracle records that calls the function refuses, since its
+// renamed import would leave the call broken, whether it names it directly,
+// through an alias, or from the same package without an import.
+func TestRenameTopLevelRefusesUnrecordedUses(t *testing.T) {
+	use := "package com.app\n\nimport com.shop.load\n\nfun use() = load()\n"
+	for name, other := range map[string]string{
+		"import":       "package com.app\n\nimport com.shop.load\n\nfun other() = load()\n",
+		"alias":        "package com.app\n\nimport com.shop.load as l\n\nfun other() = l()\n",
+		"same package": "package com.shop\n\nfun other() = load()\n",
+		"star import":  "package com.app\n\nimport com.shop.*\n\nfun other() = load()\n",
+		"qualified":    "package com.app\n\nfun other() = com.shop.load()\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantUnrecordedRefusal(t, map[string]tlFile{
+				"Load.kt":  loadDeclFile(t, loadDeclSrc),
+				"Use.kt":   {src: use, pkg: "com.app", exprs: tlUses(t, use, loadFQN, loadSig, "load()")},
+				"Other.kt": {src: other, unindexed: true},
+			}, "Other.kt", noRecords)
+		})
+	}
+}
+
+// An unrecorded file whose one import serves another overload refuses too,
+// though no recorded use marks it as using that overload.
+func TestRenameTopLevelRefusesUnrecordedOverloadUse(t *testing.T) {
+	ext := "package com.shop\n\nfun Int.load() {}\n"
+	use := "package com.app\n\nimport com.shop.load\n\nfun use() = load()\n"
+	other := "package com.app\n\nimport com.shop.load\n\nfun other() = 1.load()\n"
+	wantUnrecordedRefusal(t, map[string]tlFile{
+		"Load.kt":  loadDeclFile(t, loadDeclSrc),
+		"Ext.kt":   {src: ext, pkg: "com.shop", top: []*oracle.TopLevel{tlDecl(t, ext, "Int.load()", "load", "function", "public", loadFQN, intLoadSig)}},
+		"Use.kt":   {src: use, pkg: "com.app", exprs: tlUses(t, use, loadFQN, loadSig, "load()")},
+		"Other.kt": {src: other, unindexed: true},
+	}, "Other.kt", noRecords)
+}
+
+// Same-package files that only mention the name in comments, strings or
+// other declarations' names are not uses.
+func TestRenameTopLevelIgnoresNonUseMentions(t *testing.T) {
+	use := "package com.shop\n\nfun use() = load()\n"
+	other := "package com.shop\n\n// load\nclass Box {\n  fun load() = \"load\"\n}\n"
+	files := map[string]tlFile{
+		"Load.kt":  loadDeclFile(t, loadDeclSrc),
+		"Use.kt":   {src: use, pkg: "com.shop", exprs: tlUses(t, use, loadFQN, loadSig, "load()")},
+		"Other.kt": {src: other, unindexed: true},
+	}
+	server, paths := tlServer(t, files)
+	edit := runRename(t, server, pathToURI(paths["Use.kt"]), use, cursorAt(t, use, "load()", 0), "fetch")
+	wantRenamed(t, edit, files, paths, map[string]string{
+		"Load.kt": strings.ReplaceAll(loadDeclSrc, "load", "fetch"),
+		"Use.kt":  strings.ReplaceAll(use, "load", "fetch"),
+	})
+}
+
+// Java callers are not renamed, so a Java file naming the function refuses.
+func TestRenameTopLevelRefusesJavaCaller(t *testing.T) {
+	use := "package com.app\n\nimport com.shop.load\n\nfun use() = load()\n"
+	wantUnrecordedRefusal(t, map[string]tlFile{
+		"Load.kt":     loadDeclFile(t, loadDeclSrc),
+		"Use.kt":      {src: use, pkg: "com.app", exprs: tlUses(t, use, loadFQN, loadSig, "load()")},
+		"Caller.java": {src: "class Caller {\n  void f() { com.shop.LoadKt.load(); }\n}\n", unindexed: true},
+	}, "Caller.java", "krit does not rename Java callers")
+}
+
+// A workspace root spelled through a symlink lists each indexed file once,
+// under the oracle's spelling.
+func TestRenameTopLevelSymlinkedRootEditsEachFileOnce(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skip(err)
+	}
+	use := "package com.app\n\nimport com.shop.load\n\nfun use() = load()\n"
+	files := map[string]tlFile{
+		"Load.kt": loadDeclFile(t, loadDeclSrc),
+		"Use.kt":  {src: use, pkg: "com.app", exprs: tlUses(t, use, loadFQN, loadSig, "load()")},
+	}
+	server, paths := tlServerIn(t, dir, files)
+	server.rootURI = pathToURI(link)
+	edit := runRename(t, server, pathToURI(paths["Use.kt"]), use, cursorAt(t, use, "load()", 0), "fetch")
+	if len(edit.Changes) != 2 {
+		t.Fatalf("want edits in 2 files, got %d: %+v", len(edit.Changes), edit.Changes)
+	}
+	wantRenamed(t, edit, files, paths, map[string]string{
+		"Load.kt": strings.ReplaceAll(loadDeclSrc, "load", "fetch"),
+		"Use.kt":  strings.ReplaceAll(use, "load", "fetch"),
+	})
 }

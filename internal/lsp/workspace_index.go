@@ -143,14 +143,33 @@ func (s *Server) waitForIndexShutdown(timeout time.Duration) {
 	}
 }
 
+// daemonHandle is the oracle daemon connection the server releases on shutdown.
+type daemonHandle interface{ Release() error }
+
+// daemonReleaseWait bounds how long shutdown waits for the daemon connection
+// to close: Release waits for a re-index or index build using the daemon.
+var daemonReleaseWait = 2 * time.Second
+
 func (s *Server) releaseOracleDaemon() {
 	s.setReindexAnalyzer(nil, nil)
 	s.indexMu.Lock()
 	d := s.oracleDaemon
 	s.oracleDaemon = nil
 	s.indexMu.Unlock()
-	if d != nil {
+	if d == nil {
+		return
+	}
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
 		_ = d.Release()
+	}()
+	timer := time.NewTimer(daemonReleaseWait)
+	defer timer.Stop()
+	select {
+	case <-released:
+	case <-timer.C:
+		s.log.Warn("oracle daemon busy at shutdown; not waiting for its connection to close")
 	}
 }
 

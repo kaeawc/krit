@@ -70,6 +70,8 @@ type Index struct {
 
 	// gen counts the RemoveFile and ApplyFileUpdate calls (see Generation).
 	gen atomic.Uint64
+	// keyGen counts the ApplyFileUpdate calls under new keys (see KeyGeneration).
+	keyGen atomic.Uint64
 }
 
 // BuildIndex constructs the reverse lookup from an assembled Data. One
@@ -358,9 +360,20 @@ func (idx *Index) ApplyFileUpdate(path string, file *File) {
 		idx.dropFileLocked(path)
 		return
 	}
+	_, hasDecls := idx.fileFQNs[path]
+	_, hasExprs := idx.fileExprKeys[path]
+	if _, wasDropped := idx.dropped[path]; !hasDecls && !hasExprs && !wasDropped {
+		idx.keyGen.Add(1)
+	}
 	idx.removeFileLocked(path)
 	delete(idx.dropped, path)
 	idx.ingestFile(path, file)
+}
+
+// KeyGeneration returns a number that changes whenever ApplyFileUpdate records
+// a path that Files and DroppedPaths did not list, so a reader can cache keys.
+func (idx *Index) KeyGeneration() uint64 {
+	return idx.keyGen.Load()
 }
 
 // Files returns the path of every file with indexed entries, in no order.

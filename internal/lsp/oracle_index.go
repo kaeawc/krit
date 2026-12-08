@@ -49,7 +49,7 @@ func (s *Server) setOracleIndexReadAt(idx *oracle.Index, readAt time.Time) {
 	s.unbindReindexUnless(idx)
 	if idx != nil && len(changed) > 0 {
 		// The build may have read these files before the change it was told about.
-		removeIndexedFiles(idx, changed)
+		s.removeIndexedFiles(idx, changed)
 		s.logInfo("oracle index: dropped records of %d sources changed during the build", len(changed))
 	}
 	// Re-index runs for these files found no index, or an older one, to install into.

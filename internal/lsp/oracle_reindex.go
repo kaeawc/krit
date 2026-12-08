@@ -196,7 +196,7 @@ func (s *Server) reindexFile(analyzer oracleFileAnalyzer, idx *oracle.Index, st 
 	if s.oracleIdx.Load() != idx {
 		return false
 	}
-	keys := matchingFileKeys(append(idx.Files(), idx.DroppedPaths()...), []string{path})
+	keys := s.fileKeys.match(idx, []string{path})
 	if len(keys) == 0 {
 		keys = []string{path}
 	}
@@ -231,6 +231,19 @@ func analyzedFile(data *oracle.Data, path string) *oracle.File {
 	return nil
 }
 
+// reindexDroppedClosedFile re-indexes a closed file whose records are dropped.
+// A re-index skips a file while its open buffer differs from disk, as for a
+// file deleted on disk, and closing the buffer makes the disk text current.
+func (s *Server) reindexDroppedClosedFile(path string) {
+	idx := s.oracleIndex()
+	if idx == nil || !isOracleSource(path) {
+		return
+	}
+	if len(matchingFileKeys(idx.DroppedPaths(), []string{path})) > 0 {
+		s.reindexSources([]string{path}, nil)
+	}
+}
+
 // dropUnsavedRecords is the daemon's refresh hook. The daemon analyzes files
 // on disk, not buffers, so an edited buffer's records are removed until a save
 // re-indexes the file. A buffer whose text is the file the records were read
@@ -245,12 +258,21 @@ func (s *Server) dropUnsavedRecords(uri string, content []byte) bool {
 		return false
 	}
 	path := uriToPath(uri)
+	// The buffer was edited after the hook read it; the hook for the newer text decides.
+	if doc := s.openDocument(path); doc != nil {
+		s.docsMu.Lock()
+		replaced := !bytes.Equal(doc.Content, content)
+		s.docsMu.Unlock()
+		if replaced {
+			return false
+		}
+	}
 	if disk, err := os.ReadFile(path); err == nil && bytes.Equal(disk, content) && !s.changedSinceIndexed(path) {
 		return false
 	}
 	if s.dropDecided != nil {
 		s.dropDecided(path)
 	}
-	removeIndexedFiles(idx, []string{path})
+	s.removeIndexedFiles(idx, []string{path})
 	return false
 }

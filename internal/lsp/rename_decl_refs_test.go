@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/kaeawc/krit/internal/oracle"
+	"github.com/kaeawc/krit/internal/pipeline"
+	"github.com/kaeawc/krit/internal/scanner"
 )
 
 const (
@@ -220,5 +223,61 @@ func TestRenameBacktickedMethodAndPackageAcrossFiles(t *testing.T) {
 	}
 	if got, want := applyEdits(t, declUseSrc, edit.Changes[pathToURI(use)]), strings.Replace(declUseSrc, "load()", "fetch()", 1); got != want {
 		t.Fatalf("renamed call = %q, want %q", got, want)
+	}
+}
+
+// A file's references use one URI spelling, also for a reference whose call
+// is no longer at its recorded position (#2321).
+func TestReferencesUseOneURIPerFile(t *testing.T) {
+	path := "/tmp/proj/app/Other.kt"
+	src := renameOtherDecl + "    repo.load()\n}\n"
+	good, goodET := firCallKey(t, src, "repo.load()", 0, "repo.load()", "com.beta.Repository.load")
+	stale, staleET := firCallKey(t, src, "other(", 0, "other(", "com.beta.Repository.load")
+	idx := buildSameNameFixture(map[string]*oracle.File{
+		path: {Package: "com.app", Expressions: map[string]*oracle.ExpressionType{good: goodET, stale: staleET}},
+	})
+	decl, ok := idx.FindDeclarationByFQN("com.beta.Repository.load")
+	if !ok {
+		t.Fatal("no declaration of load")
+	}
+	const spelled = "file:///tmp/proj/app/%4Fther.kt"
+	load := func(p string) (string, *scanner.File, error) {
+		if p != path {
+			return pathToURI(p), nil, os.ErrNotExist
+		}
+		file, err := pipeline.ParseSingle(context.Background(), p, []byte(src))
+		return spelled, file, err
+	}
+	var n int
+	for _, loc := range workspaceReferences(idx, []*oracle.DeclLocation{decl}, false, "load", load) {
+		if uriToPath(loc.URI) != path {
+			continue
+		}
+		n++
+		if loc.URI != spelled {
+			t.Fatalf("reference URI = %q, want the buffer's %q", loc.URI, spelled)
+		}
+	}
+	if n != 2 {
+		t.Fatalf("%d references in %s, want 2", n, path)
+	}
+}
+
+// Rename says why it refuses a Java-declared member or an expect or actual
+// declaration (#2321).
+func TestRenameRefusalNamesJavaAndExpectActual(t *testing.T) {
+	const ktPath = "/tmp/proj/common/Clock.kt"
+	const ktSrc = "package com.time\n\nexpect class Clock {\n  fun now(): Long\n}\n"
+	load := func(p string) (string, *scanner.File, error) {
+		file, err := pipeline.ParseSingle(context.Background(), p, []byte(ktSrc))
+		return pathToURI(p), file, err
+	}
+	java := &oracle.DeclLocation{FQN: "com.time.Timer.now", File: "/tmp/proj/Timer.java", Line: 3}
+	if err := refuseOverrideFamily(newRenameFiles(load), []*oracle.DeclLocation{java}, "now"); err == nil || !strings.Contains(err.Error(), "declared in Java") {
+		t.Fatalf("Java member refusal = %v", err)
+	}
+	expect := &oracle.DeclLocation{FQN: "com.time.Clock.now", File: ktPath, Line: 4}
+	if err := refuseOverrideFamily(newRenameFiles(load), []*oracle.DeclLocation{expect}, "now"); err == nil || !strings.Contains(err.Error(), "expect or actual") {
+		t.Fatalf("expect member refusal = %v", err)
 	}
 }

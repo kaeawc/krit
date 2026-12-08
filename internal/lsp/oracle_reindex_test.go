@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -541,5 +542,111 @@ func TestOlderEditHookCannotRemoveNewerReindex(t *testing.T) {
 	}
 	if got := server.oracleIndex().DroppedPaths(); slices.Contains(got, path) {
 		t.Fatalf("dropped files = %v, want the re-indexed %s kept", got, path)
+	}
+}
+
+// blockingRelease is a daemon handle whose Release waits until release closes,
+// as Release does while an AnalyzeFiles call holds the daemon.
+type blockingRelease struct{ release chan struct{} }
+
+func (b blockingRelease) Release() error {
+	<-b.release
+	return nil
+}
+
+// Shutdown answers while the daemon is busy with a re-index (#2321).
+func TestShutdownDoesNotWaitForBusyDaemon(t *testing.T) {
+	oldWait := daemonReleaseWait
+	daemonReleaseWait = 10 * time.Millisecond
+	t.Cleanup(func() { daemonReleaseWait = oldWait })
+	server := &Server{docs: make(map[string]*Document), fir: newFIRDiagnostics(), writer: &bytes.Buffer{}}
+	server.SetLogger(logger.NewCapture(slog.LevelDebug))
+	release := make(chan struct{})
+	defer close(release)
+	server.oracleDaemon = blockingRelease{release}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		server.handleShutdown(&Request{JSONRPC: "2.0", ID: float64(1), Method: "shutdown"})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown waited for the busy daemon's release")
+	}
+}
+
+// A file deleted on disk while open stays dropped while the buffer holds its
+// text, and closing the tab re-indexes it (#2321).
+func TestClosingDeletedOpenFileReindexesIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Other.kt")
+	writeSource(t, path, reindexIndexed)
+	server, done := reindexServer(t, path, reindexIndexed, func(int, string) *oracle.File { return otherFile(t, reindexIndexed) })
+	server.writer = &bytes.Buffer{}
+	uri := pathToURI(path)
+	putDoc(server, indexedDoc(uri, reindexIndexed))
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	notify(server, "workspace/didChangeWatchedFiles", DidChangeWatchedFilesParams{Changes: []FileEvent{{URI: uri, Type: FileChangeDeleted}}})
+	if r := awaitRun(t, done, path); r.applied {
+		t.Fatal("the run installed records while the buffer still holds the deleted file's text")
+	}
+	raw, _ := json.Marshal(DidCloseTextDocumentParams{TextDocument: TextDocumentIdentifier{URI: uri}})
+	server.handleDidClose(&Request{JSONRPC: "2.0", Method: "textDocument/didClose", Params: raw})
+	awaitReindex(t, done, path)
+	if got := server.oracleIndex().DroppedPaths(); slices.Contains(got, path) {
+		t.Fatalf("dropped files = %v after closing the deleted file, want %s cleared", got, path)
+	}
+}
+
+// An edit hook for buffer text that a later edit replaced leaves the records
+// to the hook for the current text, so it cannot remove the records the save
+// of that text installed (#2321).
+func TestEditHookForReplacedBufferKeepsSavedRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Other.kt")
+	writeSource(t, path, reindexIndexed)
+	server, done := reindexServer(t, path, reindexIndexed, func(int, string) *oracle.File { return otherFile(t, reindexEdited) })
+	uri := pathToURI(path)
+	putDoc(server, indexedDoc(uri, reindexEdited))
+	writeSource(t, path, reindexEdited)
+	notify(server, "textDocument/didSave", DidSaveTextDocumentParams{TextDocument: TextDocumentIdentifier{URI: uri}})
+	awaitReindex(t, done, path)
+	// The hook read the buffer before its last edit and the save.
+	server.dropUnsavedRecords(uri, []byte(reindexIndexed))
+	if got := server.oracleIndex().DroppedPaths(); slices.Contains(got, path) {
+		t.Fatalf("dropped files = %v, want the saved records of %s kept", got, path)
+	}
+	// A hook for the current buffer text still removes records it does not match.
+	server.docsMu.Lock()
+	server.docs[uri].Content = []byte(reindexIndexed)
+	server.docsMu.Unlock()
+	server.dropUnsavedRecords(uri, []byte(reindexIndexed))
+	if got := server.oracleIndex().DroppedPaths(); !slices.Contains(got, path) {
+		t.Fatalf("dropped files = %v after a hook for unsaved text, want %s", got, path)
+	}
+}
+
+// The key cache finds keys a re-index adds, without rebuilding for removals.
+func TestFileKeyCacheFollowsAddedKeys(t *testing.T) {
+	decl := func(fqn string) *oracle.File {
+		return &oracle.File{Declarations: []*oracle.Class{{FQN: fqn, Kind: "class"}}}
+	}
+	idx := oracle.BuildIndex(&oracle.Data{Files: map[string]*oracle.File{"/p/A.kt": decl("p.A")}})
+	var keys fileKeyCache
+	if got := keys.match(idx, []string{"/p/A.kt"}); !slices.Equal(got, []string{"/p/A.kt"}) {
+		t.Fatalf("keys of A.kt = %v", got)
+	}
+	idx.ApplyFileUpdate("/p/B.kt", decl("p.B"))
+	if got := keys.match(idx, []string{"/p/B.kt"}); !slices.Equal(got, []string{"/p/B.kt"}) {
+		t.Fatalf("keys of the added B.kt = %v", got)
+	}
+	built := keys.byCanon
+	idx.RemoveFile("/p/A.kt")
+	if got := keys.match(idx, []string{"/p/A.kt"}); !slices.Equal(got, []string{"/p/A.kt"}) {
+		t.Fatalf("keys of the dropped A.kt = %v", got)
+	}
+	if reflect.ValueOf(keys.byCanon).Pointer() != reflect.ValueOf(built).Pointer() {
+		t.Fatal("a removal rebuilt the key cache")
 	}
 }

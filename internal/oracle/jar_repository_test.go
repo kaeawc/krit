@@ -87,7 +87,7 @@ func useJarTestServer(t *testing.T, handler http.HandlerFunc) string {
 	priorClient, priorBase, priorJava := jarHTTPClient, releaseDownloadBase, javaAvailable
 	jarHTTPClient = &http.Client{Transport: jarRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		clone := req.Clone(req.Context())
-		if req.URL.Host == "repo1.maven.org" {
+		if req.URL.Host == "maven-central.storage-download.googleapis.com" {
 			clone.URL.Path = "/central" + req.URL.Path
 		}
 		clone.URL.Scheme = "http"

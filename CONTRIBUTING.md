@@ -84,8 +84,9 @@ first:
   the mirror has not synced yet falls through to Maven Central on its 404.
   Add the action to any new job that runs Gradle. Release and publish
   workflows don't use it, so published artifacts resolve from Maven Central.
-- Bazel jobs pass `--downloader_config=scripts/bazel-ci-downloader.cfg`,
-  which tries the mirror first for every Maven Central URL Bazel downloads.
+- Every Bazel workspace's `.bazelrc` sets
+  `common --downloader_config=` to `bazel/downloader.cfg`, so local and CI
+  builds try the mirror first for every Maven Central URL Bazel downloads.
 - rules_jvm_external's coursier resolution of unpinned `maven.install`
   repositories (bazel_worker_java's `bazel_worker_maven`, rules_android's
   `android_ide_common_*`) goes to Maven Central directly, and can still hit

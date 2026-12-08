@@ -1457,9 +1457,10 @@ class KritPlugin : Plugin<Project> {
      * that requests only the model category then selects each one's [KRIT_MODEL_ELEMENTS], so an
      * Android project's variant attributes cannot make the selection ambiguous, and its
      * [KRIT_ORDER_ATTRIBUTE] artifact. That artifact is built by the upstream export when the
-     * upstream project's `exportModel` is on, and by nothing otherwise. No upstream compile task is added, though an upstream export with
-     * `exportGenerated = true` runs its generators. The view is lenient because a project without
-     * the krit plugin has no model.
+     * upstream project's `exportModel` is on, and by nothing otherwise. An upstream export still
+     * builds its task-built file dependencies, such as a listed jar (#1987), and with
+     * `exportGenerated = true` it runs its generators. The view takes only `json` artifacts, so a
+     * project that publishes only a `default` zip or jar has none of its tasks scheduled. The view is lenient because a project without the krit plugin has no model.
      */
     private fun wireDependencyModels(project: Project, extension: KritExtension, specs: List<ModelSpec>) {
         val self = project.path
@@ -1482,7 +1483,13 @@ class KritPlugin : Plugin<Project> {
         }
         val models = upstream.incoming.artifactView {
             lenient(true)
-            attributes { attribute(KRIT_ORDER_ATTRIBUTE, true) }
+            // A variant that lacks `krit.order` still matches the request, so a project that
+            // publishes only a `default` artifact would be selected. The order artifact is a model
+            // file, so asking for that type leaves out such a project's zip or jar.
+            attributes {
+                attribute(KRIT_ORDER_ATTRIBUTE, true)
+                attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "json")
+            }
         }.files
         project.tasks.withType(KritCheckTask::class.java).configureEach {
             dependsOn(extension.exportModel.map { enabled -> if (enabled) models else emptyList() })

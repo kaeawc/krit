@@ -114,6 +114,29 @@ class KritDependencyModelsTest {
     }
 
     @Test
+    fun `a non-krit project with only a default artifact is not scheduled`() {
+        val root = fixture()
+        File(root, "settings.gradle.kts").appendText("include(\"bare\")\n")
+        File(root, "bare").mkdirs()
+        // Only `base` and a `default` artifact: no attributed variants, so `default` is the fallback.
+        File(root, "bare/build.gradle.kts").writeText(
+            "plugins { base }\n" +
+                "val myZip by tasks.registering(Zip::class) { from(\"src\"); archiveFileName.set(\"x.zip\") }\n" +
+                "artifacts { add(\"default\", myZip) }\n"
+        )
+        File(root, "leaf/build.gradle.kts").appendText(
+            "dependencies { implementation(project(mapOf(\"path\" to \":bare\", \"configuration\" to \"default\"))) }\n"
+        )
+        val dry = run(root, ":leaf:kritCheck", "--dry-run")
+        assertFalse(dry.output.contains(":bare:myZip"), dry.output)
+        // The upstream models are still waited for.
+        assertTrue(dry.output.contains(":mid:kritExportModel"), dry.output)
+        val result = run(root, ":leaf:kritCheck")
+        assertNull(result.task(":bare:myZip"), result.output)
+        assertEquals(TaskOutcome.SUCCESS, result.task(":core:kritExportModel")?.outcome, result.output)
+    }
+
+    @Test
     fun `a project with no project dependencies exports only its own model`() {
         val root = fixture()
         val result = run(root, ":core:kritCheck")

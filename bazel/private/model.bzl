@@ -33,16 +33,21 @@ def compile_classpath(target, include_own = False):
     info = target[JavaInfo]
     if include_own:
         return info.transitive_compile_time_jars
-    own = {}
-    for output in info.java_outputs:
-        for jar in [output.class_jar, output.compile_jar]:
-            if jar:
-                own[jar] = True
+    own = _own_jars(info)
     return depset([
         jar
         for jar in info.transitive_compile_time_jars.to_list()
         if jar not in own
     ])
+
+def _own_jars(info):
+    """The class and compile jars of a JavaInfo's own outputs, as a dict of File to True."""
+    own = {}
+    for output in info.java_outputs:
+        for jar in [output.class_jar, output.compile_jar]:
+            if jar:
+                own[jar] = True
+    return own
 
 def associate_jars(rule_attr):
     """Returns the class jars of a target's `associates`, and the compile jars they replace.
@@ -298,6 +303,115 @@ def krit_model_json(label, source_sets):
         }],
     }, indent = "  ") + "\n"
 
+def krit_projects_model_json(projects):
+    """Renders a krit model of several projects, sorted by path.
+
+    Args:
+      projects: list of dicts in the model's projects schema.
+
+    Returns:
+      The model file's JSON text.
+    """
+    return json.encode_indent({
+        "schema": _SCHEMA,
+        "projects": sorted(projects, key = lambda p: p["path"]),
+    }, indent = "  ") + "\n"
+
+def target_model_parts(ctx, target, srcjars = [], classpath = None):
+    """Collects what one target compiles with, without flattening a depset.
+
+    An aspect can call it on every target cheaply; render_source_set turns
+    the result into a model source set only where a model is written. The
+    result holds only immutable values (tuples, depsets, strings), so it can
+    be an element of a depset.
+
+    Args:
+      ctx: aspect context (its toolchains include kotlin.bzl's KT_TOOLCHAIN).
+      target: the analyzed target.
+      srcjars: the target's own .srcjar sources.
+      classpath: depset of jars; defaults to compile_classpath(target).
+
+    Returns:
+      A struct for render_source_set.
+    """
+    own = []
+    if classpath == None:
+        if JavaInfo in target:
+            # compile_classpath(target), with the own jars dropped when rendered.
+            classpath = target[JavaInfo].transitive_compile_time_jars
+            own = _own_jars(target[JavaInfo]).keys()
+        else:
+            classpath = depset()
+    associates = associate_jars(ctx.rule.attr)
+    kotlin = kotlin_settings(ctx, target)
+    android = android_inputs(ctx, target)
+    return struct(
+        label = target.label,
+        testonly = getattr(ctx.rule.attr, "testonly", False),
+        classpath = classpath,
+        own = tuple(own),
+        associate_class_jars = tuple(associates.class_jars),
+        associate_compile_jars = tuple(associates.compile_jars.keys()),
+        # JSON: a dict would make the struct mutable.
+        kotlin = json.encode(kotlin.kotlin) if kotlin.kotlin != None else "",
+        jvm_target = kotlin.jvm_target,
+        plugin_jars = kotlin.plugin_jars,
+        generated_source_jars = tuple(srcjars + kotlin.generated_source_jars),
+        is_android = android.is_android,
+        boot_classpath = tuple(android.boot_classpath),
+        r_jars = android.r_jars,
+    )
+
+def render_source_set(parts, path):
+    """Renders target_model_parts as one source set of a krit model.
+
+    The target's own jars leave its classpath (compile_classpath), and the
+    class jars of its `associates` replace their compile jars in it and are
+    the source set's friend paths.
+
+    Args:
+      parts: a target_model_parts struct.
+      path: function from File to the path krit sees (File.path in an
+        action, File.short_path in runfiles).
+
+    Returns:
+      struct(source_set, inputs): the krit_source_set dict and a depset of
+      the files it names.
+    """
+    classpath = parts.classpath
+    if parts.own:
+        classpath = depset([jar for jar in classpath.to_list() if jar not in parts.own])
+    associates = struct(
+        class_jars = list(parts.associate_class_jars),
+        compile_jars = {jar: True for jar in parts.associate_compile_jars},
+    )
+    classpath = with_associates(classpath, associates)
+    generated = list(parts.generated_source_jars)
+    boot = list(parts.boot_classpath)
+    settings = None
+    if parts.kotlin:
+        settings = json.decode(parts.kotlin)
+        settings["compilerPluginClasspath"] = [path(f) for f in parts.plugin_jars.to_list()]
+    source_set = krit_source_set(
+        label = parts.label,
+        classpath = [path(f) for f in classpath.to_list()],
+        generated_source_jars = [path(f) for f in generated],
+        kind = "test" if parts.testonly else "main",
+        kotlin = settings,
+        jvm_target = parts.jvm_target,
+        platform = "android" if parts.is_android else "jvm",
+        boot_classpath = [path(f) for f in boot],
+        generated_classpath = [path(f) for f in parts.r_jars.to_list()],
+        friend_paths = [path(f) for f in associates.class_jars],
+    )
+    return struct(
+        source_set = source_set,
+        inputs = depset(
+            generated + boot,
+            transitive = [classpath, parts.plugin_jars, parts.r_jars],
+        ),
+    )
+
 def target_source_set(ctx, target, path, srcjars = [], classpath = None):
     """Describes what one target compiles with, for krit's model.
 
@@ -315,34 +429,9 @@ def target_source_set(ctx, target, path, srcjars = [], classpath = None):
       struct(source_set, inputs, android): the krit_source_set dict, a
       depset of the files it names, and the target's android_inputs.
     """
-    if classpath == None:
-        classpath = compile_classpath(target)
-    associates = associate_jars(ctx.rule.attr)
-    classpath = with_associates(classpath, associates)
-    kotlin = kotlin_settings(ctx, target)
-    android = android_inputs(ctx, target)
-    generated = srcjars + kotlin.generated_source_jars
-    settings = None
-    if kotlin.kotlin != None:
-        settings = dict(kotlin.kotlin)
-        settings["compilerPluginClasspath"] = [path(f) for f in kotlin.plugin_jars.to_list()]
-    source_set = krit_source_set(
-        label = target.label,
-        classpath = [path(f) for f in classpath.to_list()],
-        generated_source_jars = [path(f) for f in generated],
-        kind = "test" if getattr(ctx.rule.attr, "testonly", False) else "main",
-        kotlin = settings,
-        jvm_target = kotlin.jvm_target,
-        platform = "android" if android.is_android else "jvm",
-        boot_classpath = [path(f) for f in android.boot_classpath],
-        generated_classpath = [path(f) for f in android.r_jars.to_list()],
-        friend_paths = [path(f) for f in associates.class_jars],
-    )
+    rendered = render_source_set(target_model_parts(ctx, target, srcjars = srcjars, classpath = classpath), path)
     return struct(
-        source_set = source_set,
-        inputs = depset(
-            generated + android.boot_classpath,
-            transitive = [classpath, kotlin.plugin_jars, android.r_jars],
-        ),
-        android = android,
+        source_set = rendered.source_set,
+        inputs = rendered.inputs,
+        android = android_inputs(ctx, target),
     )

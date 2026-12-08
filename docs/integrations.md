@@ -476,10 +476,18 @@ comes from that compile. In `krit_aspect` and `krit_test` the compile has
 the target's compile classpath, its deps' header or ABI jars, as under Gradle,
 with or without FIR (`--@krit//:fir=false`, `type_aware = False`): the jars
 are then action inputs whenever custom rules are set, so a dependency's ABI
-change re-runs the custom-rule actions above it. `krit_project_report` spans
-targets with different classpaths and gives the compile none, so there a
-project-scope rule's resolver knows only the declarations of those `.kt`
-files: a call into a Java class or a library type resolves to null. An action with
+change re-runs the custom-rule actions above it. `krit_project_report` writes
+a krit model (`--gradle-model`) in the shape the Gradle export writes: each
+main-repository target with sources is a project of its own, with one source
+set listing its sources, its deps as project dependencies and its compile
+classpath. krit then compiles the project-scope custom rules' files with the
+union of those classpaths, the same as a Gradle scan over many modules, so a
+project-scope rule's resolver resolves a dependency's types. The model is
+written only when custom rules load, and the action's inputs grow by the
+targets' header or ABI jars (plus the compiler plugin jars, `.srcjar`s and
+Android jars `krit_aspect`'s model names); a Go-only report is unchanged. A
+type one target cannot see can still resolve in a file of another target
+through that union. An action with
 no `.kt` file (a Java-only or resource-only target, or only `.kts` files)
 skips custom rules and reports the built-in rules' findings.
 

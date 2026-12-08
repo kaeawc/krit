@@ -4,9 +4,11 @@ import org.jetbrains.kotlin.diagnostics.DiagnosticReporter
 import org.jetbrains.kotlin.fir.analysis.checkers.MppCheckerKind
 import org.jetbrains.kotlin.fir.analysis.checkers.context.CheckerContext
 import org.jetbrains.kotlin.fir.analysis.checkers.expression.FirExpressionChecker
+import org.jetbrains.kotlin.fir.expressions.FirCallableReferenceAccess
 import org.jetbrains.kotlin.fir.expressions.FirFunctionCall
 import org.jetbrains.kotlin.fir.expressions.FirPropertyAccessExpression
 import org.jetbrains.kotlin.fir.expressions.FirQualifiedAccessExpression
+import org.jetbrains.kotlin.fir.references.toResolvedCallableSymbol
 import org.jetbrains.kotlin.fir.symbols.SymbolInternals
 import org.jetbrains.kotlin.fir.types.isMarkedNullable
 import org.jetbrains.kotlin.fir.types.resolvedType
@@ -74,6 +76,10 @@ internal object OracleQualifiedAccessChecker :
         val resolvedType = runCatching { expression.resolvedType }.getOrNull() ?: return
         val typeFqn = if (viaError) "<error>" else resolvedType.renderFqn()
         if (typeFqn.isBlank()) return
+        // `::load` names its target without calling it, so it goes in referenceTarget, never callTarget.
+        val referenced = (expression as? FirCallableReferenceAccess)?.takeUnless { viaError }
+            ?.calleeReference?.toResolvedCallableSymbol()?.takeIf { it.callableId != null }
+        val referenceTarget = referenced?.callableId?.asSingleFqName()?.asString()
 
         collector.addCallExpression(
             filePath,
@@ -87,6 +93,8 @@ internal object OracleQualifiedAccessChecker :
                 callTargetResolved = false,
                 callTargetSuspend = false,
                 annotations = emptyList(),
+                referenceTarget = referenceTarget,
+                referenceTargetSignature = referenced?.let(::calleeSignature),
             ),
         )
     }

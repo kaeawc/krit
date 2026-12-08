@@ -8,6 +8,7 @@ import dev.jasonpearson.krit.fir.oracle.ExpressionPayload
 import dev.jasonpearson.krit.fir.oracle.FilePayload
 import dev.jasonpearson.krit.fir.oracle.MemberPayload
 import dev.jasonpearson.krit.fir.oracle.ParamPayload
+import dev.jasonpearson.krit.fir.oracle.TopLevelPayload
 import dev.jasonpearson.krit.fir.runner.Finding
 import java.nio.charset.StandardCharsets
 import java.util.zip.CRC32
@@ -70,7 +71,8 @@ internal class BundleRejected(val reason: Reason, detail: String) : Exception(de
  * ```
  * magic:int  version:int  compileKey  snapshotId  generation  verdictGeneration  bodyLength:int
  * body   = string table, state, verdicts, oracle facts (version 2; smart-cast declarations on diagnostics, version 3;
- *          calls sharing a start with another call, version 4; smart-cast declarations on expressions, version 5)
+ *          calls sharing a start with another call, version 4; smart-cast declarations on expressions, version 5;
+ *          top-level declarations, call and callable-reference signatures, version 6)
  * crc32:long  endMagic:int
  * ```
  * Every string of the body (paths, hashes, symbols, messages) is written once into the string table and referenced by
@@ -79,7 +81,7 @@ internal class BundleRejected(val reason: Reason, detail: String) : Exception(de
  * larger than the bytes left is rejected before anything is allocated for it.
  */
 internal object BundleCodec {
-    const val VERSION = 5
+    const val VERSION = 6
     private const val MAGIC = 0x4B464942 // "KFIB"
     private const val END_MAGIC = 0x4B454E44 // "KEND"
 
@@ -424,6 +426,8 @@ internal object BundleCodec {
             w.varint(s.id(e.callTarget))
             writeList(w, s, e.annotations)
             writeList(w, s, e.smartCastDeclarations)
+            w.varint(s.id(e.callTargetSignature))
+            w.varint(s.id(e.referenceTarget)); w.varint(s.id(e.referenceTargetSignature))
         }
         w.varint(p.diagnostics.size)
         for (d in p.diagnostics) {
@@ -433,6 +437,11 @@ internal object BundleCodec {
         }
         w.varint(p.lambdaSuspendByLineCol.size)
         for ((key, suspend) in p.lambdaSuspendByLineCol) { w.varint(s.id(key)); w.varint(if (suspend) 1 else 0) }
+        w.varint(p.topLevel.size)
+        for (t in p.topLevel) {
+            w.varint(s.id(t.name)); w.varint(s.id(t.kind)); w.varint(s.id(t.fqn)); w.varint(s.id(t.signature))
+            w.zigzag(t.nameStartByte); w.zigzag(t.nameEndByte)
+        }
     }
 
     private fun readPayload(r: Reader, strings: Array<String>): FilePayload {
@@ -449,6 +458,8 @@ internal object BundleCodec {
                 type = type, nullable = f and 1 != 0, startByte = r.zigzag(), endByte = r.zigzag(),
                 callTarget = r.strOrNull(strings), callTargetResolved = f and 2 != 0, callTargetSuspend = f and 4 != 0,
                 annotations = readList(r, strings), smartCastDeclarations = readList(r, strings),
+                callTargetSignature = r.strOrNull(strings), referenceTarget = r.strOrNull(strings),
+                referenceTargetSignature = r.strOrNull(strings),
             )
         }
         val diagnostics = ArrayList<DiagnosticPayload>()
@@ -461,7 +472,14 @@ internal object BundleCodec {
         }
         val lambdas = LinkedHashMap<String, Boolean>()
         repeat(r.count()) { lambdas[str()] = r.varint() != 0 }
-        return FilePayload(packageName, declarations, expressions, diagnostics, lambdas)
+        val topLevel = ArrayList<TopLevelPayload>()
+        repeat(r.count()) {
+            topLevel += TopLevelPayload(
+                name = str(), kind = str(), fqn = str(), signature = str(),
+                nameStartByte = r.zigzag(), nameEndByte = r.zigzag(),
+            )
+        }
+        return FilePayload(packageName, declarations, expressions, diagnostics, lambdas, topLevel)
     }
 
     private fun writeClass(w: Writer, s: StringTable, c: ClassPayload) {

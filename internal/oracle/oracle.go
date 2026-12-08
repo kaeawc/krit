@@ -380,6 +380,7 @@ func (o *Oracle) freeRawFileData() {
 	for _, f := range o.raw.Files {
 		f.Declarations = nil
 		f.Expressions = nil
+		f.TopLevel = nil
 	}
 }
 

@@ -38,6 +38,22 @@ data class FilePayload(
     // because it was passed to a `suspend (...) -> R` parameter or
     // because its own inferred type is `kotlin.coroutines.SuspendFunctionN`.
     val lambdaSuspendByLineCol: Map<String, Boolean> = emptyMap(),
+    /** The file's top-level functions and properties, in source order. */
+    val topLevel: List<TopLevelPayload> = emptyList(),
+)
+
+/**
+ * A top-level function or property. [signature] is its [calleeSignature], which tells overloads and extensions of
+ * one FQN apart. [nameStartByte] and [nameEndByte] are the UTF-8 byte span of the name identifier as written,
+ * backticks included.
+ */
+data class TopLevelPayload(
+    val name: String,
+    val kind: String,
+    val fqn: String,
+    val signature: String,
+    val nameStartByte: Int,
+    val nameEndByte: Int,
 )
 
 /**
@@ -95,6 +111,15 @@ data class ExpressionPayload(
     val annotations: List<String> = emptyList(),
     /** Other source files declaring the properties a stable smart cast behind this type relies on. */
     val smartCastDeclarations: List<String> = emptyList(),
+    /** The [calleeSignature] of the resolved [callTarget]; null when the call is not resolved. */
+    val callTargetSignature: String? = null,
+    /**
+     * The FQN a callable reference (`::load`) resolves to. Kept apart from [callTarget], which Go rules read as
+     * "a call happens here".
+     */
+    val referenceTarget: String? = null,
+    /** The [calleeSignature] of [referenceTarget]. */
+    val referenceTargetSignature: String? = null,
 )
 
 /** True iff both payloads span the same byte range. */

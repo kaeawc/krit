@@ -335,4 +335,44 @@ class OracleResponseTest {
         assertTrue("startByte" !in response, response)
         assertTrue("callTargetSuspend" !in response, response)
     }
+
+    @Test
+    fun topLevelAndReferenceFieldsAreWrittenOnlyWhenSet() {
+        val response = OracleResponse.buildAnalyze(
+            id = 1,
+            result = AnalyzeResult(
+                files = mapOf(
+                    "/src/Foo.kt" to FilePayload(
+                        packageName = "com.acme",
+                        expressions = mapOf(
+                            "3:5" to ExpressionPayload(
+                                type = "kotlin.Unit", callTarget = "com.acme.load", callTargetResolved = true,
+                                callTargetSignature = "com/acme/load||||",
+                            ),
+                            "4:9" to ExpressionPayload(
+                                type = "kotlin.reflect.KFunction0<kotlin.Unit>", referenceTarget = "com.acme.load",
+                                referenceTargetSignature = "com/acme/load||||",
+                            ),
+                        ),
+                        topLevel = listOf(
+                            TopLevelPayload("load", "function", "com.acme.load", "com/acme/load||||", 22, 26),
+                        ),
+                    ),
+                    "/src/Bar.kt" to FilePayload(packageName = "com.acme"),
+                ),
+            ),
+        )
+        assertTrue(""""callTargetSignature":"com/acme/load||||"""" in response, response)
+        assertTrue(
+            """"referenceTarget":"com.acme.load","referenceTargetSignature":"com/acme/load||||"}""" in response,
+            response,
+        )
+        assertTrue(
+            """"topLevel":[{"name":"load","kind":"function","fqn":"com.acme.load","signature":"com/acme/load||||",""" +
+                """"nameStartByte":22,"nameEndByte":26}]""" in response,
+            response,
+        )
+        // A file without top-level declarations writes no topLevel field.
+        assertTrue(""""/src/Bar.kt":{"package":"com.acme","declarations":[],"expressions":{}}""" in response, response)
+    }
 }

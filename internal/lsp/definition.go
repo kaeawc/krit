@@ -467,7 +467,7 @@ func (s *Server) handleRename(req *Request) {
 			s.sendResponse(req.ID, nil, &RPCError{Code: -32602, Message: fmt.Sprintf("symbol %q is ambiguous: it matches %d declarations", name, len(res.decls))})
 			return
 		}
-		changes, err := workspaceRename(idx, res.decls, name, newName, s.loadRenameFile)
+		changes, err := workspaceRename(idx, res.decls, name, newName, s.loadRenameFile, s.renameSources())
 		if s.oracleIndex() != idx {
 			if attempt == 0 {
 				continue
@@ -517,9 +517,13 @@ func (s *Server) handleRename(req *Request) {
 }
 
 // renameTarget resolves the declarations a rename at pos edits. The oracle's
-// own target wins over the resolver's heuristics: a call to an unindexed
-// function must not fall back to a same-named indexed member.
+// own target wins over the resolver's heuristics: a top-level overload the
+// oracle recorded comes first, and a call to an unindexed function must not
+// fall back to a same-named indexed member.
 func (s *Server) renameTarget(idx *oracle.Index, file *scanner.File, uri string, pos Position) (resolvedSymbol, bool) {
+	if res, ok := topLevelRenameTarget(idx, file, uri, pos); ok {
+		return res, true
+	}
 	if res, ok := unindexedCallTarget(idx, file, uri, pos); ok {
 		if _, indexed := idx.FindDeclarationByFQN(res.decls[0].FQN); !indexed {
 			return res, true

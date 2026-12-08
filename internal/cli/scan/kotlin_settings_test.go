@@ -45,7 +45,7 @@ func TestLoadGradleKotlinSettings(t *testing.T) {
 	writeKotlinModel(t, root, map[string]string{"main": pinned, "test": pinned})
 
 	var out bytes.Buffer
-	got := loadGradleKotlinSettings([]string{root}, "", false, true, &out)
+	got := loadGradleKotlinSettings([]string{root}, "", false, true, &out, nil)
 	want := gradlemodel.KotlinSettings{
 		LanguageVersion: "2.1", APIVersion: "2.1", OptIns: []string{"kotlin.RequiresOptIn"}, Flags: []string{"-Xcontext-parameters"},
 	}
@@ -66,7 +66,7 @@ func TestLoadGradleKotlinSettings(t *testing.T) {
 
 	// Disabled model discovery means the embedded defaults, with no model read.
 	var disabled bytes.Buffer
-	if got := loadGradleKotlinSettings([]string{root}, "", true, true, &disabled); !got.IsZero() {
+	if got := loadGradleKotlinSettings([]string{root}, "", true, true, &disabled, nil); !got.IsZero() {
 		t.Fatalf("disabled model produced settings: %+v", got)
 	}
 	if !strings.Contains(disabled.String(), "embedded compiler defaults (Gradle model discovery is disabled)") {
@@ -81,7 +81,7 @@ func TestLoadGradleKotlinSettingsUnionsOptInsWithoutMixingVersions(t *testing.T)
 		"test": `{"languageVersion":"2.1","apiVersion":"2.1"}`,
 	})
 	var out bytes.Buffer
-	got := loadGradleKotlinSettings([]string{root}, "", false, true, &out)
+	got := loadGradleKotlinSettings([]string{root}, "", false, true, &out, nil)
 	if got.LanguageVersion != "" || got.APIVersion != "" || len(got.OptIns) != 1 || got.OptIns[0] != "a.A" {
 		t.Fatalf("source sets disagree, so only their opt-in union may be applied: %+v", got)
 	}
@@ -99,7 +99,7 @@ func TestLoadGradleKotlinSettingsWithoutModelIsExplicitDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	got := loadGradleKotlinSettings([]string{root}, "", false, true, &out)
+	got := loadGradleKotlinSettings([]string{root}, "", false, true, &out, nil)
 	if !got.IsZero() || got.Identity() != "" {
 		t.Fatalf("no model: %+v", got)
 	}

@@ -36,18 +36,32 @@ type FIRModelContext struct {
 	// RStubs synthesizes R classes for projects whose R jar is missing
 	// (gradlemodel.AddRStubs). Only a FIR session sets it.
 	RStubs bool
+	// settingsScope, when set, picks the source sets whose Kotlin settings
+	// merge into Kotlin; nil merges every source set.
+	settingsScope modelScope
 }
 
-// LoadFIRModelContext loads the compile context `krit --fir <paths>` uses,
-// with the model discovered from paths. Model warnings, and in verbose mode
-// progress, go to out.
+// LoadFIRModelContext loads the compile context of one open file, with the
+// model discovered from paths: the classpath of the source sets paths fall in
+// and of their project dependencies, whose sources compile with them, and the
+// Kotlin settings of those source sets alone (#2313). Paths in no source set
+// get the whole model's, as `krit --fir <paths>` does. Model warnings, and in
+// verbose mode progress, go to out.
 func LoadFIRModelContext(paths []string, cfg *config.Config, verbose bool, out io.Writer) (FIRModelContext, error) {
 	m := FIRModelContext{RStubs: true}
-	classpath, err := loadGradleClasspath(paths, "", false, verbose, out)
+	classpath, err := loadGradleClasspathScoped(paths, "", false, verbose, out, func(model *gradlemodel.Model) *gradlemodel.Model {
+		return model.CompileContext(paths)
+	})
 	if err != nil {
 		return m, err
 	}
 	m.Classpath = classpath
+	m.settingsScope = func(model *gradlemodel.Model) *gradlemodel.Model {
+		if own := model.SourceSetsAt(paths); own != nil {
+			return own
+		}
+		return model
+	}
 	m.loadCompileContext(paths, nil, cfg, verbose, out)
 	return m, nil
 }
@@ -68,7 +82,7 @@ func (m *FIRModelContext) loadCompileContext(paths, srcjars []string, cfg *confi
 	m.SourceDirs, m.GeneratedSourceDirs = withGeneratedSrcjars(m.SourceDirs, m.GeneratedSourceDirs, srcjars, verbose, out)
 	// Built project dependencies resolve from their outputs, not from source context.
 	m.Classpath = dedupePreservingOrder(append(m.Classpath, gradlemodel.ProjectOutputEntries(m.ProjectOutputs)...))
-	m.Kotlin = loadGradleKotlinSettings(paths, m.ModelDir, m.NoModel, verbose, out)
+	m.Kotlin = loadGradleKotlinSettings(paths, m.ModelDir, m.NoModel, verbose, out, m.settingsScope)
 	m.Kotlin = withConfiguredCompilerPlugins(m.Kotlin, cfg, verbose, out)
 }
 

@@ -69,6 +69,23 @@ func dedupePreservingOrder(in []string) []string {
 // loadGradleClasspath loads an explicit or discovered model. An explicit
 // directory failure is fatal; discovery remains best effort.
 func loadGradleClasspath(paths []string, explicit string, disabled, verbose bool, out io.Writer) ([]string, error) {
+	return loadGradleClasspathScoped(paths, explicit, disabled, verbose, out, nil)
+}
+
+// modelScope narrows a loaded model to the part one compile uses; nil keeps
+// the whole model.
+type modelScope func(*gradlemodel.Model) *gradlemodel.Model
+
+func (scope modelScope) apply(model *gradlemodel.Model) *gradlemodel.Model {
+	if scope == nil {
+		return model
+	}
+	return scope(model)
+}
+
+// loadGradleClasspathScoped is loadGradleClasspath that takes the classpath
+// from the part of each model scope keeps.
+func loadGradleClasspathScoped(paths []string, explicit string, disabled, verbose bool, out io.Writer, scope modelScope) ([]string, error) {
 	var dirs []string
 	if explicit != "" {
 		dirs = append(dirs, explicit)
@@ -94,10 +111,11 @@ func loadGradleClasspath(paths []string, explicit string, disabled, verbose bool
 			fmt.Fprintf(out, "warning: gradle model: %v\n", err)
 			continue
 		}
-		cp, missing := model.Classpath()
-		bootEntries = append(bootEntries, model.BootClasspath()...)
-		compileEntries = append(compileEntries, model.CompileClasspath()...)
-		generatedEntries = append(generatedEntries, model.GeneratedClasspath()...)
+		scoped := scope.apply(model)
+		cp, missing := scoped.Classpath()
+		bootEntries = append(bootEntries, scoped.BootClasspath()...)
+		compileEntries = append(compileEntries, scoped.CompileClasspath()...)
+		generatedEntries = append(generatedEntries, scoped.GeneratedClasspath()...)
 		if verbose {
 			fmt.Fprintf(out, "gradle model: %s (%d projects, %d classpath entries, %d missing dropped)\n", dir, len(model.Projects), len(cp), missing)
 		}
@@ -206,8 +224,9 @@ func knownRoots(roots []string, known bool) []string {
 // Disagreeing versions and progressive mode stay at the embedded compiler's
 // default; semantic flags are intersected and opt-ins are unioned (see
 // gradlemodel.MergeKotlinSettings). No model yields the zero settings, i.e.
-// the embedded compiler's own defaults, and verbose output says so.
-func loadGradleKotlinSettings(paths []string, explicit string, disabled, verbose bool, out io.Writer) gradlemodel.KotlinSettings {
+// the embedded compiler's own defaults, and verbose output says so. A non-nil
+// scope merges only the source sets it keeps of each model.
+func loadGradleKotlinSettings(paths []string, explicit string, disabled, verbose bool, out io.Writer, scope modelScope) gradlemodel.KotlinSettings {
 	if disabled && explicit == "" {
 		if verbose {
 			fmt.Fprintf(out, "gradle model: kotlin compiler settings: embedded compiler defaults (Gradle model discovery is disabled)\n")
@@ -237,7 +256,7 @@ func loadGradleKotlinSettings(paths []string, explicit string, disabled, verbose
 			continue
 		}
 		loaded++
-		entries = append(entries, model.KotlinSettingsBySourceSet()...)
+		entries = append(entries, scope.apply(model).KotlinSettingsBySourceSet()...)
 	}
 	settings := gradlemodel.MergeSourceSetSettings(entries)
 	switch {

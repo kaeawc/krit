@@ -248,3 +248,28 @@ func TestCompileSourceSelectionCachesResolutionFailure(t *testing.T) {
 		t.Fatalf("resolution calls=%d selected=%d, want 1 and 0", calls, len(selection.queue))
 	}
 }
+
+func TestSourceSetsAtKeepsOnlyTheMatchedSourceSets(t *testing.T) {
+	root := t.TempDir()
+	dir := func(module, set string) string { return filepath.Join(root, module, "src", set, "kotlin") }
+	model := &Model{Projects: []Project{
+		{Path: ":app", Dir: filepath.Join(root, "app"), SourceSets: []SourceSet{
+			{Name: "main", Kind: "main", Platform: "jvm", SourceDirs: []string{dir("app", "main")}, ProjectDeps: []string{":lib"}},
+			{Name: "test", Kind: "test", Platform: "jvm", SourceDirs: []string{dir("app", "test")}},
+		}},
+		{Path: ":lib", Dir: filepath.Join(root, "lib"), SourceSets: []SourceSet{
+			{Name: "main", Kind: "main", Platform: "jvm", SourceDirs: []string{dir("lib", "main")}},
+		}},
+	}}
+	file := filepath.Join(dir("app", "test"), "AppTest.kt")
+	if got, want := model.SourceSetsAt([]string{file}).SourceSetIDs(), []string{":app:test"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("SourceSetsAt = %v, want %v", got, want)
+	}
+	// CompileContext adds the dependency context SourceSetsAt leaves out.
+	if got, want := model.CompileContext([]string{file}).SourceSetIDs(), []string{":app:main", ":app:test", ":lib:main"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("CompileContext = %v, want %v", got, want)
+	}
+	if got := model.SourceSetsAt([]string{filepath.Join(root, "scripts", "Loose.kt")}); got != nil {
+		t.Fatalf("SourceSetsAt of a file in no source set = %v, want nil", got.SourceSetIDs())
+	}
+}

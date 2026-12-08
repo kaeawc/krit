@@ -59,6 +59,9 @@ type firDiagnostics struct {
 
 	gatedNotice sync.Once
 
+	// models caches each source set's compile context.
+	models *firModelCache
+
 	// testChecker, when set, replaces the production checker.
 	testChecker firchecks.FirChecker
 	// testPassHook, when set, sees the pass options before the pass starts.
@@ -72,7 +75,7 @@ type firRun struct {
 }
 
 func newFIRDiagnostics() *firDiagnostics {
-	return &firDiagnostics{mode: firModeAuto, budget: defaultFIRBudget, runs: map[string]*firRun{}, slot: make(chan struct{}, 1)}
+	return &firDiagnostics{mode: firModeAuto, budget: defaultFIRBudget, runs: map[string]*firRun{}, slot: make(chan struct{}, 1), models: newFIRModelCache()}
 }
 
 // acquire takes the check slot, calling waiting first if another check holds
@@ -279,7 +282,7 @@ func (s *Server) startFIRPass(uri string, run *firRun) *firPass {
 	s.analyzeMu.Unlock()
 	logw := &logWriter{log: s.log}
 	paths := []string{path}
-	model, err := scan.LoadFIRModelContext(paths, cfg, s.Verbose, logw)
+	model, err := f.models.load(path, cfg, s.Verbose, logw)
 	if err != nil {
 		s.log.Warn("FIR check skipped: build model unreadable; Go diagnostics stay", "uri", uri, "err", err)
 		return nil

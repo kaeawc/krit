@@ -47,14 +47,9 @@ func (s *Server) configureWorkspaceIndexer() {
 			s.indexMu.Lock()
 			s.oracleDaemon = d
 			s.indexMu.Unlock()
-			if s.OracleRefresh == nil {
-				s.OracleRefresh = func(uri string, _ []byte) bool {
-					if idx := s.oracleIndex(); idx != nil {
-						removeIndexedFiles(idx, []string{uriToPath(uri)})
-					}
-					return false
-				}
-			}
+			s.setReindexAnalyzer(d)
+			refresh := s.dropUnsavedRecords
+			s.daemonRefresh.Store(&refresh)
 		},
 	}
 	s.indexMu.Unlock()
@@ -149,6 +144,7 @@ func (s *Server) waitForIndexShutdown(timeout time.Duration) {
 }
 
 func (s *Server) releaseOracleDaemon() {
+	s.setReindexAnalyzer(nil)
 	s.indexMu.Lock()
 	d := s.oracleDaemon
 	s.oracleDaemon = nil

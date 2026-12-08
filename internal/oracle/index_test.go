@@ -1,6 +1,7 @@
 package oracle
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -419,11 +420,17 @@ func TestDroppedFilesTracksRemovedReferencesUntilReindexed(t *testing.T) {
 	if got := idx.DroppedFiles("com.example.A.foo"); len(got) != 2 || got[0] != "a.kt" || got[1] != "b.kt" {
 		t.Fatalf("DroppedFiles(A.foo) = %v, want [a.kt b.kt]", got)
 	}
+	if got := idx.DroppedPaths(); !slices.Equal(got, []string{"a.kt", "b.kt"}) {
+		t.Fatalf("DroppedPaths() = %v, want [a.kt b.kt]", got)
+	}
 	if got := idx.DroppedFiles("com.example.Missing"); len(got) != 0 {
 		t.Fatalf("DroppedFiles of an FQN no file named = %v", got)
 	}
 	idx.ApplyFileUpdate("b.kt", &File{Package: "com.example"})
 	if got := idx.DroppedFiles("com.example.A.foo"); len(got) != 1 || got[0] != "a.kt" {
 		t.Fatalf("DroppedFiles(A.foo) after reindexing b.kt = %v, want [a.kt]", got)
+	}
+	if got := idx.DroppedPaths(); !slices.Equal(got, []string{"a.kt"}) {
+		t.Fatalf("DroppedPaths() after reindexing b.kt = %v, want [a.kt]", got)
 	}
 }

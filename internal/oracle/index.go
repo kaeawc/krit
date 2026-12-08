@@ -294,6 +294,19 @@ func (idx *Index) DroppedFiles(fqn string) []string {
 	return out
 }
 
+// DroppedPaths returns, sorted, every file whose records RemoveFile removed
+// and that has not been indexed again since.
+func (idx *Index) DroppedPaths() []string {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	out := make([]string, 0, len(idx.dropped))
+	for path := range idx.dropped {
+		out = append(out, path)
+	}
+	slices.Sort(out)
+	return out
+}
+
 func (idx *Index) removeFileLocked(path string) {
 	for _, fqn := range idx.fileFQNs[path] {
 		if d, ok := idx.decls[fqn]; ok && d.File == path {

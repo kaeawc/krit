@@ -59,7 +59,7 @@ func (s *Server) loadRenameFile(path string) (string, *scanner.File, error) {
 		uri, content, stale, refreshed := doc.URI, doc.Content, doc.oracleStale, doc.oracleRefreshed
 		s.docsMu.Unlock()
 		if stale {
-			if s.OracleRefresh != nil {
+			if s.oracleRefresh() != nil {
 				return uri, nil, errRenameBufferStale
 			}
 			// No hook will index the edits, so the records still come from disk.
@@ -103,10 +103,19 @@ func (s *Server) loadRenameFile(path string) (string, *scanner.File, error) {
 }
 
 // changedSinceIndexed reports whether the file at path was modified after the
-// oracle read its input.
+// oracle read its input, for the whole index or for a re-index of the file.
 func (s *Server) changedSinceIndexed(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && info.ModTime().UnixNano() > s.oracleIndexedAt.Load()
+	if err != nil {
+		return false
+	}
+	readAt := s.oracleIndexedAt.Load()
+	s.sourceMu.Lock()
+	if at, ok := s.fileIndexedAt[reindexKey(path)]; ok && at.UnixNano() > readAt {
+		readAt = at.UnixNano()
+	}
+	s.sourceMu.Unlock()
+	return info.ModTime().UnixNano() > readAt
 }
 
 // calleeCandidate is the callee identifier of a call expression, with the
@@ -485,7 +494,7 @@ func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name,
 		return nil, nil
 	}
 	if dropped := droppedFiles(idx, candidates); len(dropped) > 0 {
-		return nil, fmt.Errorf("cannot rename %q: the index removed the records of %s after it changed, so its uses are unknown; rename works again after the next full index, for example after restarting the language server", name, strings.Join(dropped, ", "))
+		return nil, fmt.Errorf("cannot rename %q: the index removed the records of %s after it changed, so its uses are unknown; rename works again once the file is saved and indexed again, or after the next full index, for example after restarting the language server", name, strings.Join(dropped, ", "))
 	}
 	fs := newRenameFiles(load)
 	seen := map[string]map[[2]int]bool{}

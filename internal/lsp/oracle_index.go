@@ -28,6 +28,8 @@ func (s *Server) setOracleIndexReadAt(idx *oracle.Index, readAt time.Time) {
 	s.sourceMu.Lock()
 	s.oracleIndexedAt.Store(readAt.UnixNano())
 	s.oracleIdx.Store(idx)
+	// Re-index times describe the records of the index this one replaces.
+	s.fileIndexedAt = nil
 	var changed []string
 	for path, at := range s.sourceChanges {
 		if !at.Before(readAt) {
@@ -40,6 +42,7 @@ func (s *Server) setOracleIndexReadAt(idx *oracle.Index, readAt time.Time) {
 		// The build may have read these files before the change it was told about.
 		removeIndexedFiles(idx, changed)
 		s.logInfo("oracle index: dropped records of %d sources changed during the build", len(changed))
+		s.reindexSources(changed, nil)
 	}
 	s.refreshEditedDocuments(idx)
 }
@@ -64,7 +67,7 @@ func (s *Server) refreshEditedDocuments(idx *oracle.Index) {
 			docs = append(docs, edited{doc, doc.Content})
 		}
 	}
-	refresh := s.OracleRefresh
+	refresh := s.oracleRefresh()
 	s.docsMu.Unlock()
 	if refresh == nil {
 		return

@@ -72,7 +72,7 @@ func (s *Server) handleDidChangeWatchedFiles(req *Request) {
 		if isBazelModelInput(path) {
 			bazelChanged = true
 		}
-		if slices.Contains(oracleSourceExts, filepath.Ext(path)) {
+		if isOracleSource(path) {
 			sources = append(sources, path)
 		}
 		if !slices.Contains(markers, name) {
@@ -97,14 +97,24 @@ func (s *Server) handleDidChangeWatchedFiles(req *Request) {
 // oracleSourceExts are the extensions of files the oracle indexes.
 var oracleSourceExts = []string{".kt", ".kts", ".java"}
 
+// isOracleSource reports whether the oracle indexes the file at path.
+func isOracleSource(path string) bool {
+	return slices.Contains(oracleSourceExts, filepath.Ext(path))
+}
+
 // dropChangedSources removes the oracle records of files changed outside the
-// server's view, since their recorded positions may name other code now. It
-// also keeps the paths for the next index install, whose build may have read
-// the files before they changed.
+// server's view, since their recorded positions may name other code now, and
+// schedules a re-index of each. It also keeps the paths for the next index
+// install, whose build may have read the files before they changed.
 func (s *Server) dropChangedSources(paths []string) {
 	if len(paths) == 0 {
 		return
 	}
+	s.reindexSources(paths, func() { s.removeChangedSources(paths) })
+}
+
+// removeChangedSources is dropChangedSources without the re-index.
+func (s *Server) removeChangedSources(paths []string) {
 	now := time.Now()
 	s.sourceMu.Lock()
 	if s.sourceChanges == nil {
@@ -130,12 +140,18 @@ func removeIndexedFiles(idx *oracle.Index, paths []string) {
 	}
 }
 
-// indexedFileKeys returns the keys idx records paths under. Paths match as
-// openDocument matches URIs: a Windows-form key matches any spelling of its
-// drive path, and any other key matches only its exact decoded path.
+// indexedFileKeys returns the keys idx records paths under.
 func indexedFileKeys(idx *oracle.Index, paths []string) []string {
+	return matchingFileKeys(idx.Files(), paths)
+}
+
+// matchingFileKeys returns the keys among candidates that name one of paths.
+// Paths match as openDocument matches URIs: a Windows-form key matches any
+// spelling of its drive path, and any other key matches only its exact
+// decoded path.
+func matchingFileKeys(candidates, paths []string) []string {
 	byCanon := map[bool]map[string][]string{false: {}, true: {}}
-	for _, key := range idx.Files() {
+	for _, key := range candidates {
 		win := windowsPathSemantics(key)
 		canon := canonicalDocPath(key, win)
 		byCanon[win][canon] = append(byCanon[win][canon], key)

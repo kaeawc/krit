@@ -120,6 +120,17 @@ type Server struct {
 	workDoneProgress  bool
 	initClasspath     []string
 	oracleDaemon      *oracle.Daemon
+	// fileIndexedAt maps the canonical path of each file re-indexed since the
+	// index was installed to when its input was read. Guarded by sourceMu.
+	fileIndexedAt map[string]time.Time
+
+	// reindexMu guards the per-file re-index state below (see oracle_reindex.go).
+	reindexMu       sync.Mutex
+	reindexAnalyzer oracleFileAnalyzer
+	reindexFiles    map[string]*fileReindex
+	// reindexDone, when set, is called after each re-index run of path ends.
+	// Tests use it to wait for a run without sleeping.
+	reindexDone func(path string, applied bool)
 
 	// jarCache decompiles JAR-resident declarations on demand. nil until
 	// the first krit/jarContent request triggers lazy initialisation, so
@@ -134,7 +145,26 @@ type Server struct {
 	// reverse index. It returns true only when the file's records now come
 	// from content, and false when it only removed them. Must be set before
 	// Run() — there is no synchronization against concurrent reassignment.
+	// When nil, the hook the oracle daemon installs once connected is used.
 	OracleRefresh func(uri string, content []byte) (applied bool)
+	// daemonRefresh is the refresh hook installed when the oracle daemon
+	// connects, which happens while Run() serves requests.
+	daemonRefresh atomic.Pointer[oracleRefreshFunc]
+}
+
+// oracleRefreshFunc is the shape of Server.OracleRefresh.
+type oracleRefreshFunc = func(uri string, content []byte) (applied bool)
+
+// oracleRefresh returns the refresh hook in force: OracleRefresh when set,
+// else the daemon's, else nil.
+func (s *Server) oracleRefresh() oracleRefreshFunc {
+	if s.OracleRefresh != nil {
+		return s.OracleRefresh
+	}
+	if p := s.daemonRefresh.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // logInfo logs an informational message gated behind s.Verbose. Preserves
@@ -539,6 +569,9 @@ func (s *Server) handleDidSave(req *Request) {
 	s.logInfo("didSave: %s", params.TextDocument.URI)
 	s.noticeSavedConfig(params.TextDocument.URI)
 	s.scheduleFIR(params.TextDocument.URI)
+	if path := uriToPath(params.TextDocument.URI); isOracleSource(path) {
+		s.reindexSources([]string{path}, nil)
+	}
 }
 
 // handleDidChange processes document changes (full sync) with debounce.
@@ -589,7 +622,7 @@ func (s *Server) handleDidChange(req *Request) {
 
 	// Navigation queries during this window read the pre-edit index — stale
 	// by up to oracleDebounceDelay, acceptable because the user just typed.
-	if s.OracleRefresh != nil {
+	if refresh := s.oracleRefresh(); refresh != nil {
 		if doc.oracleDebounce != nil {
 			doc.oracleDebounce.Stop()
 		}
@@ -603,7 +636,7 @@ func (s *Server) handleDidChange(req *Request) {
 			s.docsMu.Unlock()
 			if currentDoc != nil {
 				idx := s.oracleIndex()
-				s.finishOracleRefresh(currentDoc, idx, content, s.OracleRefresh(uri, content))
+				s.finishOracleRefresh(currentDoc, idx, content, refresh(uri, content))
 			}
 		})
 	}

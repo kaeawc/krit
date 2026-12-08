@@ -48,6 +48,17 @@ internal fun calleeSignature(symbol: FirCallableSymbol<*>): String? {
 }
 
 /**
+ * The [calleeSignature] of a top-level call or reference target; null for a member, a constructor or a local
+ * declaration, which need none. It names no declaring file: a slice compile reads the module's other files as
+ * class files, so a file would differ from the full compile's.
+ */
+internal fun topLevelSignature(symbol: FirCallableSymbol<*>): String? {
+    val id = symbol.callableId ?: return null
+    if (id.classId != null || id.isLocal) return null
+    return calleeSignature(symbol)
+}
+
+/**
  * Records, for every function and constructor [declarations] declare (members of nested classes included), the
  * annotations a call to it reports, none included, so overloads that share a key are seen to disagree. A slice compile reads the module's other files as class
  * files, which drop SOURCE-retention annotations (`@Suppress`, say); these source-side lists put them back (#740).

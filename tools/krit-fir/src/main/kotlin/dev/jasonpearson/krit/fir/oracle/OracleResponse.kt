@@ -175,7 +175,27 @@ object OracleResponse {
             sb.append(""","diagnostics":""")
             appendDiagnostics(sb, payload.diagnostics)
         }
+        if (payload.topLevel.isNotEmpty()) {
+            sb.append(""","topLevel":""")
+            appendTopLevel(sb, payload.topLevel)
+        }
         sb.append("}")
+    }
+
+    private fun appendTopLevel(sb: StringBuilder, declarations: List<TopLevelPayload>) {
+        sb.append("[")
+        declarations.forEachIndexed { i, d ->
+            if (i > 0) sb.append(",")
+            sb.append("""{"name":""").append(jsonString(d.name))
+            sb.append(""","kind":""").append(jsonString(d.kind))
+            sb.append(""","visibility":""").append(jsonString(d.visibility))
+            sb.append(""","fqn":""").append(jsonString(d.fqn))
+            sb.append(""","signature":""").append(jsonString(d.signature))
+            sb.append(""","nameStartByte":""").append(d.nameStartByte)
+            sb.append(""","nameEndByte":""").append(d.nameEndByte)
+            sb.append("}")
+        }
+        sb.append("]")
     }
 
     private fun appendDependencies(sb: StringBuilder, deps: Map<String, ClassPayload>) {
@@ -303,6 +323,9 @@ object OracleResponse {
             }
             if (expr.callTargetResolved) sb.append(""","callTargetResolved":true""")
             if (expr.callTargetSuspend) sb.append(""","callTargetSuspend":true""")
+            appendOptional(sb, "callTargetSignature", expr.callTargetSignature)
+            appendOptional(sb, "referenceTarget", expr.referenceTarget)
+            appendOptional(sb, "referenceTargetSignature", expr.referenceTargetSignature)
             if (expr.annotations.isNotEmpty()) {
                 sb.append(""","annotations":""")
                 appendStringList(sb, expr.annotations)
@@ -314,6 +337,11 @@ object OracleResponse {
             sb.append("}")
         }
         sb.append("}")
+    }
+
+    private fun appendOptional(sb: StringBuilder, field: String, value: String?) {
+        if (value == null) return
+        sb.append(",").append(jsonString(field)).append(":").append(jsonString(value))
     }
 
     private fun appendDiagnostics(sb: StringBuilder, diags: List<DiagnosticPayload>) {

@@ -17,6 +17,7 @@ internal class OracleCollector {
     private val perFile = LinkedHashMap<String, MutableList<ClassPayload>>()
     private val dependencies = LinkedHashMap<String, ClassPayload>()
     private val packageByFile = LinkedHashMap<String, String>()
+    private val topLevelByFile = LinkedHashMap<String, MutableList<TopLevelPayload>>()
     private val expressionsByFile = LinkedHashMap<String, LinkedHashMap<String, ExpressionPayload>>()
     private val diagnosticsByFile = LinkedHashMap<String, MutableList<DiagnosticPayload>>()
     private val diagnosticCharRanges = HashMap<String, MutableList<Pair<Int, Int>>>()
@@ -88,6 +89,11 @@ internal class OracleCollector {
         packageByFile[filePath] = packageName
     }
 
+    /** Append a top-level function or property declared in [filePath]. */
+    fun addTopLevel(filePath: String, payload: TopLevelPayload) {
+        topLevelByFile.getOrPut(filePath) { mutableListOf() }.add(payload)
+    }
+
     /**
      * Add an expression payload for [filePath] under [key]
      * ("line:col"). First-wins on duplicate keys, so overlapping call
@@ -128,13 +134,13 @@ internal class OracleCollector {
      * already recorded at the same key, so the result never depends on
      * whether FIR visits the wrapping smart cast before or after its inner
      * access. Later [addExpression] calls can't displace it (first-wins).
-     * A call-site entry (one with a call target) stays: a smart cast wraps
+     * A call-site entry (one with a call or reference target) stays: a smart cast wraps
      * a stable reference, not a call, and call metadata must not be lost.
      */
     fun addSmartCastExpression(filePath: String, key: String, payload: ExpressionPayload) {
         val map = expressionsByFile.getOrPut(filePath) { LinkedHashMap() }
         val existing = map[key]
-        if (existing == null || existing.callTarget == null) map[key] = payload
+        if (existing == null || existing.callTarget == null && existing.referenceTarget == null) map[key] = payload
         // A call such as `x.foo()` shares its start with the smart-cast receiver `x`, which then lost its refined
         // type to the call at [key]. Readers that look a node up by byte range find this copy instead.
         if (existing != null && payload.endByte > payload.startByte && !existing.sameRange(payload)) {
@@ -239,7 +245,7 @@ internal class OracleCollector {
     fun toResult(): AnalyzeResult {
         val allFilePaths =
             (perFile.keys + packageByFile.keys + expressionsByFile.keys +
-                diagnosticsByFile.keys + lambdaSuspendByFile.keys).toSet()
+                diagnosticsByFile.keys + lambdaSuspendByFile.keys + topLevelByFile.keys).toSet()
         val files = LinkedHashMap<String, FilePayload>(allFilePaths.size)
         for (path in allFilePaths) {
             files[path] = FilePayload(
@@ -248,6 +254,7 @@ internal class OracleCollector {
                 expressions = expressionsByFile[path]?.toMap() ?: emptyMap(),
                 diagnostics = diagnosticsWithSmartCasts(path),
                 lambdaSuspendByLineCol = lambdaSuspendByFile[path]?.toMap() ?: emptyMap(),
+                topLevel = topLevelByFile[path]?.toList() ?: emptyList(),
             )
         }
         return AnalyzeResult(files = files, dependencies = dependencies.toMap())

@@ -8,6 +8,7 @@ import dev.jasonpearson.krit.fir.oracle.ExpressionPayload
 import dev.jasonpearson.krit.fir.oracle.FilePayload
 import dev.jasonpearson.krit.fir.oracle.MemberPayload
 import dev.jasonpearson.krit.fir.oracle.ParamPayload
+import dev.jasonpearson.krit.fir.oracle.TopLevelPayload
 import dev.jasonpearson.krit.fir.runner.Finding
 import org.junit.jupiter.api.Test
 import java.util.Random
@@ -104,7 +105,10 @@ class BundleCodecTest {
             )),
             expressions = mapOf(
                 "1:2" to ExpressionPayload("kotlin.Int", nullable = i == 1, startByte = 3, endByte = 9, callTarget = "p.f",
-                    callTargetResolved = true, callTargetSuspend = i == 2, annotations = listOf("p.Marker")),
+                    callTargetResolved = true, callTargetSuspend = i == 2, annotations = listOf("p.Marker"),
+                    callTargetSignature = "p/f|||kotlin.Int|"),
+                "2:3" to ExpressionPayload("kotlin.reflect.KFunction0<kotlin.Unit>", referenceTarget = "p.g",
+                    referenceTargetSignature = "p/g||||"),
                 "4:5" to ExpressionPayload("kotlin.Unit"),
                 "4:5@12" to ExpressionPayload("p.Profile", startByte = 4, endByte = 12, smartCastDeclarations = listOf("/src/lib/Model.kt")),
             ),
@@ -114,6 +118,11 @@ class BundleCodecTest {
                     smartCastDeclarations = listOf("/src/b/Model.kt", "/src/c/Other.kt")),
             ),
             lambdaSuspendByLineCol = mapOf("6:1" to true, "7:2" to false),
+            topLevel = listOf(
+                TopLevelPayload("g", "function", "private", "p$i.g", "p$i/g||||", 10, 11),
+                TopLevelPayload("g", "function", "public", "p$i.g", "p$i/g|||kotlin.Int|", 40, 41),
+                TopLevelPayload("v", "property", "internal", "p$i.v", "p$i/v||||", 60, 61),
+            ),
         )
         val entries = files.withIndex().associate { (i, f) ->
             f to OraclePayloadCache.Entry(

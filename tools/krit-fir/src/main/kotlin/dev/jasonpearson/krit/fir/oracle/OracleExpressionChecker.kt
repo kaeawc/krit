@@ -53,6 +53,7 @@ internal object OracleExpressionChecker : FirFunctionCallChecker(MppCheckerKind.
         var callTarget: String = lexicalFallback
         var callTargetResolved = false
         var callTargetSuspend = false
+        var callTargetSignature: String? = null
         var annotations: List<String> = emptyList()
         if (callee != null) {
             val fqn = callee.callableId?.asSingleFqName()?.asString().orEmpty()
@@ -60,6 +61,7 @@ internal object OracleExpressionChecker : FirFunctionCallChecker(MppCheckerKind.
                 callTarget = fqn
                 callTargetResolved = true
                 callTargetSuspend = callee.isSuspend
+                callTargetSignature = topLevelSignature(callee)
                 annotations = calleeAnnotationFqns(callee, context.session)
                 // A slice reads the module's other files as class files, which drop SOURCE-retention annotations:
                 // report the callee's source-side list instead (#740).
@@ -90,6 +92,7 @@ internal object OracleExpressionChecker : FirFunctionCallChecker(MppCheckerKind.
             callTargetResolved = callTargetResolved,
             callTargetSuspend = callTargetSuspend,
             annotations = annotations,
+            callTargetSignature = callTargetSignature,
         )
         collector.addCallExpression(filePath, key, payload)
         recordLambdaSuspendArguments(collector, filePath, offsets, expression, callee)

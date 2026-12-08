@@ -126,7 +126,10 @@ func recordOracleDir(cacheDir string) {
 // v18: smart-cast expression facts name the files declaring the properties
 // they rely on (smartCastDecls); older entries would keep a cross-module
 // smart-cast type authoritative.
-const CacheVersion = 18
+// v19: files record their top-level declarations, calls their target's
+// signature and callable references their target; an older entry would hide a
+// `::load` from rename.
+const CacheVersion = 19
 
 // legacyDeclLedgerFile is the declared-name ledger the removed krit-types
 // backend kept at the cache root. Listed so cache resets still remove it.

@@ -20,13 +20,23 @@ type DeclLocation struct {
 	Line      int
 	Column    int
 	Signature string
+	// NameStart and NameEnd are the UTF-8 byte span of a top-level
+	// declaration's name; zero for other declarations.
+	NameStart int
+	NameEnd   int
+	// OverloadKey is a top-level declaration's TopLevel.Signature, which tells
+	// the overloads of one FQN apart; empty for other declarations.
+	OverloadKey string
+	// Visibility is a top-level declaration's TopLevel.Visibility.
+	Visibility string
 }
 
 // ReferenceLocation is a single use of a symbol. A declaration record has
 // IsDeclaration set and no position. For a call, Line and Column
 // mark the start of the whole call expression (the receiver in `repo.load()`),
 // and StartByte and EndByte are its UTF-8 byte span as FIR recorded it; both
-// are zero when the oracle did not record a span.
+// are zero when the oracle did not record a span. A callable reference
+// (`::load`, IsCallableRef) is located the same way.
 type ReferenceLocation struct {
 	FQN           string
 	File          string
@@ -35,6 +45,11 @@ type ReferenceLocation struct {
 	StartByte     int
 	EndByte       int
 	IsDeclaration bool
+	// OverloadKey is the signature of the top-level overload the use resolved
+	// to, as in DeclLocation.OverloadKey; empty for a member target or when the
+	// oracle did not record one.
+	OverloadKey   string
+	IsCallableRef bool
 }
 
 // TypeInfo is a parsed expression type, with generic arguments recovered from
@@ -56,6 +71,15 @@ type Index struct {
 	refs        map[string][]ReferenceLocation
 	exprs       map[string]TypeInfo
 	simpleNames map[string][]*DeclLocation
+	// topLevel[fqn] holds every top-level declaration of fqn, overloads
+	// included; fileTopLevel[path] the FQNs path declares there.
+	topLevel     map[string][]*DeclLocation
+	fileTopLevel map[string][]string
+	// fileMemberRefs[path] holds the FQNs path names only through callable
+	// references to members, which fileFQNs leaves out (see ingestFile).
+	fileMemberRefs map[string]map[string]struct{}
+	// sigPool keeps one copy of each overload signature string.
+	sigPool map[string]string
 
 	// fileFQNs[path] holds every FQN that has either a declaration or a
 	// reference originating from path. Lets ApplyFileUpdate evict file
@@ -91,13 +115,17 @@ func BuildIndex(raw *Data) *Index {
 		exprCap += len(file.Expressions)
 	}
 	idx := &Index{
-		decls:        make(map[string]*DeclLocation, declCap),
-		refs:         make(map[string][]ReferenceLocation, declCap),
-		exprs:        make(map[string]TypeInfo, exprCap),
-		simpleNames:  make(map[string][]*DeclLocation, declCap),
-		fileFQNs:     make(map[string][]string),
-		fileExprKeys: make(map[string][]string),
-		dropped:      map[string]map[string]struct{}{},
+		decls:          make(map[string]*DeclLocation, declCap),
+		refs:           make(map[string][]ReferenceLocation, declCap),
+		exprs:          make(map[string]TypeInfo, exprCap),
+		simpleNames:    make(map[string][]*DeclLocation, declCap),
+		topLevel:       map[string][]*DeclLocation{},
+		fileTopLevel:   map[string][]string{},
+		fileMemberRefs: map[string]map[string]struct{}{},
+		sigPool:        map[string]string{},
+		fileFQNs:       make(map[string][]string),
+		fileExprKeys:   make(map[string][]string),
+		dropped:        map[string]map[string]struct{}{},
 	}
 
 	for path, file := range raw.Files {
@@ -129,13 +157,17 @@ func BuildIndex(raw *Data) *Index {
 
 func newEmptyIndex() *Index {
 	return &Index{
-		decls:        map[string]*DeclLocation{},
-		refs:         map[string][]ReferenceLocation{},
-		exprs:        map[string]TypeInfo{},
-		simpleNames:  map[string][]*DeclLocation{},
-		fileFQNs:     map[string][]string{},
-		fileExprKeys: map[string][]string{},
-		dropped:      map[string]map[string]struct{}{},
+		decls:          map[string]*DeclLocation{},
+		refs:           map[string][]ReferenceLocation{},
+		exprs:          map[string]TypeInfo{},
+		simpleNames:    map[string][]*DeclLocation{},
+		topLevel:       map[string][]*DeclLocation{},
+		fileTopLevel:   map[string][]string{},
+		fileMemberRefs: map[string]map[string]struct{}{},
+		sigPool:        map[string]string{},
+		fileFQNs:       map[string][]string{},
+		fileExprKeys:   map[string][]string{},
+		dropped:        map[string]map[string]struct{}{},
 	}
 }
 
@@ -181,6 +213,10 @@ func (idx *Index) ingestFile(path string, file *File) {
 		return
 	}
 	seen := map[string]struct{}{}
+	tracked := func(fqn string) bool {
+		_, ok := seen[fqn]
+		return ok
+	}
 	track := func(fqn string) {
 		if _, ok := seen[fqn]; ok {
 			return
@@ -232,6 +268,7 @@ func (idx *Index) ingestFile(path string, file *File) {
 			track(memberFQN)
 		}
 	}
+	idx.ingestTopLevel(path, file.TopLevel, track)
 	for pos, et := range file.Expressions {
 		if et == nil {
 			continue
@@ -243,18 +280,78 @@ func (idx *Index) ingestFile(path string, file *File) {
 		exprKey := path + ":" + pos
 		idx.exprs[exprKey] = parseTypeInfo(et.Type, et.Nullable)
 		idx.fileExprKeys[path] = append(idx.fileExprKeys[path], exprKey)
-		if et.CallTarget != "" {
-			idx.refs[et.CallTarget] = append(idx.refs[et.CallTarget], ReferenceLocation{
-				FQN:       et.CallTarget,
-				File:      path,
-				Line:      int(key >> 32),
-				Column:    int(uint32(key)),
-				StartByte: et.StartByte,
-				EndByte:   et.EndByte,
+		use := func(fqn, overloadKey string, callableRef bool) {
+			idx.refs[fqn] = append(idx.refs[fqn], ReferenceLocation{
+				FQN:           fqn,
+				File:          path,
+				Line:          int(key >> 32),
+				Column:        int(uint32(key)),
+				StartByte:     et.StartByte,
+				EndByte:       et.EndByte,
+				OverloadKey:   idx.intern(overloadKey),
+				IsCallableRef: callableRef,
 			})
-			track(et.CallTarget)
+			// A callable reference to a member stays out of fileFQNs, so
+			// DroppedFiles answers a member rename as it did before callable
+			// references were recorded; fileMemberRefs still evicts it.
+			if callableRef && overloadKey == "" && !tracked(fqn) {
+				refs := idx.fileMemberRefs[path]
+				if refs == nil {
+					refs = map[string]struct{}{}
+					idx.fileMemberRefs[path] = refs
+				}
+				refs[fqn] = struct{}{}
+				return
+			}
+			track(fqn)
+		}
+		if et.CallTarget != "" {
+			use(et.CallTarget, et.CallTargetSignature, false)
+		}
+		if et.ReferenceTarget != "" {
+			use(et.ReferenceTarget, et.ReferenceTargetSignature, true)
 		}
 	}
+}
+
+// ingestTopLevel records the top-level declarations path declares. They stay
+// out of decls and simpleNames, so lookups by FQN or simple name do not see
+// them; FindTopLevel does. track adds each FQN to fileFQNs, so a file that
+// declares only top-level members is listed by Files and marked dropped.
+func (idx *Index) ingestTopLevel(path string, decls []*TopLevel, track func(string)) {
+	for _, t := range decls {
+		if t == nil || t.FQN == "" {
+			continue
+		}
+		if !slices.Contains(idx.fileTopLevel[path], t.FQN) {
+			idx.fileTopLevel[path] = append(idx.fileTopLevel[path], t.FQN)
+		}
+		track(t.FQN)
+		idx.topLevel[t.FQN] = append(idx.topLevel[t.FQN], &DeclLocation{
+			FQN:         t.FQN,
+			Kind:        t.Kind,
+			File:        path,
+			Signature:   renderTopLevelSignature(t),
+			NameStart:   t.NameStartByte,
+			NameEnd:     t.NameEndByte,
+			OverloadKey: idx.intern(t.Signature),
+			Visibility:  t.Visibility,
+		})
+	}
+}
+
+// intern returns the index's one copy of s, so the many uses of one overload
+// do not each keep their own signature string. The caller holds the write
+// lock or is building the index.
+func (idx *Index) intern(s string) string {
+	if s == "" {
+		return ""
+	}
+	if c, ok := idx.sigPool[s]; ok {
+		return c
+	}
+	idx.sigPool[s] = s
+	return s
 }
 
 // RemoveFile evicts every decl, ref, and expression entry that originated from
@@ -322,7 +419,11 @@ func (idx *Index) DroppedPaths() []string {
 }
 
 func (idx *Index) removeFileLocked(path string) {
-	for _, fqn := range idx.fileFQNs[path] {
+	memberRefs := make([]string, 0, len(idx.fileMemberRefs[path]))
+	for fqn := range idx.fileMemberRefs[path] {
+		memberRefs = append(memberRefs, fqn)
+	}
+	for _, fqn := range slices.Concat(idx.fileFQNs[path], memberRefs) {
 		if d, ok := idx.decls[fqn]; ok && d.File == path {
 			idx.unindexSimpleName(d)
 			delete(idx.decls, fqn)
@@ -342,6 +443,17 @@ func (idx *Index) removeFileLocked(path string) {
 		}
 	}
 	delete(idx.fileFQNs, path)
+	delete(idx.fileMemberRefs, path)
+
+	for _, fqn := range idx.fileTopLevel[path] {
+		kept := slices.DeleteFunc(idx.topLevel[fqn], func(d *DeclLocation) bool { return d.File == path })
+		if len(kept) == 0 {
+			delete(idx.topLevel, fqn)
+		} else {
+			idx.topLevel[fqn] = kept
+		}
+	}
+	delete(idx.fileTopLevel, path)
 
 	for _, k := range idx.fileExprKeys[path] {
 		delete(idx.exprs, k)
@@ -457,7 +569,7 @@ func (idx *Index) CallTargetAt(path string, line, startCol, endCol int, callee s
 	found := ""
 	for _, fqn := range idx.fileFQNs[path] {
 		for _, ref := range idx.refs[fqn] {
-			if ref.IsDeclaration || ref.File != path || ref.Line != line {
+			if ref.IsDeclaration || ref.IsCallableRef || ref.File != path || ref.Line != line {
 				continue
 			}
 			if ref.Column < startCol || ref.Column >= endCol {
@@ -488,19 +600,74 @@ func CalleeName(fqn string) string {
 	return fqn
 }
 
-// FindReferencesByFQN returns every recorded use of fqn, including the
-// declaration site itself. The returned slice is a copy; the caller may
+// FindReferencesByFQN returns every recorded call of fqn, including the
+// declaration site itself, but no callable reference (see
+// FindCallableReferencesByFQN). The returned slice is a copy; the caller may
 // retain it across subsequent index mutations.
 func (idx *Index) FindReferencesByFQN(fqn string) []ReferenceLocation {
+	return idx.referencesByFQN(fqn, false)
+}
+
+// FindCallableReferencesByFQN returns every recorded callable reference
+// (`::load`, `repo::load`) to fqn. The returned slice is a copy.
+func (idx *Index) FindCallableReferencesByFQN(fqn string) []ReferenceLocation {
+	return idx.referencesByFQN(fqn, true)
+}
+
+func (idx *Index) referencesByFQN(fqn string, callableRefs bool) []ReferenceLocation {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
-	refs := idx.refs[fqn]
-	if len(refs) == 0 {
+	var out []ReferenceLocation
+	for _, ref := range idx.refs[fqn] {
+		if ref.IsCallableRef == callableRefs {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
+// FindTopLevel returns every top-level declaration of fqn, one per overload,
+// in no particular order. The returned slice is a copy.
+func (idx *Index) FindTopLevel(fqn string) []*DeclLocation {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	return slices.Clone(idx.topLevel[fqn])
+}
+
+// FindTopLevelBySignature returns every top-level declaration of fqn whose
+// OverloadKey is signature, sorted by file. More than one is an ambiguity the
+// caller must resolve or refuse: two files' private declarations, two
+// modules' internal ones, expect and actual, or one per Android flavor.
+func (idx *Index) FindTopLevelBySignature(fqn, signature string) []*DeclLocation {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	return idx.topLevelBySignatureLocked(fqn, signature)
+}
+
+func (idx *Index) topLevelBySignatureLocked(fqn, signature string) []*DeclLocation {
+	var out []*DeclLocation
+	for _, d := range idx.topLevel[fqn] {
+		if d.OverloadKey == signature {
+			out = append(out, d)
+		}
+	}
+	slices.SortFunc(out, func(a, b *DeclLocation) int { return strings.Compare(a.File, b.File) })
+	return out
+}
+
+// TopLevelTargets returns the top-level declarations ref can resolve to. A
+// private declaration matches only a use in its own file, since no other file
+// can see it. More than one result is ambiguous (internal declarations of two
+// modules, expect and actual), none is unknown.
+func (idx *Index) TopLevelTargets(ref ReferenceLocation) []*DeclLocation {
+	if ref.OverloadKey == "" {
 		return nil
 	}
-	out := make([]ReferenceLocation, len(refs))
-	copy(out, refs)
-	return out
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	return slices.DeleteFunc(idx.topLevelBySignatureLocked(ref.FQN, ref.OverloadKey), func(d *DeclLocation) bool {
+		return d.Visibility == "private" && d.File != ref.File
+	})
 }
 
 // TypeAtExpression returns the resolved type for an expression. The exprId is
@@ -556,6 +723,13 @@ func renderClassSignature(fqn string, cls *Class) string {
 		kind = "class"
 	}
 	return kind + " " + fqn
+}
+
+func renderTopLevelSignature(t *TopLevel) string {
+	if t.Kind == "property" {
+		return "val " + t.Name
+	}
+	return "fun " + t.Name
 }
 
 func renderMemberSignature(m *Member) string {

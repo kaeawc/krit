@@ -14,6 +14,27 @@ type File struct {
 	Declarations []*Class                   `json:"declarations"`
 	Expressions  map[string]*ExpressionType `json:"expressions,omitempty"` // "line:col" → type
 	Diagnostics  []*Diagnostic              `json:"diagnostics,omitempty"` // compiler diagnostics
+	// TopLevel lists the file's top-level functions and properties. A payload
+	// from a krit-fir that predates the field has none.
+	TopLevel []*TopLevel `json:"topLevel,omitempty"`
+}
+
+// TopLevel is a top-level function or property krit-fir recorded.
+type TopLevel struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"` // "function" or "property"
+	// Visibility is "public", "internal", "private" or "protected".
+	Visibility string `json:"visibility,omitempty"`
+	FQN        string `json:"fqn"`
+	// Signature tells overloads and extensions of one FQN apart
+	// ("id|typeParams|context|receiver|params"); a call or callable reference
+	// to the declaration records the same string. Two files' private
+	// declarations, or two modules' internal ones, can share it.
+	Signature string `json:"signature"`
+	// NameStartByte and NameEndByte are the UTF-8 byte span of the name as
+	// written, backticks included.
+	NameStartByte int `json:"nameStartByte"`
+	NameEndByte   int `json:"nameEndByte"`
 }
 
 // Diagnostic holds a compiler diagnostic emitted by the krit-fir oracle.
@@ -45,6 +66,13 @@ type ExpressionType struct {
 	// SmartCastDecls lists the other source files declaring the properties a
 	// stable smart cast behind Type relies on, like Diagnostic.SmartCastDecls.
 	SmartCastDecls []string `json:"smartCastDecls,omitempty"`
+	// CallTargetSignature is the TopLevel.Signature of a top-level call
+	// target; empty for a member, an unresolved call or an older payload.
+	CallTargetSignature string `json:"callTargetSignature,omitempty"`
+	// ReferenceTarget is the FQN a callable reference (`::load`) names. It is
+	// apart from CallTarget because rules read CallTarget as a call.
+	ReferenceTarget          string `json:"referenceTarget,omitempty"`
+	ReferenceTargetSignature string `json:"referenceTargetSignature,omitempty"`
 }
 
 // Class describes a class, interface, object, or enum.

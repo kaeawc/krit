@@ -132,6 +132,24 @@ func (c *firModelCache) load(path string, cfg *config.Config, verbose bool, out 
 	return flight.ctx, flight.err
 }
 
+// modelAt returns the cached build model of the file at path, or nil when the
+// file has none or it cannot be read.
+func (c *firModelCache) modelAt(path string) *gradlemodel.Model {
+	dir := gradlemodel.Discover(path)
+	if dir == "" {
+		return nil
+	}
+	identity := gradlemodel.Identity(dir)
+	if identity == "" || identity == "unreadable" {
+		return nil
+	}
+	entry, err := c.entry(dir, identity)
+	if err != nil {
+		return nil
+	}
+	return entry.model
+}
+
 // entry returns the cached model of dir at identity, loading it once when it
 // is absent or stale.
 func (c *firModelCache) entry(dir, identity string) (*firModelEntry, error) {

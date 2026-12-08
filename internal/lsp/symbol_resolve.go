@@ -36,6 +36,9 @@ type resolvedSymbol struct {
 	name      string
 	decls     []*oracle.DeclLocation
 	ambiguous bool
+	// bySimpleName is set when decls are the simple-name candidates, matched
+	// by name alone rather than by Kotlin name lookup.
+	bySimpleName bool
 }
 
 // symbolAtPosition returns the identifier under pos, or false when there is none.
@@ -132,6 +135,7 @@ func resolveSymbol(idx *oracle.Index, file *scanner.File, path string, sym symbo
 			candidates = narrowed
 		}
 	}
+	out.bySimpleName = true
 	return finish(out, nonNilDecls(candidates))
 }
 

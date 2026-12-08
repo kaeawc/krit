@@ -109,3 +109,28 @@ func TestRenameFinalMemberOfObjectInInterfaceRenames(t *testing.T) {
 		})
 	}
 }
+
+// The oracle's target for a call to an unindexed top-level function wins over a
+// same-named indexed member the resolver's simple-name fallback would pick.
+func TestRenameUnindexedTargetIgnoresSameNamedIndexedMember(t *testing.T) {
+	decl := "package com.shop\n\nfun load() {}\n"
+	member := "package com.other\n\nclass Repository {\n  fun load() {}\n}\n"
+	useSrc := "package com.app\n\nimport com.shop.load\n\nfun use() = load()\n"
+	dir := t.TempDir()
+	declPath, memberPath, use := filepath.Join(dir, "Load.kt"), filepath.Join(dir, "Repository.kt"), filepath.Join(dir, "Use.kt")
+	for path, src := range map[string]string{declPath: decl, memberPath: member, use: useSrc} {
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key, expr := firCallKey(t, useSrc, "load()", 0, "load()", "com.shop.load")
+	server := &Server{docs: make(map[string]*Document), fir: newFIRDiagnostics()}
+	server.SetOracleIndex(oracle.BuildIndex(&oracle.Data{Version: 1, Files: map[string]*oracle.File{
+		memberPath: {Package: "com.other", Declarations: []*oracle.Class{{FQN: "com.other.Repository", Kind: "class", Members: []*oracle.Member{{Name: "load", Kind: "function"}}}}},
+		use:        {Package: "com.app", Expressions: map[string]*oracle.ExpressionType{key: expr}},
+	}}))
+	rpcErr := renameError(t, server, pathToURI(use), useSrc, cursorAt(t, useSrc, "load()", 0), "fetch")
+	if rpcErr == nil || !strings.Contains(rpcErr.Message, "its declaration is not indexed") {
+		t.Fatalf("want the not-indexed refusal, got %+v", rpcErr)
+	}
+}

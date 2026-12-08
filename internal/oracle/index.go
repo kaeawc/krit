@@ -376,10 +376,27 @@ func (idx *Index) KeyGeneration() uint64 {
 	return idx.keyGen.Load()
 }
 
+// FilesAndDropped returns, in one snapshot, the path of every file with
+// indexed entries and of every dropped file, in no order. A file restored
+// between two separate reads would otherwise appear in neither.
+func (idx *Index) FilesAndDropped() []string {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	out := idx.filesLocked()
+	for path := range idx.dropped {
+		out = append(out, path)
+	}
+	return out
+}
+
 // Files returns the path of every file with indexed entries, in no order.
 func (idx *Index) Files() []string {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
+	return idx.filesLocked()
+}
+
+func (idx *Index) filesLocked() []string {
 	files := make([]string, 0, len(idx.fileFQNs)+len(idx.fileExprKeys))
 	for path := range idx.fileFQNs {
 		files = append(files, path)

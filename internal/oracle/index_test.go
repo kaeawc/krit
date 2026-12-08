@@ -470,3 +470,16 @@ func TestKeyGenerationChangesOnlyForNewKeys(t *testing.T) {
 		t.Fatal("a new file left the key generation unchanged")
 	}
 }
+
+func TestFilesAndDroppedIncludesBothSets(t *testing.T) {
+	idx := BuildIndex(&Data{Version: 1, Files: map[string]*File{
+		"/r/A.kt": {Package: "p", Declarations: []*Class{{FQN: "p.A", Kind: "class"}}},
+		"/r/B.kt": {Package: "p", Declarations: []*Class{{FQN: "p.B", Kind: "class"}}},
+	}})
+	idx.RemoveFile("/r/B.kt")
+	got := idx.FilesAndDropped()
+	slices.Sort(got)
+	if want := []string{"/r/A.kt", "/r/B.kt"}; !slices.Equal(got, want) {
+		t.Fatalf("FilesAndDropped = %v, want %v", got, want)
+	}
+}

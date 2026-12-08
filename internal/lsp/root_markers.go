@@ -162,7 +162,7 @@ func (c *fileKeyCache) match(idx *oracle.Index, paths []string) []string {
 	// Read the generation first, so a key added during the rebuild rebuilds again.
 	if gen := idx.KeyGeneration(); c.idx != idx || c.keyGen != gen || c.byCanon == nil {
 		c.idx, c.keyGen = idx, gen
-		c.byCanon = canonicalKeys(append(idx.Files(), idx.DroppedPaths()...))
+		c.byCanon = canonicalKeys(idx.FilesAndDropped())
 	}
 	return lookupCanonicalKeys(c.byCanon, paths)
 }

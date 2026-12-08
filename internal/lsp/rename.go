@@ -375,11 +375,19 @@ func declarationNameIdent(file *scanner.File, idx uint32) uint32 {
 	return 0
 }
 
+// unquoteIdent returns an identifier without its surrounding backticks.
+func unquoteIdent(s string) string {
+	if len(s) >= 2 && s[0] == '`' && s[len(s)-1] == '`' {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
 // declaredFQN returns the FQN of the declaration node idx named ident in a
 // file of package pkg. It returns false for a local declaration, which no
 // other file can name.
 func declaredFQN(file *scanner.File, idx, ident uint32, pkg string) (string, bool) {
-	parts := []string{file.FlatNodeText(ident)}
+	parts := []string{unquoteIdent(file.FlatNodeText(ident))}
 	if file.FlatType(idx) == "class_parameter" && !file.FlatHasChildOfType(idx, "binding_pattern_kind") {
 		// Only a `val` or `var` constructor parameter declares a property.
 		return "", false
@@ -391,11 +399,11 @@ func declaredFQN(file *scanner.File, idx, ident uint32, pkg string) (string, boo
 			if owner == 0 {
 				return "", false
 			}
-			parts = append(parts, file.FlatNodeText(owner))
+			parts = append(parts, unquoteIdent(file.FlatNodeText(owner)))
 		case "companion_object":
 			owner := "Companion"
 			if ident := declarationNameIdent(file, p); ident != 0 {
-				owner = file.FlatNodeText(ident)
+				owner = unquoteIdent(file.FlatNodeText(ident))
 			}
 			parts = append(parts, owner)
 		case "class_body", "enum_class_body", "primary_constructor", "class_parameters", "source_file":
@@ -427,11 +435,11 @@ func (rf *renameFile) declarationSpan(decl *oracle.DeclLocation, name string) (s
 		}
 		lineStart, lineEnd = rf.lineStarts[decl.Line-1], rf.lineEnd(decl.Line-1)
 	}
-	pkg, _, _ := fileImports(rf.file)
+	pkg := scanner.ParseSourceHeader(rf.file.Content).Package
 	var found []uint32
 	rf.file.FlatWalkAllNodes(0, func(idx uint32) {
 		ident := declarationNameIdent(rf.file, idx)
-		if ident == 0 || rf.file.FlatNodeText(ident) != name {
+		if ident == 0 || unquoteIdent(rf.file.FlatNodeText(ident)) != name {
 			return
 		}
 		if lineStart >= 0 && (int(rf.file.FlatStartByte(idx)) > lineEnd || int(rf.file.FlatEndByte(idx)) < lineStart) {
@@ -492,7 +500,7 @@ func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name,
 		seen[rf.uri][[2]int{start, end}] = true
 		changes[rf.uri] = append(changes[rf.uri], TextEdit{
 			Range:   Range{Start: rf.position(start), End: rf.position(end)},
-			NewText: newName,
+			NewText: rf.replacement(start, newName),
 		})
 	}
 	var decls []*oracle.DeclLocation
@@ -537,6 +545,14 @@ func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name,
 	return changes, nil
 }
 
+// replacement returns newName, backticked when the identifier at start is.
+func (rf *renameFile) replacement(start int, newName string) string {
+	if start < len(rf.file.Content) && rf.file.Content[start] == '`' && !strings.HasPrefix(newName, "`") {
+		return "`" + newName + "`"
+	}
+	return newName
+}
+
 // verifyEdits checks that every edit range covers exactly name in the file's
 // current text.
 func (rf *renameFile) verifyEdits(edits []TextEdit, name string) error {
@@ -544,7 +560,7 @@ func (rf *renameFile) verifyEdits(edits []TextEdit, name string) error {
 	for _, e := range edits {
 		start := rf.offset(int(e.Range.Start.Line), int(e.Range.Start.Character))
 		end := rf.offset(int(e.Range.End.Line), int(e.Range.End.Character))
-		if start < 0 || start > end || string(content[start:end]) != name {
+		if start < 0 || start > end || unquoteIdent(string(content[start:end])) != name {
 			return fmt.Errorf("%d: the edit range does not cover %q", e.Range.Start.Line+1, name)
 		}
 	}

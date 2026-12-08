@@ -193,3 +193,32 @@ func TestReferencesKeepRecordedPositionInUnreadableFile(t *testing.T) {
 		t.Fatalf("want the Self.kt call at its recorded position %+v, got %+v", want, locs)
 	}
 }
+
+// A backticked package segment and method name still match the index FQN, and
+// the rename keeps the backticks on the declaration.
+func TestRenameBacktickedMethodAndPackageAcrossFiles(t *testing.T) {
+	repoSrc := "package com.`shop`\n\nclass Repository {\n  fun `load`() {}\n}\n"
+	dir := t.TempDir()
+	repo, use := filepath.Join(dir, "Repository.kt"), filepath.Join(dir, "Use.kt")
+	for path, src := range map[string]string{repo: repoSrc, use: declUseSrc} {
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	useKey, useCall := firCallKey(t, declUseSrc, "repo.load()", 0, "repo.load()", declLoadFQN)
+	server := &Server{docs: make(map[string]*Document), fir: newFIRDiagnostics()}
+	server.SetOracleIndex(oracle.BuildIndex(&oracle.Data{Version: 1, Files: map[string]*oracle.File{
+		repo: {Package: "com.shop", Declarations: []*oracle.Class{{
+			FQN: "com.shop.Repository", Kind: "class",
+			Members: []*oracle.Member{{Name: "load", Kind: "function"}},
+		}}},
+		use: {Package: "com.app", Expressions: map[string]*oracle.ExpressionType{useKey: useCall}},
+	}}))
+	edit := runRename(t, server, pathToURI(use), declUseSrc, cursorAt(t, declUseSrc, "load()", 0), "fetch")
+	if got, want := applyEdits(t, repoSrc, edit.Changes[pathToURI(repo)]), strings.Replace(repoSrc, "`load`", "`fetch`", 1); got != want {
+		t.Fatalf("renamed declaration = %q, want %q", got, want)
+	}
+	if got, want := applyEdits(t, declUseSrc, edit.Changes[pathToURI(use)]), strings.Replace(declUseSrc, "load()", "fetch()", 1); got != want {
+		t.Fatalf("renamed call = %q, want %q", got, want)
+	}
+}

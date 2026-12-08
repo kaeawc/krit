@@ -357,7 +357,12 @@ func workspaceReferences(idx *oracle.Index, candidates []*oracle.DeclLocation, i
 				out = append(out, Location{URI: rf.uri, Range: Range{Start: rf.position(start), End: rf.position(end)}})
 				continue
 			}
-			out = append(out, refLocation(ref, len(name)))
+			loc := refLocation(ref, len(name))
+			// Name the file as its other references do, by the open buffer's URI.
+			if uri := fs.uris[ref.File]; uri != "" {
+				loc.URI = uri
+			}
+			out = append(out, loc)
 		}
 	}
 	if out == nil {

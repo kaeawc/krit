@@ -122,10 +122,12 @@ type Server struct {
 	useOracleDaemon   bool
 	workDoneProgress  bool
 	initClasspath     []string
-	oracleDaemon      *oracle.Daemon
+	oracleDaemon      daemonHandle
 	// fileIndexedAt maps the canonical path of each file re-indexed since the
 	// index was installed to when its input was read. Guarded by sourceMu.
 	fileIndexedAt map[string]time.Time
+	// fileKeys finds the keys the index records a path under.
+	fileKeys fileKeyCache
 
 	// reindexMu guards the per-file re-index state below (see oracle_reindex.go).
 	reindexMu       sync.Mutex
@@ -690,6 +692,7 @@ func (s *Server) handleDidClose(req *Request) {
 	// Free the cached parse for this URI; the buffer is no longer
 	// open and a future re-open will hit a clean cache.
 	s.workspace.Invalidate(uriToPath(uri))
+	s.reindexDroppedClosedFile(uriToPath(uri))
 
 	s.logInfo("didClose: %s", uri)
 

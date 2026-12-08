@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kaeawc/krit/internal/config"
@@ -128,14 +129,14 @@ func (s *Server) removeChangedSources(paths []string) {
 	if idx == nil {
 		return
 	}
-	removeIndexedFiles(idx, paths)
+	s.removeIndexedFiles(idx, paths)
 	s.logInfo("didChangeWatchedFiles: dropped oracle records of %d changed sources", len(paths))
 }
 
 // removeIndexedFiles removes the records of each path from idx under the key
 // the index uses for it, which may spell the path differently.
-func removeIndexedFiles(idx *oracle.Index, paths []string) {
-	for _, key := range indexedFileKeys(idx, paths) {
+func (s *Server) removeIndexedFiles(idx *oracle.Index, paths []string) {
+	for _, key := range s.fileKeys.match(idx, paths) {
 		idx.RemoveFile(key)
 	}
 }
@@ -145,17 +146,48 @@ func indexedFileKeys(idx *oracle.Index, paths []string) []string {
 	return matchingFileKeys(idx.Files(), paths)
 }
 
+// fileKeyCache holds the canonical forms of an index's file keys, rebuilt only
+// when the index adds a key, so each file event need not scan every key.
+type fileKeyCache struct {
+	mu      sync.Mutex
+	idx     *oracle.Index
+	keyGen  uint64
+	byCanon map[bool]map[string][]string
+}
+
+// match returns the keys idx records paths under, or recorded and dropped.
+func (c *fileKeyCache) match(idx *oracle.Index, paths []string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Read the generation first, so a key added during the rebuild rebuilds again.
+	if gen := idx.KeyGeneration(); c.idx != idx || c.keyGen != gen || c.byCanon == nil {
+		c.idx, c.keyGen = idx, gen
+		c.byCanon = canonicalKeys(idx.FilesAndDropped())
+	}
+	return lookupCanonicalKeys(c.byCanon, paths)
+}
+
 // matchingFileKeys returns the keys among candidates that name one of paths.
 // Paths match as openDocument matches URIs: a Windows-form key matches any
 // spelling of its drive path, and any other key matches only its exact
 // decoded path.
 func matchingFileKeys(candidates, paths []string) []string {
+	return lookupCanonicalKeys(canonicalKeys(candidates), paths)
+}
+
+// canonicalKeys groups keys by path semantics and canonical path.
+func canonicalKeys(keys []string) map[bool]map[string][]string {
 	byCanon := map[bool]map[string][]string{false: {}, true: {}}
-	for _, key := range candidates {
+	for _, key := range keys {
 		win := windowsPathSemantics(key)
 		canon := canonicalDocPath(key, win)
 		byCanon[win][canon] = append(byCanon[win][canon], key)
 	}
+	return byCanon
+}
+
+// lookupCanonicalKeys returns the keys in byCanon that name one of paths.
+func lookupCanonicalKeys(byCanon map[bool]map[string][]string, paths []string) []string {
 	seen := map[string]bool{}
 	var keys []string
 	for _, path := range paths {

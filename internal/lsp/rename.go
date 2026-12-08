@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -332,8 +333,18 @@ func refuseOverrideFamily(fs *renameFiles, candidates []*oracle.DeclLocation, na
 		if decl.File == "" {
 			return fmt.Errorf("cannot rename %s: its declaration is not indexed; krit renames top-level functions only within the current file", name)
 		}
-		if rf, err := fs.get(decl.File); err == nil && rf.inOverrideFamily(decl, name) {
+		if strings.EqualFold(filepath.Ext(decl.File), ".java") {
+			return fmt.Errorf("cannot rename %s: it is declared in Java (%s), and krit renames only Kotlin declarations", name, decl.File)
+		}
+		rf, err := fs.get(decl.File)
+		if err != nil {
+			continue
+		}
+		if rf.inOverrideFamily(decl, name) {
 			return fmt.Errorf("cannot rename %s: it is part of an override family (open, abstract, interface or override member); krit does not rename overrides yet", name)
+		}
+		if rf.isExpectOrActual(decl, name) {
+			return fmt.Errorf("cannot rename %s: it is an expect or actual declaration, and krit does not rename the other declarations of the pair yet", name)
 		}
 	}
 	return nil
@@ -345,10 +356,12 @@ type renameFiles struct {
 	load  renameFileLoader
 	files map[string]*renameFile
 	errs  map[string]error
+	// uris maps each loaded path to the URI the loader named it by.
+	uris map[string]string
 }
 
 func newRenameFiles(load renameFileLoader) *renameFiles {
-	return &renameFiles{load: load, files: map[string]*renameFile{}, errs: map[string]error{}}
+	return &renameFiles{load: load, files: map[string]*renameFile{}, errs: map[string]error{}, uris: map[string]string{}}
 }
 
 // get returns the indexed current text of path, or the error that stopped it
@@ -361,6 +374,9 @@ func (fs *renameFiles) get(path string) (*renameFile, error) {
 		return nil, err
 	}
 	uri, file, err := fs.load(path)
+	if uri != "" {
+		fs.uris[path] = uri
+	}
 	if err == nil && (file == nil || file.FlatTree == nil) {
 		err = errors.New("the file does not parse")
 	}
@@ -536,6 +552,23 @@ func (rf *renameFile) inOverrideFamily(decl *oracle.DeclLocation, name string) b
 					return true
 				}
 				break
+			}
+		}
+	}
+	return false
+}
+
+// isExpectOrActual reports whether decl, or a class around it, is marked expect
+// or actual, so a rename would leave the other declarations of the pair.
+func (rf *renameFile) isExpectOrActual(decl *oracle.DeclLocation, name string) bool {
+	found, err := rf.findDeclarations(decl, name)
+	if err != nil {
+		return false
+	}
+	for _, d := range found {
+		for n, ok := d.node, true; ok; n, ok = rf.file.FlatParent(n) {
+			if rf.file.FlatHasModifier(n, "expect") || rf.file.FlatHasModifier(n, "actual") {
+				return true
 			}
 		}
 	}

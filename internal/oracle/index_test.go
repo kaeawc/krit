@@ -453,3 +453,33 @@ func TestGenerationChangesOnEveryUpdate(t *testing.T) {
 		t.Fatal("RemoveFile left the generation unchanged")
 	}
 }
+
+// KeyGeneration changes only when ApplyFileUpdate records a path the index
+// listed neither as a file nor as dropped.
+func TestKeyGenerationChangesOnlyForNewKeys(t *testing.T) {
+	file := &File{Declarations: []*Class{{FQN: "p.A", Kind: "class"}}}
+	idx := BuildIndex(&Data{Files: map[string]*File{"/p/A.kt": file}})
+	gen := idx.KeyGeneration()
+	idx.RemoveFile("/p/A.kt")
+	idx.ApplyFileUpdate("/p/A.kt", file)
+	if idx.KeyGeneration() != gen {
+		t.Fatal("re-indexing a known file changed the key generation")
+	}
+	idx.ApplyFileUpdate("/p/B.kt", &File{Declarations: []*Class{{FQN: "p.B", Kind: "class"}}})
+	if idx.KeyGeneration() == gen {
+		t.Fatal("a new file left the key generation unchanged")
+	}
+}
+
+func TestFilesAndDroppedIncludesBothSets(t *testing.T) {
+	idx := BuildIndex(&Data{Version: 1, Files: map[string]*File{
+		"/r/A.kt": {Package: "p", Declarations: []*Class{{FQN: "p.A", Kind: "class"}}},
+		"/r/B.kt": {Package: "p", Declarations: []*Class{{FQN: "p.B", Kind: "class"}}},
+	}})
+	idx.RemoveFile("/r/B.kt")
+	got := idx.FilesAndDropped()
+	slices.Sort(got)
+	if want := []string{"/r/A.kt", "/r/B.kt"}; !slices.Equal(got, want) {
+		t.Fatalf("FilesAndDropped = %v, want %v", got, want)
+	}
+}

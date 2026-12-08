@@ -123,6 +123,7 @@ func indexedDoc(uri, src string) *Document {
 
 func renameError(t *testing.T, server *Server, uri, src string, pos Position, newName string) *RPCError {
 	t.Helper()
+	openDeclaringFile(server)
 	server.docs[uri] = indexedDoc(uri, src)
 	paramsBytes, _ := json.Marshal(RenameParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos, NewName: newName})
 	var output bytes.Buffer
@@ -145,8 +146,11 @@ func TestRenameMethodEditsCalleeNameInEveryCallShape(t *testing.T) {
 		"/tmp/proj/app/Use.kt": {Package: "com.app", Expressions: renameUseExpressions(t)},
 	}))
 	edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
-	if len(edit.Changes) != 1 {
-		t.Fatalf("want edits in Use.kt only, got %+v", edit.Changes)
+	if len(edit.Changes) != 2 {
+		t.Fatalf("want edits in Use.kt and the declaring file, got %+v", edit.Changes)
+	}
+	if got, want := applyEdits(t, betaRepoSrc, edit.Changes[betaRepoURI]), strings.Replace(betaRepoSrc, "load", "fetch", 1); got != want {
+		t.Fatalf("renamed declaration = %q, want %q", got, want)
 	}
 	edits := edit.Changes[renameUseURI]
 	if len(edits) != 6 {
@@ -336,7 +340,16 @@ func TestRenameMethodRefusesUnrefreshedBufferWhoseFileIsGone(t *testing.T) {
 
 // With no refresh hook nothing indexes edits, so an edited buffer is checked
 // against disk, and saving it plus the watched-file event lets rename run.
-func TestRenameMethodWithoutRefreshHookRecoversAfterSave(t *testing.T) {
+// wantDroppedRefusal fails unless rpcErr refuses the rename naming path, a file
+// whose records the index removed.
+func wantDroppedRefusal(t *testing.T, rpcErr *RPCError, path string) {
+	t.Helper()
+	if rpcErr == nil || !strings.Contains(rpcErr.Message, "removed the records of "+path) || !strings.Contains(rpcErr.Message, "next full index") {
+		t.Fatalf("want the rename refused naming %s, whose records were removed, got %+v", path, rpcErr)
+	}
+}
+
+func TestRenameMethodWithoutRefreshHookRefusesDroppedFileAfterSave(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "Other.kt")
 	indexed := renameOtherDecl + "    repo.load()\n}\n"
 	if err := os.WriteFile(path, []byte(indexed), 0o600); err != nil {
@@ -363,10 +376,8 @@ func TestRenameMethodWithoutRefreshHookRecoversAfterSave(t *testing.T) {
 	}
 	watched, _ := json.Marshal(DidChangeWatchedFilesParams{Changes: []FileEvent{{URI: uri, Type: FileChangeChanged}}})
 	server.handleDidChangeWatchedFiles(&Request{JSONRPC: "2.0", Method: "workspace/didChangeWatchedFiles", Params: watched})
-	edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
-	if edits, ok := edit.Changes[uri]; ok {
-		t.Fatalf("edited %s from records dropped by the watched-file event: %+v", path, edits)
-	}
+	// The event removed Other.kt's records, so its calls are unknown until it is indexed again.
+	wantDroppedRefusal(t, renameFromUse(t, server), path)
 }
 
 func TestRenameMethodRefusesDiskFileChangedAfterIndexing(t *testing.T) {
@@ -520,11 +531,8 @@ func TestRenameMethodIgnoresRefreshThatRanBeforeIndexInstalled(t *testing.T) {
 	if doc := server.docs[renameOtherURI]; doc.oracleStale || doc.oracleRefreshed {
 		t.Fatalf("stale=%v refreshed=%v, want the removed records to leave the buffer unrefreshed", doc.oracleStale, doc.oracleRefreshed)
 	}
-	// The refresh removed Other.kt's disk-based records, so rename edits only Use.kt.
-	edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
-	if edits, ok := edit.Changes[renameOtherURI]; ok {
-		t.Fatalf("edited Other.kt from removed records: %+v", edits)
-	}
+	// The refresh removed Other.kt's disk-based records, so rename refuses rather than skip its calls.
+	wantDroppedRefusal(t, renameFromUse(t, server), renameOtherPath)
 }
 
 // An edit made before the refresh hook exists is refreshed when an index is
@@ -568,14 +576,12 @@ func TestInstallingIndexRefreshesBuffersEditedBeforeHook(t *testing.T) {
 			if doc.oracleStale || doc.oracleRefreshed != apply {
 				t.Fatalf("stale=%v refreshed=%v, want stale=false refreshed=%v", doc.oracleStale, doc.oracleRefreshed, apply)
 			}
-			edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
-			edits, ok := edit.Changes[renameOtherURI]
 			if !apply {
-				if ok {
-					t.Fatalf("edited Other.kt from removed records: %+v", edits)
-				}
+				wantDroppedRefusal(t, renameFromUse(t, server), renameOtherPath)
 				return
 			}
+			edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
+			edits := edit.Changes[renameOtherURI]
 			if got, want := applyEdits(t, current, edits), strings.Replace(current, "repo.load()", "repo.fetch()", 1); got != want {
 				t.Fatalf("renamed Other.kt = %q, want %q", got, want)
 			}
@@ -584,7 +590,8 @@ func TestInstallingIndexRefreshesBuffersEditedBeforeHook(t *testing.T) {
 }
 
 // A file changed outside the editor is refused until the client reports the
-// change, which drops the file's records.
+// change, which drops the file's records, and then refused as a file whose
+// uses the index no longer knows.
 func TestRenameMethodRefusesDiskChangeUntilWatchedFileEvent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "Other.kt")
 	src := renameOtherDecl + "    repo.load()\n}\n"
@@ -602,9 +609,7 @@ func TestRenameMethodRefusesDiskChangeUntilWatchedFileEvent(t *testing.T) {
 	}
 	params, _ := json.Marshal(DidChangeWatchedFilesParams{Changes: []FileEvent{{URI: pathToURI(path), Type: FileChangeChanged}}})
 	server.handleDidChangeWatchedFiles(&Request{JSONRPC: "2.0", Method: "workspace/didChangeWatchedFiles", Params: params})
-	if rpcErr := renameFromUse(t, server); rpcErr != nil {
-		t.Fatalf("rename still refused after the watched-file event: %+v", rpcErr)
-	}
+	wantDroppedRefusal(t, renameFromUse(t, server), path)
 	if refs := server.oracleIndex().FindReferencesByFQN("com.beta.Repository.load"); slices.ContainsFunc(refs, func(r oracle.ReferenceLocation) bool { return r.File == path }) {
 		t.Fatalf("records for %s kept after the watched-file event", path)
 	}
@@ -737,9 +742,7 @@ func TestSourceChangeDuringIndexBuildDropsRecordsOnInstall(t *testing.T) {
 		"/tmp/proj/app/Use.kt": {Package: "com.app", Expressions: renameUseExpressions(t)},
 		path:                   {Package: "com.app", Expressions: map[string]*oracle.ExpressionType{key: et}},
 	}), readAt)
-	if rpcErr := renameFromUse(t, server); rpcErr != nil {
-		t.Fatalf("rename refused after the index installed a change it was told about: %+v", rpcErr)
-	}
+	wantDroppedRefusal(t, renameFromUse(t, server), path)
 	if refs := server.oracleIndex().FindReferencesByFQN("com.beta.Repository.load"); slices.ContainsFunc(refs, func(r oracle.ReferenceLocation) bool { return r.File == path }) {
 		t.Fatalf("records for %s kept after a change reported during the build", path)
 	}

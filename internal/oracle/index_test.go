@@ -408,3 +408,22 @@ func TestCalleeName(t *testing.T) {
 		}
 	}
 }
+
+func TestDroppedFilesTracksRemovedReferencesUntilReindexed(t *testing.T) {
+	idx := BuildIndex(newTestOracleData())
+	if got := idx.DroppedFiles("com.example.A.foo"); len(got) != 0 {
+		t.Fatalf("DroppedFiles before any removal = %v", got)
+	}
+	idx.RemoveFile("b.kt")
+	idx.ApplyFileUpdate("a.kt", nil)
+	if got := idx.DroppedFiles("com.example.A.foo"); len(got) != 2 || got[0] != "a.kt" || got[1] != "b.kt" {
+		t.Fatalf("DroppedFiles(A.foo) = %v, want [a.kt b.kt]", got)
+	}
+	if got := idx.DroppedFiles("com.example.Missing"); len(got) != 0 {
+		t.Fatalf("DroppedFiles of an FQN no file named = %v", got)
+	}
+	idx.ApplyFileUpdate("b.kt", &File{Package: "com.example"})
+	if got := idx.DroppedFiles("com.example.A.foo"); len(got) != 1 || got[0] != "a.kt" {
+		t.Fatalf("DroppedFiles(A.foo) after reindexing b.kt = %v, want [a.kt]", got)
+	}
+}

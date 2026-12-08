@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/kaeawc/krit/internal/oracle"
@@ -301,58 +302,237 @@ func (rf *renameFile) calleeSpan(ref oracle.ReferenceLocation, name string) (sta
 	}
 }
 
+// renameFiles loads and indexes each file a workspace rename or reference
+// search reads, once per request.
+type renameFiles struct {
+	load  renameFileLoader
+	files map[string]*renameFile
+	errs  map[string]error
+}
+
+func newRenameFiles(load renameFileLoader) *renameFiles {
+	return &renameFiles{load: load, files: map[string]*renameFile{}, errs: map[string]error{}}
+}
+
+// get returns the indexed current text of path, or the error that stopped it
+// loading.
+func (fs *renameFiles) get(path string) (*renameFile, error) {
+	if rf, ok := fs.files[path]; ok {
+		return rf, nil
+	}
+	if err, ok := fs.errs[path]; ok {
+		return nil, err
+	}
+	uri, file, err := fs.load(path)
+	if err == nil && (file == nil || file.FlatTree == nil) {
+		err = errors.New("the file does not parse")
+	}
+	if err != nil {
+		fs.errs[path] = err
+		return nil, err
+	}
+	rf := newRenameFile(uri, file)
+	fs.files[path] = rf
+	return rf, nil
+}
+
+// referenceSpan returns the file and byte span of the identifier named name
+// that a recorded call to decl uses, or that decl itself declares when ref is
+// its declaration record.
+func (fs *renameFiles) referenceSpan(decl *oracle.DeclLocation, ref oracle.ReferenceLocation, name string) (*renameFile, int, int, error) {
+	rf, err := fs.get(ref.File)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	var start, end int
+	if ref.IsDeclaration {
+		start, end, err = rf.declarationSpan(decl, name)
+	} else {
+		start, end, err = rf.calleeSpan(ref, name)
+	}
+	return rf, start, end, err
+}
+
+// declarationNameIdent returns the identifier naming the declaration node idx,
+// or 0 when idx is not a declaration with a name in the source.
+func declarationNameIdent(file *scanner.File, idx uint32) uint32 {
+	switch file.FlatType(idx) {
+	case "class_declaration", "object_declaration", "companion_object":
+		if ident, ok := file.FlatFindChild(idx, "type_identifier"); ok {
+			return ident
+		}
+	case "function_declaration", "class_parameter":
+		if ident, ok := file.FlatFindChild(idx, "simple_identifier"); ok {
+			return ident
+		}
+	case "property_declaration":
+		if v, ok := file.FlatFindChild(idx, "variable_declaration"); ok {
+			if ident, ok := file.FlatFindChild(v, "simple_identifier"); ok {
+				return ident
+			}
+		}
+	}
+	return 0
+}
+
+// unquoteIdent returns an identifier without its surrounding backticks.
+func unquoteIdent(s string) string {
+	if len(s) >= 2 && s[0] == '`' && s[len(s)-1] == '`' {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
+// declaredFQN returns the FQN of the declaration node idx named ident in a
+// file of package pkg. It returns false for a local declaration, which no
+// other file can name.
+func declaredFQN(file *scanner.File, idx, ident uint32, pkg string) (string, bool) {
+	parts := []string{unquoteIdent(file.FlatNodeText(ident))}
+	if file.FlatType(idx) == "class_parameter" && !file.FlatHasChildOfType(idx, "binding_pattern_kind") {
+		// Only a `val` or `var` constructor parameter declares a property.
+		return "", false
+	}
+	for p, ok := file.FlatParent(idx); ok; p, ok = file.FlatParent(p) {
+		switch file.FlatType(p) {
+		case "class_declaration", "object_declaration":
+			owner := declarationNameIdent(file, p)
+			if owner == 0 {
+				return "", false
+			}
+			parts = append(parts, unquoteIdent(file.FlatNodeText(owner)))
+		case "companion_object":
+			owner := "Companion"
+			if ident := declarationNameIdent(file, p); ident != 0 {
+				owner = unquoteIdent(file.FlatNodeText(ident))
+			}
+			parts = append(parts, owner)
+		case "class_body", "enum_class_body", "primary_constructor", "class_parameters", "source_file":
+		default:
+			return "", false
+		}
+		if p == 0 {
+			break
+		}
+	}
+	if pkg != "" {
+		parts = append(parts, pkg)
+	}
+	slices.Reverse(parts)
+	return strings.Join(parts, "."), true
+}
+
+// declarationSpan returns the byte span of the name in the one declaration of
+// decl in the file's current text. It refuses when the file declares decl
+// more than once, as for overloads, which the index cannot tell apart.
+func (rf *renameFile) declarationSpan(decl *oracle.DeclLocation, name string) (start, end int, err error) {
+	if declared := simpleNameOf(decl.FQN); declared != name {
+		return 0, 0, fmt.Errorf("%s is declared as %q", decl.FQN, declared)
+	}
+	lineStart, lineEnd := -1, -1
+	if decl.Line > 0 {
+		if decl.Line > len(rf.lineStarts) {
+			return 0, 0, fmt.Errorf("the declaration of %s is past the end of the file", decl.FQN)
+		}
+		lineStart, lineEnd = rf.lineStarts[decl.Line-1], rf.lineEnd(decl.Line-1)
+	}
+	pkg := scanner.ParseSourceHeader(rf.file.Content).Package
+	var found []uint32
+	rf.file.FlatWalkAllNodes(0, func(idx uint32) {
+		ident := declarationNameIdent(rf.file, idx)
+		if ident == 0 || unquoteIdent(rf.file.FlatNodeText(ident)) != name {
+			return
+		}
+		if lineStart >= 0 && (int(rf.file.FlatStartByte(idx)) > lineEnd || int(rf.file.FlatEndByte(idx)) < lineStart) {
+			return
+		}
+		if fqn, ok := declaredFQN(rf.file, idx, ident, pkg); ok && fqn == decl.FQN {
+			found = append(found, ident)
+		}
+	})
+	switch len(found) {
+	case 1:
+		return int(rf.file.FlatStartByte(found[0])), int(rf.file.FlatEndByte(found[0])), nil
+	case 0:
+		return 0, 0, fmt.Errorf("no declaration of %s in the file", decl.FQN)
+	default:
+		return 0, 0, fmt.Errorf("%d declarations of %s, which the index cannot tell apart", len(found), decl.FQN)
+	}
+}
+
+// droppedFiles returns the files whose index records were removed after they
+// changed while they still used one of the candidates.
+func droppedFiles(idx *oracle.Index, candidates []*oracle.DeclLocation) []string {
+	var out []string
+	for _, decl := range candidates {
+		if decl != nil {
+			out = append(out, idx.DroppedFiles(decl.FQN)...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // workspaceRename builds the per-file edit groups for a workspace rename of
-// the resolved declarations, editing each call's callee identifier. It
-// returns nil when there is no reference to edit so the handler can drop to
-// the textual fallback, and an error naming file:line when a reference cannot
-// be mapped to the old name in the file's current text, so no edit is
-// written blind.
+// the resolved declarations, editing each call's callee identifier and, once
+// any call is edited, the name in each source declaration. It returns nil
+// when there is no call to edit so the handler can drop to the textual
+// fallback, and an error naming the file when a reference or declaration
+// cannot be mapped to the old name in the file's current text, or when the
+// index removed the records of a file that used the symbol, so no edit is
+// written blind and no use is skipped.
 func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name, newName string, load renameFileLoader) (map[string][]TextEdit, error) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	files := map[string]*renameFile{}
+	if dropped := droppedFiles(idx, candidates); len(dropped) > 0 {
+		return nil, fmt.Errorf("cannot rename %q: the index removed the records of %s after it changed, so its uses are unknown; rename works again after the next full index, for example after restarting the language server", name, strings.Join(dropped, ", "))
+	}
+	fs := newRenameFiles(load)
 	seen := map[string]map[[2]int]bool{}
 	changes := map[string][]TextEdit{}
+	add := func(rf *renameFile, start, end int) {
+		if seen[rf.uri] == nil {
+			seen[rf.uri] = map[[2]int]bool{}
+		}
+		if seen[rf.uri][[2]int{start, end}] {
+			return
+		}
+		seen[rf.uri][[2]int{start, end}] = true
+		changes[rf.uri] = append(changes[rf.uri], TextEdit{
+			Range:   Range{Start: rf.position(start), End: rf.position(end)},
+			NewText: rf.replacement(start, newName),
+		})
+	}
+	var decls []*oracle.DeclLocation
 	for _, decl := range candidates {
 		if decl == nil {
 			continue
 		}
 		for _, ref := range idx.FindReferencesByFQN(decl.FQN) {
-			if ref.File == "" || ref.Line == 0 {
+			if ref.File == "" || ref.IsDeclaration || ref.Line == 0 {
 				continue
 			}
-			rf, ok := files[ref.File]
-			if !ok {
-				uri, file, err := load(ref.File)
-				if err != nil {
-					return nil, fmt.Errorf("cannot rename %q: %s:%d: %w", name, ref.File, ref.Line, err)
-				}
-				if file == nil || file.FlatTree == nil {
-					return nil, fmt.Errorf("cannot rename %q: %s:%d: the file does not parse", name, ref.File, ref.Line)
-				}
-				rf = newRenameFile(uri, file)
-				files[ref.File] = rf
-				seen[ref.File] = map[[2]int]bool{}
-			}
-			start, end, err := rf.calleeSpan(ref, name)
+			rf, start, end, err := fs.referenceSpan(decl, ref, name)
 			if err != nil {
 				return nil, fmt.Errorf("cannot rename %q: %s:%d: %w", name, ref.File, ref.Line, err)
 			}
-			if seen[ref.File][[2]int{start, end}] {
-				continue
-			}
-			seen[ref.File][[2]int{start, end}] = true
-			changes[rf.uri] = append(changes[rf.uri], TextEdit{
-				Range:   Range{Start: rf.position(start), End: rf.position(end)},
-				NewText: newName,
-			})
+			add(rf, start, end)
+		}
+		if decl.File != "" {
+			decls = append(decls, decl)
 		}
 	}
 	if len(changes) == 0 {
 		return nil, nil
 	}
-	for path, rf := range files {
+	for _, decl := range decls {
+		rf, start, end, err := fs.referenceSpan(decl, oracle.ReferenceLocation{FQN: decl.FQN, File: decl.File, IsDeclaration: true}, name)
+		if err != nil {
+			return nil, fmt.Errorf("cannot rename %q: %s: the declaration: %w", name, decl.File, err)
+		}
+		add(rf, start, end)
+	}
+	for path, rf := range fs.files {
 		edits := changes[rf.uri]
 		if err := rf.verifyEdits(edits, name); err != nil {
 			return nil, fmt.Errorf("cannot rename %q: %s:%w", name, path, err)
@@ -365,6 +545,14 @@ func workspaceRename(idx *oracle.Index, candidates []*oracle.DeclLocation, name,
 	return changes, nil
 }
 
+// replacement returns newName, backticked when the identifier at start is.
+func (rf *renameFile) replacement(start int, newName string) string {
+	if start < len(rf.file.Content) && rf.file.Content[start] == '`' && !strings.HasPrefix(newName, "`") {
+		return "`" + newName + "`"
+	}
+	return newName
+}
+
 // verifyEdits checks that every edit range covers exactly name in the file's
 // current text.
 func (rf *renameFile) verifyEdits(edits []TextEdit, name string) error {
@@ -372,7 +560,7 @@ func (rf *renameFile) verifyEdits(edits []TextEdit, name string) error {
 	for _, e := range edits {
 		start := rf.offset(int(e.Range.Start.Line), int(e.Range.Start.Character))
 		end := rf.offset(int(e.Range.End.Line), int(e.Range.End.Character))
-		if start < 0 || start > end || string(content[start:end]) != name {
+		if start < 0 || start > end || unquoteIdent(string(content[start:end])) != name {
 			return fmt.Errorf("%d: the edit range does not cover %q", e.Range.Start.Line+1, name)
 		}
 	}

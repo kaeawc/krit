@@ -497,8 +497,20 @@ func TestDefinitionOracleColumnsAreUTF16(t *testing.T) {
 	}
 }
 
+// betaRepoSrc is the indexed text of the file declaring com.beta.Repository.load.
+const betaRepoSrc = "package com.beta\n\nclass Repository {\n  fun load() {}\n}\n"
+
+// openDeclaringFile opens the file declaring com.beta.Repository.load, which a
+// workspace rename edits, unless the test opened it already.
+func openDeclaringFile(server *Server) {
+	if _, ok := server.docs[betaRepoURI]; !ok {
+		server.docs[betaRepoURI] = indexedDoc(betaRepoURI, betaRepoSrc)
+	}
+}
+
 func runRename(t *testing.T, server *Server, uri, src string, pos Position, newName string) WorkspaceEdit {
 	t.Helper()
+	openDeclaringFile(server)
 	server.docs[uri] = indexedDoc(uri, src)
 	paramsBytes, _ := json.Marshal(RenameParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos, NewName: newName})
 	var output bytes.Buffer

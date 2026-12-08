@@ -135,6 +135,21 @@ func resolveSymbol(idx *oracle.Index, file *scanner.File, path string, sym symbo
 	return finish(out, nonNilDecls(candidates))
 }
 
+// unindexedCallTarget resolves a call the oracle typed to a declaration the
+// index has no record of, such as a top-level function, to a declaration
+// without a file, so a rename can look for the declaration itself.
+func unindexedCallTarget(idx *oracle.Index, file *scanner.File, uri string, pos Position) (resolvedSymbol, bool) {
+	sym, ok := symbolAtPosition(file, pos)
+	if !ok {
+		return resolvedSymbol{}, false
+	}
+	fqn, ok := oracleTargetAt(idx, file, uriToPath(uri), sym)
+	if !ok || fqn == "" || simpleNameOf(fqn) != sym.name {
+		return resolvedSymbol{}, false
+	}
+	return resolvedSymbol{name: sym.name, decls: []*oracle.DeclLocation{{FQN: fqn, Kind: "function"}}}, true
+}
+
 func finish(out resolvedSymbol, decls []*oracle.DeclLocation) resolvedSymbol {
 	out.decls = decls
 	out.ambiguous = len(decls) > 1

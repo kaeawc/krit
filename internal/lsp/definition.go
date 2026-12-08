@@ -453,7 +453,17 @@ func (s *Server) handleRename(req *Request) {
 		if idx == nil {
 			break
 		}
-		res, ok := resolveSymbolAtPosition(idx, file, uri, params.Position)
+		// The oracle's own target wins over the resolver's heuristics: a call to an
+		// unindexed function must not fall back to a same-named indexed member.
+		res, ok := unindexedCallTarget(idx, file, uri, params.Position)
+		if ok {
+			if _, indexed := idx.FindDeclarationByFQN(res.decls[0].FQN); indexed {
+				ok = false
+			}
+		}
+		if !ok {
+			res, ok = resolveSymbolAtPosition(idx, file, uri, params.Position)
+		}
 		if !ok {
 			break
 		}

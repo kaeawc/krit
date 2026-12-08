@@ -24,10 +24,13 @@ var reindexDebounceDelay = 200 * time.Millisecond
 // events for the file; a run installs its result only if no event arrived
 // since it started, so the newest content wins.
 type fileReindex struct {
+	key     string
 	path    string
 	gen     uint64
 	timer   *time.Timer
 	running bool
+	// armed counts debounce timers that have neither fired nor been stopped.
+	armed int
 	// again is set when the debounce fires while a run is in flight, so the
 	// run repeats for the newer content instead of overlapping it.
 	again bool
@@ -38,21 +41,37 @@ func reindexKey(path string) string {
 	return canonicalDocPath(path, windowsPathSemantics(path))
 }
 
-// setReindexAnalyzer sets the analyzer re-indexes use; nil stops them and
-// cancels the pending ones.
-func (s *Server) setReindexAnalyzer(a oracleFileAnalyzer) {
+// setReindexAnalyzer binds re-indexes to a and the index idx it built, so a
+// run installs records only while idx is the current index. A source index
+// has no call records, and adding one file's would make a workspace rename
+// edit only that file's calls. nil stops re-indexes and cancels the pending ones.
+func (s *Server) setReindexAnalyzer(a oracleFileAnalyzer, idx *oracle.Index) {
 	s.reindexMu.Lock()
 	defer s.reindexMu.Unlock()
-	s.reindexAnalyzer = a
+	if a == nil || idx == nil {
+		a, idx = nil, nil
+	}
+	s.reindexAnalyzer, s.reindexIndex = a, idx
 	if a != nil {
 		return
 	}
 	for _, st := range s.reindexFiles {
-		if st.timer != nil {
-			st.timer.Stop()
+		if st.timer != nil && st.timer.Stop() {
+			st.armed--
 		}
 		// A run in flight finds its generation changed and installs nothing.
 		st.gen++
+		s.forgetIdleReindexLocked(st)
+	}
+}
+
+// unbindReindexUnless stops re-indexes unless idx is the index they are bound to.
+func (s *Server) unbindReindexUnless(idx *oracle.Index) {
+	s.reindexMu.Lock()
+	bound := s.reindexIndex
+	s.reindexMu.Unlock()
+	if bound != nil && bound != idx {
+		s.setReindexAnalyzer(nil, nil)
 	}
 }
 
@@ -70,14 +89,15 @@ func (s *Server) reindexSources(paths []string, drop func()) {
 			key := reindexKey(path)
 			st := s.reindexFiles[key]
 			if st == nil {
-				st = &fileReindex{}
+				st = &fileReindex{key: key}
 				s.reindexFiles[key] = st
 			}
 			st.path = path
 			st.gen++
-			if st.timer != nil {
-				st.timer.Stop()
+			if st.timer != nil && st.timer.Stop() {
+				st.armed--
 			}
+			st.armed++
 			st.timer = time.AfterFunc(reindexDebounceDelay, func() { s.runReindex(st) })
 		}
 	}
@@ -86,10 +106,19 @@ func (s *Server) reindexSources(paths []string, drop func()) {
 	}
 }
 
+// forgetIdleReindexLocked removes st from reindexFiles when no run of it is in
+// flight or armed. reindexMu must be held.
+func (s *Server) forgetIdleReindexLocked(st *fileReindex) {
+	if !st.running && st.armed == 0 && s.reindexFiles[st.key] == st {
+		delete(s.reindexFiles, st.key)
+	}
+}
+
 // runReindex re-indexes st's file, one run at a time, repeating while newer
 // changes arrive during a run.
 func (s *Server) runReindex(st *fileReindex) {
 	s.reindexMu.Lock()
+	st.armed--
 	if st.running {
 		st.again = true
 		s.reindexMu.Unlock()
@@ -98,14 +127,15 @@ func (s *Server) runReindex(st *fileReindex) {
 	st.running = true
 	for {
 		st.again = false
-		path, gen, analyzer := st.path, st.gen, s.reindexAnalyzer
+		path, gen, analyzer, idx := st.path, st.gen, s.reindexAnalyzer, s.reindexIndex
 		s.reindexMu.Unlock()
-		applied := s.reindexFile(analyzer, st, path, gen)
+		applied := s.reindexFile(analyzer, idx, st, path, gen)
 		s.reindexMu.Lock()
 		if st.again {
 			continue
 		}
 		st.running = false
+		s.forgetIdleReindexLocked(st)
 		done := s.reindexDone
 		s.reindexMu.Unlock()
 		if done != nil {
@@ -115,11 +145,12 @@ func (s *Server) runReindex(st *fileReindex) {
 	}
 }
 
-// reindexFile analyzes path from disk and installs its records in the current
-// index, clearing its dropped mark, unless a newer change to the file or a new
-// index arrived meanwhile. It reports whether it installed them.
-func (s *Server) reindexFile(analyzer oracleFileAnalyzer, st *fileReindex, path string, gen uint64) bool {
-	idx := s.oracleIndex()
+// reindexFile analyzes path from disk and installs its records in idx,
+// clearing its dropped mark, unless a newer change to the file arrived
+// meanwhile or idx is not the current index. A save that finds idx not yet
+// installed is replayed when it is (see setOracleIndexReadAt). It reports
+// whether it installed the records.
+func (s *Server) reindexFile(analyzer oracleFileAnalyzer, idx *oracle.Index, st *fileReindex, path string, gen uint64) bool {
 	if analyzer == nil || idx == nil {
 		return false
 	}

@@ -60,8 +60,8 @@ func TestReindexWithKritFirDaemon(t *testing.T) {
 	server.SetOracleIndex(oracle.BuildIndex(data))
 	done := make(chan reindexResult, 16)
 	server.reindexDone = func(path string, applied bool) { done <- reindexResult{path, applied} }
-	server.setReindexAnalyzer(d)
-	t.Cleanup(func() { server.setReindexAnalyzer(nil) })
+	server.setReindexAnalyzer(d, server.oracleIndex())
+	t.Cleanup(func() { server.setReindexAnalyzer(nil, nil) })
 
 	writeSource(t, otherPath, after)
 	notify(server, "workspace/didChangeWatchedFiles", DidChangeWatchedFilesParams{Changes: []FileEvent{{URI: pathToURI(otherPath), Type: FileChangeChanged}}})

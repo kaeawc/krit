@@ -47,10 +47,10 @@ func (s *Server) configureWorkspaceIndexer() {
 			s.indexMu.Lock()
 			s.oracleDaemon = d
 			s.indexMu.Unlock()
-			s.setReindexAnalyzer(d)
 			refresh := s.dropUnsavedRecords
 			s.daemonRefresh.Store(&refresh)
 		},
+		Built: func(d *oracle.Daemon, idx *oracle.Index) { s.setReindexAnalyzer(d, idx) },
 	}
 	s.indexMu.Unlock()
 }
@@ -144,7 +144,7 @@ func (s *Server) waitForIndexShutdown(timeout time.Duration) {
 }
 
 func (s *Server) releaseOracleDaemon() {
-	s.setReindexAnalyzer(nil)
+	s.setReindexAnalyzer(nil, nil)
 	s.indexMu.Lock()
 	d := s.oracleDaemon
 	s.oracleDaemon = nil

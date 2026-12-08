@@ -108,8 +108,11 @@ type Server struct {
 	// sourceChanges maps each source path a watched-file event reported since
 	// the last index install to when it arrived, so an index whose build read
 	// the files before that drops their records on install.
-	sourceMu          sync.Mutex
-	sourceChanges     map[string]time.Time
+	sourceMu      sync.Mutex
+	sourceChanges map[string]time.Time
+	// savedSources maps each source path saved since the last index install to
+	// when the save arrived, so the install re-indexes it. Guarded by sourceMu.
+	savedSources      map[string]time.Time
 	indexMu           sync.Mutex
 	indexer           WorkspaceIndexer
 	userSetIndexer    bool
@@ -127,7 +130,9 @@ type Server struct {
 	// reindexMu guards the per-file re-index state below (see oracle_reindex.go).
 	reindexMu       sync.Mutex
 	reindexAnalyzer oracleFileAnalyzer
-	reindexFiles    map[string]*fileReindex
+	// reindexIndex is the index reindexAnalyzer built; runs install only into it.
+	reindexIndex *oracle.Index
+	reindexFiles map[string]*fileReindex
 	// reindexDone, when set, is called after each re-index run of path ends.
 	// Tests use it to wait for a run without sleeping.
 	reindexDone func(path string, applied bool)
@@ -570,6 +575,12 @@ func (s *Server) handleDidSave(req *Request) {
 	s.noticeSavedConfig(params.TextDocument.URI)
 	s.scheduleFIR(params.TextDocument.URI)
 	if path := uriToPath(params.TextDocument.URI); isOracleSource(path) {
+		s.sourceMu.Lock()
+		if s.savedSources == nil {
+			s.savedSources = map[string]time.Time{}
+		}
+		s.savedSources[path] = time.Now()
+		s.sourceMu.Unlock()
 		s.reindexSources([]string{path}, nil)
 	}
 }

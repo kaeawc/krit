@@ -1,6 +1,8 @@
 package lsp
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -55,8 +57,8 @@ func reindexServer(t *testing.T, path, indexed string, analyze func(n int, path 
 	server.SetLogger(logger.NewCapture(slog.LevelDebug))
 	done := make(chan reindexResult, 16)
 	server.reindexDone = func(path string, applied bool) { done <- reindexResult{path, applied} }
-	server.setReindexAnalyzer(&fakeFileAnalyzer{analyze: analyze})
-	t.Cleanup(func() { server.setReindexAnalyzer(nil) })
+	server.setReindexAnalyzer(&fakeFileAnalyzer{analyze: analyze}, server.oracleIndex())
+	t.Cleanup(func() { server.setReindexAnalyzer(nil, nil) })
 	refresh := server.dropUnsavedRecords
 	server.daemonRefresh.Store(&refresh)
 	return server, done
@@ -286,5 +288,148 @@ func TestDaemonRefreshHookInstallIsRaceFree(t *testing.T) {
 	wg.Wait()
 	if server.oracleRefresh() == nil {
 		t.Fatal("the daemon's refresh hook is not in force")
+	}
+}
+
+// reindexEntries returns how many files hold re-index state.
+func reindexEntries(server *Server) int {
+	server.reindexMu.Lock()
+	defer server.reindexMu.Unlock()
+	return len(server.reindexFiles)
+}
+
+// When the daemon cannot build the index, the source index it falls back to
+// gets no re-index records: one file's calls would make a workspace rename
+// edit only that file. Rename stays file-local with its warning.
+func TestSourceIndexFallbackSaveKeepsRenameFileLocal(t *testing.T) {
+	oldDelay := reindexDebounceDelay
+	reindexDebounceDelay = time.Millisecond
+	t.Cleanup(func() { reindexDebounceDelay = oldDelay })
+	root := t.TempDir()
+	repoSrc := "package com.beta\n\nclass Repository {\n    fun load() {}\n}\n"
+	callerSrc := "package com.app\n\nimport com.beta.Repository\n\nfun use(repo: Repository) {\n    repo.load()\n}\n"
+	repoPath := filepath.Join(root, "com", "beta", "Repository.kt")
+	aPath := filepath.Join(root, "com", "app", "A.kt")
+	bPath := filepath.Join(root, "com", "app", "B.kt")
+	for path, src := range map[string]string{repoPath: repoSrc, aPath: callerSrc, bPath: callerSrc} {
+		writeLSPTestFile(t, path, src)
+	}
+	server := &Server{docs: make(map[string]*Document), fir: newFIRDiagnostics()}
+	analyzer := &fakeFileAnalyzer{analyze: func(_ int, p string) *oracle.File {
+		key, et := firCallKey(t, callerSrc, "repo.load()", 0, "repo.load()", "com.beta.Repository.load")
+		return &oracle.File{Package: "com.app", Expressions: map[string]*oracle.ExpressionType{key: et}}
+	}}
+	// The daemon built an earlier index, so re-indexes were bound to it.
+	daemonIdx := oracle.BuildIndex(&oracle.Data{Files: map[string]*oracle.File{}})
+	server.setReindexAnalyzer(analyzer, daemonIdx)
+	server.SetOracleIndex(daemonIdx)
+	t.Cleanup(func() { server.setReindexAnalyzer(nil, nil) })
+
+	// The next build falls back to the source indexer and reports no daemon index.
+	indexer := OracleWorkspaceIndexer{Fallback: SourceWorkspaceIndexer{}, Built: func(*oracle.Daemon, *oracle.Index) {
+		t.Error("Built called for a fallback index")
+	}}
+	srcIdx, err := indexer.BuildWorkspaceIndex(context.Background(), root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.SetOracleIndex(srcIdx)
+
+	notify(server, "textDocument/didSave", DidSaveTextDocumentParams{TextDocument: TextDocumentIdentifier{URI: pathToURI(aPath)}})
+	if n := reindexEntries(server); n != 0 {
+		t.Fatalf("a save into a source index scheduled %d re-indexes", n)
+	}
+	if refs := srcIdx.FindReferencesByFQN("com.beta.Repository.load"); slices.ContainsFunc(refs, func(r oracle.ReferenceLocation) bool { return !r.IsDeclaration }) {
+		t.Fatalf("source index holds call references %+v", refs)
+	}
+
+	repoURI := pathToURI(repoPath)
+	server.docs[repoURI] = indexedDoc(repoURI, repoSrc)
+	params, _ := json.Marshal(RenameParams{TextDocument: TextDocumentIdentifier{URI: repoURI}, Position: cursorAt(t, repoSrc, "load", 0), NewName: "fetch"})
+	var output bytes.Buffer
+	server.writer = &output
+	server.handleRename(&Request{JSONRPC: "2.0", ID: float64(1), Method: "textDocument/rename", Params: params})
+	msgs, _ := collectMessages(output.Bytes())
+	if len(msgs) != 2 {
+		t.Fatalf("want a file-local edit and a warning, got %d messages: %s", len(msgs), output.String())
+	}
+	var resp Response
+	if err := json.Unmarshal(msgs[0], &resp); err != nil || resp.Error != nil {
+		t.Fatalf("rename response %s: %v", msgs[0], err)
+	}
+	raw, _ := json.Marshal(resp.Result)
+	var edit WorkspaceEdit
+	if err := json.Unmarshal(raw, &edit); err != nil {
+		t.Fatal(err)
+	}
+	if len(edit.Changes) != 1 || len(edit.Changes[repoURI]) == 0 {
+		t.Fatalf("rename edits %+v, want only %s", edit.Changes, repoURI)
+	}
+	if !strings.Contains(string(msgs[1]), "Rename limited to the current file") {
+		t.Fatalf("second message %s, want the file-local warning", msgs[1])
+	}
+}
+
+// A save that arrives while the startup build runs, before any index is
+// installed, is re-indexed once the daemon's index is installed.
+func TestSaveDuringStartupBuildIsReindexedOnInstall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Other.kt")
+	writeSource(t, path, reindexIndexed)
+	server, done := reindexServer(t, path, reindexIndexed, func(int, string) *oracle.File { return otherFile(t, reindexEdited) })
+	built := server.oracleIndex()
+	server.setReindexAnalyzer(nil, nil)
+	server.SetOracleIndex(nil)
+
+	readAt := time.Now()
+	writeSource(t, path, reindexEdited)
+	notify(server, "textDocument/didSave", DidSaveTextDocumentParams{TextDocument: TextDocumentIdentifier{URI: pathToURI(path)}})
+	server.setReindexAnalyzer(&fakeFileAnalyzer{analyze: func(int, string) *oracle.File { return otherFile(t, reindexEdited) }}, built)
+	server.setOracleIndexReadAt(built, readAt)
+	awaitReindex(t, done, path)
+
+	refs := built.FindReferencesByFQN("com.beta.Repository.load")
+	if !slices.ContainsFunc(refs, func(r oracle.ReferenceLocation) bool { return r.File == path && r.Line == 7 }) {
+		t.Fatalf("references = %+v, want the saved record of %s at line 7", refs, path)
+	}
+	if n := reindexEntries(server); n != 0 {
+		t.Fatalf("%d files keep re-index state after their run finished", n)
+	}
+}
+
+// A re-index cut short by a new daemon index, built from files read before the
+// save, runs again against the new index.
+func TestReindexCutShortByNewIndexRunsAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Other.kt")
+	writeSource(t, path, reindexIndexed)
+	started := make(chan int, 4)
+	release := make(chan struct{})
+	server, done := reindexServer(t, path, reindexIndexed, func(n int, _ string) *oracle.File {
+		started <- n
+		if n == 0 {
+			<-release
+		}
+		return otherFile(t, reindexEdited)
+	})
+	analyzer := server.reindexAnalyzer
+	readAt := time.Now()
+	writeSource(t, path, reindexEdited)
+	notify(server, "textDocument/didSave", DidSaveTextDocumentParams{TextDocument: TextDocumentIdentifier{URI: pathToURI(path)}})
+	if n := recvWithin(t, started); n != 0 {
+		t.Fatalf("first analysis is call %d", n)
+	}
+	// A new build, started before the save, finishes while the run is in flight.
+	next := renameOtherServer(t, path, reindexIndexed, "repo.load()").oracleIndex()
+	server.setReindexAnalyzer(analyzer, next)
+	server.setOracleIndexReadAt(next, readAt)
+	close(release)
+	awaitReindex(t, done, path)
+
+	refs := next.FindReferencesByFQN("com.beta.Repository.load")
+	if !slices.ContainsFunc(refs, func(r oracle.ReferenceLocation) bool { return r.File == path && r.Line == 7 }) {
+		t.Fatalf("references = %+v, want the saved record of %s at line 7 in the new index", refs, path)
+	}
+	edit := runRename(t, server, renameUseURI, renameUseSrc, cursorAt(t, renameUseSrc, "load()\n  repo?", 0), "fetch")
+	if got, want := applyEdits(t, reindexEdited, edit.Changes[pathToURI(path)]), strings.Replace(reindexEdited, "repo.load()", "repo.fetch()", 1); got != want {
+		t.Fatalf("renamed Other.kt = %q, want %q", got, want)
 	}
 }

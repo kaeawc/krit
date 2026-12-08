@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -311,6 +312,30 @@ func (rf *renameFile) calleeSpan(ref oracle.ReferenceLocation, name string) (sta
 	}
 }
 
+// refuseRename returns an error when a rename of the candidates would be
+// incomplete: the index dropped a file that used one, or one is in an override
+// family.
+func refuseRename(idx *oracle.Index, fs *renameFiles, candidates []*oracle.DeclLocation, name string) error {
+	if dropped := droppedFiles(idx, candidates); len(dropped) > 0 {
+		return fmt.Errorf("cannot rename %q: the index removed the records of %s after it changed, so its uses are unknown; rename works again once the file is saved and indexed again, or after the next full index, for example after restarting the language server", name, strings.Join(dropped, ", "))
+	}
+	return refuseOverrideFamily(fs, candidates, name)
+}
+
+// refuseOverrideFamily returns an error when a candidate is in an override
+// family, whose other members a rename would leave unchanged.
+func refuseOverrideFamily(fs *renameFiles, candidates []*oracle.DeclLocation, name string) error {
+	for _, decl := range candidates {
+		if decl == nil || decl.File == "" {
+			continue
+		}
+		if rf, err := fs.get(decl.File); err == nil && rf.inOverrideFamily(decl, name) {
+			return fmt.Errorf("cannot rename %s: it is part of an override family (open, abstract, interface or override member); krit does not rename overrides yet", name)
+		}
+	}
+	return nil
+}
+
 // renameFiles loads and indexes each file a workspace rename or reference
 // search reads, once per request.
 type renameFiles struct {
@@ -434,18 +459,37 @@ func declaredFQN(file *scanner.File, idx, ident uint32, pkg string) (string, boo
 // decl in the file's current text. It refuses when the file declares decl
 // more than once, as for overloads, which the index cannot tell apart.
 func (rf *renameFile) declarationSpan(decl *oracle.DeclLocation, name string) (start, end int, err error) {
+	found, err := rf.findDeclarations(decl, name)
+	if err != nil {
+		return 0, 0, err
+	}
+	switch len(found) {
+	case 1:
+		return int(rf.file.FlatStartByte(found[0].ident)), int(rf.file.FlatEndByte(found[0].ident)), nil
+	case 0:
+		return 0, 0, fmt.Errorf("no declaration of %s in the file", decl.FQN)
+	default:
+		return 0, 0, fmt.Errorf("%d declarations of %s, which the index cannot tell apart", len(found), decl.FQN)
+	}
+}
+
+// declNode is a declaration node and the identifier that names it.
+type declNode struct{ node, ident uint32 }
+
+// findDeclarations returns the declarations of decl in the file's current text.
+func (rf *renameFile) findDeclarations(decl *oracle.DeclLocation, name string) ([]declNode, error) {
 	if declared := simpleNameOf(decl.FQN); declared != name {
-		return 0, 0, fmt.Errorf("%s is declared as %q", decl.FQN, declared)
+		return nil, fmt.Errorf("%s is declared as %q", decl.FQN, declared)
 	}
 	lineStart, lineEnd := -1, -1
 	if decl.Line > 0 {
 		if decl.Line > len(rf.lineStarts) {
-			return 0, 0, fmt.Errorf("the declaration of %s is past the end of the file", decl.FQN)
+			return nil, fmt.Errorf("the declaration of %s is past the end of the file", decl.FQN)
 		}
 		lineStart, lineEnd = rf.lineStarts[decl.Line-1], rf.lineEnd(decl.Line-1)
 	}
 	pkg := scanner.ParseSourceHeader(rf.file.Content).Package
-	var found []uint32
+	var found []declNode
 	rf.file.FlatWalkAllNodes(0, func(idx uint32) {
 		ident := declarationNameIdent(rf.file, idx)
 		if ident == 0 || unquoteIdent(rf.file.FlatNodeText(ident)) != name {
@@ -455,17 +499,41 @@ func (rf *renameFile) declarationSpan(decl *oracle.DeclLocation, name string) (s
 			return
 		}
 		if fqn, ok := declaredFQN(rf.file, idx, ident, pkg); ok && fqn == decl.FQN {
-			found = append(found, ident)
+			found = append(found, declNode{idx, ident})
 		}
 	})
-	switch len(found) {
-	case 1:
-		return int(rf.file.FlatStartByte(found[0])), int(rf.file.FlatEndByte(found[0])), nil
-	case 0:
-		return 0, 0, fmt.Errorf("no declaration of %s in the file", decl.FQN)
-	default:
-		return 0, 0, fmt.Errorf("%d declarations of %s, which the index cannot tell apart", len(found), decl.FQN)
+	return found, nil
+}
+
+// inOverrideFamily reports whether decl is a member that can be overridden or
+// is an override: it is marked override, open or abstract, or an interface
+// declares it. It returns false when the file does not declare decl.
+func (rf *renameFile) inOverrideFamily(decl *oracle.DeclLocation, name string) bool {
+	found, err := rf.findDeclarations(decl, name)
+	if err != nil {
+		return false
 	}
+	for _, d := range found {
+		switch rf.file.FlatType(d.node) {
+		case "function_declaration", "property_declaration", "class_parameter":
+		default:
+			continue
+		}
+		for _, m := range []string{"override", "open", "abstract"} {
+			if rf.file.FlatHasModifier(d.node, m) {
+				return true
+			}
+		}
+		for p, ok := rf.file.FlatParent(d.node); ok; p, ok = rf.file.FlatParent(p) {
+			if rf.file.FlatType(p) == "class_declaration" {
+				if rf.file.FlatHasChildOfType(p, "interface") {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
 }
 
 // droppedFiles returns the files whose index records were removed after they
@@ -511,10 +579,10 @@ func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, n
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	if dropped := droppedFiles(idx, candidates); len(dropped) > 0 {
-		return nil, fmt.Errorf("cannot rename %q: the index removed the records of %s after it changed, so its uses are unknown; rename works again once the file is saved and indexed again, or after the next full index, for example after restarting the language server", name, strings.Join(dropped, ", "))
-	}
 	fs := newRenameFiles(load)
+	if err := refuseRename(idx, fs, candidates, name); err != nil {
+		return nil, err
+	}
 	seen := map[string]map[[2]int]bool{}
 	changes := map[string][]TextEdit{}
 	add := func(rf *renameFile, start, end int) {
@@ -545,20 +613,19 @@ func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, n
 			}
 			add(rf, start, end)
 		}
-		if decl.File != "" {
-			decls = append(decls, decl)
-		}
+		decls = append(decls, decl)
 	}
 	if len(changes) == 0 {
 		return nil, nil
 	}
 	for _, decl := range decls {
-		rf, start, end, err := fs.referenceSpan(decl, oracle.ReferenceLocation{FQN: decl.FQN, File: decl.File, IsDeclaration: true}, name)
+		rf, start, end, err := fs.declarationEdit(idx, decl, name)
 		if err != nil {
-			return nil, fmt.Errorf("cannot rename %q: %s: the declaration: %w", name, decl.File, err)
+			return nil, err
 		}
 		add(rf, start, end)
 	}
+	addImportEdits(fs, decls, changes, add)
 	for path, rf := range fs.files {
 		edits := changes[rf.uri]
 		if err := rf.verifyEdits(edits, name); err != nil {
@@ -570,6 +637,57 @@ func workspaceRenameOnce(idx *oracle.Index, candidates []*oracle.DeclLocation, n
 		})
 	}
 	return changes, nil
+}
+
+// addImportEdits edits the name in each `import <fqn>` of a declaration with no
+// recorded file, such as a top-level function, in the files already edited.
+func addImportEdits(fs *renameFiles, decls []*oracle.DeclLocation, changes map[string][]TextEdit, add func(*renameFile, int, int)) {
+	for _, decl := range decls {
+		if decl.File != "" {
+			continue
+		}
+		pattern := regexp.MustCompile(`(?m)^[ \t]*import[ \t]+` + regexp.QuoteMeta(decl.FQN) + `([ \t;]|$)`)
+		for _, rf := range fs.files {
+			if len(changes[rf.uri]) == 0 {
+				continue
+			}
+			for _, m := range pattern.FindAllIndex(rf.file.Content, -1) {
+				end := m[0] + strings.Index(string(rf.file.Content[m[0]:m[1]]), decl.FQN) + len(decl.FQN)
+				add(rf, end-len(simpleNameOf(decl.FQN)), end)
+			}
+		}
+	}
+}
+
+// declarationEdit returns the file and span of the name in decl's declaration.
+// When the index records no file for decl, as for a top-level function, it
+// searches the files the index knows and refuses unless exactly one declares
+// decl, so no rename edits only the calls.
+func (fs *renameFiles) declarationEdit(idx *oracle.Index, decl *oracle.DeclLocation, name string) (*renameFile, int, int, error) {
+	if decl.File != "" {
+		rf, start, end, err := fs.referenceSpan(decl, oracle.ReferenceLocation{FQN: decl.FQN, File: decl.File, IsDeclaration: true}, name)
+		if err != nil {
+			err = fmt.Errorf("cannot rename %q: %s: the declaration: %w", name, decl.File, err)
+		}
+		return rf, start, end, err
+	}
+	var found *renameFile
+	var span [2]int
+	n := 0
+	for _, path := range idx.Files() {
+		rf, err := fs.get(path)
+		if err != nil {
+			continue
+		}
+		if start, end, err := rf.declarationSpan(decl, name); err == nil {
+			found, span = rf, [2]int{start, end}
+			n++
+		}
+	}
+	if n != 1 {
+		return nil, 0, 0, fmt.Errorf("cannot rename %s: its declaration is not indexed", name)
+	}
+	return found, span[0], span[1], nil
 }
 
 // replacement returns newName, backticked when the identifier at start is.

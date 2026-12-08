@@ -455,6 +455,9 @@ func (s *Server) handleRename(req *Request) {
 		}
 		res, ok := resolveSymbolAtPosition(idx, file, uri, params.Position)
 		if !ok {
+			res, ok = unindexedCallTarget(idx, file, uri, params.Position)
+		}
+		if !ok {
 			break
 		}
 		if res.ambiguous {

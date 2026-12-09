@@ -289,3 +289,100 @@ func TestModuleBuildScript(t *testing.T) {
 		t.Errorf("ModuleScripts = %v, want only %s", proj.ModuleScripts, nestedScript)
 	}
 }
+
+// A module whose resources live only in a variant source set (src/debug/res, no src/main/res) is found: its
+// first non-test source set's res stands for the module, and the per-module grouping adds the others (#2251).
+func TestDetectProject_ModuleWithoutMainRes(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{
+		filepath.Join(dir, "debugonly", "build.gradle.kts"),
+		filepath.Join(dir, "debugonly", "src", "debug", "res", "values", "strings.xml"),
+		filepath.Join(dir, "debugonly", "src", "test", "res", "values", "strings.xml"),
+		filepath.Join(dir, "app", "build.gradle.kts"),
+		filepath.Join(dir, "app", "src", "main", "res", "values", "strings.xml"),
+		filepath.Join(dir, "app", "src", "debug", "res", "values", "strings.xml"),
+		filepath.Join(dir, "plain", "build.gradle.kts"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("<resources/>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proj := DetectProject([]string{dir})
+	want := map[string]bool{
+		filepath.Join(dir, "app", "src", "main", "res"):        true,
+		filepath.Join(dir, "debugonly", "src", "debug", "res"): true,
+	}
+	got := map[string]bool{}
+	for _, res := range proj.ResDirs {
+		abs, _ := filepath.Abs(res)
+		got[abs] = true
+	}
+	if len(got) != len(want) {
+		t.Fatalf("res dirs = %v, want %v", proj.ResDirs, want)
+	}
+	for res := range want {
+		if !got[res] {
+			t.Fatalf("res dirs = %v, missing %s", proj.ResDirs, res)
+		}
+	}
+}
+
+// In a daemon or the LSP, the first res file of a module without src/main/res changes detection, as its
+// directory then stands for the module; another source set's file in a module that lists res does not (#2251).
+func TestShapeChangedByVariantOnlyRes(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "app")
+	proj := &Project{ResDirs: []string{filepath.Join(app, "src", "main", "res")}}
+	appDebug := filepath.Join(app, "src", "debug", "res", "values", "strings.xml")
+	lib := filepath.Join(root, "lib", "src", "debug", "res", "values", "strings.xml")
+	libTest := filepath.Join(root, "lib", "src", "test", "res", "values", "strings.xml")
+	if !AffectsDetection(lib) || AffectsDetection(libTest) {
+		t.Fatalf("AffectsDetection: lib debug %v, lib test %v", AffectsDetection(lib), AffectsDetection(libTest))
+	}
+	if !proj.ShapeChangedBy(lib, true) {
+		t.Error("the first res file of a module without res must change detection")
+	}
+	if proj.ShapeChangedBy(appDebug, true) {
+		t.Error("a sibling source set's file of a module with res must not change detection")
+	}
+	if proj.ShapeChangedBy(lib, false) {
+		t.Error("a removed file changes nothing here; HasPathsUnder handles a removed directory")
+	}
+}
+
+// A nested module's res lies under its parent's directory but is its own: a parent with only src/debug/res still
+// gets its stand-in, in a fresh detection and in a daemon's (#2251).
+func TestDetectProject_VariantOnlyParentOfANestedModule(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{
+		filepath.Join(dir, "parent", "build.gradle.kts"),
+		filepath.Join(dir, "parent", "src", "debug", "res", "values", "strings.xml"),
+		filepath.Join(dir, "parent", "child", "build.gradle.kts"),
+		filepath.Join(dir, "parent", "child", "src", "main", "res", "values", "strings.xml"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("<resources/>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proj := DetectProject([]string{dir})
+	parentDebug := filepath.Join(dir, "parent", "src", "debug", "res")
+	found := false
+	for _, res := range proj.ResDirs {
+		if abs, _ := filepath.Abs(res); abs == parentDebug {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("res dirs = %v, want the parent's %s", proj.ResDirs, parentDebug)
+	}
+	childOnly := &Project{ResDirs: []string{filepath.Join(dir, "parent", "child", "src", "main", "res")}}
+	if !childOnly.ShapeChangedBy(filepath.Join(parentDebug, "values", "strings.xml"), true) {
+		t.Error("the parent's first debug res file must change a detection that lists only the child's res")
+	}
+}

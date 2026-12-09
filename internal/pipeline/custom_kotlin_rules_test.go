@@ -689,6 +689,29 @@ func TestBuildResourcesPayloadEncodesNameValuePairs(t *testing.T) {
 	}
 }
 
+// A module's other source sets' res (src/debug/res) reach Kotlin custom rules too, as the resource rules
+// merge them with src/main/res (#2251).
+func TestBuildResourcesPayloadIncludesSiblingSourceSets(t *testing.T) {
+	module := t.TempDir()
+	for set, name := range map[string]string{"main": "app_name", "debug": "debug_banner", "test": "test_only"} {
+		values := filepath.Join(module, "src", set, "res", "values")
+		if err := os.MkdirAll(values, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := `<resources><string name="` + name + `">x</string></resources>`
+		if err := os.WriteFile(filepath.Join(values, "strings.xml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(module, "build.gradle.kts"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := buildResourcesPayload(&android.Project{ResDirs: []string{filepath.Join(module, "src", "main", "res")}})
+	if got == nil || !reflect.DeepEqual(got.Strings, []string{"app_name=x", "debug_banner=x"}) {
+		t.Fatalf("payload = %+v, want main's and debug's strings, not test's", got)
+	}
+}
+
 func TestBuildResourcesPayloadReturnsNilForEmptyProject(t *testing.T) {
 	if got := buildResourcesPayload(nil); got != nil {
 		t.Errorf("nil project must yield nil payload, got %+v", got)

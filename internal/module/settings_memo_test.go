@@ -2,6 +2,8 @@ package module
 
 import (
 	"context"
+	"encoding/gob"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -117,8 +119,11 @@ func TestSettingsMemoReturnsCopies(t *testing.T) {
 func TestSettingsMemoPersists(t *testing.T) {
 	resetSettingsMemo()
 	path := filepath.Join(t.TempDir(), "settings-memo.gob")
-	src := "include(\":a\", \":b\")\n"
+	src := "include(\":a\", \":b\")\nproject(\":b\").projectDir = file(\"libs/b\")\n"
 	want := parseSettingsKtsMemo(context.Background(), "/r", src)
+	if len(want.overrides) == 0 {
+		t.Fatalf("parse %+v has no override to round-trip", want)
+	}
 	if err := SavePersistedSettings(path); err != nil {
 		t.Fatal(err)
 	}
@@ -165,5 +170,49 @@ func TestSettingsMemoSavesOnlyUsedEntries(t *testing.T) {
 	settingsMemo.mu.Unlock()
 	if n != 1 {
 		t.Fatalf("persisted %d entries, want only the one this run used", n)
+	}
+}
+
+// Parses persisted by another krit build are not read: its parser may differ, version bump or not.
+func TestSettingsMemoIgnoresAnotherBuildsParses(t *testing.T) {
+	resetSettingsMemo()
+	path := filepath.Join(t.TempDir(), "settings-memo.gob")
+	src := "include(\":a\")\n"
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := persistedSettingsMemo{Version: settingsMemoVersion + "|build=another", Entries: map[string]settingsMemoEntry{
+		settingsMemoKey("/r", src): {Paths: []string{":stale"}},
+	}}
+	if err := gob.NewEncoder(f).Encode(&stale); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	LoadPersistedSettings(path)
+	if got := parseSettingsKtsMemo(context.Background(), "/r", src); !slices.Equal(got.paths, []string{":a"}) {
+		t.Fatalf("paths = %v; another build's parse was served", got.paths)
+	}
+}
+
+// A full memo makes room by dropping the parses this run did not use, so the next save keeps every
+// parse the run used.
+func TestSettingsMemoEvictsUnusedParsesFirst(t *testing.T) {
+	resetSettingsMemo()
+	used := "include(\":used\")\n"
+	parseSettingsKtsMemo(context.Background(), "/r", used)
+	settingsMemo.mu.Lock()
+	for i := len(settingsMemo.entries); i < maxSettingsMemoEntries; i++ {
+		settingsMemo.entries[fmt.Sprintf("unused-%d", i)] = settingsMemoEntry{}
+	}
+	settingsMemo.mu.Unlock()
+	parseSettingsKtsMemo(context.Background(), "/r", "include(\":new\")\n")
+	settingsMemo.mu.Lock()
+	_, keptUsed := settingsMemo.entries[settingsMemoKey("/r", used)]
+	_, keptNew := settingsMemo.entries[settingsMemoKey("/r", "include(\":new\")\n")]
+	n := len(settingsMemo.entries)
+	settingsMemo.mu.Unlock()
+	if !keptUsed || !keptNew || n != 2 {
+		t.Fatalf("after eviction: used kept %v, new stored %v, %d entries; want only the two used parses", keptUsed, keptNew, n)
 	}
 }

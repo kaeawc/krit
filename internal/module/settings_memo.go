@@ -6,7 +6,7 @@ package module
 // unchanged module graph costs, and the build-graph cache keys discover it on every run. A parse that
 // listed directories (a listFiles()/walk() include) depends on more than the content and is never
 // memoized. The memo lives for the process (the daemon's scans share it) and is persisted next to the
-// hash memo, so a CLI run reads the previous run's parses.
+// hash memo, so a one-shot CLI scan reads the previous scan's parses (not under --no-cache).
 
 import (
 	"context"
@@ -19,12 +19,14 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+
+	"github.com/kaeawc/krit/internal/cacheutil"
 )
 
-// settingsMemoVersion names the parser behaviour persisted parses came from: bump it whenever
-// parseSettingsKts or parseProjectDirOverrides changes what it returns for some input, so a krit upgrade
-// does not serve parses of the old parser.
-const settingsMemoVersion = 1
+// settingsMemoVersion is the persisted memo's format. Persisted parses are also scoped to the krit
+// build that wrote them (cacheutil.BuildScopedVersion), so a krit whose parser changed never reads
+// another build's parses, version bump or not.
+const settingsMemoVersion = "1"
 
 // maxSettingsMemoEntries bounds the memo: each edit of a settings file adds an entry, so a long-lived
 // daemon starts over once it holds this many.
@@ -76,8 +78,11 @@ func parseSettingsKtsMemo(ctx context.Context, rootDir, src string) parsedSettin
 	settingsMemo.mu.Lock()
 	defer settingsMemo.mu.Unlock()
 	if len(settingsMemo.entries) >= maxSettingsMemoEntries {
-		clear(settingsMemo.entries)
-		clear(settingsMemo.used)
+		// Keep this run's parses, which the next save stores; drop the rest.
+		maps.DeleteFunc(settingsMemo.entries, func(k string, _ settingsMemoEntry) bool { return !settingsMemo.used[k] })
+		if len(settingsMemo.entries) >= maxSettingsMemoEntries {
+			return parsed
+		}
 	}
 	settingsMemo.entries[key] = settingsMemoEntry{Paths: slices.Clone(parsed.paths), Overrides: maps.Clone(parsed.overrides)}
 	settingsMemo.used[key] = true
@@ -93,7 +98,7 @@ func resetSettingsMemo() {
 }
 
 type persistedSettingsMemo struct {
-	Version int
+	Version string
 	Entries map[string]settingsMemoEntry
 }
 
@@ -117,7 +122,7 @@ func LoadPersistedSettings(path string) {
 			saved = persistedSettingsMemo{}
 		}
 	}()
-	if saved.Version != settingsMemoVersion {
+	if saved.Version != cacheutil.BuildScopedVersion(settingsMemoVersion) {
 		return
 	}
 	settingsMemo.mu.Lock()
@@ -136,7 +141,7 @@ func LoadPersistedSettings(path string) {
 // nothing when no parse was used, so a run that discovered no Gradle build keeps the previous file.
 func SavePersistedSettings(path string) error {
 	settingsMemo.mu.Lock()
-	saved := persistedSettingsMemo{Version: settingsMemoVersion, Entries: map[string]settingsMemoEntry{}}
+	saved := persistedSettingsMemo{Version: cacheutil.BuildScopedVersion(settingsMemoVersion), Entries: map[string]settingsMemoEntry{}}
 	for key := range settingsMemo.used {
 		if entry, ok := settingsMemo.entries[key]; ok {
 			saved.Entries[key] = entry

@@ -26,12 +26,15 @@ func settingsMemoPath(cacheFilePath string) string {
 }
 
 // loadPersistedHashes seeds the run's hash memo with the previous run's hashes, so unchanged files are
-// not read again. Entries for files modified close to the save time are left out (see hashutil). It also
-// seeds the parsed Gradle settings memo, keyed by each settings file's content (module.LoadPersistedSettings).
-func loadPersistedHashes(cacheFilePath string) {
+// not read again. Entries for files modified close to the save time are left out (see hashutil). Unless
+// noCache, it also seeds the parsed Gradle settings memo (module.LoadPersistedSettings): a module graph
+// from a stored parse can change findings, so --no-cache parses every settings file again.
+func loadPersistedHashes(cacheFilePath string, noCache bool) {
 	if path := hashMemoPath(cacheFilePath); path != "" {
 		hashutil.Default().LoadPersisted(path)
-		module.LoadPersistedSettings(settingsMemoPath(cacheFilePath))
+		if !noCache {
+			module.LoadPersistedSettings(settingsMemoPath(cacheFilePath))
+		}
 	}
 }
 

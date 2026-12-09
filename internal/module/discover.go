@@ -220,7 +220,7 @@ func discoverBuild(ctx context.Context, graph *Graph, buildDir, prefix string) (
 		// Kotlin DSL — tree-sitter parse handles both static include()
 		// calls and dynamic dir.listFiles().forEach { include(...) }
 		// idioms. See discover_kts.go.
-		parsed := parseSettingsKts(ctx, buildDir, content)
+		parsed := parseSettingsKtsMemo(ctx, buildDir, content)
 		modulePaths = parsed.paths
 		dirOverrides = parsed.overrides
 	default:

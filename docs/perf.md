@@ -418,6 +418,15 @@ in every process for the same bytes. The hash memos make that cheap: the
 in-process memo and `hash-memo.gob` (and `buildid-hashes.json` for the
 `krit-fir` jar) serve an unchanged file's hash for one stat.
 
+Discovering a Gradle module graph parses `settings.gradle.kts` with
+tree-sitter, about 30 ms for 1,000 `include()` calls. The parse is memoized
+by the build directory and the file's content, in process and in
+`.krit/cache/settings-memo.gob` beside the hash memo, so a warm run reuses
+it. A settings file whose includes come from a directory listing
+(`listFiles()`, `walk()`) is parsed every time, since its modules depend on
+more than its content. On a 1,000-module build, this halves the module-graph
+part of the build-graph cache key (#1842).
+
 Those memos, the per-file analysis cache's mtime fast path and directory
 listings still trust a stat. Filesystems stamp mtimes from a coarse clock
 (4 ms on ext4, a second on HFS+, 2 s on FAT), so a same-size rewrite in the

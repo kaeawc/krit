@@ -104,6 +104,12 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
             runCatching {
                 val output = File.createTempFile("krit-stamp", ".log").also { log = it }
                 val binary = kritExecutable(download = exported && !parameters.offline.getOrElse(false))
+                // A krit older than the command reads `gradle-model` as a scan path: it would scan the build and fail
+                // with a misleading error (#2350).
+                kritVersion(binary)?.takeIf { !supportsModelStamp(it) }?.let { version ->
+                    return@runCatching "krit $version at $binary has no `gradle-model key` command; it needs krit " +
+                        "$FIRST_STAMPING_VERSION or newer (set krit.advanced.binary or the krit version)"
+                }
                 val builder = ProcessBuilder(binary, "gradle-model", "key", "--write", "--root", root)
                     .directory(File(root))
                     .redirectErrorStream(true)
@@ -129,6 +135,18 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
         )
     }
 
+    /** The version `binary --version` reports (`0.5.0`, `dev`), or null when it does not answer as krit does. */
+    private fun kritVersion(binary: String): String? = runCatching {
+        val process = ProcessBuilder(binary, "--version").redirectErrorStream(true).start()
+        process.outputStream.close()
+        if (!process.waitFor(VERSION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            return null
+        }
+        val line = process.inputStream.bufferedReader().readLine().orEmpty().trim()
+        line.removePrefix("krit ").takeIf { line.startsWith("krit ") && it.isNotBlank() }
+    }.getOrNull()
+
     private fun kritExecutable(download: Boolean): String {
         parameters.kritBinary.orNull?.let { return it.asFile.absolutePath }
         val resolver = parameters.binaryResolver.orNull ?: error("no krit binary is configured")
@@ -143,6 +161,25 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
         /** Gradle property that turns off the stamp a full export writes. */
         const val WRITE_STAMP_PROPERTY = "krit.exportModel.writeStamp"
         private const val STAMP_TIMEOUT_MINUTES = 5L
+        private const val VERSION_TIMEOUT_SECONDS = 30L
+
+        /** The first krit release with `krit gradle-model key` (#1663, #2277). */
+        const val FIRST_STAMPING_VERSION = "0.6.0"
+
+        /**
+         * Whether a krit reporting [version] has `gradle-model key`: a release or prerelease of [FIRST_STAMPING_VERSION]
+         * or later, or a version that is not a release number (`dev`, a source build), which is taken to be current.
+         */
+        fun supportsModelStamp(version: String): Boolean {
+            val numbers = RELEASE_VERSION.find(version)?.groupValues?.drop(1)?.map(String::toInt) ?: return true
+            val first = FIRST_STAMPING_VERSION.split('.').map(String::toInt)
+            for (i in 0..2) {
+                if (numbers[i] != first[i]) return numbers[i] > first[i]
+            }
+            return true
+        }
+
+        private val RELEASE_VERSION = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)")
 
         /** One service per build root, so an included build never reads the set of another build. */
         fun serviceName(rootPath: String): String = "kritBuildProjects-" + sha256(rootPath).take(12)

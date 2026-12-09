@@ -289,3 +289,43 @@ func TestModuleBuildScript(t *testing.T) {
 		t.Errorf("ModuleScripts = %v, want only %s", proj.ModuleScripts, nestedScript)
 	}
 }
+
+// A module whose resources live only in a variant source set (src/debug/res, no src/main/res) is found: its
+// first non-test source set's res stands for the module, and the per-module grouping adds the others (#2251).
+func TestDetectProject_ModuleWithoutMainRes(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{
+		filepath.Join(dir, "debugonly", "build.gradle.kts"),
+		filepath.Join(dir, "debugonly", "src", "debug", "res", "values", "strings.xml"),
+		filepath.Join(dir, "debugonly", "src", "test", "res", "values", "strings.xml"),
+		filepath.Join(dir, "app", "build.gradle.kts"),
+		filepath.Join(dir, "app", "src", "main", "res", "values", "strings.xml"),
+		filepath.Join(dir, "app", "src", "debug", "res", "values", "strings.xml"),
+		filepath.Join(dir, "plain", "build.gradle.kts"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("<resources/>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proj := DetectProject([]string{dir})
+	want := map[string]bool{
+		filepath.Join(dir, "app", "src", "main", "res"):        true,
+		filepath.Join(dir, "debugonly", "src", "debug", "res"): true,
+	}
+	got := map[string]bool{}
+	for _, res := range proj.ResDirs {
+		abs, _ := filepath.Abs(res)
+		got[abs] = true
+	}
+	if len(got) != len(want) {
+		t.Fatalf("res dirs = %v, want %v", proj.ResDirs, want)
+	}
+	for res := range want {
+		if !got[res] {
+			t.Fatalf("res dirs = %v, missing %s", proj.ResDirs, res)
+		}
+	}
+}

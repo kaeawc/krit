@@ -3,10 +3,12 @@ package android
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kaeawc/krit/internal/bazel"
 	"github.com/kaeawc/krit/internal/fsutil"
+	"github.com/kaeawc/krit/internal/scanner"
 	"github.com/kaeawc/krit/internal/trackedfiles"
 )
 
@@ -248,8 +250,9 @@ func addBazelResourceDirs(proj *Project, seen map[string]bool) {
 }
 
 // addDeclaredResDirs adds the resource directories that no src/main/res walk finds: the res beside a manifest of the
-// flat (Eclipse ADT) layout, and those a module build script names with res.srcDirs (#2099). Other src/<set>/res
-// directories stay with the helpers that merge them into their module's (SiblingSourceSetResDirs).
+// flat (Eclipse ADT) layout, those a module build script names with res.srcDirs (#2099), and, for a module with no
+// src/main/res, the res of its first non-test source set (src/debug/res), which stands for the module (#2251). Other
+// src/<set>/res directories stay with the helpers that merge them into their module's (SiblingSourceSetResDirs).
 func addDeclaredResDirs(proj *Project, seen map[string]bool) {
 	// Another spelling of a directory already listed (a trailing slash, a relative path) is the same directory.
 	listed := map[string]bool{}
@@ -284,7 +287,27 @@ func addDeclaredResDirs(proj *Project, seen map[string]bool) {
 		for _, dir := range ResSrcDirsFromBuildScript(script, string(content)) {
 			add(dir)
 		}
+		if dir := variantOnlyResDir(filepath.Dir(script)); dir != "" {
+			add(dir)
+		}
 	}
+}
+
+// variantOnlyResDir is the res directory of the first non-test source set of a module that has no src/main/res, by
+// name: src/debug/res for a module whose resources are debug-only. "" when the module has src/main/res or no such
+// directory.
+func variantOnlyResDir(moduleDir string) string {
+	if info, err := os.Stat(filepath.Join(moduleDir, "src", "main", "res")); err == nil && info.IsDir() {
+		return ""
+	}
+	matches, _ := filepath.Glob(filepath.Join(moduleDir, "src", "*", "res"))
+	sort.Strings(matches)
+	for _, dir := range matches {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() && !scanner.IsTestSourceSetName(filepath.Base(filepath.Dir(dir))) {
+			return dir
+		}
+	}
+	return ""
 }
 
 func detectProjectWithIndex(root string, index trackedfiles.Index, proj *Project, seen map[string]bool) bool {

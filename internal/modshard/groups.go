@@ -72,9 +72,11 @@ func groupShardUnits(units []Unit, model *gradlemodel.Model, check *checkContext
 	return out, len(ownGroups), ""
 }
 
-// groupShardPlan is groupShardUnits followed by the memory gate.
+// groupShardPlan is groupShardUnits followed by the memory gate. The outside context counts the files
+// the check requests outside every model project too: the merged session compiles them as sources, so
+// they resolve for the units that depend on a project the model does not export (#2307).
 func groupShardPlan(in Input, units []Unit, model *gradlemodel.Model, check *checkContext, logf func(string, ...any)) ([]Unit, int, string) {
-	addOutsideContext(units, model, slices.Sorted(maps.Keys(requiredFiles(in))), logf)
+	addOutsideContext(units, model, slices.Sorted(maps.Keys(requiredFiles(in, check))), logf)
 	out, own, reason := groupShardUnits(units, model, check, logf)
 	if reason != "" {
 		return nil, 0, reason

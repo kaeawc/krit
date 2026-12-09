@@ -32,7 +32,8 @@ func moduleWorker(t *testing.T) string {
 		t.Fatal(err)
 	}
 	java := filepath.Join(t.TempDir(), "java")
-	script := fmt.Sprintf("#!/bin/sh\n%s=1 exec '%s' -test.run='^TestFakeKritFirWorker$' -- \"$@\"\n", fakeFIREnv, exe)
+	quoted := "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
+	script := fmt.Sprintf("#!/bin/sh\n%s=1 exec %s -test.run='^TestFakeKritFirWorker$' -- \"$@\"\n", fakeFIREnv, quoted)
 	if err := os.WriteFile(java, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -41,8 +42,8 @@ func moduleWorker(t *testing.T) string {
 
 // TestFakeKritFirWorker is the module worker moduleWorker runs; it does nothing as a test.
 func TestFakeKritFirWorker(t *testing.T) {
-	if os.Getenv(fakeFIREnv) != "1" {
-		return
+	if os.Getenv(fakeFIREnv) != "1" || !slices.Contains(os.Args, "--module-facts-file") {
+		t.Skip("runs only as the fake krit-fir worker")
 	}
 	value := func(flag string) string {
 		for i, arg := range os.Args {
@@ -177,11 +178,11 @@ func TestRequiredFilesTakeTheGroupsCheckRequest(t *testing.T) {
 		"id": 1, "files": []map[string]string{{"path": inside}, {"path": outside}}, "rules": []string{"R"},
 	})
 	in := Input{ScanPaths: []string{root}, Required: []string{listed}, CheckRequest: request}
-	if got := slices.Sorted(maps.Keys(requiredFiles(in))); !slices.Equal(got, []string{listed}) {
+	if got := slices.Sorted(maps.Keys(requiredFiles(in, parseCheckContext(request)))); !slices.Equal(got, []string{listed}) {
 		t.Fatalf("required without groups = %v, want the caller's list", got)
 	}
 	in.Groups = true
-	if got, want := slices.Sorted(maps.Keys(requiredFiles(in))), slices.Sorted(slices.Values([]string{inside, listed})); !slices.Equal(got, want) {
+	if got, want := slices.Sorted(maps.Keys(requiredFiles(in, parseCheckContext(request)))), slices.Sorted(slices.Values([]string{inside, listed})); !slices.Equal(got, want) {
 		t.Fatalf("required with groups = %v, want %v", got, want)
 	}
 }

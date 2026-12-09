@@ -154,7 +154,7 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		res.AnalyzedUnits, res.FailedUnits, res.Workers = len(stale)-failed, failed, workers
 	}
 	lap("analysis")
-	required := requiredFiles(in)
+	required := requiredFiles(in, check)
 	covered, err := mergeCached(in, units, keys)
 	if err != nil {
 		return res, err
@@ -393,8 +393,9 @@ const noCheckSuffix = ".nocheck.json"
 // also holds dependency sources compiled as context, which are not this run's to cover. A Groups run
 // also requires the files its check requests: the merged session it replaces compiles those as
 // sources too, so a requested file outside every source directory (a license template under the
-// root project) gets a residual unit instead of being reported as not checked (#2307).
-func requiredFiles(in Input) map[string]bool {
+// root project) gets a residual unit instead of being reported as not checked (#2307). check is
+// in.CheckRequest parsed.
+func requiredFiles(in Input, check *checkContext) map[string]bool {
 	roots := make([]string, 0, len(in.ScanPaths))
 	for _, sp := range in.ScanPaths {
 		if abs, err := filepath.Abs(sp); err == nil {
@@ -402,8 +403,8 @@ func requiredFiles(in Input) map[string]bool {
 		}
 	}
 	candidates := in.Required
-	if c := parseCheckContext(in.CheckRequest); in.Groups && c != nil {
-		candidates = slices.Concat(candidates, slices.Sorted(maps.Keys(c.files)))
+	if in.Groups && check != nil {
+		candidates = slices.Concat(candidates, slices.Sorted(maps.Keys(check.files)))
 	}
 	required := map[string]bool{}
 	for _, f := range candidates {

@@ -236,7 +236,7 @@ func newRunner(f *scanFlags, sess *Session) (*runner, int, bool) {
 	if cacheFilePath != "" {
 		hashutil.CalibrateClock(filepath.Dir(cacheFilePath))
 	}
-	loadPersistedHashes(cacheFilePath)
+	loadPersistedHashes(cacheFilePath, *f.NoCache)
 
 	cpuProfileFile, cpuErr := startCPUProfile(*f.CPUProfile, os.Stderr)
 	if cpuErr != nil {

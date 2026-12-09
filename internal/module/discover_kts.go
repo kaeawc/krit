@@ -46,13 +46,20 @@ type parsedSettings struct {
 // because tree-sitter Kotlin doesn't model script-level assignments
 // cleanly.
 func parseSettingsKts(ctx context.Context, rootDir, src string) parsedSettings {
+	parsed, _ := parseSettingsKtsListing(ctx, rootDir, src)
+	return parsed
+}
+
+// parseSettingsKtsListing is parseSettingsKts; memoizable reports that the result depends only on
+// rootDir and src: the parse succeeded and expanded no include against a directory listing.
+func parseSettingsKtsListing(ctx context.Context, rootDir, src string) (parsed parsedSettings, memoizable bool) {
 	parser := sitter.NewParser()
 	defer parser.Close()
 	parser.SetLanguage(kotlin.GetLanguage())
 
 	tree, err := parser.ParseCtx(ctx, nil, []byte(src))
 	if err != nil || tree == nil {
-		return parsedSettings{overrides: parseProjectDirOverrides(src)}
+		return parsedSettings{overrides: parseProjectDirOverrides(src)}, false
 	}
 	defer tree.Close()
 
@@ -64,7 +71,7 @@ func parseSettingsKts(ctx context.Context, rootDir, src string) parsedSettings {
 		stringBindings: make(map[string]string),
 	}
 	w.walk(tree.RootNode(), nil)
-	return parsedSettings{paths: w.paths, overrides: parseProjectDirOverrides(src)}
+	return parsedSettings{paths: w.paths, overrides: parseProjectDirOverrides(src)}, !w.listed
 }
 
 // ktsWalker carries the state needed to resolve receivers and bindings
@@ -73,7 +80,9 @@ type ktsWalker struct {
 	rootDir string
 	src     []byte
 	paths   []string
-	seen    map[string]bool
+	// listed reports that an include was expanded against the filesystem (expandTemplate).
+	listed bool
+	seen   map[string]bool
 	// bindings maps `val <name> = <rhs>` to the RHS node so chains like
 	// `val a = root.resolve("X"); val b = a.resolve("Y"); b.listFiles()`
 	// resolve through arbitrary depth.
@@ -218,6 +227,7 @@ func (w *ktsWalker) expandTemplate(pieces []stringPiece, ctx *iterCtx) {
 	if ctx.src.dir == "" {
 		return
 	}
+	w.listed = true
 	if ctx.src.recursive {
 		_ = filepath.Walk(ctx.src.dir, func(path string, info os.FileInfo, err error) error {
 			if err != nil {

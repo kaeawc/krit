@@ -168,3 +168,53 @@ func TestIntegration_RStubsMergeTransitiveR(t *testing.T) {
 		t.Fatalf("transitive R: every file must be FIR-checked, got gated: %v", got)
 	}
 }
+
+// An unbuilt androidTest source set compiles against its test R, in AGP's default test namespace
+// <namespace>.test, and the module's own R: with the stubs, a test that uses both is FIR-checked (#2131).
+func TestIntegration_RStubsResolveAndroidTestR(t *testing.T) {
+	firJar := rStubFIRJar(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	dir := filepath.Join(root, "lib")
+	writeRStubFixture(t, filepath.Join(dir, "build.gradle.kts"), "android {\n    namespace = \"com.example.lib\"\n}\n")
+	writeRStubFixture(t, filepath.Join(dir, "src", "main", "res", "values", "strings.xml"), `<resources><string name="lib_title">x</string></resources>`)
+	writeRStubFixture(t, filepath.Join(dir, "src", "androidTest", "res", "values", "strings.xml"), `<resources><string name="fixture_name">x</string></resources>`)
+	writeRStubFixture(t, filepath.Join(dir, "src", "main", "kotlin", "com", "example", "lib", "Lib.kt"), "package com.example.lib\n\nfun libTitle(): Int = R.string.lib_title\n")
+	testSources := filepath.Join(dir, "src", "androidTest", "kotlin")
+	probe := filepath.Join(testSources, "com", "example", "lib", "LibTest.kt")
+	writeRStubFixture(t, probe, "package com.example.lib\n\n"+
+		"fun fixture(): Int = com.example.lib.test.R.string.fixture_name\n"+
+		"fun title(): Int = R.string.lib_title\n")
+	build := filepath.Join(dir, "build", "intermediates")
+	body, err := json.Marshal(map[string]any{"schema": 2, "projects": []any{map[string]any{
+		"path": ":lib", "dir": dir, "sourceSets": []any{
+			map[string]any{"name": "debug", "kind": "main", "variant": "debug",
+				"sourceDirs":         []string{filepath.Join(dir, "src", "main", "kotlin")},
+				"generatedClasspath": []string{filepath.Join(build, "compile_r_class_jar", "debug", "generateDebugRFile", "R.jar")}},
+			map[string]any{"name": "debugAndroidTest", "kind": "androidTest", "variant": "debug",
+				"sourceDirs":         []string{testSources},
+				"generatedClasspath": []string{filepath.Join(build, "compile_and_runtime_not_namespaced_r_class_jar", "debugAndroidTest", "processDebugAndroidTestResources", "R.jar")}},
+		},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelDir := filepath.Join(root, ".krit", "gradle-model")
+	writeRStubFixture(t, filepath.Join(modelDir, "model.json"), string(body))
+	model, _, err := gradlemodel.Load(modelDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutStubs := model.CompileSourceDirs([]string{testSources})
+	if notes := model.AddRStubs(modelDir, []string{testSources}); len(notes.Warnings) > 0 {
+		t.Fatalf("AddRStubs: %+v", notes)
+	}
+	withStubs := model.CompileSourceDirs([]string{testSources})
+	if before := probeVerdicts(t, firJar, withoutStubs, probe); !strings.Contains(before["LibTest.kt"], "Unresolved reference") {
+		t.Fatalf("without stubs the test must be gated on R, got %q", before["LibTest.kt"])
+	}
+	if after := probeVerdicts(t, firJar, withStubs, probe); after["LibTest.kt"] != "" {
+		t.Fatalf("with stubs the test must be FIR-checked, got gated: %s", after["LibTest.kt"])
+	}
+}

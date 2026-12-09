@@ -18,7 +18,10 @@ import (
 // RStub is an R class krit synthesized from a project's res/ directories
 // because the R jar the model lists for it is missing (#2131).
 type RStub struct {
-	Project   string
+	Project string
+	// SourceSet is the androidTest source set a test stub is for; empty for
+	// the module's stub, which every other source set of it compiles against.
+	SourceSet string
 	Namespace string
 	// Dir is the Java source root holding <namespace>/R.java.
 	Dir string
@@ -48,9 +51,9 @@ func missingRJars(set SourceSet) []string {
 	return out
 }
 
-// stubTarget reports whether a source set gets R stubs. androidTest sets have
-// their own test namespace and res/, which stubs do not cover yet.
-func stubTarget(set SourceSet) bool { return set.Kind != "androidTest" }
+// androidTestKind is the kind of an androidTest source set, whose R jar holds
+// the test APK's own R class, in the test namespace (synthesizeTest).
+const androidTestKind = "androidTest"
 
 // moduleInfo is what a project's build script and manifest say about its R.
 type moduleInfo struct {
@@ -109,6 +112,10 @@ func (m *Model) AddRStubs(modelDir string, scanPaths []string) RStubNotes {
 			continue
 		}
 		if err := pass.synthesize(&m.Projects[i]); err != nil {
+			pass.notes.Warnings = append(pass.notes.Warnings, fmt.Sprintf("R stubs: no krit home directory (%v); set KRIT_HOME", err))
+			return pass.notes
+		}
+		if err := pass.synthesizeTests(&m.Projects[i]); err != nil {
 			pass.notes.Warnings = append(pass.notes.Warnings, fmt.Sprintf("R stubs: no krit home directory (%v); set KRIT_HOME", err))
 			return pass.notes
 		}
@@ -211,18 +218,19 @@ func (pass *stubPass) nonTransitive(p *Project) bool {
 	return true
 }
 
-// rJars records the project's missing R jars, without androidTest's, and
-// returns them when its main R jar is among them; nil otherwise, as a project
-// gets a stub only then.
+// rJars records each source set's missing R jars and returns the project's,
+// without androidTest's, when its main R jar is among them; nil otherwise, as a
+// project gets a stub only then. An androidTest set's R jar is the test R class
+// synthesizeTest stands in for.
 func (pass *stubPass) rJars(p *Project) []string {
 	var out []string
 	mainMissing := false
 	perSet := make([][]string, len(p.SourceSets))
 	for i, set := range p.SourceSets {
-		if !stubTarget(set) {
+		perSet[i] = missingRJars(set)
+		if set.Kind == androidTestKind {
 			continue
 		}
-		perSet[i] = missingRJars(set)
 		mainMissing = mainMissing || (len(perSet[i]) > 0 && (set.Kind == "main" || set.Kind == ""))
 		for _, jar := range perSet[i] {
 			if !slices.Contains(out, jar) {
@@ -290,6 +298,78 @@ func (pass *stubPass) synthesize(project *Project) error {
 	return nil
 }
 
+// synthesizeTests writes a test R stub for each androidTest source set of the
+// project whose R jar is missing, and adds it to that set's generated roots.
+// AGP compiles a test APK's R class in its test namespace: the one the model
+// exports for the set (a testNamespace, or a convention plugin's), else the
+// main namespace plus ".test", AGP's default. It holds the set's res
+// directories, the model's or src/androidTest[<Variant parts>]/res, and the
+// module's own, which a library's test APK merges in; an application's does
+// not, so there its fields can only hide an unresolved reference, never add
+// one. The stub is in another package than the main R, so it is written
+// whether or not the main R jar exists. Its only error is that there is no
+// krit home to write under.
+func (pass *stubPass) synthesizeTests(project *Project) error {
+	perSet := pass.missing[project.Path]
+	for j := range project.SourceSets {
+		set := &project.SourceSets[j]
+		if set.Kind != androidTestKind || j >= len(perSet) || len(perSet[j]) == 0 {
+			continue
+		}
+		namespace := set.Namespace
+		if namespace == "" {
+			main := pass.info(project).namespace
+			if namespaceProblem(main) != "" {
+				// The module's own note says why; the test namespace derives from it.
+				continue
+			}
+			namespace = main + ".test"
+		}
+		if reason := namespaceProblem(namespace); reason != "" {
+			pass.notes.Verbose = append(pass.notes.Verbose, fmt.Sprintf("project %s: no R stub for %s: %s", project.Path, set.Name, reason))
+			continue
+		}
+		resDirs := set.ResDirs
+		if len(resDirs) == 0 {
+			for _, name := range VariantNameComponents(set.Variant, true) {
+				resDirs = append(resDirs, filepath.Join(project.Dir, "src", androidTestKind+strings.ToUpper(name[:1])+name[1:], "res"))
+			}
+			resDirs = append([]string{filepath.Join(project.Dir, "src", androidTestKind, "res")}, resDirs...)
+		}
+		own, ownFingerprint := rstub.Scan(rstub.ExistingDirs(resDirs))
+		main := pass.scan(project)
+		h := sha256.New()
+		fmt.Fprintf(h, "test\x00%s\x00%s\x00%s\x00", namespace, ownFingerprint, main.fingerprint)
+		fingerprint := hex.EncodeToString(h.Sum(nil))
+		key := rstub.ModuleKey(pass.buildRoot, project.Path+"\x00"+set.Name)
+		dir := cachedStubDir(key, fingerprint)
+		if dir == "" {
+			if pass.root == "" {
+				root, err := rstub.Root()
+				if err != nil {
+					return err
+				}
+				pass.root = root
+			}
+			symbols := rstub.NewSymbols()
+			symbols.Merge(own)
+			symbols.Merge(main.symbols)
+			var err error
+			if dir, err = rstub.Write(pass.root, key, namespace, rstub.JavaSource(namespace, symbols)); err != nil {
+				pass.notes.Warnings = append(pass.notes.Warnings, fmt.Sprintf("project %s: R stub for %s: %v", project.Path, set.Name, err))
+				continue
+			}
+			pass.wrote = true
+			storeStub(key, stubEntry{fingerprint: fingerprint, dir: dir})
+		}
+		if !slices.Contains(set.GeneratedSourceDirs, dir) {
+			set.GeneratedSourceDirs = append(set.GeneratedSourceDirs, dir)
+		}
+		pass.model.RStubs = append(pass.model.RStubs, RStub{Project: project.Path, SourceSet: set.Name, Namespace: namespace, Dir: dir, RJars: perSet[j]})
+	}
+	return nil
+}
+
 // attach adds to each source set in scope its project's stub, when the set's
 // R jar is missing, and the stubs of the projects it depends on. Only projects
 // whose main R jar is missing have a stub.
@@ -302,9 +382,6 @@ func (pass *stubPass) attach() {
 		perSet := pass.missing[project.Path]
 		for j := range project.SourceSets {
 			set := &project.SourceSets[j]
-			if !stubTarget(*set) {
-				continue
-			}
 			var dirs []string
 			if own := pass.stubOf[project.Path]; own != "" && j < len(perSet) && len(perSet[j]) > 0 {
 				dirs = append(dirs, own)

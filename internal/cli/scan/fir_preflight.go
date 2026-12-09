@@ -144,11 +144,16 @@ func rStubLine(stubs []gradlemodel.RStub) string {
 	if len(stubs) == 0 {
 		return ""
 	}
+	// A project's androidTest stubs come with its own, or alone when only they are missing.
+	seen := map[string]bool{}
+	for _, stub := range stubs {
+		seen[stub.Project] = true
+	}
 	projects := "projects"
-	if len(stubs) == 1 {
+	if len(seen) == 1 {
 		projects = "project"
 	}
-	return fmt.Sprintf("krit: R jar missing for %d %s; using R classes synthesized from res/ (build the project for exact R)", len(stubs), projects)
+	return fmt.Sprintf("krit: R jar missing for %d %s; using R classes synthesized from res/ (build the project for exact R)", len(seen), projects)
 }
 
 func newestModelTime(dir string) time.Time {

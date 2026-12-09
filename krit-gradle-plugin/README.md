@@ -497,8 +497,10 @@ A `kritExportModel` build that exports or finds up to date every model runs
 first project the plugin registers a model for, whether or not it sets `krit.exportModel`,
 so set them the same everywhere. The command runs with the build's Gradle user home. An
 offline build only uses a binary already downloaded. A build that exports nothing but finds
-every model up to date also stamps a directory that has no stamp. If there is no binary
-or the command fails, the build still succeeds and warns with the manual command, and the
+every model up to date also stamps a directory that has no stamp. A binary older than
+krit 0.6.0, which has no `gradle-model key` command, is not run; the build says which
+version it needs. If there is no binary, it is too old, or the command fails, the build
+still succeeds and warns with the manual command, and the
 model stays unstamped, so krit keeps its project-wide checks. The CI recipe above stamps by
 hand for that case, so it never caches a model without a stamp.
 Scan with the same krit version as `advanced.toolVersion`: a stamp written by another version

@@ -186,9 +186,10 @@ class KritExportModelTest {
      * A fake `krit` that logs each `gradle-model key --write --root DIR` call to [log] and stamps DIR, refusing like the
      * real command while export.partial is there.
      */
-    private fun stampingBinary(root: File, log: File, exit: Int = 0): File {
+    private fun stampingBinary(root: File, log: File, exit: Int = 0, version: String = "dev"): File {
         val binary = File(root, "fake-krit")
         binary.writeText("""#!/bin/sh
+            if [ "${'$'}1" = "--version" ]; then echo "krit $version"; exit 0; fi
             echo "${'$'}*" >> '${log.absolutePath}'
             echo "${'$'}GRADLE_USER_HOME" >> '${log.absolutePath}.home'
             [ ${exit} -ne 0 ] && { echo "stamp broke" >&2; exit ${exit}; }
@@ -232,6 +233,31 @@ class KritExportModelTest {
         assertTrue(stamp.isFile, "the next full export stamps again")
     }
 
+    // #2350: a krit older than `gradle-model key` would read it as a scan path, scan the build and fail with a
+    // misleading error; the build says which version it needs instead and never runs it.
+    @Test
+    fun `an export does not stamp with a krit too old for gradle-model key`() {
+        val root = fixture()
+        val log = File(directory, "stamp.log")
+        stampingBinary(root, log, version = "0.5.0")
+        val result = run(root, "kritExportModel")
+        assertFalse(log.exists() && log.readLines().isNotEmpty(), "the old binary ran: ${log.takeIf { it.exists() }?.readText()}")
+        assertTrue("krit 0.5.0" in result.output && "needs krit 0.6.0 or newer" in result.output, result.output)
+        assertFalse(File(root, ".krit/gradle-model/inputs.key").exists(), result.output)
+    }
+
+    @Test
+    fun `stamping needs krit 0_6_0 or a source build`() {
+        for ((version, supported) in listOf(
+            "0.5.0" to false, "0.5.9" to false, "v0.5.1" to false, "0.6.0" to true,
+            "0.6.0-nightly.20261209" to true, "0.6.0-nightly.20261126" to true, "0.6.0-nightly.20261125" to false,
+            "1.0.0" to true, "dev" to true, "" to true, "abc1234" to true,
+            "v0.5.0-12-gabc1234" to true, "v0.5.1-3-gabc1234-dirty" to true, "v0.5.0-dirty" to true,
+        )) {
+            assertEquals(supported, KritBuildProjects.supportsModelStamp(version), version)
+        }
+    }
+
     @Test
     fun `the writeStamp property turns the stamp off`() {
         val root = fixture()
@@ -264,6 +290,7 @@ class KritExportModelTest {
         val binary = File(home, ".gradle/krit/krit/$version/${platform.id}/${platform.binaryName}")
         binary.parentFile.mkdirs()
         binary.writeText("""#!/bin/sh
+            if [ "${'$'}1" = "--version" ]; then echo "krit dev"; exit 0; fi
             echo "${'$'}*" >> '${log.absolutePath}'
             dir=""; previous=""
             for arg in "${'$'}@"; do

@@ -226,6 +226,9 @@ type IndexInput struct {
 	FIRCheckRider func(jarPath string, sourceDirs, classpath []string, target firchecks.CompileTarget) *oracle.CheckRider
 	// SettingsGroups is what KRIT_MODULE_SHARDS=groups plans its units from (#2130).
 	SettingsGroups SettingsGroupsInput
+	// ModelWarningsPrinted reports that the scan's FIR preflight already printed the Gradle model's
+	// warnings (scan.PreflightFIR), so a module-shard run loading the model does not repeat them.
+	ModelWarningsPrinted bool
 	// FIRCheckBroker, when non-nil, lets the resident oracle daemon answer the
 	// --fir pass's check from its own compilation (#810). IndexPhase resolves
 	// it on every path: when the oracle will not run, when it has run, and
@@ -436,6 +439,15 @@ func (in IndexInput) compileTarget() firchecks.CompileTarget {
 
 func (in IndexInput) logf(format string, args ...any) {
 	in.Reporter.Verbosef(format, args...)
+}
+
+// modelWarnf is where a module-shard run reports the Gradle model's warnings: nil when the scan's FIR
+// preflight already printed them, so they are not repeated, else warnf (#2131).
+func (in IndexInput) modelWarnf() func(format string, args ...any) {
+	if in.ModelWarningsPrinted {
+		return nil
+	}
+	return in.warnf
 }
 
 // warnf forwards warning lines to Reporter when set.
@@ -2120,10 +2132,7 @@ func (p IndexPhase) runModuleShards(in IndexInput, scanPaths, sourceDirs []strin
 			CheckRequest: checkRequest,
 			Logf:         in.logf,
 		}
-		if checkRequest == nil {
-			// A --fir scan's preflight printed the model's warnings; an oracle-only run has no other.
-			shard.Warnf = in.warnf
-		}
+		shard.Warnf = in.modelWarnf()
 		if groups {
 			shard.ModelDir, shard.ProjectOutputs = in.SettingsGroups.ModelDir, in.SettingsGroups.ProjectOutputs
 		}
@@ -2364,10 +2373,7 @@ func (p IndexPhase) runPRModules(in IndexInput, scanPaths []string, tracker perf
 			CheckRequest: checkRequest,
 			Logf:         in.logf,
 		}
-		if checkRequest == nil {
-			// A --fir scan's preflight printed the model's warnings; an oracle-only run has no other.
-			shard.Warnf = in.warnf
-		}
+		shard.Warnf = in.modelWarnf()
 		result, runErr = modshard.Run(context.Background(), shard)
 	})
 	switch {

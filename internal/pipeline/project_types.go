@@ -34,6 +34,9 @@ type LibraryFactsCache = XFileCache[*librarymodel.Facts]
 // knobs that mirror a small, stable subset of CLI flags. These change
 // per request and are never stashed by the daemon.
 type ProjectArgs struct {
+	// ModelWarningsPrinted reports that a FIR preflight already printed the Gradle model's warnings
+	// (IndexInput.ModelWarningsPrinted).
+	ModelWarningsPrinted bool
 	// Config is the loaded krit.yml / .krit.yml. Required.
 	Config *config.Config
 	// OracleClasspath is the caller-resolved compile classpath.

@@ -367,7 +367,10 @@ type logWriter struct {
 
 func (w *logWriter) Write(p []byte) (int, error) {
 	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
-		if line != "" {
+		switch {
+		case strings.HasPrefix(line, "warning:"):
+			w.log.Warn(line)
+		case line != "":
 			w.log.Info(line)
 		}
 	}

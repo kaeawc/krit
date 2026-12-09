@@ -686,19 +686,20 @@ func (r *runner) runOracleIndex() (int, error) {
 			return
 		}
 		in := pipeline.IndexInput{
-			ParseResult:     pipeline.ParseResult{ActiveRules: r.activeRules},
-			Reporter:        r.reporter,
-			Tracker:         r.tracker,
-			OracleEnabled:   r.resolver != nil && !*r.f.NoTypeOracle,
-			BaseResolver:    r.resolver,
-			OracleScanPaths: flag.Args(),
-			KotlinFilePaths: r.files,
-			PRFiles:         r.prFiles,
-			InputTypesPath:  *r.f.InputTypes,
-			NoCacheOracle:   *r.f.NoCacheOracle,
-			NoOracleFilter:  *r.f.NoOracleFilter,
-			Thorough:        r.depthPreset == DepthThorough,
-			UseDaemon:       *r.f.Daemon,
+			ModelWarningsPrinted: shouldPreflightFIR(r.f),
+			ParseResult:          pipeline.ParseResult{ActiveRules: r.activeRules},
+			Reporter:             r.reporter,
+			Tracker:              r.tracker,
+			OracleEnabled:        r.resolver != nil && !*r.f.NoTypeOracle,
+			BaseResolver:         r.resolver,
+			OracleScanPaths:      flag.Args(),
+			KotlinFilePaths:      r.files,
+			PRFiles:              r.prFiles,
+			InputTypesPath:       *r.f.InputTypes,
+			NoCacheOracle:        *r.f.NoCacheOracle,
+			NoOracleFilter:       *r.f.NoOracleFilter,
+			Thorough:             r.depthPreset == DepthThorough,
+			UseDaemon:            *r.f.Daemon,
 			// --no-fir-daemon leaves an in-process scan no persistent
 			// krit-fir JVM, including the oracle's small-miss daemon.
 			NoPersistentOracleDaemon: *r.f.NoFirDaemon,

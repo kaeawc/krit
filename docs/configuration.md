@@ -220,9 +220,9 @@ A FIR scan then compiles an `R` class synthesized from the module's `res/`
 directories, under `$KRIT_HOME/rstubs`, and says so once. A module whose
 `namespace` is not a literal in its own build script (one a convention plugin
 sets, say) gets no stub, and `-v` names it. A stub that cannot be written (no
-usable `KRIT_HOME`) is a warning: the CLI's FIR preflight prints it, the LSP
-writes it to its log, and an oracle-only module-shard run
-(`KRIT_MODULE_SHARDS`) prints it too.
+usable `KRIT_HOME`) is a warning. The CLI's FIR preflight prints it once per
+scan. The LSP writes it to its log once per session. A module-shard run
+(`KRIT_MODULE_SHARDS`) of a scan without `--fir` prints it too.
 For an explicit model location use `--gradle-model DIR`. An empty exported
 classpath is valid.
 

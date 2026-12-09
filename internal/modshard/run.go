@@ -354,13 +354,15 @@ func loadModel(in Input) (model *gradlemodel.Model, repoRoot, reason string) {
 	return model, filepath.Dir(filepath.Dir(dir)), "" // <repo>/.krit/gradle-model
 }
 
-// reportRStubNotes passes what synthesizing the model's R stubs had to say on: warnings to in.Warnf,
-// verbose notes (a project with no stub, and why) to in.Logf, as a --fir scan prints them (#2131).
+// reportRStubNotes passes what synthesizing the model's R stubs had to say on, when no FIR preflight
+// printed it (in.Warnf is set): warnings to in.Warnf, verbose notes (a project with no stub, and why)
+// to in.Logf, as a --fir scan prints them (#2131).
 func reportRStubNotes(in Input, notes gradlemodel.RStubNotes) {
-	if in.Warnf != nil {
-		for _, warning := range notes.Warnings {
-			in.Warnf("warning: gradle model: %s\n", warning)
-		}
+	if in.Warnf == nil {
+		return
+	}
+	for _, warning := range notes.Warnings {
+		in.Warnf("warning: gradle model: %s\n", warning)
 	}
 	if in.Logf != nil {
 		for _, note := range notes.Verbose {

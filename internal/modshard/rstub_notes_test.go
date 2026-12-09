@@ -70,9 +70,14 @@ func TestModelLoadReportsRStubNotes(t *testing.T) {
 		t.Fatalf("verbose = %q; want :lib's missing namespace", verbose.String())
 	}
 
-	// A --fir scan's preflight printed the warnings: with no Warnf they are not repeated.
+	// A --fir scan's preflight and model load printed both: with no Warnf neither is repeated.
+	warnings.Reset()
+	verbose.Reset()
 	in.Warnf = nil
 	if model, _, _ := isolationModel(in); model == nil {
 		t.Fatal("no model")
+	}
+	if strings.Contains(verbose.String(), "R stub") {
+		t.Fatalf("verbose = %q; a --fir scan's notes were repeated", verbose.String())
 	}
 }

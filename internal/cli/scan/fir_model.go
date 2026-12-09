@@ -82,7 +82,7 @@ func (m *FIRModelContext) loadCompileContext(paths, srcjars []string, cfg *confi
 	for project := range m.ProjectOutputs {
 		built[project] = true
 	}
-	m.SourceDirs, m.GeneratedSourceDirs, m.JvmTarget = loadGradleCompileContextStubbed(paths, m.ModelDir, m.NoModel, built, m.RStubs, m.rStubWarnings, verboseOut)
+	m.SourceDirs, m.GeneratedSourceDirs, m.JvmTarget = loadGradleCompileContextStubbed(paths, m.ModelDir, m.NoModel, built, m.RStubs, m.rStubWarnings, m.settingsScope, verboseOut)
 	m.SourceDirs, m.GeneratedSourceDirs = withGeneratedSrcjars(m.SourceDirs, m.GeneratedSourceDirs, srcjars, verbose, out)
 	// Built project dependencies resolve from their outputs, not from source context.
 	m.Classpath = dedupePreservingOrder(append(m.Classpath, gradlemodel.ProjectOutputEntries(m.ProjectOutputs)...))

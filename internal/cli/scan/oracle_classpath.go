@@ -141,13 +141,15 @@ func loadGradleCompileContext(paths []string, explicit string, disabled bool, ve
 // loadGradleCompileContextBuilt is loadGradleCompileContext where the projects in built
 // supply compiled outputs (--gradle-project-outputs), so their sources are not context.
 func loadGradleCompileContextBuilt(paths []string, explicit string, disabled bool, built map[string]bool, verboseOut ...io.Writer) (dirs, generated []string, target string) {
-	return loadGradleCompileContextStubbed(paths, explicit, disabled, built, false, nil, verboseOut...)
+	return loadGradleCompileContextStubbed(paths, explicit, disabled, built, false, nil, nil, verboseOut...)
 }
 
 // loadGradleCompileContextStubbed is loadGradleCompileContextBuilt that, when rStubs is set,
 // synthesizes R classes for projects whose R jar is missing (gradlemodel.AddRStubs). Only a FIR
-// scan sets it: synthesis stats res/ trees and writes under krit's home.
-func loadGradleCompileContextStubbed(paths []string, explicit string, disabled bool, built map[string]bool, rStubs bool, warnOut io.Writer, verboseOut ...io.Writer) (dirs, generated []string, target string) {
+// scan sets it: synthesis stats res/ trees and writes under krit's home. The JVM target is the
+// highest of the source sets targetScope keeps (the open file's, in the LSP; #2313), or of the
+// whole model when it keeps none with a target.
+func loadGradleCompileContextStubbed(paths []string, explicit string, disabled bool, built map[string]bool, rStubs bool, warnOut io.Writer, targetScope modelScope, verboseOut ...io.Writer) (dirs, generated []string, target string) {
 	if disabled && explicit == "" {
 		return nil, nil, ""
 	}
@@ -188,7 +190,11 @@ func loadGradleCompileContextStubbed(paths []string, explicit string, disabled b
 				generated = append(generated, set.GeneratedSourceDirs...)
 			}
 		}
-		if candidate := model.MaxJvmTarget(); candidate != "" {
+		candidate := targetScope.apply(model).MaxJvmTarget()
+		if candidate == "" {
+			candidate = model.MaxJvmTarget()
+		}
+		if candidate != "" {
 			target = maxJvmTarget(target, candidate)
 		}
 	}

@@ -85,6 +85,7 @@ func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHos
 		Tracker:                  host.Tracker,
 		Verbose:                  host.Reporter.VerboseEnabled(),
 		FIRCheckBroker:           host.FIRCheckBroker,
+		WarnedModelDirs:          args.WarnedModelDirs,
 		FIRIncrementalDir:        host.FIRIncrementalDir,
 		BuildCodeIndex:           buildCodeIndex,
 		CrossFileParentTracker:   crossTracker,

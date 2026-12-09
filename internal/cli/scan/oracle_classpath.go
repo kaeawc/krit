@@ -141,13 +141,13 @@ func loadGradleCompileContext(paths []string, explicit string, disabled bool, ve
 // loadGradleCompileContextBuilt is loadGradleCompileContext where the projects in built
 // supply compiled outputs (--gradle-project-outputs), so their sources are not context.
 func loadGradleCompileContextBuilt(paths []string, explicit string, disabled bool, built map[string]bool, verboseOut ...io.Writer) (dirs, generated []string, target string) {
-	return loadGradleCompileContextStubbed(paths, explicit, disabled, built, false, verboseOut...)
+	return loadGradleCompileContextStubbed(paths, explicit, disabled, built, false, nil, verboseOut...)
 }
 
 // loadGradleCompileContextStubbed is loadGradleCompileContextBuilt that, when rStubs is set,
 // synthesizes R classes for projects whose R jar is missing (gradlemodel.AddRStubs). Only a FIR
 // scan sets it: synthesis stats res/ trees and writes under krit's home.
-func loadGradleCompileContextStubbed(paths []string, explicit string, disabled bool, built map[string]bool, rStubs bool, verboseOut ...io.Writer) (dirs, generated []string, target string) {
+func loadGradleCompileContextStubbed(paths []string, explicit string, disabled bool, built map[string]bool, rStubs bool, warnOut io.Writer, verboseOut ...io.Writer) (dirs, generated []string, target string) {
 	if disabled && explicit == "" {
 		return nil, nil, ""
 	}
@@ -174,7 +174,7 @@ func loadGradleCompileContextStubbed(paths []string, explicit string, disabled b
 			continue
 		}
 		if rStubs {
-			addRStubs(model, modelDir, paths, verboseOut...)
+			addRStubs(model, modelDir, paths, warnOut, verboseOut...)
 		}
 		// A model directory with no project file says nothing about generated roots.
 		loaded = loaded || len(model.Projects) > 0
@@ -195,10 +195,15 @@ func loadGradleCompileContextStubbed(paths []string, explicit string, disabled b
 	return dedupePreservingOrder(dirs), knownRoots(dedupePreservingOrder(generated), loaded), target
 }
 
-// addRStubs synthesizes the model's R stubs and prints AddRStubs' verbose notes. Its warnings
-// are the FIR preflight's to print.
-func addRStubs(model *gradlemodel.Model, modelDir string, paths []string, verboseOut ...io.Writer) {
+// addRStubs synthesizes the model's R stubs and prints AddRStubs' verbose notes. Its warnings go
+// to warnOut when set: a CLI scan's FIR preflight already printed them, the LSP has no preflight.
+func addRStubs(model *gradlemodel.Model, modelDir string, paths []string, warnOut io.Writer, verboseOut ...io.Writer) {
 	notes := model.AddRStubs(modelDir, paths)
+	if warnOut != nil {
+		for _, warning := range notes.Warnings {
+			fmt.Fprintf(warnOut, "warning: gradle model: %s\n", warning)
+		}
+	}
 	if len(verboseOut) == 0 || verboseOut[0] == nil {
 		return
 	}

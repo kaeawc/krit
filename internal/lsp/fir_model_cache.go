@@ -30,6 +30,29 @@ type firModelCache struct {
 	flights map[string]*firFlight
 	// testLoads, when set, sees the path of each compile context loaded.
 	testLoads func(path string)
+	// warned holds the model warnings already written: an unbuilt Android checkout reloads its context
+	// on every check (a missing R jar), and its R stub warning would repeat each time (#2131).
+	warned sync.Map
+}
+
+// onceWarnings writes each "warning:" line to out once per cache, every other line as it comes.
+type onceWarnings struct {
+	out    io.Writer
+	warned *sync.Map
+}
+
+func (w onceWarnings) Write(p []byte) (int, error) {
+	for _, line := range strings.SplitAfter(string(p), "\n") {
+		if strings.HasPrefix(line, "warning:") {
+			if _, seen := w.warned.LoadOrStore(strings.TrimSpace(line), true); seen {
+				continue
+			}
+		}
+		if _, err := io.WriteString(w.out, line); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
 }
 
 type firModelEntry struct {
@@ -243,6 +266,9 @@ func srcjarStamps(m *gradlemodel.Model) string {
 func (c *firModelCache) loadContext(path string, cfg *config.Config, verbose bool, out io.Writer) (scan.FIRModelContext, error) {
 	if c.testLoads != nil {
 		c.testLoads(path)
+	}
+	if out != nil {
+		out = onceWarnings{out: out, warned: &c.warned}
 	}
 	return scan.LoadFIRModelContext([]string{path}, cfg, verbose, out)
 }

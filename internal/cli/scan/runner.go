@@ -100,6 +100,7 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 	}
 	return pipeline.ProjectInput{
 		Args: pipeline.ProjectArgs{
+			WarnedModelDirs:     r.warnedModelDirs(),
 			Config:              r.cfg,
 			Paths:               r.paths,
 			KotlinPaths:         r.files,

@@ -686,6 +686,7 @@ func (r *runner) runOracleIndex() (int, error) {
 			return
 		}
 		in := pipeline.IndexInput{
+			WarnedModelDirs: r.warnedModelDirs(),
 			ParseResult:     pipeline.ParseResult{ActiveRules: r.activeRules},
 			Reporter:        r.reporter,
 			Tracker:         r.tracker,
@@ -1003,6 +1004,15 @@ func (r *runner) productionFIRChecker() *firchecks.ProductionFirChecker {
 // firCheckRider plans the --fir pass from the collected Kotlin paths before
 // parsing, so the krit-fir oracle compilation can run its check too and the
 // pass reuses that response (#739). Nil without --fir.
+// warnedModelDirs are the model directories whose warnings this scan's FIR preflight printed: none
+// unless it passed (scan.FIRModelDirs).
+func (r *runner) warnedModelDirs() []string {
+	if !r.f.firPreflightPassed {
+		return nil
+	}
+	return FIRModelDirs(r.paths, *r.f.GradleModel, *r.f.NoGradleModel)
+}
+
 func (r *runner) firCheckRider() func(jarPath string, sourceDirs, classpath []string, target firchecks.CompileTarget) *oracle.CheckRider {
 	prefetch := firchecks.NewPrefetch(r.firPassOptions(pipeline.ParseResult{KotlinPaths: r.files}))
 	if prefetch == nil {

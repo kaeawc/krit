@@ -633,6 +633,8 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 	baselinePath, basePath, maxFixLevel := resolveBaselineDryRunArgs(args, paths)
 	in := pipeline.ProjectInput{
 		Args: pipeline.ProjectArgs{
+			// This scan's FIR preflight, or the client's, printed these models' warnings.
+			WarnedModelDirs:     warnedModelDirs(args, paths, s.root),
 			Config:              cfg,
 			Paths:               paths,
 			KotlinPaths:         kotlinPaths,
@@ -1016,4 +1018,16 @@ func forwardPreflightWarnings(warnings []byte, reporter *diag.Reporter, fallback
 		return
 	}
 	_, _ = fallback.Write(warnings)
+}
+
+// warnedModelDirs are the Gradle model directories whose warnings the FIR preflight of a --fir scan
+// printed, this daemon's or the client's: those of its paths, or of the root without paths.
+func warnedModelDirs(args daemon.AnalyzeProjectArgs, paths []string, root string) []string {
+	if !args.Fir {
+		return nil
+	}
+	if len(paths) == 0 {
+		paths = []string{root}
+	}
+	return scan.FIRModelDirs(paths, args.GradleModel, args.NoGradleModel)
 }

@@ -214,6 +214,8 @@ func TestOutsideRootsLeaveOutALooseDirectoryWithBuildOutput(t *testing.T) {
 // Residual units outside every project get the outside roots only within the context limit: over it
 // they keep the context the fallback template gives them.
 func TestGroupResidualsBoundTheOutsideContext(t *testing.T) {
+	// Enough memory for both residuals' heaps whatever the host has: this test is about the context limit.
+	withMemoryMB(t, 64<<10)
 	dir := t.TempDir()
 	model := &gradlemodel.Model{Projects: []gradlemodel.Project{{Path: ":core", Dir: filepath.Join(dir, "core")}}}
 	// The merged unit compiles maxContextFiles - 1 files, which each residual takes as context.

@@ -3,6 +3,7 @@ package oracle
 import (
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/kaeawc/krit/internal/buildid"
@@ -36,7 +37,15 @@ func NewStoreScopeWithTarget(backend Backend, jarPath string, classpath []string
 // settings-only change must read as a different scope. Zero settings leave the
 // identity exactly as it was before settings existed.
 func NewStoreScopeWithSettings(backend Backend, jarPath string, classpath []string, jvmTarget string, settings gradlemodel.KotlinSettings) StoreScope {
-	scope := NewStoreScope(backend, jarPath, classpath)
+	return NewStoreScopeWithSettingsAt("", backend, jarPath, classpath, jvmTarget, settings)
+}
+
+// NewStoreScopeWithSettingsAt is NewStoreScopeWithSettings for a repository
+// rooted at root: a classpath directory under it is identified by its path
+// relative to root (see classpathScopeToken). Every scope of one invocation,
+// and of the freshness gate reading its entries, must use the same root.
+func NewStoreScopeWithSettingsAt(root string, backend Backend, jarPath string, classpath []string, jvmTarget string, settings gradlemodel.KotlinSettings) StoreScope {
+	scope := NewStoreScopeAt(root, backend, jarPath, classpath)
 	targeted := jvmTarget != ""
 	settingsID := settings.Identity()
 	if !targeted && settingsID == "" {
@@ -57,14 +66,47 @@ func NewStoreScopeWithSettings(backend Backend, jarPath string, classpath []stri
 }
 
 func NewStoreScope(backend Backend, jarPath string, classpath ...[]string) StoreScope {
+	var cp []string
+	if len(classpath) > 0 {
+		cp = classpath[0]
+	}
+	return NewStoreScopeAt("", backend, jarPath, cp)
+}
+
+// NewStoreScopeAt scopes entries by the backend jar's content and the
+// classpath's identity (classpathScopeToken under root), so a checkout
+// restored at another path, with its jars under another GRADLE_USER_HOME,
+// reads the same scope.
+func NewStoreScopeAt(root string, backend Backend, jarPath string, classpath []string) StoreScope {
 	scope := storeScopeForToken(backend, buildid.JarToken(jarPath))
-	if len(classpath) == 0 || len(classpath[0]) == 0 {
+	if len(classpath) == 0 {
 		return scope
 	}
-	scope.ClasspathToken = gradlemodel.ClasspathFingerprint(classpath[0])
+	scope.ClasspathToken = classpathScopeToken(entryRoot(root), classpath)
 	h := hashutil.HashBytes([]byte(fmt.Sprintf("oracle-v%d|%s:%s:%s", CacheVersion, backend.String(), scope.JarToken, scope.ClasspathToken)))
 	copy(scope.version[:], h[:])
 	return scope
+}
+
+// classpathScopeToken identifies classpath, in order, for cache scopes: a
+// regular file (a jar) by its content alone, and a directory (class output)
+// or a missing entry by its path, spelled relative to root when it lies under
+// it, plus its identity (see classpathEntryIdentity). The same jars at
+// another path therefore give the same token. This is sound only while the
+// facts carry no jar path: krit-fir leaves Class.JARPath empty, and if it ever
+// fills it, entries must be re-rooted on read or scoped by path again.
+func classpathScopeToken(root string, classpath []string) string {
+	var b strings.Builder
+	for _, entry := range classpath {
+		id, byContent := classpathEntryIdentity(entry)
+		if !byContent {
+			b.WriteString(storedEntryPath(root, entry))
+		}
+		b.WriteByte(0)
+		b.WriteString(id)
+		b.WriteByte(0)
+	}
+	return hashutil.HashHex([]byte(b.String()))
 }
 
 func storeScopeForToken(backend Backend, jarToken string) StoreScope {

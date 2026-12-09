@@ -699,9 +699,10 @@ func RunOutputTypesTo(errOut io.Writer, opts RunOutputTypesOpts) int {
 		if invocationStore != nil {
 			invocationStore = invocationStore.Clone()
 		}
-		scope := oracle.NewStoreScopeWithSettings(oracle.BackendFIR, jarPath, opts.Compile.Classpath, opts.Compile.JvmTarget, opts.Compile.Kotlin)
+		repoDir := oracle.FindRepoDir(opts.Paths)
+		scope := oracle.NewStoreScopeWithSettingsAt(repoDir, oracle.BackendFIR, jarPath, opts.Compile.Classpath, opts.Compile.JvmTarget, opts.Compile.Kotlin)
 		releaseStoreScope := oracle.BindStoreScope(invocationStore, scope)
-		_, err = invokeOutputTypesCached(jarPath, sourceDirs, oracle.FindRepoDir(opts.Paths), opts.OutputPath, "", opts.Verbose, invocationStore, invokeOpts)
+		_, err = invokeOutputTypesCached(jarPath, sourceDirs, repoDir, opts.OutputPath, "", opts.Verbose, invocationStore, invokeOpts)
 		releaseStoreScope()
 	}
 	if err != nil {

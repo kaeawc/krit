@@ -231,7 +231,7 @@ func legacyClasspathRepo(t *testing.T, kt gradlemodel.KotlinSettings, classpath 
 	// Stamped with the compilation the run will compute, so a hit needs no
 	// whole-compilation refresh.
 	opts := InvocationOptions{Backend: BackendFIR, Classpath: classpath}
-	compilation := wholeCompilationFingerprint(opts, []string{srcDir}, "", opts.tracker())
+	compilation := wholeCompilationFingerprintAt(repo, opts, []string{srcDir}, "", opts.tracker())
 	if _, err := WriteFreshEntries(prepareLegacyEntryDir(cacheDir, kt, classpath),
 		&Data{Version: 1, Files: map[string]*File{file: {}}},
 		&CacheDepsFile{Version: 1, Approximation: ApproximationFIRWholeCompilation, CompilationFingerprint: compilation, Files: map[string]*CacheDepsEntry{file: {DepPaths: nil}}},

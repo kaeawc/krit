@@ -36,6 +36,20 @@ type typesFactsRecord struct {
 	// different base cannot look its absolute (or differently relative) paths
 	// up in those keys and must not reuse the file.
 	KeyBase string `json:"keyBase,omitempty"`
+	// Root is the repository root of the scan. types.json keys files by their
+	// absolute paths, so a copy restored into a checkout at another path,
+	// with its modification time kept, would otherwise satisfy a scan of the
+	// new checkout and look up none of its files.
+	Root string `json:"root,omitempty"`
+}
+
+// typesRootFor is the repository root recorded for a scan over scanPaths, or
+// "" when no scan paths are known.
+func typesRootFor(scanPaths []string) string {
+	if len(scanPaths) == 0 {
+		return ""
+	}
+	return entryRoot(FindRepoDir(scanPaths))
 }
 
 // KeyBaseFor returns the file-key spelling token for a scan over scanPaths:
@@ -72,6 +86,7 @@ func RecordTypesFactsForPaths(typesPath string, scanPaths []string, scope ...Sto
 		TypesModNanos: info.ModTime().UnixNano(),
 		BuildToken:    buildid.Token(),
 		KeyBase:       KeyBaseFor(scanPaths),
+		Root:          typesRootFor(scanPaths),
 	}
 	if len(scope) > 0 {
 		rec.Backend = scope[0].Backend.String()
@@ -97,10 +112,10 @@ func TypesJSONSatisfies(typesPath string, scope StoreScope, buildToken string) b
 }
 
 // TypesJSONSatisfiesForPaths additionally requires the file keys to be spelled
-// the way a scan over scanPaths looks them up.
+// the way a scan over scanPaths looks them up, under the same repository root.
 func TypesJSONSatisfiesForPaths(typesPath string, scope StoreScope, buildToken string, scanPaths []string) bool {
 	rec, ok := readTypesFacts(typesPath)
-	return ok && rec.KeyBase == KeyBaseFor(scanPaths) && rec.Backend == scope.Backend.String() && rec.JarToken == scope.JarToken && rec.ClasspathToken == scope.ClasspathToken &&
+	return ok && rec.KeyBase == KeyBaseFor(scanPaths) && rec.Root == typesRootFor(scanPaths) && rec.Backend == scope.Backend.String() && rec.JarToken == scope.JarToken && rec.ClasspathToken == scope.ClasspathToken &&
 		rec.ScopeVersion == scope.versionHex() && rec.BuildToken == buildToken
 }
 

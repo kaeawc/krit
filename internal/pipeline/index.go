@@ -1423,7 +1423,7 @@ func oracleTypesScope(in IndexInput, scanPaths []string) (oracle.StoreScope, boo
 	if err != nil || jarPath == "" {
 		return oracle.StoreScope{}, false
 	}
-	return oracle.NewStoreScopeWithSettings(used, jarPath, in.OracleClasspath, in.OracleJvmTarget, in.OracleKotlin), true
+	return oracle.NewStoreScopeWithSettingsAt(oracle.FindRepoDir(scanPaths), used, jarPath, in.OracleClasspath, in.OracleJvmTarget, in.OracleKotlin), true
 }
 
 // partialMergeAllowed reports whether fresh facts may be merged into the cached
@@ -1533,7 +1533,9 @@ func (p IndexPhase) runJvmAnalyze(in IndexInput, oracleRules []*api.Rule, scanPa
 		in.reportMissingOracleJar(jarErr)
 		return ""
 	}
-	storeScope := oracle.NewStoreScopeWithSettings(backend, jarPath, in.OracleClasspath, in.OracleJvmTarget, in.OracleKotlin)
+	// Keyed on the same repository root InvokeCachedWithOptions spells its
+	// entries under, and oracleTypesScope checks types.json against.
+	storeScope := oracle.NewStoreScopeWithSettingsAt(oracle.FindRepoDir(scanPaths), backend, jarPath, in.OracleClasspath, in.OracleJvmTarget, in.OracleKotlin)
 	// Record what actually serves the oracle, so benchmarks and --perf readers can verify the backend they asked for.
 	perf.AddEntryDetails(jvmTracker, "oracleBackend", 0, nil, map[string]string{
 		"backend": backend.String(),

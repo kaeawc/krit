@@ -86,6 +86,9 @@ func computeStaleOraclePathsWithStore(scanPaths []string, kotlinFilePaths []stri
 	changedCount := len(stale)
 	cacheDir, err := oracle.CacheDir(repoDir)
 	if err == nil {
+		// The oracle run spells its entries' paths, and keys its scope,
+		// under the same repository root.
+		scope.Root = repoDir
 		stale = oracle.ExpandStaleOraclePaths(oracleStore, cacheDir, kotlinFilePaths, stale, scope)
 	}
 	if verbose {

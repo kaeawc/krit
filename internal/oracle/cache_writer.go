@@ -83,9 +83,16 @@ func (w *CacheWriter) QueueFreshEntries(cacheDir string, fresh *Data, deps *Cach
 // unified store when s is non-nil. Queue saturation falls back to running that
 // batch synchronously so cache persistence remains best-effort complete.
 func (w *CacheWriter) QueueFreshEntriesToStore(s *store.FileStore, cacheDir string, fresh *Data, deps *CacheDepsFile) (int, error) {
+	return w.QueueFreshEntriesToStoreAt("", s, cacheDir, fresh, deps)
+}
+
+// QueueFreshEntriesToStoreAt is QueueFreshEntriesToStore for entries written
+// under the repository root root (see WriteFreshEntriesToStoreAt).
+func (w *CacheWriter) QueueFreshEntriesToStoreAt(root string, s *store.FileStore, cacheDir string, fresh *Data, deps *CacheDepsFile) (int, error) {
 	if w == nil || w.writer == nil {
-		return WriteFreshEntriesToStoreWithTracker(s, cacheDir, fresh, deps, nil)
+		return WriteFreshEntriesToStoreAt(root, s, cacheDir, fresh, deps, nil)
 	}
+	root = entryRoot(root)
 	approximation := ""
 	if deps != nil {
 		approximation = deps.Approximation
@@ -103,12 +110,15 @@ func (w *CacheWriter) QueueFreshEntriesToStore(s *store.FileStore, cacheDir stri
 		}
 	}
 	if deps != nil {
-		load := closureEntryLoader(s, cacheDir, deps.Approximation)
+		load := closureEntryLoader(s, cacheDir, root, deps.Approximation)
 		for i := range jobs {
 			if !jobs[i].crashed {
 				jobs[i].depPaths = transitiveDepPaths(jobs[i].path, jobs[i].depPaths, deps, load)
 			}
 		}
+	}
+	for i := range jobs {
+		jobs[i].root = root
 	}
 
 	w.queued.Add(int64(len(jobs)))
@@ -330,7 +340,7 @@ func (w *CacheWriter) buildEntryData(memo *oracleCacheHashMemo, job freshOracleE
 	}
 
 	marshalStart := time.Now()
-	data, err := marshalCacheEntry(entry)
+	data, err := marshalCacheEntryAt(job.root, entry)
 	w.marshalNs.Add(time.Since(marshalStart).Nanoseconds())
 	if err != nil {
 		w.failed.Add(1)

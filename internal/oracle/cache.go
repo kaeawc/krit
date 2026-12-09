@@ -129,7 +129,11 @@ func recordOracleDir(cacheDir string) {
 // v19: files record their top-level declarations, calls their target's
 // signature and callable references their target; an older entry would hide a
 // `::load` from rename.
-const CacheVersion = 19
+// v20: closure dependency paths and smart-cast declaration files are stored
+// relative to the repository root and resolved against the current one on
+// read, so a cache restored into a checkout at another path hits (#1662). An
+// older entry's relative paths were spelled from the working directory.
+const CacheVersion = 20
 
 // legacyDeclLedgerFile is the declared-name ledger the removed krit-types
 // backend kept at the cache root. Listed so cache resets still remove it.
@@ -427,7 +431,13 @@ func WriteEntry(cacheDir string, entry *CacheEntry) error {
 }
 
 func marshalCacheEntry(entry *CacheEntry) ([]byte, error) {
-	data, err := json.Marshal(entry)
+	return marshalCacheEntryAt("", entry)
+}
+
+// marshalCacheEntryAt encodes entry with the paths it records spelled
+// relative to root (see storedCacheEntry).
+func marshalCacheEntryAt(root string, entry *CacheEntry) ([]byte, error) {
+	data, err := json.Marshal(storedCacheEntry(root, entry))
 	if err != nil {
 		return nil, fmt.Errorf("marshal cache entry: %w", err)
 	}
@@ -461,6 +471,15 @@ func ClassifyFiles(cacheDir string, paths []string) (hits []*CacheEntry, misses 
 // to carry the given approximation (see Backend.CacheApproximation). An empty
 // approximation accepts any entry.
 func ClassifyFilesWithApproximation(cacheDir string, paths []string, approximation string) (hits []*CacheEntry, misses []string) {
+	return ClassifyFilesWithApproximationAt("", cacheDir, paths, approximation)
+}
+
+// ClassifyFilesWithApproximationAt is ClassifyFilesWithApproximation for
+// entries written under the repository root root: the paths they record are
+// resolved against it before the closure is verified, and hits carry the
+// resolved paths.
+func ClassifyFilesWithApproximationAt(root, cacheDir string, paths []string, approximation string) (hits []*CacheEntry, misses []string) {
+	root = entryRoot(root)
 	recordOracleDir(cacheDir)
 	hits = make([]*CacheEntry, 0, len(paths))
 	misses = make([]string, 0)
@@ -522,6 +541,7 @@ func ClassifyFilesWithApproximation(cacheDir string, paths []string, approximati
 			misses = append(misses, p)
 			continue
 		}
+		entry = resolvedCacheEntry(root, entry)
 		if !VerifyClosure(entry, hashCache) {
 			misses = append(misses, p)
 			continue
@@ -662,7 +682,9 @@ func transitiveDepPaths(owner string, direct []string, deps *CacheDepsFile, load
 	return closure
 }
 
-func closureEntryLoader(s *store.FileStore, cacheDir string, approximation ...string) func(string) *CacheEntry {
+// closureEntryLoader loads the already-written entry of a dependency, with the
+// paths it records resolved against root.
+func closureEntryLoader(s *store.FileStore, cacheDir, root string, approximation ...string) func(string) *CacheEntry {
 	loaded := make(map[string]*CacheEntry)
 	missing := make(map[string]bool)
 	return func(path string) *CacheEntry {
@@ -691,6 +713,7 @@ func closureEntryLoader(s *store.FileStore, cacheDir string, approximation ...st
 			missing[path] = true
 			return nil
 		}
+		entry = resolvedCacheEntry(root, entry)
 		loaded[path] = entry
 		return entry
 	}
@@ -729,6 +752,8 @@ type freshOracleEntryJob struct {
 	compilation   string
 	crashed       bool
 	crashError    string
+	// root is the repository root the entry's paths are stored under.
+	root string
 }
 
 type oracleCacheHashMemo struct {
@@ -982,6 +1007,19 @@ func WriteFreshEntriesWithTracker(
 	deps *CacheDepsFile,
 	tracker perf.Tracker,
 ) (int, error) {
+	return writeFreshEntriesAt("", cacheDir, fresh, deps, tracker)
+}
+
+// writeFreshEntriesAt is WriteFreshEntriesWithTracker for entries written
+// under the repository root root (see storedCacheEntry).
+func writeFreshEntriesAt(
+	root string,
+	cacheDir string,
+	fresh *Data,
+	deps *CacheDepsFile,
+	tracker perf.Tracker,
+) (int, error) {
+	root = entryRoot(root)
 	if fresh == nil {
 		return 0, nil
 	}
@@ -989,7 +1027,7 @@ func WriteFreshEntriesWithTracker(
 	stats := newFreshEntryWriteStats(fresh, deps)
 	defer stats.emit(tracker, false)
 	hashCache := make(map[string]string, len(fresh.Files))
-	loadClosure := closureEntryLoader(nil, cacheDir)
+	loadClosure := closureEntryLoader(nil, cacheDir, root)
 	writes := make([]oracleEncodedEntryWrite, 0, len(fresh.Files))
 	pendingPoisonWrites := int64(0)
 	for path, fr := range fresh.Files {
@@ -1040,7 +1078,7 @@ func WriteFreshEntriesWithTracker(
 		}
 		entry.V = CacheVersion
 		marshalStart := time.Now()
-		data, err := marshalCacheEntry(entry)
+		data, err := marshalCacheEntryAt(root, entry)
 		stats.marshalNs += time.Since(marshalStart).Nanoseconds()
 		if err != nil {
 			stats.skipped++
@@ -1078,7 +1116,7 @@ func WriteFreshEntriesWithTracker(
 			}
 			entry.V = CacheVersion
 			marshalStart := time.Now()
-			data, err := marshalCacheEntry(entry)
+			data, err := marshalCacheEntryAt(root, entry)
 			stats.marshalNs += time.Since(marshalStart).Nanoseconds()
 			if err != nil {
 				stats.skipped++
@@ -1244,9 +1282,17 @@ func storeScope(scope []string) (Backend, []string) {
 // ClassifyFilesWithStoreApproximation is ClassifyFilesWithStore plus the
 // approximation requirement of ClassifyFilesWithApproximation.
 func ClassifyFilesWithStoreApproximation(s *store.FileStore, cacheDir string, paths []string, approximation string) (hits []*CacheEntry, misses []string) {
+	return ClassifyFilesWithStoreApproximationAt("", s, cacheDir, paths, approximation)
+}
+
+// ClassifyFilesWithStoreApproximationAt is ClassifyFilesWithStoreApproximation
+// for entries written under the repository root root (see
+// ClassifyFilesWithApproximationAt).
+func ClassifyFilesWithStoreApproximationAt(root string, s *store.FileStore, cacheDir string, paths []string, approximation string) (hits []*CacheEntry, misses []string) {
 	if s == nil {
-		return ClassifyFilesWithApproximation(cacheDir, paths, approximation)
+		return ClassifyFilesWithApproximationAt(root, cacheDir, paths, approximation)
 	}
+	root = entryRoot(root)
 	releaseScope := bindFallbackStoreScope(s, cacheDir, approximation)
 	defer releaseScope()
 	recordOracleDir(cacheDir)
@@ -1275,6 +1321,7 @@ func ClassifyFilesWithStoreApproximation(s *store.FileStore, cacheDir string, pa
 			misses = append(misses, p)
 			continue
 		}
+		entry = resolvedCacheEntry(root, entry)
 		if !VerifyClosure(entry, hashCache) {
 			misses = append(misses, p)
 			continue
@@ -1310,9 +1357,24 @@ func WriteFreshEntriesToStoreWithTracker(
 	deps *CacheDepsFile,
 	tracker perf.Tracker,
 ) (int, error) {
+	return WriteFreshEntriesToStoreAt("", s, cacheDir, fresh, deps, tracker)
+}
+
+// WriteFreshEntriesToStoreAt is WriteFreshEntriesToStoreWithTracker for
+// entries written under the repository root root: the paths they record are
+// stored relative to it, so a checkout restored at another path still hits.
+func WriteFreshEntriesToStoreAt(
+	root string,
+	s *store.FileStore,
+	cacheDir string,
+	fresh *Data,
+	deps *CacheDepsFile,
+	tracker perf.Tracker,
+) (int, error) {
 	if s == nil {
-		return WriteFreshEntriesWithTracker(cacheDir, fresh, deps, tracker)
+		return writeFreshEntriesAt(root, cacheDir, fresh, deps, tracker)
 	}
+	root = entryRoot(root)
 	if fresh == nil {
 		return 0, nil
 	}
@@ -1330,7 +1392,7 @@ func WriteFreshEntriesToStoreWithTracker(
 	if deps != nil {
 		approx = deps.Approximation
 	}
-	loadClosure := closureEntryLoader(s, cacheDir, approx)
+	loadClosure := closureEntryLoader(s, cacheDir, root, approx)
 	for path, fr := range fresh.Files {
 		hashStart := time.Now()
 		hash, err := ContentHash(path)
@@ -1373,7 +1435,7 @@ func WriteFreshEntriesToStoreWithTracker(
 		}
 		entry.V = CacheVersion
 		marshalStart := time.Now()
-		data, err := marshalCacheEntry(entry)
+		data, err := marshalCacheEntryAt(root, entry)
 		stats.marshalNs += time.Since(marshalStart).Nanoseconds()
 		if err != nil {
 			stats.skipped++
@@ -1411,7 +1473,7 @@ func WriteFreshEntriesToStoreWithTracker(
 			}
 			entry.V = CacheVersion
 			marshalStart := time.Now()
-			data, err := marshalCacheEntry(entry)
+			data, err := marshalCacheEntryAt(root, entry)
 			stats.marshalNs += time.Since(marshalStart).Nanoseconds()
 			if err != nil {
 				stats.skipped++

@@ -1,6 +1,7 @@
 package oracle
 
 import (
+	"path/filepath"
 	"sort"
 
 	"github.com/kaeawc/krit/internal/gradlemodel"
@@ -15,6 +16,9 @@ type ExpansionScope struct {
 	Kotlin    gradlemodel.KotlinSettings
 	Classpath []string
 	JvmTarget string
+	// Root is the repository root the run's oracle invocation was given: its
+	// entries record paths relative to it, and its scope keys on it.
+	Root string
 }
 
 // ExpandStaleOraclePaths returns changed plus every cached file whose stored
@@ -37,12 +41,13 @@ func ExpandStaleOraclePaths(s *store.FileStore, cacheDir string, allPaths, chang
 	// Read exactly what InvokeCached wrote: the legacy entries live in the
 	// directory for the run's Kotlin settings, and store entries under the scope
 	// (jar, classpath, JVM target, settings) the run was bound to.
-	legacyDir := LegacyEntryDir(cacheDir, es.Kotlin, es.Classpath)
+	root := entryRoot(es.Root)
+	legacyDir := LegacyEntryDirAt(root, cacheDir, es.Kotlin, es.Classpath)
 	var scopes map[string]StoreScope
 	if s != nil {
 		scanPaths := storeScanPaths(cacheDir, "")
 		scopes = map[string]StoreScope{
-			ApproximationFIRWholeCompilation: NewStoreScopeWithSettings(BackendFIR, FindBackendJar(BackendFIR, scanPaths), es.Classpath, es.JvmTarget, es.Kotlin),
+			ApproximationFIRWholeCompilation: NewStoreScopeWithSettingsAt(root, BackendFIR, FindBackendJar(BackendFIR, scanPaths), es.Classpath, es.JvmTarget, es.Kotlin),
 		}
 	}
 	paths := append([]string(nil), allPaths...)
@@ -85,9 +90,10 @@ func ExpandStaleOraclePaths(s *store.FileStore, cacheDir string, allPaths, chang
 				unresolved = append(unresolved, path)
 				continue
 			}
-			for _, dependency := range entry.Closure.DepPaths {
+			for _, dependency := range mapEntryPaths(root, entry.Closure.DepPaths, resolvedEntryPath) {
 				if dependency != "" {
-					reverse[dependency] = append(reverse[dependency], path)
+					key := reverseClosureKey(root, dependency)
+					reverse[key] = append(reverse[key], path)
 				}
 			}
 		}
@@ -104,10 +110,21 @@ func ExpandStaleOraclePaths(s *store.FileStore, cacheDir string, allPaths, chang
 	}
 	for _, path := range seeds {
 		add(path)
-		for _, dependent := range reverse[path] {
+		for _, dependent := range reverse[reverseClosureKey(root, path)] {
 			add(dependent)
 		}
 	}
 	sort.Strings(result)
 	return result
+}
+
+// reverseClosureKey is the spelling the reverse index matches a dependency
+// under. With a root, closures resolve to absolute paths while changed paths
+// keep the scan's spelling, so both are compared in clean absolute form.
+// Without one, paths are matched as written.
+func reverseClosureKey(root, path string) string {
+	if root == "" {
+		return path
+	}
+	return filepath.Clean(AbsolutePath(path))
 }

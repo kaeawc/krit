@@ -193,7 +193,7 @@ func TestInvokeCachedUsesTheSettingsScopedLegacyDir(t *testing.T) {
 	opts := InvocationOptions{Backend: BackendFIR, Kotlin: kt}
 	// Stamped with the compilation the run will compute, so a hit needs no
 	// whole-compilation refresh.
-	compilation := wholeCompilationFingerprint(opts, []string{srcDir}, "", opts.tracker())
+	compilation := wholeCompilationFingerprintAt(repo, opts, []string{srcDir}, "", opts.tracker())
 	if _, err := WriteFreshEntries(prepareLegacyEntryDir(cacheDir, kt, nil),
 		&Data{Version: 1, Files: map[string]*File{a: {}}},
 		&CacheDepsFile{Version: 1, Approximation: ApproximationFIRWholeCompilation, CompilationFingerprint: compilation, Files: map[string]*CacheDepsEntry{a: {DepPaths: nil}}},

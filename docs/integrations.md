@@ -655,10 +655,31 @@ check their entries against the current content (the per-file analysis cache
 from another commit only costs misses. One known gap applies to warm runs in
 general, not just to restored caches: `.krit/cache/` keys a file's findings
 by that file alone, so resolver-backed rules can keep a stale finding when a
-declaration in another file changes (#1778). `.krit/cache/` and the oracle caches still key on absolute paths and
-hit only when the checkout path is the same. `.krit/fir-incremental/` (the
-JVM's incremental state) is keyed by absolute paths and jar mtimes on the
-`krit-fir` side and is rebuilt after a move; restoring it is harmless.
+declaration in another file changes (#1778).
+
+These caches still hit after the checkout moves to another absolute path, or
+its jars to another `GRADLE_USER_HOME` with the same bytes:
+
+- `.krit/fir-cache/`, the FIR checker cache.
+- `.krit/cache/`, the per-file analysis cache.
+- `.krit/parse-cache/`, the tree-sitter parse cache, which is keyed by file
+  content alone.
+- The type-oracle cache (`.krit/types-cache/` and the `oracle` entries of
+  `.krit/store/`): entries record the files they depend on relative to the
+  repository, and the classpath by jar content, so unchanged files skip the
+  `krit-fir` JVM. A class directory on the classpath is keyed by its contents
+  and its path relative to the repository; one outside the repository is
+  keyed by its absolute path, so moving it is a miss.
+
+The assembled `.krit/types.json` is not reused after a move; it is rebuilt
+from the oracle cache. Caches not listed here, such as the cross-file
+indexes, may still key on absolute paths; after a move they only cost
+misses. `.krit/fir-incremental/` (the JVM's incremental state) is keyed by
+absolute paths and jar mtimes on the `krit-fir` side and is rebuilt after a
+move; restoring it is harmless. With `KRIT_STATE_DIR` set, generated state
+lives in a directory named after the hash of the absolute repository path,
+so it does not follow a moved checkout: cache `.krit/` in the checkout
+instead.
 
 ## Pre-commit
 

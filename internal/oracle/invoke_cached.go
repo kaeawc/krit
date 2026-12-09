@@ -221,6 +221,7 @@ func applyOracleFilter(ktFiles []string, filterListPath string, tracker perf.Tra
 // the async CacheWriter or synchronously) and logs the result.
 func writeFreshCacheEntries(
 	s *store.FileStore,
+	root string,
 	cacheDir string,
 	freshData *Data,
 	depsFile *CacheDepsFile,
@@ -230,7 +231,7 @@ func writeFreshCacheEntries(
 ) {
 	if opts.CacheWriter != nil {
 		start := time.Now()
-		queued, _ := opts.CacheWriter.QueueFreshEntriesToStore(s, cacheDir, freshData, depsFile)
+		queued, _ := opts.CacheWriter.QueueFreshEntriesToStoreAt(root, s, cacheDir, freshData, depsFile)
 		perf.AddEntryDetails(tracker, "queueFreshCacheEntries", time.Since(start), map[string]int64{"queued": int64(queued)}, nil)
 		addOracleInstant(tracker, "freshCacheEntriesQueued", map[string]int64{"entries": int64(queued)}, nil)
 		if verbose {
@@ -239,7 +240,7 @@ func writeFreshCacheEntries(
 		return
 	}
 	writeTracker := tracker.Serial("writeFreshCacheEntries")
-	written, _ := WriteFreshEntriesToStoreWithTracker(s, cacheDir, freshData, depsFile, writeTracker)
+	written, _ := WriteFreshEntriesToStoreAt(root, s, cacheDir, freshData, depsFile, writeTracker)
 	writeTracker.End()
 	addOracleInstant(tracker, "freshCacheEntriesWritten", map[string]int64{"entries": int64(written)}, nil)
 	if verbose {
@@ -514,7 +515,11 @@ func InvokeCachedWithOptions(
 		addOracleInstant(tracker, "cacheBypass", nil, map[string]string{"reason": "cacheDirInit"})
 		return InvokeWithFilesWithOptions(jarPath, sourceDirs, outputPath, filterListPath, verbose, opts)
 	}
-	cacheDir = legacyEntryDirForRun(s, cacheDir, opts)
+	// Entries spell the paths they record relative to the repository root,
+	// and the scope and compilation key on it too, so a cache restored into
+	// a checkout at another path still hits (#1662).
+	root := entryRoot(repoDir)
+	cacheDir = legacyEntryDirForRun(s, root, cacheDir, opts)
 
 	var ktFiles []string
 	if err := trackOracle(tracker, "collectKtFiles", func() error {
@@ -533,7 +538,7 @@ func InvokeCachedWithOptions(
 		return InvokeWithFilesWithOptions(jarPath, sourceDirs, outputPath, filterListPath, verbose, opts)
 	}
 	addOracleInstant(tracker, "ktFilesDiscovered", map[string]int64{"files": int64(len(ktFiles)), "sourceDirs": int64(len(sourceDirs))}, nil)
-	compilation := wholeCompilationFingerprint(opts, sourceDirs, jarPath, tracker)
+	compilation := wholeCompilationFingerprintAt(root, opts, sourceDirs, jarPath, tracker)
 
 	if filterListPath != "" {
 		ktFiles = applyOracleFilter(ktFiles, filterListPath, tracker, verbose)
@@ -543,7 +548,7 @@ func InvokeCachedWithOptions(
 	recordForcedMissCount(tracker, len(opts.ForcedMisses), len(forcedInScan))
 
 	startClassify := time.Now()
-	hits, misses := ClassifyFilesWithStoreApproximation(s, cacheDir, classifyInput, opts.Backend.CacheApproximation())
+	hits, misses := ClassifyFilesWithStoreApproximationAt(root, s, cacheDir, classifyInput, opts.Backend.CacheApproximation())
 	if len(forcedInScan) > 0 {
 		misses = append(misses, forcedInScan...)
 	}
@@ -618,7 +623,7 @@ func InvokeCachedWithOptions(
 			reporter().Verbosef("verbose: no cache deps returned; cache not updated\n")
 		}
 	} else {
-		writeFreshCacheEntries(s, cacheDir, freshData, depsFile, tracker, opts, verbose)
+		writeFreshCacheEntries(s, root, cacheDir, freshData, depsFile, tracker, opts, verbose)
 	}
 
 	writeSkippedPoisonEntries(s, cacheDir, sourceDirs, misses, freshData, depsFile, tracker, verbose)
@@ -632,12 +637,25 @@ func InvokeCachedWithOptions(
 // files the oracle filter drops, so the fingerprint covers its own source
 // enumeration rather than the classified files.
 func wholeCompilationFingerprint(opts InvocationOptions, sourceDirs []string, jarPath string, tracker perf.Tracker) string {
+	return wholeCompilationFingerprintAt("", opts, sourceDirs, jarPath, tracker)
+}
+
+// wholeCompilationFingerprintAt is wholeCompilationFingerprint with paths
+// keyed relative to root (CompilationFingerprintAt), so a checkout restored at
+// another path, with its jars under another GRADLE_USER_HOME, is the same
+// compilation. Sources are made absolute first, so a relative scan root
+// (`krit .`) keys them the same way an absolute one does.
+func wholeCompilationFingerprintAt(root string, opts InvocationOptions, sourceDirs []string, jarPath string, tracker perf.Tracker) string {
 	if !opts.Backend.ReturnsWholeCompilation() {
 		return ""
 	}
 	var compilation string
 	_ = trackOracle(tracker, "compilationFingerprint", func() error {
-		compilation = CompilationFingerprint(CompilationSources(sourceDirs), opts.Classpath, jarPath)
+		sources := CompilationSources(sourceDirs)
+		if root != "" {
+			sources = AbsolutePaths(sources)
+		}
+		compilation = CompilationFingerprintAt(root, sources, opts.Classpath, jarPath)
 		return nil
 	})
 	return compilation
@@ -1074,17 +1092,23 @@ const legacyScopeGrace = 10 * time.Minute
 // without settings never re-analyze. Every reader of these entries (InvokeCached
 // and the freshness gate's reverse-dependency expansion) must use this function.
 //
-// The classpath (jar path plus size and mtime, as krit-fir fingerprints it) is
-// part of the scope too: a changed dependency jar changes the facts of files
-// whose own content did not change (issue #827). An empty classpath adds
-// nothing, so classpath-less projects keep their existing directories.
-// Directory entries are only stat'd at the top level and relative entries
-// resolve against the working directory; both can only cause a miss, never a
-// stale hit.
+// The classpath is part of the scope too: a changed dependency jar changes the
+// facts of files whose own content did not change (issue #827). An empty
+// classpath adds nothing, so classpath-less projects keep their existing
+// directories. Relative entries resolve against the working directory, which
+// can only cause a miss, never a stale hit.
 func LegacyEntryDir(cacheDir string, kt gradlemodel.KotlinSettings, classpath []string) string {
+	return LegacyEntryDirAt("", cacheDir, kt, classpath)
+}
+
+// LegacyEntryDirAt is LegacyEntryDir for a repository rooted at root. The
+// classpath is identified as in the store scope (classpathScopeToken): jars by
+// content and class directories by their path relative to root, so a checkout
+// restored at another path, with its jars elsewhere, reads the same directory.
+func LegacyEntryDirAt(root, cacheDir string, kt gradlemodel.KotlinSettings, classpath []string) string {
 	hash := kt.IdentityHash()
 	if len(classpath) > 0 {
-		hash = hashutil.HashHex([]byte(kt.Identity() + "|classpath:" + gradlemodel.ClasspathFingerprint(classpath)))[:16]
+		hash = hashutil.HashHex([]byte(kt.Identity() + "|classpath:" + classpathScopeToken(entryRoot(root), classpath)))[:16]
 	}
 	if hash == "" {
 		return cacheDir
@@ -1095,17 +1119,22 @@ func LegacyEntryDir(cacheDir string, kt gradlemodel.KotlinSettings, classpath []
 // legacyEntryDirForRun is the per-file entry directory for one invocation. With
 // a store the scope lives in the store keys, so the directory is not created:
 // an empty scope would only take an LRU slot and could prune a real one.
-func legacyEntryDirForRun(s *store.FileStore, cacheDir string, opts InvocationOptions) string {
+func legacyEntryDirForRun(s *store.FileStore, root, cacheDir string, opts InvocationOptions) string {
 	if s != nil {
-		return LegacyEntryDir(cacheDir, opts.Kotlin, opts.Classpath)
+		return LegacyEntryDirAt(root, cacheDir, opts.Kotlin, opts.Classpath)
 	}
-	return prepareLegacyEntryDir(cacheDir, opts.Kotlin, opts.Classpath)
+	return prepareLegacyEntryDirAt(root, cacheDir, opts.Kotlin, opts.Classpath)
 }
 
 // prepareLegacyEntryDir returns LegacyEntryDir, marks it most recently used and
 // prunes the least recently used scopes beyond maxLegacyScopes.
 func prepareLegacyEntryDir(cacheDir string, kt gradlemodel.KotlinSettings, classpath []string) string {
-	dir := LegacyEntryDir(cacheDir, kt, classpath)
+	return prepareLegacyEntryDirAt("", cacheDir, kt, classpath)
+}
+
+// prepareLegacyEntryDirAt is prepareLegacyEntryDir for LegacyEntryDirAt.
+func prepareLegacyEntryDirAt(root, cacheDir string, kt gradlemodel.KotlinSettings, classpath []string) string {
+	dir := LegacyEntryDirAt(root, cacheDir, kt, classpath)
 	if dir == cacheDir {
 		return dir
 	}

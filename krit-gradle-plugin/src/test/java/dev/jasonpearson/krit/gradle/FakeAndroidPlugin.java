@@ -208,6 +208,7 @@ public class FakeAndroidPlugin implements Plugin<Project> {
             return (flavors ? List.of("benchmarkRelease", "debug", "release") : List.of("debug", "release"))
                     .stream().map(BuildType::new).toList();
         }
+        /** Set for -PfakeFlavors and -PfakeTwoDimensions, whose variants include a benchmarkRelease build type. */
         boolean flavors;
         public TestOptions getTestOptions() { return testOptions; }
         public Agp8AndroidResources getAndroidResources() { return androidResources; }
@@ -334,12 +335,19 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         // component per build type and no unit-test or androidTest components.
         // -PfakeFlavors mirrors nowinandroid's :app (#2306): demo and prod flavors, a baseline-profile
         // benchmarkRelease build type, unit tests per variant and androidTest for the debug test build type only.
-        ((Android) project.getExtensions().getByName("android")).flavors = project.hasProperty("fakeFlavors");
+        // -PfakeTwoDimensions has a flavor `a` with the benchmarkRelease build type and flavors `b` x `qa` with
+        // release, so only the build types tell which variant is a release build.
+        ((Android) project.getExtensions().getByName("android")).flavors =
+                project.hasProperty("fakeFlavors") || project.hasProperty("fakeTwoDimensions");
         List<String> configurations = project.hasProperty("fakeFlavors")
                 ? List.of("demoBenchmarkReleaseCompileClasspath", "demoDebugCompileClasspath", "demoReleaseCompileClasspath",
                 "prodBenchmarkReleaseCompileClasspath", "prodDebugCompileClasspath", "prodReleaseCompileClasspath",
                 "demoBenchmarkReleaseUnitTestCompileClasspath", "demoDebugUnitTestCompileClasspath",
+                "demoReleaseUnitTestCompileClasspath", "prodBenchmarkReleaseUnitTestCompileClasspath",
+                "prodDebugUnitTestCompileClasspath", "prodReleaseUnitTestCompileClasspath",
                 "demoDebugAndroidTestCompileClasspath", "prodDebugAndroidTestCompileClasspath")
+                : project.hasProperty("fakeTwoDimensions")
+                ? List.of("aBenchmarkReleaseCompileClasspath", "bQaReleaseCompileClasspath")
                 : project.hasProperty("releaseOnly")
                 ? List.of("releaseCompileClasspath")
                 : isTestModule(project) ? List.of("debugCompileClasspath", "releaseCompileClasspath")

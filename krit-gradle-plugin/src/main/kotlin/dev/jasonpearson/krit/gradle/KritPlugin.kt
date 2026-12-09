@@ -507,7 +507,9 @@ class KritPlugin : Plugin<Project> {
     /** The names of the Android extension's build types, or none when it has none to read. */
     private fun androidBuildTypes(project: Project): List<String> = runCatching {
         val android = project.extensions.findByName("android") ?: return emptyList()
-        (reflect(android, "getBuildTypes") as Iterable<*>).mapNotNull { runCatching { reflect(it!!, "getName").toString() }.getOrNull() }
+        (reflect(android, "getBuildTypes") as Iterable<*>).mapNotNull { buildType ->
+            buildType?.let { runCatching { reflect(it, "getName").toString() }.getOrNull() }
+        }
     }.getOrDefault(emptyList())
 
     private fun jvmModels(project: Project): List<ModelSpec> {

@@ -880,6 +880,13 @@ class KritExportModelTest {
         assertEquals(mapOf("main" to "demoDebug", "test" to "demoDebug", "androidTest" to "demoDebug"),
             sets.associate { it["kind"] to it["variant"] }, sets.toString())
         assertEquals(listOf("demoDebug", "demoDebugUnitTest", "demoDebugAndroidTest"), sets.map { it["name"] })
+
+        // Only the Android extension's build types tell that aBenchmarkRelease is not a release build: by name
+        // alone it has as few flavor segments as bQaRelease and sorts first.
+        File(root, "app/build.gradle.kts").appendText("krit { androidVariant = \"release\" }\n")
+        runWithFakeAndroid(root, "kritExportModel", "-PfakeTwoDimensions", "--rerun-tasks")
+        val release = sourceSets(File(root, ".krit/gradle-model/app.json")).single { it["kind"] == "main" }
+        assertEquals("bQaRelease", release["variant"])
     }
 
     @Test

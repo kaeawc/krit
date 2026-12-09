@@ -41,14 +41,18 @@ internal const val MODEL_GENERATOR = "krit-gradle-plugin"
  *  - else a debug build, else the alphabetically first variant.
  */
 internal fun pickAndroidVariant(
-    available: List<String>, requested: String, buildTypes: Collection<String> = emptyList(),
+    available: List<String>,
+    requested: String,
+    buildTypes: Collection<String> = emptyList(),
 ): String? {
     if (requested in available) return requested
     val sorted = available.sorted()
     val ofBuildType = sorted.filter { buildTypeOf(it, requested, buildTypes) }
         .minByOrNull { variant -> variant.dropLast(requested.length).count(Char::isUpperCase) }
     if (ofBuildType != null) return ofBuildType
-    val ofFlavor = sorted.filter { it.length > requested.length && it.startsWith(requested) && it[requested.length].isUpperCase() }
+    val ofFlavor = sorted.filter {
+        it.length > requested.length && it.startsWith(requested) && it[requested.length].isUpperCase()
+    }
     return ofFlavor.firstOrNull { buildTypeOf(it, "debug", buildTypes) } ?: ofFlavor.firstOrNull()
         ?: sorted.firstOrNull { buildTypeOf(it, "debug", buildTypes) } ?: sorted.firstOrNull()
 }

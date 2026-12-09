@@ -496,8 +496,9 @@ func (m *Model) Fingerprint() string {
 // bytes, and a same-size rewrite inside one mtime tick still changes it.
 // Missing paths retain a marker so removing an existing entry changes the key.
 // Directory entries are only stat'd at the top level and relative entries
-// resolve against the working directory. The oracle scopes its caches with
-// it: their facts record jar paths (Class.JARPath), so a moved jar must miss.
+// resolve against the working directory. For keys that may follow a moved jar
+// with the same bytes, use ClasspathContentFingerprint; the oracle's cache scope
+// identifies jars by content too (oracle.classpathScopeToken).
 func ClasspathFingerprint(entries []string) string {
 	return classpathFingerprint(entries, true)
 }

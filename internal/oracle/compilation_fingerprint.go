@@ -86,6 +86,10 @@ func CompilationFingerprintAt(root string, sources, classpath []string, jarPath 
 	for _, entry := range append(append([]string(nil), classpath...), jarPath) {
 		id, byContent := classpathEntryIdentity(entry)
 		if !byContent {
+			// Absolute first, as sources are, so a relative class directory keys the same from any working directory.
+			if root != "" {
+				entry = AbsolutePath(entry)
+			}
 			_, _ = h.Write([]byte(key(entry)))
 		}
 		_, _ = h.Write([]byte{0})

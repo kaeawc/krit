@@ -1,6 +1,7 @@
 package oracle
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -94,9 +95,24 @@ func (r relocationRepo) fakeAnalyzer(requests *[][]string) func(string, []string
 
 // invoke runs the cached oracle over r the way the pipeline does: the store
 // scope is bound under the repository root, then InvokeCachedWithOptions.
-func (r relocationRepo) invoke(t *testing.T, useStore bool, out string) *Data {
+// relocationMode is how a run stores its entries: the legacy per-file layout, the store written in line,
+// or the store written by the async CacheWriter, as the CLI writes it.
+type relocationMode struct{ store, async bool }
+
+func (r relocationRepo) invoke(t *testing.T, mode relocationMode, out string) *Data {
 	t.Helper()
+	useStore := mode.store
 	opts := InvocationOptions{Backend: BackendFIR, Classpath: r.classpath()}
+	if mode.async {
+		writer := NewCacheWriter(2)
+		opts.CacheWriter = writer
+		defer func() {
+			if err := writer.Flush(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			_ = writer.Close()
+		}()
+	}
 	var s *store.FileStore
 	if useStore {
 		s = store.New(filepath.Join(r.root, ".krit", "store"))
@@ -166,24 +182,22 @@ func assertOracleEqual(t *testing.T, what string, got, want *Data) {
 // every unchanged file's oracle facts from the cache, spelled for the new
 // checkout; an edit there still invalidates the files that depend on it.
 func TestOracleCacheHitsAfterRelocatingCheckoutAndJars(t *testing.T) {
-	for _, useStore := range []bool{false, true} {
-		name := "legacy"
-		if useStore {
-			name = "store"
-		}
+	for name, mode := range map[string]relocationMode{
+		"legacy": {}, "store": {store: true}, "store-async-writer": {store: true, async: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(fsutil.StateDirEnv, "")
 			base := t.TempDir()
 			first := newRelocationRepo(t, filepath.Join(base, "agent-1", "repo"), filepath.Join(base, "home-1"))
 			var requests [][]string
 			useFakeAnalyzer(t, first.fakeAnalyzer(&requests))
-			cold := first.invoke(t, useStore, filepath.Join(base, "out-1.json"))
+			cold := first.invoke(t, mode, filepath.Join(base, "out-1.json"))
 			if len(requests) != 1 {
 				t.Fatalf("seed run: analyzer runs = %d, want 1", len(requests))
 			}
 			assertOracleEqual(t, "seed run", cold, first.uncached())
 			// Unchanged, in place: everything hits.
-			first.invoke(t, useStore, filepath.Join(base, "out-1b.json"))
+			first.invoke(t, mode, filepath.Join(base, "out-1b.json"))
 			if len(requests) != 1 {
 				t.Fatalf("warm run in place re-ran the analyzer: %v", requests[1:])
 			}
@@ -198,7 +212,7 @@ func TestOracleCacheHitsAfterRelocatingCheckoutAndJars(t *testing.T) {
 				t.Fatal(err)
 			}
 			useFakeAnalyzer(t, second.fakeAnalyzer(&requests))
-			warm := second.invoke(t, useStore, filepath.Join(base, "out-2.json"))
+			warm := second.invoke(t, mode, filepath.Join(base, "out-2.json"))
 			if len(requests) != 1 {
 				t.Fatalf("relocated run re-ran the analyzer for %v: the restored cache missed", requests[1:])
 			}
@@ -221,7 +235,7 @@ func TestOracleCacheHitsAfterRelocatingCheckoutAndJars(t *testing.T) {
 			if err := os.WriteFile(second.c, []byte("package demo\nfun c() = 3\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			second.invoke(t, useStore, filepath.Join(base, "out-3.json"))
+			second.invoke(t, mode, filepath.Join(base, "out-3.json"))
 			if len(requests) != 2 {
 				t.Fatalf("an edited dependency after relocation was served from the cache (runs %v)", requests)
 			}
@@ -240,7 +254,7 @@ func TestOracleCacheMissesAfterRelocatingWithChangedJar(t *testing.T) {
 	first := newRelocationRepo(t, filepath.Join(base, "agent-1", "repo"), filepath.Join(base, "home-1"))
 	var requests [][]string
 	useFakeAnalyzer(t, first.fakeAnalyzer(&requests))
-	first.invoke(t, true, filepath.Join(base, "out-1.json"))
+	first.invoke(t, relocationMode{store: true}, filepath.Join(base, "out-1.json"))
 	copyCheckout(t, first.root, filepath.Join(base, "agent-2", "repo"))
 	if err := os.MkdirAll(filepath.Join(base, "home-2", "caches"), 0o755); err != nil {
 		t.Fatal(err)
@@ -250,7 +264,7 @@ func TestOracleCacheMissesAfterRelocatingWithChangedJar(t *testing.T) {
 	}
 	second := newRelocationRepo(t, filepath.Join(base, "agent-2", "repo"), filepath.Join(base, "home-2"))
 	useFakeAnalyzer(t, second.fakeAnalyzer(&requests))
-	second.invoke(t, true, filepath.Join(base, "out-2.json"))
+	second.invoke(t, relocationMode{store: true}, filepath.Join(base, "out-2.json"))
 	if len(requests) != 2 || len(requests[1]) != 4 {
 		t.Fatalf("a different dependency jar was served from the cache (runs %v)", requests)
 	}
@@ -264,7 +278,7 @@ func TestExpandStaleOraclePathsAfterRelocation(t *testing.T) {
 	first := newRelocationRepo(t, filepath.Join(base, "agent-1", "repo"), filepath.Join(base, "home-1"))
 	var requests [][]string
 	useFakeAnalyzer(t, first.fakeAnalyzer(&requests))
-	first.invoke(t, true, filepath.Join(base, "out-1.json"))
+	first.invoke(t, relocationMode{store: true}, filepath.Join(base, "out-1.json"))
 	copyCheckout(t, first.root, filepath.Join(base, "agent-2", "repo"))
 	copyCheckout(t, first.home, filepath.Join(base, "home-2"))
 	second := newRelocationRepo(t, filepath.Join(base, "agent-2", "repo"), filepath.Join(base, "home-2"))

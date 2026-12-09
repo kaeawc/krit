@@ -661,7 +661,9 @@ These caches still hit after the checkout moves to another absolute path, or
 its jars to another `GRADLE_USER_HOME` with the same bytes:
 
 - `.krit/fir-cache/`, the FIR checker cache.
-- `.krit/cache/`, the per-file analysis cache.
+- `.krit/cache/`, the per-file analysis cache, except for files whose type-oracle facts carry a smart
+  cast that relies on another file's declaration: their key still spells that file's absolute path, so they miss
+  once after a move.
 - `.krit/parse-cache/`, the tree-sitter parse cache, which is keyed by file
   content alone.
 - The type-oracle cache (`.krit/types-cache/` and the `oracle` entries of

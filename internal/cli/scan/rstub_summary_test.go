@@ -13,6 +13,7 @@ import (
 
 	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/fsutil"
+	"github.com/kaeawc/krit/internal/gradlemodel"
 )
 
 // unbuiltAndroidModel writes a one-module Android checkout whose model lists
@@ -159,5 +160,16 @@ func TestFIRModelContextWarnsWhenAnRStubCannotBeWritten(t *testing.T) {
 	m.loadCompileContext([]string{file}, nil, nil, false, &out)
 	if strings.Contains(out.String(), "R stub") {
 		t.Fatalf("a CLI context repeated its preflight's warning:\n%s", out.String())
+	}
+}
+
+// A project's androidTest stub comes with its own: the notice counts projects, not stubs (#2131).
+func TestRStubLineCountsProjects(t *testing.T) {
+	stubs := []gradlemodel.RStub{{Project: ":app"}, {Project: ":app", SourceSet: "debugAndroidTest"}, {Project: ":lib"}}
+	if got := rStubLine(stubs); !strings.Contains(got, "for 2 projects;") {
+		t.Fatalf("rStubLine = %q", got)
+	}
+	if got := rStubLine(stubs[:2]); !strings.Contains(got, "for 1 project;") {
+		t.Fatalf("rStubLine = %q", got)
 	}
 }

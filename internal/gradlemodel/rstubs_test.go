@@ -39,9 +39,9 @@ func writeAndroidProject(t *testing.T, root, name, namespace, str, rJar string, 
 				"generatedClasspath": []string{rJar},
 				"projectDeps":        projectDeps,
 			},
+			// Built: its test R jar is on disk, so it gets no test stub (see the androidTest tests).
 			map[string]any{
 				"name": "debugAndroidTest", "kind": "androidTest", "variant": "debug",
-				"generatedClasspath": []string{rJar},
 			},
 		},
 	}
@@ -81,10 +81,13 @@ func loadStubbed(t *testing.T, dir string) (*Model, RStubNotes) {
 	return model, model.AddRStubs(dir, nil)
 }
 
+// stubsByProject maps each project to its module stub; androidTest stubs are left out.
 func stubsByProject(model *Model) map[string]RStub {
 	out := map[string]RStub{}
 	for _, stub := range model.RStubs {
-		out[stub.Project] = stub
+		if stub.SourceSet == "" {
+			out[stub.Project] = stub
+		}
 	}
 	return out
 }
@@ -666,5 +669,149 @@ func TestAddRStubsFollowsAnExportedResDirsChangeWarm(t *testing.T) {
 	warmSource, coldSource := stubSource(t, stubsByProject(warm)[":lib"]), stubSource(t, stubsByProject(cold)[":lib"])
 	if warmSource != coldSource || !strings.Contains(warmSource, "second_title") || strings.Contains(warmSource, "first_title") {
 		t.Fatalf("warm stub after the resDirs change differs from a cold one or holds the old dirs:\nwarm:\n%s\ncold:\n%s", warmSource, coldSource)
+	}
+}
+
+// androidTestRJar is where AGP writes a module's androidTest R jar.
+func androidTestRJar(root, name string) string {
+	return filepath.ToSlash(filepath.Join(root, name, "build", "intermediates", "compile_and_runtime_not_namespaced_r_class_jar", "debugAndroidTest", "processDebugAndroidTestResources", "R.jar"))
+}
+
+// withAndroidTestRJar makes the project's androidTest source set list jar, and gives it a resource of its own.
+func withAndroidTestRJar(t *testing.T, root string, project map[string]any, jar, str string) map[string]any {
+	t.Helper()
+	write(t, filepath.Join(project["dir"].(string), "src", "androidTest", "res", "values", "strings.xml"), `<resources><string name="`+str+`">x</string></resources>`)
+	project["sourceSets"].([]any)[2].(map[string]any)["generatedClasspath"] = []string{jar}
+	return project
+}
+
+func testStub(t *testing.T, model *Model, project string) RStub {
+	t.Helper()
+	for _, stub := range model.RStubs {
+		if stub.Project == project && stub.SourceSet != "" {
+			return stub
+		}
+	}
+	t.Fatalf("no androidTest stub for %s in %+v", project, model.RStubs)
+	return RStub{}
+}
+
+// An unbuilt module's androidTest set compiles against the module's stub and a test R in the test namespace,
+// AGP's default <namespace>.test, holding its own res and the module's (#2131).
+func TestAddRStubsGivesAnAndroidTestSetItsTestR(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	project := withAndroidTestRJar(t, root, writeAndroidProject(t, root, "lib", "com.example.lib", "lib_title", missingRJar(root, "lib")),
+		androidTestRJar(root, "lib"), "test_title")
+	model, notes := loadStubbed(t, writeModel(t, root, project))
+	main := stubsByProject(model)[":lib"]
+	test := testStub(t, model, ":lib")
+	if test.Namespace != "com.example.lib.test" || test.SourceSet != "debugAndroidTest" {
+		t.Fatalf("test stub = %+v, %+v", test, notes)
+	}
+	if source := stubSource(t, test); !strings.Contains(source, "test_title") || !strings.Contains(source, "lib_title") {
+		t.Fatalf("test R must hold the set's and the module's resources:\n%s", source)
+	}
+	set := setOf(t, model, ":lib", "androidTest")
+	if !slices.Contains(set.GeneratedSourceDirs, main.Dir) || !slices.Contains(set.GeneratedSourceDirs, test.Dir) {
+		t.Fatalf("androidTest roots = %v, want the module's stub %s and the test stub %s", set.GeneratedSourceDirs, main.Dir, test.Dir)
+	}
+	if slices.Contains(setOf(t, model, ":lib", "main").GeneratedSourceDirs, test.Dir) {
+		t.Fatal("the test stub must stay on the androidTest set")
+	}
+}
+
+// The model's test namespace (a testNamespace, or one a convention plugin sets) names the test R; a built
+// main R jar leaves the module without a stub while its androidTest set still gets its test R.
+func TestAddRStubsUsesTheExportedTestNamespaceBesideABuiltMain(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	mainJar := missingRJar(root, "app")
+	write(t, mainJar, "")
+	project := withAndroidTestRJar(t, root, writeAndroidProject(t, root, "app", "com.example.app", "app_title", mainJar),
+		androidTestRJar(root, "app"), "test_title")
+	project["sourceSets"].([]any)[2].(map[string]any)["namespace"] = "com.example.app.uitest"
+	model, _ := loadStubbed(t, writeModel(t, root, project))
+	if _, ok := stubsByProject(model)[":app"]; ok {
+		t.Fatal("a built main R jar must not get a stub")
+	}
+	if test := testStub(t, model, ":app"); test.Namespace != "com.example.app.uitest" {
+		t.Fatalf("test stub namespace = %q, want the exported one", test.Namespace)
+	}
+}
+
+// Only the androidTest sets a scan compiles get a test stub: a dependency's androidTest set is never compiled.
+func TestAddRStubsWritesTestStubsOnlyForCompiledAndroidTestSets(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	app := withAndroidTestRJar(t, root, writeAndroidProject(t, root, "app", "com.example.app", "app_title", missingRJar(root, "app"), "core"),
+		androidTestRJar(root, "app"), "app_test")
+	core := withAndroidTestRJar(t, root, writeAndroidProject(t, root, "core", "com.example.core", "core_title", missingRJar(root, "core")),
+		androidTestRJar(root, "core"), "core_test")
+	appTest := filepath.Join(root, "app", "src", "androidTest", "kotlin")
+	app["sourceSets"].([]any)[2].(map[string]any)["sourceDirs"] = []string{appTest}
+	write(t, filepath.Join(appTest, "AppTest.kt"), "package com.example.app\n")
+	dir := writeModel(t, root, app, core)
+	model, _, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model.AddRStubs(dir, []string{appTest})
+	for _, stub := range model.RStubs {
+		if stub.SourceSet != "" && stub.Project != ":app" {
+			t.Fatalf("test stub for %s %s, which the scan does not compile", stub.Project, stub.SourceSet)
+		}
+	}
+	testStub(t, model, ":app")
+}
+
+// Changing only an androidTest res file gives a new test stub on a warm load, the one a cold process writes.
+func TestAddRStubsFollowsAnAndroidTestResChangeWarm(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	project := withAndroidTestRJar(t, root, writeAndroidProject(t, root, "lib", "com.example.lib", "lib_title", missingRJar(root, "lib")),
+		androidTestRJar(root, "lib"), "first_test")
+	dir := writeModel(t, root, project)
+	first, _ := loadStubbed(t, dir)
+	if !strings.Contains(stubSource(t, testStub(t, first, ":lib")), "first_test") {
+		t.Fatal("first test stub lacks its resource")
+	}
+	values := filepath.Join(root, "lib", "src", "androidTest", "res", "values", "strings.xml")
+	write(t, values, `<resources><string name="second_test">x</string></resources>`)
+	future := time.Now().Add(5 * time.Second)
+	if err := os.Chtimes(values, future, future); err != nil {
+		t.Fatal(err)
+	}
+	warm, _ := loadStubbed(t, dir)
+	stubMu.Lock()
+	saved := stubMemo
+	stubMemo = map[string]stubEntry{}
+	stubMu.Unlock()
+	cold, _ := loadStubbed(t, dir)
+	stubMu.Lock()
+	stubMemo = saved
+	stubMu.Unlock()
+	warmSource, coldSource := stubSource(t, testStub(t, warm, ":lib")), stubSource(t, testStub(t, cold, ":lib"))
+	if warmSource != coldSource || !strings.Contains(warmSource, "second_test") || strings.Contains(warmSource, "first_test") {
+		t.Fatalf("warm test stub after the res change:\n%s\ncold:\n%s", warmSource, coldSource)
+	}
+}
+
+// A built test R jar holds its dependencies' R classes: the androidTest set gets no dependency stub to shadow them.
+func TestAddRStubsLeavesABuiltAndroidTestRJarAlone(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	testJar := androidTestRJar(root, "app")
+	write(t, testJar, "")
+	app := withAndroidTestRJar(t, root, writeAndroidProject(t, root, "app", "com.example.app", "app_title", missingRJar(root, "app"), "core"),
+		testJar, "app_test")
+	app["sourceSets"].([]any)[2].(map[string]any)["projectDeps"] = []string{":core"}
+	core := writeAndroidProject(t, root, "core", "com.example.core", "core_title", missingRJar(root, "core"))
+	model, _ := loadStubbed(t, writeModel(t, root, app, core))
+	set := setOf(t, model, ":app", "androidTest")
+	for _, stub := range model.RStubs {
+		if slices.Contains(set.GeneratedSourceDirs, stub.Dir) {
+			t.Fatalf("androidTest set with a built R jar got %s's stub %s", stub.Project, stub.Dir)
+		}
 	}
 }

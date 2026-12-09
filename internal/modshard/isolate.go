@@ -256,7 +256,7 @@ func isolationModel(in Input) (model *gradlemodel.Model, repoRoot, reason string
 	if err != nil || model == nil {
 		return nil, "", "Gradle model " + in.ModelDir + " not loadable"
 	}
-	reportRStubNotes(in, model.AddRStubs(in.ModelDir, in.ScanPaths))
+	reportRStubNotes(in, in.ModelDir, model.AddRStubs(in.ModelDir, in.ScanPaths))
 	alignModelPaths(model, in.ScanPaths)
 	repoRoot = oracle.FindRepoDir(in.ScanPaths)
 	if repoRoot == "" {

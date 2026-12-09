@@ -633,33 +633,33 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 	baselinePath, basePath, maxFixLevel := resolveBaselineDryRunArgs(args, paths)
 	in := pipeline.ProjectInput{
 		Args: pipeline.ProjectArgs{
-			// This scan's FIR preflight, or the client's, printed the model's warnings.
-			ModelWarningsPrinted: args.Fir,
-			Config:               cfg,
-			Paths:                paths,
-			KotlinPaths:          kotlinPaths,
-			JavaPaths:            javaPaths,
-			ActiveRules:          activeRules,
-			Format:               args.Format,
-			BaselinePath:         baselinePath,
-			DiffRef:              args.DiffRef,
-			MinConfidence:        args.MinConfidence,
-			WarningsAsErrors:     args.WarningsAsErrors,
-			IncludeGenerated:     args.IncludeGenerated,
-			GeneratedSourceDirs:  args.OracleGeneratedSourceDirs,
-			Version:              kritVersion(),
-			OracleEnabled:        !args.NoTypeOracle && (oracleDaemon != nil || args.InputTypesPath != ""),
-			NoTypeOracle:         args.NoTypeOracle,
-			NoCacheOracle:        noCacheOracle(args),
-			ShowPerf:             args.ShowPerf || args.PerfRules,
-			PerfRules:            args.PerfRules,
-			ProfileDispatch:      args.ProfileDispatch,
-			CustomRuleJars:       args.CustomRuleJars,
-			InputTypesPath:       args.InputTypesPath,
-			DryRun:               args.DryRun,
-			MaxFixLevel:          maxFixLevel,
-			BasePath:             basePath,
-			AbsolutePaths:        args.AbsolutePaths,
+			// This scan's FIR preflight, or the client's, printed these models' warnings.
+			WarnedModelDirs:     warnedModelDirs(args, paths, s.root),
+			Config:              cfg,
+			Paths:               paths,
+			KotlinPaths:         kotlinPaths,
+			JavaPaths:           javaPaths,
+			ActiveRules:         activeRules,
+			Format:              args.Format,
+			BaselinePath:        baselinePath,
+			DiffRef:             args.DiffRef,
+			MinConfidence:       args.MinConfidence,
+			WarningsAsErrors:    args.WarningsAsErrors,
+			IncludeGenerated:    args.IncludeGenerated,
+			GeneratedSourceDirs: args.OracleGeneratedSourceDirs,
+			Version:             kritVersion(),
+			OracleEnabled:       !args.NoTypeOracle && (oracleDaemon != nil || args.InputTypesPath != ""),
+			NoTypeOracle:        args.NoTypeOracle,
+			NoCacheOracle:       noCacheOracle(args),
+			ShowPerf:            args.ShowPerf || args.PerfRules,
+			PerfRules:           args.PerfRules,
+			ProfileDispatch:     args.ProfileDispatch,
+			CustomRuleJars:      args.CustomRuleJars,
+			InputTypesPath:      args.InputTypesPath,
+			DryRun:              args.DryRun,
+			MaxFixLevel:         maxFixLevel,
+			BasePath:            basePath,
+			AbsolutePaths:       args.AbsolutePaths,
 			// Wire is line-delimited; compact JSON keeps the body
 			// free of internal newlines.
 			JSONCompact: true,
@@ -1018,4 +1018,16 @@ func forwardPreflightWarnings(warnings []byte, reporter *diag.Reporter, fallback
 		return
 	}
 	_, _ = fallback.Write(warnings)
+}
+
+// warnedModelDirs are the Gradle model directories whose warnings the FIR preflight of a --fir scan
+// printed, this daemon's or the client's: those of its paths, or of the root without paths.
+func warnedModelDirs(args daemon.AnalyzeProjectArgs, paths []string, root string) []string {
+	if !args.Fir {
+		return nil
+	}
+	if len(paths) == 0 {
+		paths = []string{root}
+	}
+	return scan.FIRModelDirs(paths, args.GradleModel, args.NoGradleModel)
 }

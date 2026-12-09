@@ -70,14 +70,23 @@ func TestModelLoadReportsRStubNotes(t *testing.T) {
 		t.Fatalf("verbose = %q; want :lib's missing namespace", verbose.String())
 	}
 
-	// A --fir scan's preflight and model load printed both: with no Warnf neither is repeated.
+	// A --fir scan's preflight warned about this model: neither its warnings nor its notes are repeated.
 	warnings.Reset()
 	verbose.Reset()
-	in.Warnf = nil
+	in.WarnedModelDirs = []string{filepath.Join(root, ".krit", "gradle-model")}
 	if model, _, _ := isolationModel(in); model == nil {
 		t.Fatal("no model")
 	}
-	if strings.Contains(verbose.String(), "R stub") {
-		t.Fatalf("verbose = %q; a --fir scan's notes were repeated", verbose.String())
+	if warnings.Len() > 0 || strings.Contains(verbose.String(), "R stub") {
+		t.Fatalf("warnings = %q, verbose = %q; the preflight's model was reported again", warnings.String(), verbose.String())
+	}
+
+	// The preflight read another model (an explicit --gradle-model), or none: this one still warns.
+	in.WarnedModelDirs = []string{filepath.Join(t.TempDir(), "other", ".krit", "gradle-model")}
+	if model, _, _ := isolationModel(in); model == nil {
+		t.Fatal("no model")
+	}
+	if !strings.Contains(warnings.String(), "R stub") {
+		t.Fatalf("warnings = %q; a model the preflight did not read must warn", warnings.String())
 	}
 }

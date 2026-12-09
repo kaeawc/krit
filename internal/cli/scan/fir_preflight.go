@@ -42,6 +42,13 @@ func PreflightFIR(ctx context.Context, paths []string, cfg *config.Config, expli
 	return model, nil
 }
 
+// FIRModelDirs is the Gradle model directories a FIR preflight of paths reads, and warns about, each
+// once. A scan whose preflight passed passes them on, so a module-shard run that loads one of them does
+// not warn about it again (#2131).
+func FIRModelDirs(paths []string, explicitModel string, noModel bool) []string {
+	return firModelDirs(paths, explicitModel, noModel)
+}
+
 // firModelDirs is the Gradle model directories of a FIR scan of paths, each once: the files of one
 // module share theirs.
 func firModelDirs(paths []string, explicitModel string, noModel bool) []string {

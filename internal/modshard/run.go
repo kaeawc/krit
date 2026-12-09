@@ -77,8 +77,10 @@ type Input struct {
 	// Logf receives verbose progress lines; may be nil.
 	Logf func(format string, args ...any)
 	// Warnf, when set, receives the warnings of loading the model, such as an R stub that could not
-	// be written (#2131). A --fir scan leaves it nil: its preflight already printed them.
-	Warnf func(format string, args ...any)
+	// be written (#2131), unless the model is in WarnedModelDirs, whose warnings a --fir scan's
+	// preflight already printed.
+	Warnf           func(format string, args ...any)
+	WarnedModelDirs []string
 }
 
 // Result reports what a run did.
@@ -349,16 +351,16 @@ func loadModel(in Input) (model *gradlemodel.Model, repoRoot, reason string) {
 	if err != nil || model == nil {
 		return nil, "", "Gradle model not loadable"
 	}
-	reportRStubNotes(in, model.AddRStubs(dir, scanPaths))
+	reportRStubNotes(in, dir, model.AddRStubs(dir, scanPaths))
 	alignModelPaths(model, scanPaths)
 	return model, filepath.Dir(filepath.Dir(dir)), "" // <repo>/.krit/gradle-model
 }
 
-// reportRStubNotes passes what synthesizing the model's R stubs had to say on, when no FIR preflight
-// printed it (in.Warnf is set): warnings to in.Warnf, verbose notes (a project with no stub, and why)
-// to in.Logf, as a --fir scan prints them (#2131).
-func reportRStubNotes(in Input, notes gradlemodel.RStubNotes) {
-	if in.Warnf == nil {
+// reportRStubNotes passes what synthesizing the R stubs of the model in modelDir had to say on, unless
+// a FIR preflight printed it (in.WarnedModelDirs): warnings to in.Warnf, verbose notes (a project with
+// no stub, and why) to in.Logf, as a --fir scan prints them (#2131).
+func reportRStubNotes(in Input, modelDir string, notes gradlemodel.RStubNotes) {
+	if in.Warnf == nil || slices.ContainsFunc(in.WarnedModelDirs, func(dir string) bool { return sameDir(dir, modelDir) }) {
 		return
 	}
 	for _, warning := range notes.Warnings {
@@ -369,6 +371,13 @@ func reportRStubNotes(in Input, notes gradlemodel.RStubNotes) {
 			in.Logf("verbose: gradle model: %s\n", note)
 		}
 	}
+}
+
+// sameDir reports whether a and b name one directory, spelled alike once absolute and clean.
+func sameDir(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && filepath.Clean(absA) == filepath.Clean(absB)
 }
 
 // keyUnits computes each unit's cache key and splits off the units whose facts are not cached.

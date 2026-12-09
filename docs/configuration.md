@@ -222,7 +222,9 @@ directories, under `$KRIT_HOME/rstubs`, and says so once. A module whose
 sets, say) gets no stub, and `-v` names it. A stub that cannot be written (no
 usable `KRIT_HOME`) is a warning. The CLI's FIR preflight prints it once per
 scan. The LSP writes it to its log once per session. A module-shard run
-(`KRIT_MODULE_SHARDS`) of a scan without `--fir` prints it too.
+(`KRIT_MODULE_SHARDS`) prints it for a model that preflight did not read: any
+model on a scan without `--fir`, or the discovered one when `--gradle-model`
+named another.
 For an explicit model location use `--gradle-model DIR`. An empty exported
 classpath is valid.
 

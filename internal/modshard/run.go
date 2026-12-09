@@ -390,7 +390,10 @@ func fileExists(path string) bool {
 const noCheckSuffix = ".nocheck.json"
 
 // requiredFiles is the caller's file list narrowed to absolute paths under the scan paths: the list
-// also holds dependency sources compiled as context, which are not this run's to cover.
+// also holds dependency sources compiled as context, which are not this run's to cover. A Groups run
+// also requires the files its check requests: the merged session it replaces compiles those as
+// sources too, so a requested file outside every source directory (a license template under the
+// root project) gets a residual unit instead of being reported as not checked (#2307).
 func requiredFiles(in Input) map[string]bool {
 	roots := make([]string, 0, len(in.ScanPaths))
 	for _, sp := range in.ScanPaths {
@@ -398,8 +401,12 @@ func requiredFiles(in Input) map[string]bool {
 			roots = append(roots, abs)
 		}
 	}
+	candidates := in.Required
+	if c := parseCheckContext(in.CheckRequest); in.Groups && c != nil {
+		candidates = slices.Concat(candidates, slices.Sorted(maps.Keys(c.files)))
+	}
 	required := map[string]bool{}
-	for _, f := range in.Required {
+	for _, f := range candidates {
 		abs, err := filepath.Abs(f)
 		if err != nil {
 			continue

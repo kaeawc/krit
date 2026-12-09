@@ -203,9 +203,11 @@ compiles, and the FIR check rides on the cached units again. When the cached
 default-flow `--fir` run, say), the mode does not run and the pass takes its
 verdicts from the FIR cache; when the FIR cache misses, the mode runs over its
 cached units instead of the merged FIR compile. Files the model's source sets
-do not own (a source root it does not export, or a directory outside every
-Gradle project) compile in residual units with the merged session's settings
-and the request's classpath, as the whole-repository compile covers them; one
+do not own (a source root it does not export, a directory outside every
+Gradle project, or a checked file outside every source directory, such as a
+`spotless/` license template) compile in residual units with the merged
+session's settings and the request's classpath, as the whole-repository compile
+covers them; one
 under a project also sees that project's module sources. Each such file is in
 the unit of its deepest source root only.
 

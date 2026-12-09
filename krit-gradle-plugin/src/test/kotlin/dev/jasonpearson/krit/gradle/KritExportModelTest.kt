@@ -250,7 +250,8 @@ class KritExportModelTest {
     fun `stamping needs krit 0_6_0 or a source build`() {
         for ((version, supported) in listOf(
             "0.5.0" to false, "0.5.9" to false, "v0.5.1" to false, "0.6.0" to true,
-            "0.6.0-nightly.20261209" to true, "1.0.0" to true, "dev" to true, "" to true,
+            "0.6.0-nightly.20261209" to true, "0.6.0-nightly.20261126" to true, "0.6.0-nightly.20261125" to false,
+            "1.0.0" to true, "dev" to true, "" to true,
         )) {
             assertEquals(supported, KritBuildProjects.supportsModelStamp(version), version)
         }

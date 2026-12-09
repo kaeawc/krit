@@ -108,7 +108,7 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
                 // with a misleading error (#2350).
                 kritVersion(binary)?.takeIf { !supportsModelStamp(it) }?.let { version ->
                     return@runCatching "krit $version at $binary has no `gradle-model key` command; it needs krit " +
-                        "$FIRST_STAMPING_VERSION or newer (set krit.advanced.binary or the krit version)"
+                        "$FIRST_STAMPING_VERSION or newer (set advanced.binary or advanced.toolVersion)"
                 }
                 val builder = ProcessBuilder(binary, "gradle-model", "key", "--write", "--root", root)
                     .directory(File(root))
@@ -140,7 +140,7 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
         val process = ProcessBuilder(binary, "--version").redirectErrorStream(true).start()
         process.outputStream.close()
         if (!process.waitFor(VERSION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
+            process.destroyForcibly().waitFor(VERSION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             return null
         }
         val line = process.inputStream.bufferedReader().readLine().orEmpty().trim()
@@ -166,20 +166,26 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
         /** The first krit release with `krit gradle-model key` (#1663, #2277). */
         const val FIRST_STAMPING_VERSION = "0.6.0"
 
+        /** The first 0.6.0 nightly with the command: earlier ones were built before it landed. */
+        private const val FIRST_STAMPING_NIGHTLY = "20261126"
+
         /**
-         * Whether a krit reporting [version] has `gradle-model key`: a release or prerelease of [FIRST_STAMPING_VERSION]
-         * or later, or a version that is not a release number (`dev`, a source build), which is taken to be current.
+         * Whether a krit reporting [version] has `gradle-model key`: [FIRST_STAMPING_VERSION] or later, a 0.6.0 nightly
+         * from [FIRST_STAMPING_NIGHTLY] on, or a version that is not a release number (`dev`, a source build), which is
+         * taken to be current.
          */
         fun supportsModelStamp(version: String): Boolean {
-            val numbers = RELEASE_VERSION.find(version)?.groupValues?.drop(1)?.map(String::toInt) ?: return true
+            val match = RELEASE_VERSION.find(version) ?: return true
+            val numbers = match.groupValues.drop(1).take(3).map(String::toInt)
             val first = FIRST_STAMPING_VERSION.split('.').map(String::toInt)
             for (i in 0..2) {
                 if (numbers[i] != first[i]) return numbers[i] > first[i]
             }
-            return true
+            val nightly = match.groupValues[4]
+            return nightly.isEmpty() || nightly >= FIRST_STAMPING_NIGHTLY
         }
 
-        private val RELEASE_VERSION = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)")
+        private val RELEASE_VERSION = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-nightly\\.(\\d{8}))?")
 
         /** One service per build root, so an included build never reads the set of another build. */
         fun serviceName(rootPath: String): String = "kritBuildProjects-" + sha256(rootPath).take(12)

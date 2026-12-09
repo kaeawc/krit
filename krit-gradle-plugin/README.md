@@ -184,7 +184,7 @@ when not configured (krit computes the effective values; see
 [Kotlin compiler settings](../docs/kotlin-compiler-settings.md)).
 An Android component also lists `namespace` and `resDirs` when AGP's Variant API reports them: the namespace as
 AGP resolved it (one a convention plugin sets included; the test namespace for androidTest) and the res
-directories of exactly its source sets, generated ones included. krit's R classes for an unbuilt checkout use
+directories of exactly its source sets (AGP's static ones). krit's R classes for an unbuilt checkout use
 them instead of reading the build script and guessing source sets from the variant name.
 `sourceDirs` excludes paths beneath the project's build directory; those registered
 paths appear in `generatedSourceDirs` even before files exist. Each file also records

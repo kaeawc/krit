@@ -31,7 +31,10 @@ internal class AndroidVariantSources(private val project: Project) {
     private val roots = linkedMapOf<String, MutableList<Provider<out Collection<Directory>>>>()
     /** Each component's `namespace`, the final value a convention plugin or `afterEvaluate` set (#2131). */
     private val namespaces = linkedMapOf<String, Provider<*>>()
-    /** Each component's `sources.res.all`: the res directories of exactly its source sets (#2131). */
+    /**
+     * Each component's `sources.res` directories: `static` (its source sets' own, AGP 8.x+), else `all`, which also
+     * holds generated ones (#2131).
+     */
     private val resRoots = linkedMapOf<String, Provider<*>>()
     private var registered = false
 
@@ -72,7 +75,11 @@ internal class AndroidVariantSources(private val project: Project) {
             val sources = runCatching { reflectCall(component, "getSources") }.getOrNull() ?: return@forEach
             // Sources.res is null for a component with no Android resources (a host test without them).
             val res = runCatching { sources.javaClass.getMethod("getRes").invoke(sources) }.getOrNull()
-            (res?.let { runCatching { reflectCall(it, "getAll") }.getOrNull() } as? Provider<*>)?.let { resRoots[name] = it }
+            // `static` first: `all` maps generated roots from their tasks' outputs, which a plugin such as
+            // google-services may make unreadable before the task runs, and an unbuilt checkout has none.
+            (res?.let { layered ->
+                listOf("getStatic", "getAll").firstNotNullOfOrNull { getter -> runCatching { reflectCall(layered, getter) }.getOrNull() }
+            } as? Provider<*>)?.let { resRoots[name] = it }
             listOf("getJava", "getKotlin").forEach { language ->
                 // Sources.java / Sources.kotlin are null when the component has no such sources.
                 val directories = runCatching { sources.javaClass.getMethod(language).invoke(sources) }.getOrNull()
@@ -117,15 +124,24 @@ internal class AndroidVariantSources(private val project: Project) {
     }
 
     /**
-     * The component's res directories, every source set's (main, flavors, build type, variant) and the generated
-     * ones, in AGP's order; none when unknown. Locations only: a root that cannot be read before its task runs is
-     * left out.
+     * The component's res directories, every source set's (main, flavors, build type, variant), in AGP's order;
+     * none when unknown, and krit then derives them from the variant name. Locations only.
      */
-    fun resPaths(component: String): Provider<List<String>> = project.provider {
-        val all = resRoots[component]?.let { runCatching { it.orNull }.getOrNull() } as? Collection<*>
-        all.orEmpty().flatMap { layer -> (layer as? Collection<*>).orEmpty() }
-            .mapNotNull { (it as? Directory)?.let { dir -> modelPath(dir.asFile) } }
-            .distinct()
+    fun resPaths(component: String): Provider<List<String>> {
+        val projectPath = project.path
+        return project.provider {
+            val layers = resRoots[component]?.let { provider ->
+                runCatching { provider.orNull }.getOrElse { error ->
+                    Logging.getLogger(AndroidVariantSources::class.java).info(
+                        "krit: the res directories of $projectPath $component are unknown until a task runs; " +
+                            "krit derives them from the variant name (${error.message?.lineSequence()?.firstOrNull()})")
+                    null
+                }
+            } as? Collection<*>
+            layers.orEmpty().flatMap { layer -> (layer as? Collection<*>).orEmpty() }
+                .mapNotNull { (it as? Directory)?.let { dir -> modelPath(dir.asFile) } }
+                .distinct()
+        }
     }
 
     /** The same roots as a file collection that carries their producer tasks as build dependencies. */

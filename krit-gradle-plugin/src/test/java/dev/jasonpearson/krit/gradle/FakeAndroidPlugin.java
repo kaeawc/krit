@@ -249,10 +249,17 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         public Directories(Provider<List<Directory>> all) { this.all = all; }
         public Provider<List<Directory>> getAll() { return all; }
     }
-    /** Mirrors SourceDirectories.Layered: getAll() is each source set's directories, lowest priority first. */
+    /**
+     * Mirrors SourceDirectories.Layered: getStatic() is each source set's directories, lowest priority first;
+     * getAll() adds the generated ones.
+     */
     public static class Layered {
+        private final Provider<List<Collection<Directory>>> staticDirs;
         private final Provider<List<Collection<Directory>>> all;
-        public Layered(Provider<List<Collection<Directory>>> all) { this.all = all; }
+        public Layered(Provider<List<Collection<Directory>>> staticDirs, Provider<List<Collection<Directory>>> all) {
+            this.staticDirs = staticDirs; this.all = all;
+        }
+        public Provider<List<Collection<Directory>>> getStatic() { return staticDirs; }
         public Provider<List<Collection<Directory>>> getAll() { return all; }
     }
     /** Mirrors com.android.build.api.variant.Sources (java, kotlin and res are nullable). */
@@ -426,19 +433,24 @@ public class FakeAndroidPlugin implements Plugin<Project> {
             // resolved, as AGP's provider is, so a value set after the callback still counts.
             // Like AGP's providers, these capture values and directories, never the Project (configuration cache).
             String value = project.findProperty("fakeNamespace").toString();
-            Provider<String> namespace = project.provider(() -> value);
+            Property<String> namespace = project.getObjects().property(String.class);
             Directory projectDir = project.getLayout().getProjectDirectory();
-            Directory generatedRes = project.getLayout().getBuildDirectory().dir("generated/res/resValues/debug").get();
             Provider<List<Collection<Directory>>> mainRes = project.provider(() -> List.of(
-                    List.of(projectDir.dir("src/main/res")),
-                    List.of(projectDir.dir("src/debug/res"), generatedRes)));
+                    List.of(projectDir.dir("src/main/res")), List.of(projectDir.dir("src/debug/res"))));
+            // A generated root mapped from a task's output, as google-services registers one: reading `all` before
+            // the task runs fails, so only `static` is readable at export time.
+            Provider<List<Collection<Directory>>> unreadable = project.provider(() -> {
+                throw new IllegalStateException("Querying the mapped value of task ':generateDebugGoogleServicesRes' before it has completed");
+            });
             Provider<List<Collection<Directory>>> testRes = project.provider(() -> List.of(
                     List.of(projectDir.dir("src/androidTest/res"))));
             Component unitTest = new Component("debugUnitTest", new VariantSources(null, null), null, null, namespace);
-            Component androidTest = new Component("debugAndroidTest", new VariantSources(null, null, new Layered(testRes)),
+            Component androidTest = new Component("debugAndroidTest", new VariantSources(null, null, new Layered(testRes, testRes)),
                     null, null, namespace.map(ns -> ns + ".test"));
             ((Components) components).runVariantActions(new Component("debug",
-                    new VariantSources(null, null, new Layered(mainRes)), unitTest, androidTest, namespace));
+                    new VariantSources(null, null, new Layered(mainRes, unreadable)), unitTest, androidTest, namespace));
+            // Set after the callback, as a convention plugin's afterEvaluate would: the export reads the final value.
+            namespace.set(value);
         }
     }
 }

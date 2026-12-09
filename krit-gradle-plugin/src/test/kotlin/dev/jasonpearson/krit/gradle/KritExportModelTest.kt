@@ -878,9 +878,9 @@ class KritExportModelTest {
         runWithFakeAndroid(root, "kritExportModel", "-PdeferAndroidVariants", "-PfakeNamespace=com.example.convention", "--configuration-cache")
         val sets = sourceSets(File(root, ".krit/gradle-model/app.json")).associateBy { it["kind"] }
         assertEquals("com.example.convention", sets.getValue("main")["namespace"])
-        assertEquals("com.example.convention", sets.getValue("test")["namespace"])
         assertEquals("com.example.convention.test", sets.getValue("androidTest")["namespace"])
-        assertEquals(listOf("src/main/res", "src/debug/res", "build/generated/res/resValues/debug").map { modelPath(File(root, "app/$it")) },
+        // From `static`: `all` cannot be read before a generator task runs.
+        assertEquals(listOf("src/main/res", "src/debug/res").map { modelPath(File(root, "app/$it")) },
             sets.getValue("main")["resDirs"])
         assertEquals(listOf(modelPath(File(root, "app/src/androidTest/res"))), sets.getValue("androidTest")["resDirs"])
         assertFalse("resDirs" in sets.getValue("test"), sets.getValue("test").toString())

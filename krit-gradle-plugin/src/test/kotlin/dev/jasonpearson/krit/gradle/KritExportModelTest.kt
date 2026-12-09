@@ -251,7 +251,8 @@ class KritExportModelTest {
         for ((version, supported) in listOf(
             "0.5.0" to false, "0.5.9" to false, "v0.5.1" to false, "0.6.0" to true,
             "0.6.0-nightly.20261209" to true, "0.6.0-nightly.20261126" to true, "0.6.0-nightly.20261125" to false,
-            "1.0.0" to true, "dev" to true, "" to true,
+            "1.0.0" to true, "dev" to true, "" to true, "abc1234" to true,
+            "v0.5.0-12-gabc1234" to true, "v0.5.1-3-gabc1234-dirty" to true, "v0.5.0-dirty" to true,
         )) {
             assertEquals(supported, KritBuildProjects.supportsModelStamp(version), version)
         }

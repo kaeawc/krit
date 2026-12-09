@@ -171,8 +171,8 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
 
         /**
          * Whether a krit reporting [version] has `gradle-model key`: [FIRST_STAMPING_VERSION] or later, a 0.6.0 nightly
-         * from [FIRST_STAMPING_NIGHTLY] on, or a version that is not a release number (`dev`, a source build), which is
-         * taken to be current.
+         * from [FIRST_STAMPING_NIGHTLY] on, or a version that is not exactly a release number (`dev`, a bare hash, or a
+         * `git describe` source build such as `v0.5.0-12-gabc1234`), which is taken to be current.
          */
         fun supportsModelStamp(version: String): Boolean {
             val match = RELEASE_VERSION.find(version) ?: return true
@@ -185,7 +185,7 @@ abstract class KritBuildProjects : BuildService<KritBuildProjects.Params>, Opera
             return nightly.isEmpty() || nightly >= FIRST_STAMPING_NIGHTLY
         }
 
-        private val RELEASE_VERSION = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-nightly\\.(\\d{8}))?")
+        private val RELEASE_VERSION = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-nightly\\.(\\d{8}))?$")
 
         /** One service per build root, so an included build never reads the set of another build. */
         fun serviceName(rootPath: String): String = "kritBuildProjects-" + sha256(rootPath).take(12)

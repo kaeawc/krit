@@ -330,11 +330,13 @@ func loadScanGradleContext(ctx context.Context, f *scanFlags) error {
 		}
 		f.projectOutputs = outputs
 	}
+	// No paths scan the working directory; every model read below takes the same paths, so the
+	// classpath, Kotlin settings and JVM target come from one set of source sets (#2313).
+	paths := flag.Args()
+	if len(paths) == 0 {
+		paths = []string{"."}
+	}
 	if shouldPreflightFIR(f) {
-		paths := flag.Args()
-		if len(paths) == 0 {
-			paths = []string{"."}
-		}
 		cfg := loadScanConfig(f)
 		model, err := PreflightFIR(ctx, paths, cfg, *f.GradleModel, *f.NoGradleModel, os.Stderr)
 		if err != nil {
@@ -347,7 +349,7 @@ func loadScanGradleContext(ctx context.Context, f *scanFlags) error {
 			f.firPreflightPassed = true
 		}
 	} else if !*f.Init && !*f.Version && *f.Completions == "" {
-		model, err := loadGradleClasspath(flag.Args(), *f.GradleModel, *f.NoGradleModel, *f.Verbose, os.Stderr)
+		model, err := loadGradleClasspath(paths, *f.GradleModel, *f.NoGradleModel, *f.Verbose, os.Stderr)
 		if err != nil {
 			return err
 		}
@@ -357,7 +359,9 @@ func loadScanGradleContext(ctx context.Context, f *scanFlags) error {
 		m := f.firModelContext()
 		// R stubs serve FIR only; a Go-only scan never stats res/ trees for them (#2131).
 		m.RStubs = f.firPreflightPassed
-		m.loadCompileContext(flag.Args(), *f.GeneratedSrcjars, quietScanConfig(f), *f.Verbose, os.Stderr)
+		// The scanned source sets' Kotlin settings and JVM target, as the LSP takes an open file's (#2313).
+		m.settingsScope = ownSetsScope(paths)
+		m.loadCompileContext(paths, *f.GeneratedSrcjars, quietScanConfig(f), *f.Verbose, os.Stderr)
 		f.modelClasspath, f.modelSourceDirs, f.modelGeneratedSourceDirs = m.Classpath, m.SourceDirs, m.GeneratedSourceDirs
 		f.modelJvmTarget, f.modelKotlin = m.JvmTarget, m.Kotlin
 	}
@@ -382,7 +386,11 @@ func (f *scanFlags) firModelContext() FIRModelContext {
 // the Go-only scan still sees the project classpath when one exists.
 func loadFallbackGradleClasspath(f *scanFlags) {
 	// An unreadable model is not fatal here; the scan is already degraded.
-	if model, err := loadGradleClasspath(flag.Args(), *f.GradleModel, *f.NoGradleModel, *f.Verbose, os.Stderr); err == nil {
+	paths := flag.Args()
+	if len(paths) == 0 {
+		paths = []string{"."}
+	}
+	if model, err := loadGradleClasspath(paths, *f.GradleModel, *f.NoGradleModel, *f.Verbose, os.Stderr); err == nil {
 		f.modelClasspath = model
 	}
 }

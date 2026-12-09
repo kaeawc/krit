@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -271,5 +272,39 @@ func TestSourceSetsAtKeepsOnlyTheMatchedSourceSets(t *testing.T) {
 	}
 	if got := model.SourceSetsAt([]string{filepath.Join(root, "scripts", "Loose.kt")}); got != nil {
 		t.Fatalf("SourceSetsAt of a file in no source set = %v, want nil", got.SourceSetIDs())
+	}
+}
+
+// Bazel targets list their own files and may share a directory (#1775): a file selects only the target that
+// lists it, a subdirectory the targets with a file there, and the shared directory itself every target (#2313).
+func TestSourceSetsAtMatchesListedFilesInASharedDirectory(t *testing.T) {
+	root := t.TempDir()
+	pkg := filepath.Join(root, "pkg")
+	a, b, sub := filepath.Join(pkg, "A.kt"), filepath.Join(pkg, "B.kt"), filepath.Join(pkg, "sub", "C.kt")
+	for _, f := range []string{a, b, sub} {
+		write(t, f, "package p\n")
+	}
+	target := func(name, jvm string, files ...string) Project {
+		return Project{Path: "//pkg:" + name, Dir: pkg, SourceSets: []SourceSet{{
+			Name: name, Kind: "main", Platform: "jvm", SourceDirs: []string{pkg}, SourceFiles: files, JvmTarget: jvm,
+		}}}
+	}
+	model := &Model{Projects: []Project{target("a", "11", a), target("b", "21", b, sub)}}
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{a, []string{"//pkg:a:a"}},
+		{b, []string{"//pkg:b:b"}},
+		{filepath.Join(pkg, "sub"), []string{"//pkg:b:b"}},
+		{pkg, []string{"//pkg:a:a", "//pkg:b:b"}},
+		{root, []string{"//pkg:a:a", "//pkg:b:b"}},
+	} {
+		if got := model.SourceSetsAt([]string{tc.path}).SourceSetIDs(); !slices.Equal(got, tc.want) {
+			t.Errorf("SourceSetsAt(%s) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+	if got := model.SourceSetsAt([]string{a}).MaxJvmTarget(); got != "11" {
+		t.Errorf("JVM target of A.kt's target = %q, want 11", got)
 	}
 }

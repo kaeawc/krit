@@ -1,7 +1,9 @@
 package scan
 
 import (
+	"context"
 	"encoding/json"
+	"flag"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,8 +13,8 @@ import (
 	"github.com/kaeawc/krit/internal/config"
 )
 
-// scopeFixture is two modules, alpha and beta, each with its own jar and
-// opt-in, in a Gradle or Bazel model.
+// scopeFixture is two modules, alpha and beta, each with its own jar, opt-in
+// and JVM target (11 and 21), in a Gradle or Bazel model.
 type scopeFixture struct {
 	root, alphaFile, betaFile, looseFile, alphaJar, betaJar string
 }
@@ -45,7 +47,7 @@ func writeScopeFixture(t *testing.T, modelName string, alphaDependsOnBeta bool) 
 	} {
 		writeScopeFile(t, path, body)
 	}
-	set := func(project, file, jar, optIn string, deps []string) map[string]any {
+	set := func(project, file, jar, optIn, jvmTarget string, deps []string) map[string]any {
 		name := "main"
 		if modelName == "bazel-model" {
 			name = project
@@ -53,7 +55,7 @@ func writeScopeFixture(t *testing.T, modelName string, alphaDependsOnBeta bool) 
 		s := map[string]any{
 			"name": name, "kind": "main", "platform": "jvm",
 			"sourceDirs": []string{filepath.Dir(file)}, "classpath": []string{jar},
-			"projectDeps": deps, "kotlin": map[string]any{"optIn": []string{optIn}},
+			"projectDeps": deps, "kotlin": map[string]any{"optIn": []string{optIn}}, "jvmTarget": jvmTarget,
 		}
 		if modelName == "bazel-model" {
 			s["sourceFiles"] = []string{file}
@@ -69,8 +71,8 @@ func writeScopeFixture(t *testing.T, modelName string, alphaDependsOnBeta bool) 
 		alphaDeps = []string{betaPath}
 	}
 	model, err := json.Marshal(map[string]any{"schema": 2, "projects": []map[string]any{
-		{"path": alphaPath, "dir": filepath.Join(root, "alpha"), "sourceSets": []map[string]any{set("alpha", fx.alphaFile, fx.alphaJar, "alpha.Opt", alphaDeps)}},
-		{"path": betaPath, "dir": filepath.Join(root, "beta"), "sourceSets": []map[string]any{set("beta", fx.betaFile, fx.betaJar, "beta.Opt", nil)}},
+		{"path": alphaPath, "dir": filepath.Join(root, "alpha"), "sourceSets": []map[string]any{set("alpha", fx.alphaFile, fx.alphaJar, "alpha.Opt", "11", alphaDeps)}},
+		{"path": betaPath, "dir": filepath.Join(root, "beta"), "sourceSets": []map[string]any{set("beta", fx.betaFile, fx.betaJar, "beta.Opt", "21", nil)}},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -97,19 +99,24 @@ func TestLoadFIRModelContextUsesTheFileSourceSet(t *testing.T) {
 		t.Run(modelName, func(t *testing.T) {
 			fx := writeScopeFixture(t, modelName, false)
 			for _, tc := range []struct {
-				file, want, notWant, optIn, notOptIn string
+				file, want, notWant, optIn, notOptIn, jvmTarget string
 			}{
-				{fx.alphaFile, fx.alphaJar, fx.betaJar, "alpha.Opt", "beta.Opt"},
-				{fx.betaFile, fx.betaJar, fx.alphaJar, "beta.Opt", "alpha.Opt"},
+				{fx.alphaFile, fx.alphaJar, fx.betaJar, "alpha.Opt", "beta.Opt", "11"},
+				{fx.betaFile, fx.betaJar, fx.alphaJar, "beta.Opt", "alpha.Opt", "21"},
+				// A file in no source set keeps the whole model's highest target.
+				{fx.looseFile, fx.alphaJar, "", "alpha.Opt", "", "21"},
 			} {
 				m, err := LoadFIRModelContext([]string{tc.file}, config.NewConfig(), false, io.Discard)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !slices.Contains(m.Classpath, tc.want) || slices.Contains(m.Classpath, tc.notWant) {
+				if m.JvmTarget != tc.jvmTarget {
+					t.Errorf("%s: JVM target = %q, want its source set's %q", filepath.Base(tc.file), m.JvmTarget, tc.jvmTarget)
+				}
+				if !slices.Contains(m.Classpath, tc.want) || (tc.notWant != "" && slices.Contains(m.Classpath, tc.notWant)) {
 					t.Errorf("%s: classpath = %v, want %s and not %s", filepath.Base(tc.file), m.Classpath, tc.want, tc.notWant)
 				}
-				if !slices.Contains(m.Kotlin.OptIns, tc.optIn) || slices.Contains(m.Kotlin.OptIns, tc.notOptIn) {
+				if !slices.Contains(m.Kotlin.OptIns, tc.optIn) || (tc.notOptIn != "" && slices.Contains(m.Kotlin.OptIns, tc.notOptIn)) {
 					t.Errorf("%s: opt-ins = %v, want %s and not %s", filepath.Base(tc.file), m.Kotlin.OptIns, tc.optIn, tc.notOptIn)
 				}
 			}
@@ -144,5 +151,26 @@ func TestLoadFIRModelContextKeepsWorkspaceAndDependencyClasspath(t *testing.T) {
 	}
 	if slices.Contains(beta.Classpath, fx.alphaJar) {
 		t.Errorf("beta does not depend on alpha: classpath = %v", beta.Classpath)
+	}
+}
+
+// A scan with no paths scans the working directory: run from a module, its classpath, Kotlin settings and
+// JVM target all come from that module's source sets, as `krit .` there gives (#2313).
+func TestScanWithNoPathsTakesOneContext(t *testing.T) {
+	fx := writeScopeFixture(t, "gradle-model", false)
+	t.Chdir(filepath.Join(fx.root, "alpha"))
+	saved := flag.CommandLine
+	t.Cleanup(func() { flag.CommandLine = saved })
+	flag.CommandLine = flag.NewFlagSet("krit", flag.ContinueOnError)
+	f := registerScanFlags(flag.CommandLine)
+	if err := flag.CommandLine.Parse([]string{"--no-fir"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadScanGradleContext(context.Background(), f); err != nil {
+		t.Fatal(err)
+	}
+	if f.modelJvmTarget != "11" || !slices.Contains(f.modelClasspath, fx.alphaJar) || slices.Contains(f.modelClasspath, fx.betaJar) ||
+		slices.Contains(f.modelKotlin.OptIns, "beta.Opt") {
+		t.Fatalf("target %q, classpath %v, opt-ins %v; want alpha's alone", f.modelJvmTarget, f.modelClasspath, f.modelKotlin.OptIns)
 	}
 }

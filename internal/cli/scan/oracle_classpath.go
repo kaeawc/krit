@@ -66,10 +66,32 @@ func dedupePreservingOrder(in []string) []string {
 	return out
 }
 
-// loadGradleClasspath loads an explicit or discovered model. An explicit
-// directory failure is fatal; discovery remains best effort.
+// loadGradleClasspath loads an explicit or discovered model's classpath for a
+// scan of paths: that of the source sets paths overlap and their dependency
+// context, the whole model's when paths overlap none (compileScope). An
+// explicit directory failure is fatal; discovery remains best effort.
 func loadGradleClasspath(paths []string, explicit string, disabled, verbose bool, out io.Writer) ([]string, error) {
-	return loadGradleClasspathScoped(paths, explicit, disabled, verbose, out, nil)
+	return loadGradleClasspathScoped(paths, explicit, disabled, verbose, out, compileScope(paths))
+}
+
+// compileScope is the part of a model a compile of paths uses: the source sets
+// paths overlap, with their dependency context, or the whole model when paths
+// overlap none. A scan of a module, a source root or a file then compiles
+// against what that module compiles against, in the CLI and the LSP alike
+// (#2313); a scan of the repository root keeps the whole model.
+func compileScope(paths []string) modelScope {
+	return func(model *gradlemodel.Model) *gradlemodel.Model { return model.CompileContext(paths) }
+}
+
+// ownSetsScope is the source sets paths overlap, whose Kotlin settings and JVM
+// target a compile of paths uses, or the whole model when paths overlap none.
+func ownSetsScope(paths []string) modelScope {
+	return func(model *gradlemodel.Model) *gradlemodel.Model {
+		if own := model.SourceSetsAt(paths); own != nil {
+			return own
+		}
+		return model
+	}
 }
 
 // modelScope narrows a loaded model to the part one compile uses; nil keeps
@@ -141,13 +163,15 @@ func loadGradleCompileContext(paths []string, explicit string, disabled bool, ve
 // loadGradleCompileContextBuilt is loadGradleCompileContext where the projects in built
 // supply compiled outputs (--gradle-project-outputs), so their sources are not context.
 func loadGradleCompileContextBuilt(paths []string, explicit string, disabled bool, built map[string]bool, verboseOut ...io.Writer) (dirs, generated []string, target string) {
-	return loadGradleCompileContextStubbed(paths, explicit, disabled, built, false, nil, verboseOut...)
+	return loadGradleCompileContextStubbed(paths, explicit, disabled, built, false, nil, nil, verboseOut...)
 }
 
 // loadGradleCompileContextStubbed is loadGradleCompileContextBuilt that, when rStubs is set,
 // synthesizes R classes for projects whose R jar is missing (gradlemodel.AddRStubs). Only a FIR
-// scan sets it: synthesis stats res/ trees and writes under krit's home.
-func loadGradleCompileContextStubbed(paths []string, explicit string, disabled bool, built map[string]bool, rStubs bool, warnOut io.Writer, verboseOut ...io.Writer) (dirs, generated []string, target string) {
+// scan sets it: synthesis stats res/ trees and writes under krit's home. The JVM target is the
+// highest of the source sets targetScope keeps (the open file's, in the LSP; #2313), or of the
+// whole model when it keeps none with a target.
+func loadGradleCompileContextStubbed(paths []string, explicit string, disabled bool, built map[string]bool, rStubs bool, warnOut io.Writer, targetScope modelScope, verboseOut ...io.Writer) (dirs, generated []string, target string) {
 	if disabled && explicit == "" {
 		return nil, nil, ""
 	}
@@ -188,7 +212,11 @@ func loadGradleCompileContextStubbed(paths []string, explicit string, disabled b
 				generated = append(generated, set.GeneratedSourceDirs...)
 			}
 		}
-		if candidate := model.MaxJvmTarget(); candidate != "" {
+		candidate := targetScope.apply(model).MaxJvmTarget()
+		if candidate == "" {
+			candidate = model.MaxJvmTarget()
+		}
+		if candidate != "" {
 			target = maxJvmTarget(target, candidate)
 		}
 	}

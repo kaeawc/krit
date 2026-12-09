@@ -329,3 +329,26 @@ func TestDetectProject_ModuleWithoutMainRes(t *testing.T) {
 		}
 	}
 }
+
+// In a daemon or the LSP, the first res file of a module without src/main/res changes detection, as its
+// directory then stands for the module; another source set's file in a module that lists res does not (#2251).
+func TestShapeChangedByVariantOnlyRes(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "app")
+	proj := &Project{ResDirs: []string{filepath.Join(app, "src", "main", "res")}}
+	appDebug := filepath.Join(app, "src", "debug", "res", "values", "strings.xml")
+	lib := filepath.Join(root, "lib", "src", "debug", "res", "values", "strings.xml")
+	libTest := filepath.Join(root, "lib", "src", "test", "res", "values", "strings.xml")
+	if !AffectsDetection(lib) || AffectsDetection(libTest) {
+		t.Fatalf("AffectsDetection: lib debug %v, lib test %v", AffectsDetection(lib), AffectsDetection(libTest))
+	}
+	if !proj.ShapeChangedBy(lib, true) {
+		t.Error("the first res file of a module without res must change detection")
+	}
+	if proj.ShapeChangedBy(appDebug, true) {
+		t.Error("a sibling source set's file of a module with res must not change detection")
+	}
+	if proj.ShapeChangedBy(lib, false) {
+		t.Error("a removed file changes nothing here; HasPathsUnder handles a removed directory")
+	}
+}

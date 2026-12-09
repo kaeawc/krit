@@ -436,7 +436,9 @@ func parseSdkInt(raw string) int {
 // buildResourcesPayload scans every res/ directory the AndroidProject
 // detector found, with the other source sets' res of each module that the
 // resource rules merge with it (src/debug/res, src/<flavor>/res; #2251), and
-// projects the merged ResourceIndex into the wire schema. Strings/colors/dimensions are encoded as `"name=value"`
+// projects the merged ResourceIndex into the wire schema. Where two source
+// sets define one name, the first directory's value wins: src/main/res's
+// before the variant's (android.MergeResourceIndexes). Strings/colors/dimensions are encoded as `"name=value"`
 // strings so the daemon-side parser can lean on `extractJsonStringArray`.
 // Returns nil when no res/ dir is known or scanning fails entirely.
 func buildResourcesPayload(project *android.Project) *oracle.PluginResourcesProfile {

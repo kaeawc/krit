@@ -103,9 +103,22 @@ func (p *Project) IsEmpty() bool {
 
 // AffectsDetection reports whether a file at path can change what
 // DetectProject finds when it arrives or leaves: a manifest, or any file of a
-// src/main/res directory (a drawable, font or raw file as much as an XML one).
+// src/main/res directory (a drawable, font or raw file as much as an XML one),
+// or of another non-test source set's res, which stands for a module without
+// src/main/res (#2251).
 func AffectsDetection(path string) bool {
-	return filepath.Base(path) == "AndroidManifest.xml" || srcMainResDir(path) != ""
+	return filepath.Base(path) == "AndroidManifest.xml" || srcMainResDir(path) != "" || srcSetResDir(path) != ""
+}
+
+// srcSetResDir is the <module>/src/<set>/res directory holding path for a non-test source set, or "".
+func srcSetResDir(path string) string {
+	parts := strings.Split(filepath.ToSlash(path), "/")
+	for i := 0; i+2 < len(parts); i++ {
+		if parts[i] == "src" && parts[i+2] == "res" && !scanner.IsTestSourceSetName(parts[i+1]) {
+			return filepath.FromSlash(strings.Join(parts[:i+3], "/"))
+		}
+	}
+	return ""
 }
 
 // DetectionSkipsDir reports a directory name DetectProject does not descend
@@ -135,12 +148,26 @@ func (p *Project) ShapeChangedBy(path string, exists bool) bool {
 		}
 		return listed != exists
 	}
-	resDir := srcMainResDir(path)
-	if resDir == "" || !exists {
+	if !exists {
 		return false
 	}
+	if resDir := srcMainResDir(path); resDir != "" {
+		for _, dir := range p.ResDirs {
+			if filepath.Clean(dir) == resDir {
+				return false
+			}
+		}
+		return true
+	}
+	// A file of another source set's res changes detection only in a module that lists no res yet: its first
+	// one then stands for the module (variantOnlyResDir); a module with one merges it with its siblings.
+	resDir := srcSetResDir(path)
+	if resDir == "" {
+		return false
+	}
+	module := filepath.Dir(filepath.Dir(filepath.Dir(resDir)))
 	for _, dir := range p.ResDirs {
-		if filepath.Clean(dir) == resDir {
+		if dir = filepath.Clean(dir); dir == module || strings.HasPrefix(dir, module+string(filepath.Separator)) {
 			return false
 		}
 	}
@@ -287,10 +314,25 @@ func addDeclaredResDirs(proj *Project, seen map[string]bool) {
 		for _, dir := range ResSrcDirsFromBuildScript(script, string(content)) {
 			add(dir)
 		}
-		if dir := variantOnlyResDir(filepath.Dir(script)); dir != "" {
+		if dir := variantOnlyResDir(filepath.Dir(script)); dir != "" && !listsResUnder(proj.ResDirs, filepath.Dir(script)) {
 			add(dir)
 		}
 	}
+}
+
+// listsResUnder reports whether one of resDirs lies in moduleDir, such as a res.srcDirs directory the module
+// declares instead of src/main/res.
+func listsResUnder(resDirs []string, moduleDir string) bool {
+	abs, err := filepath.Abs(moduleDir)
+	if err != nil {
+		return false
+	}
+	for _, dir := range resDirs {
+		if d, err := filepath.Abs(dir); err == nil && strings.HasPrefix(d, abs+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // variantOnlyResDir is the res directory of the first non-test source set of a module that has no src/main/res, by

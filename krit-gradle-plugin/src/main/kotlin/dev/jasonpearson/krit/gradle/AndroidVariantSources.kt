@@ -71,15 +71,19 @@ internal class AndroidVariantSources(private val project: Project) {
         (listOf(variant) + single + mapped).forEach { component ->
             val name = runCatching { reflectCall(component, "getName").toString() }.getOrNull() ?: return@forEach
             if (!seen.add(name)) return@forEach
-            (runCatching { reflectCall(component, "getNamespace") }.getOrNull() as? Provider<*>)?.let { namespaces[name] = it }
+            val namespace = runCatching { reflectCall(component, "getNamespace") }.getOrNull() as? Provider<*>
+            namespace?.let { namespaces[name] = it }
             val sources = runCatching { reflectCall(component, "getSources") }.getOrNull() ?: return@forEach
             // Sources.res is null for a component with no Android resources (a host test without them).
             val res = runCatching { sources.javaClass.getMethod("getRes").invoke(sources) }.getOrNull()
             // `static` first: `all` maps generated roots from their tasks' outputs, which a plugin such as
             // google-services may make unreadable before the task runs, and an unbuilt checkout has none.
-            (res?.let { layered ->
-                listOf("getStatic", "getAll").firstNotNullOfOrNull { getter -> runCatching { reflectCall(layered, getter) }.getOrNull() }
-            } as? Provider<*>)?.let { resRoots[name] = it }
+            val resDirs = res?.let { layered ->
+                listOf("getStatic", "getAll").firstNotNullOfOrNull { getter ->
+                    runCatching { reflectCall(layered, getter) }.getOrNull()
+                }
+            } as? Provider<*>
+            resDirs?.let { resRoots[name] = it }
             listOf("getJava", "getKotlin").forEach { language ->
                 // Sources.java / Sources.kotlin are null when the component has no such sources.
                 val directories = runCatching { sources.javaClass.getMethod(language).invoke(sources) }.getOrNull()

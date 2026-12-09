@@ -66,10 +66,32 @@ func dedupePreservingOrder(in []string) []string {
 	return out
 }
 
-// loadGradleClasspath loads an explicit or discovered model. An explicit
-// directory failure is fatal; discovery remains best effort.
+// loadGradleClasspath loads an explicit or discovered model's classpath for a
+// scan of paths: that of the source sets paths overlap and their dependency
+// context, the whole model's when paths overlap none (compileScope). An
+// explicit directory failure is fatal; discovery remains best effort.
 func loadGradleClasspath(paths []string, explicit string, disabled, verbose bool, out io.Writer) ([]string, error) {
-	return loadGradleClasspathScoped(paths, explicit, disabled, verbose, out, nil)
+	return loadGradleClasspathScoped(paths, explicit, disabled, verbose, out, compileScope(paths))
+}
+
+// compileScope is the part of a model a compile of paths uses: the source sets
+// paths overlap, with their dependency context, or the whole model when paths
+// overlap none. A scan of a module, a source root or a file then compiles
+// against what that module compiles against, in the CLI and the LSP alike
+// (#2313); a scan of the repository root keeps the whole model.
+func compileScope(paths []string) modelScope {
+	return func(model *gradlemodel.Model) *gradlemodel.Model { return model.CompileContext(paths) }
+}
+
+// ownSetsScope is the source sets paths overlap, whose Kotlin settings and JVM
+// target a compile of paths uses, or the whole model when paths overlap none.
+func ownSetsScope(paths []string) modelScope {
+	return func(model *gradlemodel.Model) *gradlemodel.Model {
+		if own := model.SourceSetsAt(paths); own != nil {
+			return own
+		}
+		return model
+	}
 }
 
 // modelScope narrows a loaded model to the part one compile uses; nil keeps

@@ -512,7 +512,11 @@ including its entries' CRCs, and every option.
 ## Known limits
 
 The default scan, including `--fir` preflight, reads the model's source roots
-and JVM target. Compilation context includes scanned source sets, their own
+and JVM target. The classpath is that of the scanned source sets and their
+dependency context, and the Kotlin settings and JVM target are those of the
+scanned source sets (the highest target among them); a scan whose paths overlap
+no source set, or the repository root, takes the whole model's. The LSP compiles
+an open file the same way (#2313). Compilation context includes scanned source sets, their own
 main and testFixtures sources when scanning test, androidTest, or testFixtures
 sets, and transitively referenced project dependencies' main sources (including
 generated roots). Test, androidTest, and testFixtures scans also include

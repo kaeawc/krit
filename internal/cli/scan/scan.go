@@ -357,6 +357,8 @@ func loadScanGradleContext(ctx context.Context, f *scanFlags) error {
 		m := f.firModelContext()
 		// R stubs serve FIR only; a Go-only scan never stats res/ trees for them (#2131).
 		m.RStubs = f.firPreflightPassed
+		// The scanned source sets' Kotlin settings and JVM target, as the LSP takes an open file's (#2313).
+		m.settingsScope = ownSetsScope(flag.Args())
 		m.loadCompileContext(flag.Args(), *f.GeneratedSrcjars, quietScanConfig(f), *f.Verbose, os.Stderr)
 		f.modelClasspath, f.modelSourceDirs, f.modelGeneratedSourceDirs = m.Classpath, m.SourceDirs, m.GeneratedSourceDirs
 		f.modelJvmTarget, f.modelKotlin = m.JvmTarget, m.Kotlin

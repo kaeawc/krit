@@ -47,25 +47,18 @@ type FIRModelContext struct {
 // LoadFIRModelContext loads the compile context of one open file, with the
 // model discovered from paths: the classpath of the source sets paths fall in
 // and of their project dependencies, whose sources compile with them, and the
-// Kotlin settings of those source sets alone (#2313). Paths in no source set
-// get the whole model's, as `krit --fir <paths>` does. Model warnings, and in
-// verbose mode progress, go to out.
+// Kotlin settings and JVM target of those source sets alone (#2313), as
+// `krit --fir <paths>` uses. Paths in no source set get the whole model's.
+// Model warnings, and in verbose mode progress, go to out.
 func LoadFIRModelContext(paths []string, cfg *config.Config, verbose bool, out io.Writer) (FIRModelContext, error) {
 	// The LSP runs no FIR preflight, so the stub warnings go to out here (#2131).
 	m := FIRModelContext{RStubs: true, rStubWarnings: out}
-	classpath, err := loadGradleClasspathScoped(paths, "", false, verbose, out, func(model *gradlemodel.Model) *gradlemodel.Model {
-		return model.CompileContext(paths)
-	})
+	classpath, err := loadGradleClasspath(paths, "", false, verbose, out)
 	if err != nil {
 		return m, err
 	}
 	m.Classpath = classpath
-	m.settingsScope = func(model *gradlemodel.Model) *gradlemodel.Model {
-		if own := model.SourceSetsAt(paths); own != nil {
-			return own
-		}
-		return model
-	}
+	m.settingsScope = ownSetsScope(paths)
 	m.loadCompileContext(paths, nil, cfg, verbose, out)
 	return m, nil
 }

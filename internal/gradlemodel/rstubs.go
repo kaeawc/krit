@@ -147,6 +147,8 @@ type stubPass struct {
 	wrote                      bool
 	stubOf                     map[string]string
 	notes                      RStubNotes
+	// compiledTests are the androidTest sets the scan compiles, as project path + "\x00" + set name.
+	compiledTests map[string]bool
 }
 
 func newStubPass(m *Model, buildRoot string) *stubPass {
@@ -162,12 +164,17 @@ func newStubPass(m *Model, buildRoot string) *stubPass {
 }
 
 // scopeOf is the projects whose source sets a scan of scanPaths compiles, and
-// their transitive project dependencies.
+// their transitive project dependencies. It also records the androidTest sets
+// the scan compiles, the only ones that get a test stub (synthesizeTests).
 func (pass *stubPass) scopeOf(scanPaths []string) map[string]bool {
 	scope := map[string]bool{}
+	pass.compiledTests = map[string]bool{}
 	for _, project := range pass.model.CompileContext(scanPaths).Projects {
 		for _, set := range project.SourceSets {
 			scope[project.Path] = true
+			if set.Kind == androidTestKind {
+				pass.compiledTests[project.Path+"\x00"+set.Name] = true
+			}
 			for _, dep := range projectDepClosure(project.Path, set.ProjectDeps, pass.byPath) {
 				scope[dep.Path] = true
 			}
@@ -313,7 +320,7 @@ func (pass *stubPass) synthesizeTests(project *Project) error {
 	perSet := pass.missing[project.Path]
 	for j := range project.SourceSets {
 		set := &project.SourceSets[j]
-		if set.Kind != androidTestKind || j >= len(perSet) || len(perSet[j]) == 0 {
+		if set.Kind != androidTestKind || j >= len(perSet) || len(perSet[j]) == 0 || !pass.compiledTests[project.Path+"\x00"+set.Name] {
 			continue
 		}
 		namespace := set.Namespace
@@ -340,6 +347,14 @@ func (pass *stubPass) synthesizeTests(project *Project) error {
 		main := pass.scan(project)
 		h := sha256.New()
 		fmt.Fprintf(h, "test\x00%s\x00%s\x00%s\x00", namespace, ownFingerprint, main.fingerprint)
+		// With transitive R classes a test R also holds the module's dependencies' resources, as its stub does.
+		var deps []*Project
+		if !pass.nonTransitive(project) {
+			deps = projectDepClosure(project.Path, mainDeps(project), pass.byPath)
+			for _, dep := range deps {
+				fmt.Fprintf(h, "%s\x00%s\x00", dep.Path, pass.scan(dep).fingerprint)
+			}
+		}
 		fingerprint := hex.EncodeToString(h.Sum(nil))
 		key := rstub.ModuleKey(pass.buildRoot, project.Path+"\x00"+set.Name)
 		dir := cachedStubDir(key, fingerprint)
@@ -354,6 +369,9 @@ func (pass *stubPass) synthesizeTests(project *Project) error {
 			symbols := rstub.NewSymbols()
 			symbols.Merge(own)
 			symbols.Merge(main.symbols)
+			for _, dep := range deps {
+				symbols.Merge(pass.scan(dep).symbols)
+			}
 			var err error
 			if dir, err = rstub.Write(pass.root, key, namespace, rstub.JavaSource(namespace, symbols)); err != nil {
 				pass.notes.Warnings = append(pass.notes.Warnings, fmt.Sprintf("project %s: R stub for %s: %v", project.Path, set.Name, err))
@@ -383,8 +401,13 @@ func (pass *stubPass) attach() {
 		for j := range project.SourceSets {
 			set := &project.SourceSets[j]
 			var dirs []string
-			if own := pass.stubOf[project.Path]; own != "" && j < len(perSet) && len(perSet[j]) > 0 {
+			missing := j < len(perSet) && len(perSet[j]) > 0
+			if own := pass.stubOf[project.Path]; own != "" && missing {
 				dirs = append(dirs, own)
+			}
+			if set.Kind == androidTestKind && !missing && len(set.GeneratedClasspath) > 0 {
+				// A built test R jar holds its dependencies' R classes, which a stub would only shadow.
+				continue
 			}
 			for _, dep := range projectDepClosure(project.Path, set.ProjectDeps, pass.byPath) {
 				if dir := pass.stubOf[dep.Path]; dir != "" {

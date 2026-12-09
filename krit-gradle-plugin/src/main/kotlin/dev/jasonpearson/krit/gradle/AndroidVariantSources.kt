@@ -29,6 +29,13 @@ import java.util.concurrent.Callable
  */
 internal class AndroidVariantSources(private val project: Project) {
     private val roots = linkedMapOf<String, MutableList<Provider<out Collection<Directory>>>>()
+    /** Each component's `namespace`, the final value a convention plugin or `afterEvaluate` set (#2131). */
+    private val namespaces = linkedMapOf<String, Provider<*>>()
+    /**
+     * Each component's `sources.res` directories: `static` (its source sets' own, AGP 8.x+), else `all`, which also
+     * holds generated ones (#2131).
+     */
+    private val resRoots = linkedMapOf<String, Provider<*>>()
     private var registered = false
 
     /** Registers the `onVariants` callback once; a no-op without `androidComponents`. */
@@ -64,7 +71,19 @@ internal class AndroidVariantSources(private val project: Project) {
         (listOf(variant) + single + mapped).forEach { component ->
             val name = runCatching { reflectCall(component, "getName").toString() }.getOrNull() ?: return@forEach
             if (!seen.add(name)) return@forEach
+            val namespace = runCatching { reflectCall(component, "getNamespace") }.getOrNull() as? Provider<*>
+            namespace?.let { namespaces[name] = it }
             val sources = runCatching { reflectCall(component, "getSources") }.getOrNull() ?: return@forEach
+            // Sources.res is null for a component with no Android resources (a host test without them).
+            val res = runCatching { sources.javaClass.getMethod("getRes").invoke(sources) }.getOrNull()
+            // `static` first: `all` maps generated roots from their tasks' outputs, which a plugin such as
+            // google-services may make unreadable before the task runs, and an unbuilt checkout has none.
+            val resDirs = res?.let { layered ->
+                listOf("getStatic", "getAll").firstNotNullOfOrNull { getter ->
+                    runCatching { reflectCall(layered, getter) }.getOrNull()
+                }
+            } as? Provider<*>
+            resDirs?.let { resRoots[name] = it }
             listOf("getJava", "getKotlin").forEach { language ->
                 // Sources.java / Sources.kotlin are null when the component has no such sources.
                 val directories = runCatching { sources.javaClass.getMethod(language).invoke(sources) }.getOrNull()
@@ -97,6 +116,35 @@ internal class AndroidVariantSources(private val project: Project) {
                     emptyList()
                 }
             }.distinct().sorted()
+        }
+    }
+
+    /**
+     * The component's namespace as AGP resolved it, "" when unknown (no Variant API, or no component). Read when the
+     * export runs, so a namespace a convention plugin sets is the one exported.
+     */
+    fun namespace(component: String): Provider<String> = project.provider {
+        namespaces[component]?.let { runCatching { it.orNull?.toString() }.getOrNull() }.orEmpty()
+    }
+
+    /**
+     * The component's res directories, every source set's (main, flavors, build type, variant), in AGP's order;
+     * none when unknown, and krit then derives them from the variant name. Locations only.
+     */
+    fun resPaths(component: String): Provider<List<String>> {
+        val projectPath = project.path
+        return project.provider {
+            val layers = resRoots[component]?.let { provider ->
+                runCatching { provider.orNull }.getOrElse { error ->
+                    Logging.getLogger(AndroidVariantSources::class.java).info(
+                        "krit: the res directories of $projectPath $component are unknown until a task runs; " +
+                            "krit derives them from the variant name (${error.message?.lineSequence()?.firstOrNull()})")
+                    null
+                }
+            } as? Collection<*>
+            layers.orEmpty().flatMap { layer -> (layer as? Collection<*>).orEmpty() }
+                .mapNotNull { (it as? Directory)?.let { dir -> modelPath(dir.asFile) } }
+                .distinct()
         }
     }
 

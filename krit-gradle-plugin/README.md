@@ -171,8 +171,9 @@ restricted with `content { onlyForConfigurations(...) }` to the original configu
 the copy, so the export fails to resolve the modules only that repository holds. With dependency locking on
 for the configuration, the export resolves the configuration itself, since the copy has no lock state; it
 then lists the configuration's file dependencies while Gradle builds the task graph, which fails for a file
-dependency mapped from a task's output. Android uses `debug` or the alphabetically first available
-production variant if it is absent.
+dependency mapped from a task's output. Android exports the variant `krit.androidVariant` names (default
+`debug`). With product flavors and no variant of that name, it takes a variant of that build type (`demoDebug`,
+which has the androidTest component), then one of that flavor, then a debug build, then the alphabetically first.
 
 Each source-set entry retains `name`, `platform`, `variant`, `sourceDirs`, `classpath`,
 `bootClasspath`, and `projectDeps`, and adds `kind` (`main`, `test`, `testFixtures`, or
@@ -181,6 +182,10 @@ compilation's `languageVersion`, `apiVersion`, `optIn`, `freeCompilerArgs`,
 `progressiveMode` and the Kotlin Gradle plugin's `pluginVersion`, each empty or `false`
 when not configured (krit computes the effective values; see
 [Kotlin compiler settings](../docs/kotlin-compiler-settings.md)).
+An Android component also lists `namespace` and `resDirs` when AGP's Variant API reports them: the namespace as
+AGP resolved it (one a convention plugin sets included; the test namespace for androidTest) and the res
+directories of exactly its source sets (AGP's static ones). krit's R classes for an unbuilt checkout use
+them instead of reading the build script and guessing source sets from the variant name.
 `sourceDirs` excludes paths beneath the project's build directory; those registered
 paths appear in `generatedSourceDirs` even before files exist. Each file also records
 `rootDir` and `gradleUserHome`, the build root and Gradle user home it was exported

@@ -1260,6 +1260,9 @@ class KritPlugin : Plugin<Project> {
                 }
                 bootClasspath.set(spec.boot)
                 jvmTarget.set(jvmTarget(project, spec.compileTask, spec.kind))
+                val component = agpComponentName(spec)
+                namespace.set(component?.let(variantSources::namespace) ?: project.provider { "" })
+                resDirs.set(component?.let(variantSources::resPaths) ?: project.provider { emptyList() })
                 kotlinPresent.set(project.tasks.names.contains(spec.compileTask))
                 val kotlinOptions = kotlinCompilerOptions(project, spec.compileTask)
                 kotlinLanguageVersion.set(kotlinOptions.map { it.languageVersion })

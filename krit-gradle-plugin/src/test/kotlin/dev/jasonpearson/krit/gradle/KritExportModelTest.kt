@@ -864,6 +864,33 @@ class KritExportModelTest {
         assertTrue(model.isFile)
     }
 
+    // #2131: AGP's Variant API names each component's namespace, a convention plugin's included, and its res
+    // directories; the model lists both, so krit's R stubs need no literal namespace in the build script.
+    @Test
+    fun `Android components export their namespace and res directories`() {
+        val root = File(directory, "android-namespace").also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"android-namespace\"\ninclude(\"app\")\n")
+        File(root, "build.gradle.kts").writeText("")
+        File(root, "app").mkdirs()
+        File(root, "app/build.gradle.kts").writeText("plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n")
+        File(root, "app/android.jar").writeBytes(byteArrayOf())
+
+        runWithFakeAndroid(root, "kritExportModel", "-PdeferAndroidVariants", "-PfakeNamespace=com.example.convention", "--configuration-cache")
+        val sets = sourceSets(File(root, ".krit/gradle-model/app.json")).associateBy { it["kind"] }
+        assertEquals("com.example.convention", sets.getValue("main")["namespace"])
+        assertEquals("com.example.convention.test", sets.getValue("androidTest")["namespace"])
+        // From `static`: `all` cannot be read before a generator task runs.
+        assertEquals(listOf("src/main/res", "src/debug/res").map { modelPath(File(root, "app/$it")) },
+            sets.getValue("main")["resDirs"])
+        assertEquals(listOf(modelPath(File(root, "app/src/androidTest/res"))), sets.getValue("androidTest")["resDirs"])
+        assertFalse("resDirs" in sets.getValue("test"), sets.getValue("test").toString())
+
+        // Without the Variant API's values, the model says nothing rather than guessing.
+        runWithFakeAndroid(root, "kritExportModel", "--rerun-tasks")
+        val plain = sourceSets(File(root, ".krit/gradle-model/app.json"))
+        assertTrue(plain.none { "namespace" in it || "resDirs" in it }, plain.toString())
+    }
+
     // #2306: with product flavors and the default androidVariant, the export takes a debug variant, which has
     // the unit-test and androidTest components, not the alphabetically first variant (demoBenchmarkRelease).
     @Test

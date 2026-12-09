@@ -250,13 +250,13 @@ func countProjects(units []Unit) int {
 // dependency jars are looked up. reason says why there is no model.
 func isolationModel(in Input) (model *gradlemodel.Model, repoRoot, reason string) {
 	if in.ModelDir == "" {
-		return loadModel(in.ScanPaths)
+		return loadModel(in)
 	}
 	model, _, err := gradlemodel.Load(in.ModelDir)
 	if err != nil || model == nil {
 		return nil, "", "Gradle model " + in.ModelDir + " not loadable"
 	}
-	model.AddRStubs(in.ModelDir, in.ScanPaths)
+	reportRStubNotes(in, model.AddRStubs(in.ModelDir, in.ScanPaths))
 	alignModelPaths(model, in.ScanPaths)
 	repoRoot = oracle.FindRepoDir(in.ScanPaths)
 	if repoRoot == "" {

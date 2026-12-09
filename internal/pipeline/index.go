@@ -2120,6 +2120,10 @@ func (p IndexPhase) runModuleShards(in IndexInput, scanPaths, sourceDirs []strin
 			CheckRequest: checkRequest,
 			Logf:         in.logf,
 		}
+		if checkRequest == nil {
+			// A --fir scan's preflight printed the model's warnings; an oracle-only run has no other.
+			shard.Warnf = in.warnf
+		}
 		if groups {
 			shard.ModelDir, shard.ProjectOutputs = in.SettingsGroups.ModelDir, in.SettingsGroups.ProjectOutputs
 		}
@@ -2349,7 +2353,7 @@ func (p IndexPhase) runPRModules(in IndexInput, scanPaths []string, tracker perf
 	var result modshard.Result
 	var runErr error
 	tracker.TrackVoid("prModeModules", func() {
-		result, runErr = modshard.Run(context.Background(), modshard.Input{
+		shard := modshard.Input{
 			ScanPaths:    scanPaths,
 			JarPath:      jarPath,
 			JavaPath:     javaPath,
@@ -2359,7 +2363,12 @@ func (p IndexPhase) runPRModules(in IndexInput, scanPaths []string, tracker perf
 			Only:         changed,
 			CheckRequest: checkRequest,
 			Logf:         in.logf,
-		})
+		}
+		if checkRequest == nil {
+			// A --fir scan's preflight printed the model's warnings; an oracle-only run has no other.
+			shard.Warnf = in.warnf
+		}
+		result, runErr = modshard.Run(context.Background(), shard)
 	})
 	switch {
 	case runErr != nil:

@@ -214,6 +214,15 @@ task already depends on it). Krit discovers `.krit/gradle-model/`; a stale
 model or classpath jars missing on disk produces a warning and analysis
 continues. Missing jars may be unbuilt project module outputs; build those
 modules or rerun `kritExportModel`.
+
+On a checkout that never ran AGP's resource tasks, a module's R jar is missing.
+A FIR scan then compiles an `R` class synthesized from the module's `res/`
+directories, under `$KRIT_HOME/rstubs`, and says so once. A module whose
+`namespace` is not a literal in its own build script (one a convention plugin
+sets, say) gets no stub, and `-v` names it. A stub that cannot be written (no
+usable `KRIT_HOME`) is a warning: the CLI's FIR preflight prints it, the LSP
+writes it to its log, and an oracle-only module-shard run
+(`KRIT_MODULE_SHARDS`) prints it too.
 For an explicit model location use `--gradle-model DIR`. An empty exported
 classpath is valid.
 

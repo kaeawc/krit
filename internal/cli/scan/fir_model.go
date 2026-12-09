@@ -36,6 +36,9 @@ type FIRModelContext struct {
 	// RStubs synthesizes R classes for projects whose R jar is missing
 	// (gradlemodel.AddRStubs). Only a FIR session sets it.
 	RStubs bool
+	// rStubWarnings, when set, receives the stub synthesis's warnings: a
+	// context with no FIR preflight before it (the LSP's) prints them itself.
+	rStubWarnings io.Writer
 	// settingsScope, when set, picks the source sets whose Kotlin settings
 	// merge into Kotlin; nil merges every source set.
 	settingsScope modelScope
@@ -48,7 +51,8 @@ type FIRModelContext struct {
 // get the whole model's, as `krit --fir <paths>` does. Model warnings, and in
 // verbose mode progress, go to out.
 func LoadFIRModelContext(paths []string, cfg *config.Config, verbose bool, out io.Writer) (FIRModelContext, error) {
-	m := FIRModelContext{RStubs: true}
+	// The LSP runs no FIR preflight, so the stub warnings go to out here (#2131).
+	m := FIRModelContext{RStubs: true, rStubWarnings: out}
 	classpath, err := loadGradleClasspathScoped(paths, "", false, verbose, out, func(model *gradlemodel.Model) *gradlemodel.Model {
 		return model.CompileContext(paths)
 	})
@@ -78,7 +82,7 @@ func (m *FIRModelContext) loadCompileContext(paths, srcjars []string, cfg *confi
 	for project := range m.ProjectOutputs {
 		built[project] = true
 	}
-	m.SourceDirs, m.GeneratedSourceDirs, m.JvmTarget = loadGradleCompileContextStubbed(paths, m.ModelDir, m.NoModel, built, m.RStubs, verboseOut)
+	m.SourceDirs, m.GeneratedSourceDirs, m.JvmTarget = loadGradleCompileContextStubbed(paths, m.ModelDir, m.NoModel, built, m.RStubs, m.rStubWarnings, verboseOut)
 	m.SourceDirs, m.GeneratedSourceDirs = withGeneratedSrcjars(m.SourceDirs, m.GeneratedSourceDirs, srcjars, verbose, out)
 	// Built project dependencies resolve from their outputs, not from source context.
 	m.Classpath = dedupePreservingOrder(append(m.Classpath, gradlemodel.ProjectOutputEntries(m.ProjectOutputs)...))

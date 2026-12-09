@@ -136,3 +136,28 @@ func TestFIRPreflightPrintsTheRStubNoticeOncePerModelDir(t *testing.T) {
 		t.Fatalf("the R stub notice printed %d times, want 1:\n%s", n, out.String())
 	}
 }
+
+// The LSP loads a file's FIR model context with no FIR preflight before it, so a stub that could not
+// be written is warned about there; the CLI's context leaves that to its preflight (#2131).
+func TestFIRModelContextWarnsWhenAnRStubCannotBeWritten(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.WriteFile(home, []byte("a file, not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fsutil.HomeEnv, home)
+	_, file := unbuiltAndroidModel(t)
+	var out bytes.Buffer
+	if _, err := LoadFIRModelContext([]string{file}, nil, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "warning: gradle model: ") || !strings.Contains(got, "R stub") {
+		t.Fatalf("LSP model context output lacks the R stub warning:\n%s", got)
+	}
+
+	out.Reset()
+	m := FIRModelContext{RStubs: true}
+	m.loadCompileContext([]string{file}, nil, nil, false, &out)
+	if strings.Contains(out.String(), "R stub") {
+		t.Fatalf("a CLI context repeated its preflight's warning:\n%s", out.String())
+	}
+}

@@ -76,6 +76,9 @@ type Input struct {
 	Only []string
 	// Logf receives verbose progress lines; may be nil.
 	Logf func(format string, args ...any)
+	// Warnf, when set, receives the warnings of loading the model, such as an R stub that could not
+	// be written (#2131). A --fir scan leaves it nil: its preflight already printed them.
+	Warnf func(format string, args ...any)
 }
 
 // Result reports what a run did.
@@ -336,7 +339,8 @@ func coverageAcceptable(in Input, required, uncovered int) bool {
 
 // loadModel finds and loads the Gradle model for the first scan path, and the repository root it sits
 // in. The model's directories are spelled like the scan paths (alignModelPaths).
-func loadModel(scanPaths []string) (model *gradlemodel.Model, repoRoot, reason string) {
+func loadModel(in Input) (model *gradlemodel.Model, repoRoot, reason string) {
+	scanPaths := in.ScanPaths
 	dir := gradlemodel.Discover(scanPaths[0])
 	if dir == "" {
 		return nil, "", "no Gradle model"
@@ -345,9 +349,24 @@ func loadModel(scanPaths []string) (model *gradlemodel.Model, repoRoot, reason s
 	if err != nil || model == nil {
 		return nil, "", "Gradle model not loadable"
 	}
-	model.AddRStubs(dir, scanPaths)
+	reportRStubNotes(in, model.AddRStubs(dir, scanPaths))
 	alignModelPaths(model, scanPaths)
 	return model, filepath.Dir(filepath.Dir(dir)), "" // <repo>/.krit/gradle-model
+}
+
+// reportRStubNotes passes what synthesizing the model's R stubs had to say on: warnings to in.Warnf,
+// verbose notes (a project with no stub, and why) to in.Logf, as a --fir scan prints them (#2131).
+func reportRStubNotes(in Input, notes gradlemodel.RStubNotes) {
+	if in.Warnf != nil {
+		for _, warning := range notes.Warnings {
+			in.Warnf("warning: gradle model: %s\n", warning)
+		}
+	}
+	if in.Logf != nil {
+		for _, note := range notes.Verbose {
+			in.Logf("verbose: gradle model: %s\n", note)
+		}
+	}
 }
 
 // keyUnits computes each unit's cache key and splits off the units whose facts are not cached.

@@ -227,6 +227,9 @@ model on a scan without `--fir`, or the discovered one when `--gradle-model`
 named another.
 For an explicit model location use `--gradle-model DIR`. An empty exported
 classpath is valid.
+An androidTest source set whose R jar is missing also gets an R class in its
+test namespace (the one the Gradle model exports, else `<namespace>.test`)
+built from its own res and the module's, beside the module's stub.
 
 With a Gradle model loaded, JSON and SARIF reports also say which project each
 finding belongs to: the project whose directory or source root holds its file,

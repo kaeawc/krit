@@ -1,6 +1,7 @@
 package dev.jasonpearson.krit.gradle;
 
 import java.io.File;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import org.gradle.api.Plugin;
@@ -248,25 +249,42 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         public Directories(Provider<List<Directory>> all) { this.all = all; }
         public Provider<List<Directory>> getAll() { return all; }
     }
-    /** Mirrors com.android.build.api.variant.Sources (java and kotlin are nullable). */
+    /** Mirrors SourceDirectories.Layered: getAll() is each source set's directories, lowest priority first. */
+    public static class Layered {
+        private final Provider<List<Collection<Directory>>> all;
+        public Layered(Provider<List<Collection<Directory>>> all) { this.all = all; }
+        public Provider<List<Collection<Directory>>> getAll() { return all; }
+    }
+    /** Mirrors com.android.build.api.variant.Sources (java, kotlin and res are nullable). */
     public static class VariantSources {
         private final Directories java;
         private final Directories kotlin;
-        public VariantSources(Directories java, Directories kotlin) { this.java = java; this.kotlin = kotlin; }
+        private final Layered res;
+        public VariantSources(Directories java, Directories kotlin) { this(java, kotlin, null); }
+        public VariantSources(Directories java, Directories kotlin, Layered res) { this.java = java; this.kotlin = kotlin; this.res = res; }
         public Directories getJava() { return java; }
         public Directories getKotlin() { return kotlin; }
+        public Layered getRes() { return res; }
     }
-    /** Mirrors a Variant or test Component: getName(), getSources(), and for variants getUnitTest(). */
+    /**
+     * Mirrors a Variant or test Component: getName(), getSources(), getNamespace(), and for variants getUnitTest()
+     * and getAndroidTest().
+     */
     public static class Component {
         private final String name;
         private final VariantSources sources;
         private final Component unitTest;
-        public Component(String name, VariantSources sources, Component unitTest) {
-            this.name = name; this.sources = sources; this.unitTest = unitTest;
+        private final Component androidTest;
+        private final Provider<String> namespace;
+        public Component(String name, VariantSources sources, Component unitTest) { this(name, sources, unitTest, null, null); }
+        public Component(String name, VariantSources sources, Component unitTest, Component androidTest, Provider<String> namespace) {
+            this.name = name; this.sources = sources; this.unitTest = unitTest; this.androidTest = androidTest; this.namespace = namespace;
         }
         public String getName() { return name; }
         public VariantSources getSources() { return sources; }
         public Component getUnitTest() { return unitTest; }
+        public Component getAndroidTest() { return androidTest; }
+        public Provider<String> getNamespace() { return namespace; }
     }
 
     /** A source generator registered the way SQLDelight, Wire or KSP register theirs: an output directory. */
@@ -401,6 +419,26 @@ public class FakeAndroidPlugin implements Plugin<Project> {
             // AGP runs onVariants callbacks while it creates each variant.
             ((Components) components).runVariantActions(
                     new Component("debug", new VariantSources(new Directories(main), new Directories(kotlin)), unitTest));
+        }
+        if (project.hasProperty("fakeNamespace") && components instanceof Components) {
+            // -PfakeNamespace=<ns>: the namespace a convention plugin sets, which only the Variant API reports, and
+            // each component's res directories as Sources.res lists them (#2131). The namespace is read when it is
+            // resolved, as AGP's provider is, so a value set after the callback still counts.
+            // Like AGP's providers, these capture values and directories, never the Project (configuration cache).
+            String value = project.findProperty("fakeNamespace").toString();
+            Provider<String> namespace = project.provider(() -> value);
+            Directory projectDir = project.getLayout().getProjectDirectory();
+            Directory generatedRes = project.getLayout().getBuildDirectory().dir("generated/res/resValues/debug").get();
+            Provider<List<Collection<Directory>>> mainRes = project.provider(() -> List.of(
+                    List.of(projectDir.dir("src/main/res")),
+                    List.of(projectDir.dir("src/debug/res"), generatedRes)));
+            Provider<List<Collection<Directory>>> testRes = project.provider(() -> List.of(
+                    List.of(projectDir.dir("src/androidTest/res"))));
+            Component unitTest = new Component("debugUnitTest", new VariantSources(null, null), null, null, namespace);
+            Component androidTest = new Component("debugAndroidTest", new VariantSources(null, null, new Layered(testRes)),
+                    null, null, namespace.map(ns -> ns + ".test"));
+            ((Components) components).runVariantActions(new Component("debug",
+                    new VariantSources(null, null, new Layered(mainRes)), unitTest, androidTest, namespace));
         }
     }
 }

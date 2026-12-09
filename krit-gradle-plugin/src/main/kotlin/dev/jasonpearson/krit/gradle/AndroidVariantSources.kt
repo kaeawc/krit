@@ -29,6 +29,10 @@ import java.util.concurrent.Callable
  */
 internal class AndroidVariantSources(private val project: Project) {
     private val roots = linkedMapOf<String, MutableList<Provider<out Collection<Directory>>>>()
+    /** Each component's `namespace`, the final value a convention plugin or `afterEvaluate` set (#2131). */
+    private val namespaces = linkedMapOf<String, Provider<*>>()
+    /** Each component's `sources.res.all`: the res directories of exactly its source sets (#2131). */
+    private val resRoots = linkedMapOf<String, Provider<*>>()
     private var registered = false
 
     /** Registers the `onVariants` callback once; a no-op without `androidComponents`. */
@@ -64,7 +68,11 @@ internal class AndroidVariantSources(private val project: Project) {
         (listOf(variant) + single + mapped).forEach { component ->
             val name = runCatching { reflectCall(component, "getName").toString() }.getOrNull() ?: return@forEach
             if (!seen.add(name)) return@forEach
+            (runCatching { reflectCall(component, "getNamespace") }.getOrNull() as? Provider<*>)?.let { namespaces[name] = it }
             val sources = runCatching { reflectCall(component, "getSources") }.getOrNull() ?: return@forEach
+            // Sources.res is null for a component with no Android resources (a host test without them).
+            val res = runCatching { sources.javaClass.getMethod("getRes").invoke(sources) }.getOrNull()
+            (res?.let { runCatching { reflectCall(it, "getAll") }.getOrNull() } as? Provider<*>)?.let { resRoots[name] = it }
             listOf("getJava", "getKotlin").forEach { language ->
                 // Sources.java / Sources.kotlin are null when the component has no such sources.
                 val directories = runCatching { sources.javaClass.getMethod(language).invoke(sources) }.getOrNull()
@@ -98,6 +106,26 @@ internal class AndroidVariantSources(private val project: Project) {
                 }
             }.distinct().sorted()
         }
+    }
+
+    /**
+     * The component's namespace as AGP resolved it, "" when unknown (no Variant API, or no component). Read when the
+     * export runs, so a namespace a convention plugin sets is the one exported.
+     */
+    fun namespace(component: String): Provider<String> = project.provider {
+        namespaces[component]?.let { runCatching { it.orNull?.toString() }.getOrNull() }.orEmpty()
+    }
+
+    /**
+     * The component's res directories, every source set's (main, flavors, build type, variant) and the generated
+     * ones, in AGP's order; none when unknown. Locations only: a root that cannot be read before its task runs is
+     * left out.
+     */
+    fun resPaths(component: String): Provider<List<String>> = project.provider {
+        val all = resRoots[component]?.let { runCatching { it.orNull }.getOrNull() } as? Collection<*>
+        all.orEmpty().flatMap { layer -> (layer as? Collection<*>).orEmpty() }
+            .mapNotNull { (it as? Directory)?.let { dir -> modelPath(dir.asFile) } }
+            .distinct()
     }
 
     /** The same roots as a file collection that carries their producer tasks as build dependencies. */

@@ -327,7 +327,7 @@ func (pass *stubPass) attach() {
 func namespaceProblem(namespace string) string {
 	switch {
 	case namespace == "":
-		return "no literal android.namespace in its build script and no manifest package"
+		return "the Gradle model lists no namespace (rerun kritExportModel with this krit's plugin), and there is no literal android.namespace in its build script and no manifest package"
 	case !rstub.ValidNamespace(namespace):
 		return fmt.Sprintf("namespace %q is not a Java package name", namespace)
 	}
@@ -369,17 +369,31 @@ func storeStub(key string, entry stubEntry) {
 // flavors and their combinations). A model that names no variant gets the
 // first two only.
 //
-// The model carries the variant name but not its flavor and build-type names,
-// so those sets come from splitting the name on camelCase words. With flavors
-// free and freeTier, variant freeTierDebug also pulls in src/free/res, which
-// belongs to another variant. Such extra fields can only hide an
-// unresolved-reference finding, never add a false one.
+// A model the Gradle plugin exported from AGP's Variant API lists the main
+// sets' res directories and namespace (SourceSet.ResDirs, Namespace), and
+// those are used as they are: a namespace a convention plugin sets is then
+// known (#2131). An older model carries the variant name but not its flavor
+// and build-type names, so those sets come from splitting the name on
+// camelCase words. With flavors free and freeTier, variant freeTierDebug
+// also pulls in src/free/res, which belongs to another variant. Such extra
+// fields can only hide an unresolved-reference finding, never add a false
+// one. Without an exported namespace, it is read from the build script or
+// the manifest.
 func readModuleInfo(buildRoot string, p *Project) moduleInfo {
-	var roots, sets []string
+	var roots, sets, exportedRes []string
+	exportedNamespace := ""
 	for _, set := range p.SourceSets {
 		if set.Kind == "main" || set.Kind == "" {
 			roots = append(roots, set.SourceDirs...)
 			sets = append(sets, VariantNameComponents(set.Variant, true)...)
+			for _, dir := range set.ResDirs {
+				if !slices.Contains(exportedRes, dir) {
+					exportedRes = append(exportedRes, dir)
+				}
+			}
+			if exportedNamespace == "" {
+				exportedNamespace = set.Namespace
+			}
 		}
 	}
 	var stamp strings.Builder
@@ -391,6 +405,7 @@ func readModuleInfo(buildRoot string, p *Project) moduleInfo {
 	}
 	stamp.WriteString(strings.Join(roots, "\x00"))
 	stamp.WriteString("\x00\x00" + strings.Join(sets, "\x00"))
+	stamp.WriteString("\x00\x00" + exportedNamespace + "\x00\x00" + strings.Join(exportedRes, "\x00"))
 	key := rstub.ModuleKey(buildRoot, p.Path)
 	stubMu.Lock()
 	cached, ok := stubMemo[key]
@@ -400,9 +415,15 @@ func readModuleInfo(buildRoot string, p *Project) moduleInfo {
 		info.resDirs = rstub.ExistingDirs(info.resCandidates)
 		return info
 	}
-	info := moduleInfo{stamp: stamp.String(), resCandidates: rstub.ResDirCandidates(p.Dir, roots, sets)}
+	info := moduleInfo{stamp: stamp.String(), resCandidates: exportedRes}
+	if len(exportedRes) == 0 {
+		info.resCandidates = rstub.ResDirCandidates(p.Dir, roots, sets)
+	}
 	info.resDirs = rstub.ExistingDirs(info.resCandidates)
-	info.namespace, _ = rstub.Namespace(p.Dir)
+	info.namespace = exportedNamespace
+	if info.namespace == "" {
+		info.namespace, _ = rstub.Namespace(p.Dir)
+	}
 	return info
 }
 

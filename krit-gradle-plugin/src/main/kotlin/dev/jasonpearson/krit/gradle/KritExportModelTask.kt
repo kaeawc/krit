@@ -124,6 +124,10 @@ abstract class KritModelSourceSet {
     @get:Input abstract val bootClasspath: ListProperty<String>
     @get:Input abstract val projectDeps: ListProperty<String>
     @get:Input abstract val jvmTarget: Property<String>
+    /** The Android component's namespace as AGP resolved it; "" for other source sets or when unknown (#2131). */
+    @get:Input abstract val namespace: Property<String>
+    /** The Android component's res directories, from AGP's Variant API; empty when unknown (#2131). */
+    @get:Input abstract val resDirs: ListProperty<String>
     // Kotlin compiler settings as configured on the compilation. Blank / empty
     // means "not configured"; krit resolves the effective defaults (see
     // docs/gradle-model.md), so these are never filled in here.
@@ -218,6 +222,8 @@ abstract class KritExportModelTask : DefaultTask() {
                 "projectDeps" to sourceSet.projectDeps.get().distinct().sorted(),
                 "jvmTarget" to sourceSet.jvmTarget.get(),
             ).also { entry ->
+                sourceSet.namespace.getOrElse("").takeIf { it.isNotEmpty() }?.let { entry["namespace"] = it }
+                sourceSet.resDirs.getOrElse(emptyList()).takeIf { it.isNotEmpty() }?.let { entry["resDirs"] = it }
                 if (sourceSet.kotlinPresent.getOrElse(false)) {
                     entry["kotlin"] = linkedMapOf<String, Any>(
                         "languageVersion" to sourceSet.kotlinLanguageVersion.getOrElse(""),

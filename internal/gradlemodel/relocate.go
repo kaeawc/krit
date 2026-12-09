@@ -131,6 +131,7 @@ func relocateProject(project *Project, rewrites []relocation) {
 		all(set.GeneratedClasspath)
 		all(set.BootClasspath)
 		all(set.FriendPaths)
+		all(set.ResDirs)
 		if set.Kotlin != nil {
 			all(set.Kotlin.CompilerPluginClasspath)
 			all(set.Kotlin.CompilerPluginClasspathPlain)

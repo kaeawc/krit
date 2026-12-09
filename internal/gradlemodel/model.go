@@ -63,6 +63,14 @@ type SourceSet struct {
 	// The Gradle model leaves it empty; its test source sets see their main
 	// source set as a module friend instead.
 	FriendPaths []string `json:"friendPaths,omitempty"`
+	// Namespace is an Android component's namespace as AGP resolved it, a
+	// convention plugin's included; empty when the model does not say (#2131).
+	Namespace string `json:"namespace,omitempty"`
+	// ResDirs are an Android component's res directories as AGP's Variant API
+	// lists them: exactly its source sets' (main, flavors, build type,
+	// variant) and the generated ones, which may not exist yet. Empty when the
+	// model does not say; krit then derives them from the variant name.
+	ResDirs []string `json:"resDirs,omitempty"`
 	// Kotlin holds the compilation's Kotlin compiler settings (schema 2). It is
 	// nil for a schema 1 model or a source set without a Kotlin compile task.
 	Kotlin *KotlinOptions `json:"kotlin,omitempty"`

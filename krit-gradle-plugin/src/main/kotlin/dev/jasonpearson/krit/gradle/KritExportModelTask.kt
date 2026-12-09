@@ -30,8 +30,42 @@ internal fun modelFileName(path: String): String =
 /** Prefix of the `generatedBy` field of every model file [KritExportModelTask] writes. */
 internal const val MODEL_GENERATOR = "krit-gradle-plugin"
 
-internal fun pickAndroidVariant(available: List<String>, requested: String): String? =
-    available.firstOrNull { it == requested } ?: available.sorted().firstOrNull()
+/**
+ * The Android variant to export among [available] for the [requested] name (`krit.androidVariant`, default `debug`):
+ *  - the variant named [requested];
+ *  - else, with product flavors, a variant of the build type [requested] (`demoDebug` for `debug`), so a flavored
+ *    app exports its debug variant, which has the androidTest component, not the alphabetically first one (#2306).
+ *    A variant whose name ends in a longer known build type is not of [requested]: `demoBenchmarkRelease` is a
+ *    `benchmarkRelease` build. With [buildTypes] unknown, the variant with the fewest flavor segments wins;
+ *  - else a variant of the flavor [requested] (`prodDebug` for `prod`), its debug build first;
+ *  - else a debug build, else the alphabetically first variant.
+ */
+internal fun pickAndroidVariant(
+    available: List<String>,
+    requested: String,
+    buildTypes: Collection<String> = emptyList(),
+): String? {
+    if (requested in available) return requested
+    val sorted = available.sorted()
+    val ofBuildType = sorted.filter { buildTypeOf(it, requested, buildTypes) }
+        .minByOrNull { variant -> variant.dropLast(requested.length).count(Char::isUpperCase) }
+    if (ofBuildType != null) return ofBuildType
+    val ofFlavor = sorted.filter {
+        it.length > requested.length && it.startsWith(requested) && it[requested.length].isUpperCase()
+    }
+    return ofFlavor.firstOrNull { buildTypeOf(it, "debug", buildTypes) } ?: ofFlavor.firstOrNull()
+        ?: sorted.firstOrNull { buildTypeOf(it, "debug", buildTypes) } ?: sorted.firstOrNull()
+}
+
+/** Whether [variant] is a flavored variant of [buildType]: `<flavors><BuildType>`, and no longer known build type. */
+private fun buildTypeOf(variant: String, buildType: String, buildTypes: Collection<String>): Boolean {
+    if (buildType.isEmpty() || variant == buildType) return variant == buildType
+    val suffix = buildType.replaceFirstChar(Char::uppercase)
+    if (variant.length <= suffix.length || !variant.endsWith(suffix)) return false
+    return buildTypes.none { other ->
+        other.length > buildType.length && variant.endsWith(other.replaceFirstChar(Char::uppercase))
+    }
+}
 
 /** `-embeddable-<version>.jar`, the file name tail of an embeddable compiler plugin build. */
 private val EMBEDDABLE_JAR = Regex("^(.+)-embeddable-([0-9][^/]*)\\.jar$")

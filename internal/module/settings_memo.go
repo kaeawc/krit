@@ -21,7 +21,30 @@ import (
 	"sync/atomic"
 
 	"github.com/kaeawc/krit/internal/cacheutil"
+	"github.com/kaeawc/krit/internal/fsutil"
 )
+
+// SettingsMemoFile names the persisted memo, beside the hash memo in the analysis cache directory.
+const SettingsMemoFile = "settings-memo.gob"
+
+func init() { cacheutil.Register(settingsMemoRegistered{}) }
+
+// settingsMemoRegistered lets --clear-cache and a daemon's cache clear drop the memo: the parses this
+// process holds and the default cache directory's file.
+type settingsMemoRegistered struct{}
+
+func (settingsMemoRegistered) Name() string { return "settings-memo" }
+
+func (settingsMemoRegistered) Clear(ctx cacheutil.ClearContext) error {
+	resetSettingsMemo()
+	if ctx.RepoDir == "" {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(fsutil.ProjectStateDir(ctx.RepoDir), "cache", SettingsMemoFile)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
 
 // settingsMemoVersion is the persisted memo's format. Persisted parses are also scoped to the krit
 // build that wrote them (cacheutil.BuildScopedVersion), so a krit whose parser changed never reads
@@ -78,10 +101,12 @@ func parseSettingsKtsMemo(ctx context.Context, rootDir, src string) parsedSettin
 	settingsMemo.mu.Lock()
 	defer settingsMemo.mu.Unlock()
 	if len(settingsMemo.entries) >= maxSettingsMemoEntries {
-		// Keep this run's parses, which the next save stores; drop the rest.
+		// Keep this run's parses, which the next save stores; drop the rest. A long-lived daemon uses
+		// every entry it holds, so when all of them are used it starts over.
 		maps.DeleteFunc(settingsMemo.entries, func(k string, _ settingsMemoEntry) bool { return !settingsMemo.used[k] })
 		if len(settingsMemo.entries) >= maxSettingsMemoEntries {
-			return parsed
+			clear(settingsMemo.entries)
+			clear(settingsMemo.used)
 		}
 	}
 	settingsMemo.entries[key] = settingsMemoEntry{Paths: slices.Clone(parsed.paths), Overrides: maps.Clone(parsed.overrides)}
@@ -89,7 +114,7 @@ func parseSettingsKtsMemo(ctx context.Context, rootDir, src string) parsedSettin
 	return parsed
 }
 
-// resetSettingsMemo empties the memo (tests).
+// resetSettingsMemo empties the memo (tests, cache clearing).
 func resetSettingsMemo() {
 	settingsMemo.mu.Lock()
 	defer settingsMemo.mu.Unlock()

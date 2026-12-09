@@ -9,6 +9,9 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/kaeawc/krit/internal/cacheutil"
+	"github.com/kaeawc/krit/internal/fsutil"
 )
 
 func writeBuildScript(t *testing.T, dir string) {
@@ -214,5 +217,49 @@ func TestSettingsMemoEvictsUnusedParsesFirst(t *testing.T) {
 	settingsMemo.mu.Unlock()
 	if !keptUsed || !keptNew || n != 2 {
 		t.Fatalf("after eviction: used kept %v, new stored %v, %d entries; want only the two used parses", keptUsed, keptNew, n)
+	}
+}
+
+// A long-lived daemon uses every entry it holds; a full memo of used parses starts over rather than
+// parsing every new settings content again on every discovery.
+func TestSettingsMemoStartsOverWhenEveryEntryIsUsed(t *testing.T) {
+	resetSettingsMemo()
+	settingsMemo.mu.Lock()
+	for i := range maxSettingsMemoEntries {
+		key := fmt.Sprintf("used-%d", i)
+		settingsMemo.entries[key] = settingsMemoEntry{}
+		settingsMemo.used[key] = true
+	}
+	settingsMemo.mu.Unlock()
+	src := "include(\":new\")\n"
+	parseSettingsKtsMemo(context.Background(), "/r", src)
+	before := settingsParses.Load()
+	parseSettingsKtsMemo(context.Background(), "/r", src)
+	if settingsParses.Load() != before {
+		t.Fatal("the new parse was not memoized")
+	}
+}
+
+// Clearing krit's caches drops the parses in memory and the default cache directory's memo file.
+func TestSettingsMemoClearsWithTheCaches(t *testing.T) {
+	resetSettingsMemo()
+	repo := t.TempDir()
+	t.Setenv(fsutil.StateDirEnv, "")
+	path := filepath.Join(fsutil.ProjectStateDir(repo), "cache", SettingsMemoFile)
+	src := "include(\":a\")\n"
+	parseSettingsKtsMemo(context.Background(), "/r", src)
+	if err := SavePersistedSettings(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := (settingsMemoRegistered{}).Clear(cacheutil.ClearContext{RepoDir: repo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("memo file after clearing: %v", err)
+	}
+	before := settingsParses.Load()
+	parseSettingsKtsMemo(context.Background(), "/r", src)
+	if settingsParses.Load() != before+1 {
+		t.Fatal("a parse survived clearing the caches")
 	}
 }

@@ -20,7 +20,7 @@ func hashMemoPath(cacheFilePath string) string {
 // settingsMemoPath is where the parsed Gradle settings memo lives, beside the hash memo (#1842).
 func settingsMemoPath(cacheFilePath string) string {
 	if path := hashMemoPath(cacheFilePath); path != "" {
-		return filepath.Join(filepath.Dir(path), "settings-memo.gob")
+		return filepath.Join(filepath.Dir(path), module.SettingsMemoFile)
 	}
 	return ""
 }
@@ -38,10 +38,13 @@ func loadPersistedHashes(cacheFilePath string, noCache bool) {
 	}
 }
 
-// savePersistedHashes stores the run's hash memo and parsed settings for the next run.
-func savePersistedHashes(cacheFilePath string) {
+// savePersistedHashes stores the run's hash memo and, unless noCache, its parsed settings for the
+// next run: a --no-cache run neither reads nor rewrites the settings memo.
+func savePersistedHashes(cacheFilePath string, noCache bool) {
 	if path := hashMemoPath(cacheFilePath); path != "" {
 		_ = hashutil.Default().SavePersisted(path)
-		_ = module.SavePersistedSettings(settingsMemoPath(cacheFilePath))
+		if !noCache {
+			_ = module.SavePersistedSettings(settingsMemoPath(cacheFilePath))
+		}
 	}
 }

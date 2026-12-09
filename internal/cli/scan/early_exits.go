@@ -724,6 +724,13 @@ func runClearCacheFlag(clearCacheFlag bool, cacheDirFlag, cacheFilePath string, 
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(2)
 	}
+	// The registry clears the default directory's settings memo; a --cache-dir one sits beside its cache file.
+	if path := settingsMemoPath(cacheFilePath); path != "" {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(2)
+		}
+	}
 	if cacheDirFlag != "" {
 		if err := cache.ClearSharedCache(cacheDirFlag); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)

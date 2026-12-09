@@ -90,7 +90,10 @@ abstract class KritExtension @Inject constructor(objects: ObjectFactory) {
      */
     abstract val resolvePlainPluginTwins: Property<Boolean>
 
-    /** Android variant exported to the Gradle model. Defaults to debug. */
+    /**
+     * Android variant exported to the Gradle model. Defaults to debug. A module with product flavors and no
+     * variant of this name exports a variant of this build type (`demoDebug` for `debug`), or of this flavor.
+     */
     abstract val androidVariant: Property<String>
 
     /** Report format configuration. */

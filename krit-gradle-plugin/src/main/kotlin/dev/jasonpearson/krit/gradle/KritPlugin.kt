@@ -496,13 +496,19 @@ class KritPlugin : Plugin<Project> {
             .filter { it.endsWith("CompileClasspath") }
             .map { it.removeSuffix("CompileClasspath") }
             .filterNot { it.endsWith("UnitTest") || it.endsWith("AndroidTest") ||
-                it.endsWith("TestFixtures") }, requested)
+                it.endsWith("TestFixtures") }, requested, androidBuildTypes(project))
         if (selected != null) {
             val fallback = if (selected == requested) "" else "; falling back from requested '$requested'"
             project.logger.info("krit: kritExportModel for ${project.path} selected Android variant '$selected'$fallback")
         }
         return selected
     }
+
+    /** The names of the Android extension's build types, or none when it has none to read. */
+    private fun androidBuildTypes(project: Project): List<String> = runCatching {
+        val android = project.extensions.findByName("android") ?: return emptyList()
+        (reflect(android, "getBuildTypes") as Iterable<*>).mapNotNull { runCatching { reflect(it!!, "getName").toString() }.getOrNull() }
+    }.getOrDefault(emptyList())
 
     private fun jvmModels(project: Project): List<ModelSpec> {
         val sourceSets = project.extensions.getByType(SourceSetContainer::class.java)

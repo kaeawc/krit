@@ -551,6 +551,20 @@ class KritExportModelTest {
         assertEquals("debug", pickAndroidVariant(listOf("release", "debug"), "missing"))
         assertEquals("debug", pickAndroidVariant(listOf("release", "debug", "staging"), "missing"))
         assertEquals(null, pickAndroidVariant(emptyList(), "debug"))
+        // #2306: with product flavors no variant is named `debug`; the requested build type picks a
+        // flavored debug variant (which has the androidTest component), not the alphabetically first one.
+        val flavored = listOf("demoBenchmarkRelease", "demoDebug", "demoRelease", "prodBenchmarkRelease", "prodDebug", "prodRelease")
+        assertEquals("demoDebug", pickAndroidVariant(flavored, "debug"))
+        assertEquals("prodRelease", pickAndroidVariant(flavored, "prodRelease"))
+        assertEquals("demoRelease", pickAndroidVariant(flavored, "release"))
+        assertEquals("prodDebug", pickAndroidVariant(flavored, "prod"))
+        // A variant of a longer known build type is not of the requested one: `aBenchmarkRelease` is a
+        // `benchmarkRelease` build, `bQaRelease` a `release` build of two flavors.
+        val twoDimensions = listOf("aBenchmarkRelease", "bQaRelease")
+        assertEquals("bQaRelease", pickAndroidVariant(twoDimensions, "release", listOf("debug", "release", "benchmarkRelease")))
+        assertEquals("aBenchmarkRelease", pickAndroidVariant(twoDimensions, "release"))
+        assertEquals("demoDebug", pickAndroidVariant(flavored, "missing"))
+        assertEquals("demoBenchmarkRelease", pickAndroidVariant(listOf("demoBenchmarkRelease", "demoRelease"), "missing"))
         val jar = File(directory, "android.jar")
         assertEquals(listOf(modelPath(jar)), bootClasspathPaths(listOf(jar, jar)))
     }
@@ -848,6 +862,24 @@ class KritExportModelTest {
         assertTrue(missing.output.contains("kritExportModel skipped Android model for :app"), missing.output)
         assertFalse(missing.output.contains("zero Android source sets"), missing.output)
         assertTrue(model.isFile)
+    }
+
+    // #2306: with product flavors and the default androidVariant, the export takes a debug variant, which has
+    // the unit-test and androidTest components, not the alphabetically first variant (demoBenchmarkRelease).
+    @Test
+    fun `flavored Android module exports its debug variant with test components by default`() {
+        val root = File(directory, "flavored-default").also { it.mkdirs() }
+        File(root, "settings.gradle.kts").writeText("rootProject.name = \"flavored-default\"\ninclude(\"app\")\n")
+        File(root, "build.gradle.kts").writeText("")
+        File(root, "app").mkdirs()
+        File(root, "app/build.gradle.kts").writeText("plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n")
+        File(root, "app/android.jar").writeBytes(byteArrayOf())
+
+        runWithFakeAndroid(root, "kritExportModel", "-PfakeFlavors")
+        val sets = sourceSets(File(root, ".krit/gradle-model/app.json"))
+        assertEquals(mapOf("main" to "demoDebug", "test" to "demoDebug", "androidTest" to "demoDebug"),
+            sets.associate { it["kind"] to it["variant"] }, sets.toString())
+        assertEquals(listOf("demoDebug", "demoDebugUnitTest", "demoDebugAndroidTest"), sets.map { it["name"] })
     }
 
     @Test

@@ -175,6 +175,13 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         }
     }
 
+    /** Mirrors a BuildType: getName(). */
+    public static class BuildType {
+        private final String name;
+        BuildType(String name) { this.name = name; }
+        public String getName() { return name; }
+    }
+
     public static class Android {
         private final Sources sources;
         private final String targetProjectPath;
@@ -196,6 +203,12 @@ public class FakeAndroidPlugin implements Plugin<Project> {
             }
         }
         public Sources getSourceSets() { return sources; }
+        /** Mirrors CommonExtension.getBuildTypes(): named build types; -PfakeFlavors adds a baseline-profile one. */
+        public List<BuildType> getBuildTypes() {
+            return (flavors ? List.of("benchmarkRelease", "debug", "release") : List.of("debug", "release"))
+                    .stream().map(BuildType::new).toList();
+        }
+        boolean flavors;
         public TestOptions getTestOptions() { return testOptions; }
         public Agp8AndroidResources getAndroidResources() { return androidResources; }
         public BuildFeatures getBuildFeatures() { return buildFeatures; }
@@ -319,7 +332,15 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         if (project.hasProperty("omitAndroidVariants")) return;
         // Mirrors TestApplicationTaskManager in AGP 8.x/9.x: a com.android.test module has one
         // component per build type and no unit-test or androidTest components.
-        List<String> configurations = project.hasProperty("releaseOnly")
+        // -PfakeFlavors mirrors nowinandroid's :app (#2306): demo and prod flavors, a baseline-profile
+        // benchmarkRelease build type, unit tests per variant and androidTest for the debug test build type only.
+        ((Android) project.getExtensions().getByName("android")).flavors = project.hasProperty("fakeFlavors");
+        List<String> configurations = project.hasProperty("fakeFlavors")
+                ? List.of("demoBenchmarkReleaseCompileClasspath", "demoDebugCompileClasspath", "demoReleaseCompileClasspath",
+                "prodBenchmarkReleaseCompileClasspath", "prodDebugCompileClasspath", "prodReleaseCompileClasspath",
+                "demoBenchmarkReleaseUnitTestCompileClasspath", "demoDebugUnitTestCompileClasspath",
+                "demoDebugAndroidTestCompileClasspath", "prodDebugAndroidTestCompileClasspath")
+                : project.hasProperty("releaseOnly")
                 ? List.of("releaseCompileClasspath")
                 : isTestModule(project) ? List.of("debugCompileClasspath", "releaseCompileClasspath")
                 : List.of("debugCompileClasspath", "releaseCompileClasspath",

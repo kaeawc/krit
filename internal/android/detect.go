@@ -166,12 +166,7 @@ func (p *Project) ShapeChangedBy(path string, exists bool) bool {
 		return false
 	}
 	module := filepath.Dir(filepath.Dir(filepath.Dir(resDir)))
-	for _, dir := range p.ResDirs {
-		if dir = filepath.Clean(dir); dir == module || strings.HasPrefix(dir, module+string(filepath.Separator)) {
-			return false
-		}
-	}
-	return true
+	return !listsResOf(p.ResDirs, module)
 }
 
 // HasPathsUnder reports whether a manifest, res directory or build script the
@@ -314,21 +309,25 @@ func addDeclaredResDirs(proj *Project, seen map[string]bool) {
 		for _, dir := range ResSrcDirsFromBuildScript(script, string(content)) {
 			add(dir)
 		}
-		if dir := variantOnlyResDir(filepath.Dir(script)); dir != "" && !listsResUnder(proj.ResDirs, filepath.Dir(script)) {
+		if dir := variantOnlyResDir(filepath.Dir(script)); dir != "" && !listsResOf(proj.ResDirs, filepath.Dir(script)) {
 			add(dir)
 		}
 	}
 }
 
-// listsResUnder reports whether one of resDirs lies in moduleDir, such as a res.srcDirs directory the module
-// declares instead of src/main/res.
-func listsResUnder(resDirs []string, moduleDir string) bool {
+// listsResOf reports whether one of resDirs belongs to the module in moduleDir (ResDirModule), such as a res.srcDirs
+// directory it declares instead of src/main/res. A nested module's res lies under moduleDir but is its own.
+func listsResOf(resDirs []string, moduleDir string) bool {
 	abs, err := filepath.Abs(moduleDir)
 	if err != nil {
 		return false
 	}
 	for _, dir := range resDirs {
-		if d, err := filepath.Abs(dir); err == nil && strings.HasPrefix(d, abs+string(filepath.Separator)) {
+		d, err := filepath.Abs(dir)
+		if err != nil {
+			continue
+		}
+		if owner, ok := ResDirModule(d); ok && filepath.Clean(owner) == filepath.Clean(abs) {
 			return true
 		}
 	}

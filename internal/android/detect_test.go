@@ -352,3 +352,37 @@ func TestShapeChangedByVariantOnlyRes(t *testing.T) {
 		t.Error("a removed file changes nothing here; HasPathsUnder handles a removed directory")
 	}
 }
+
+// A nested module's res lies under its parent's directory but is its own: a parent with only src/debug/res still
+// gets its stand-in, in a fresh detection and in a daemon's (#2251).
+func TestDetectProject_VariantOnlyParentOfANestedModule(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{
+		filepath.Join(dir, "parent", "build.gradle.kts"),
+		filepath.Join(dir, "parent", "src", "debug", "res", "values", "strings.xml"),
+		filepath.Join(dir, "parent", "child", "build.gradle.kts"),
+		filepath.Join(dir, "parent", "child", "src", "main", "res", "values", "strings.xml"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("<resources/>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proj := DetectProject([]string{dir})
+	parentDebug := filepath.Join(dir, "parent", "src", "debug", "res")
+	found := false
+	for _, res := range proj.ResDirs {
+		if abs, _ := filepath.Abs(res); abs == parentDebug {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("res dirs = %v, want the parent's %s", proj.ResDirs, parentDebug)
+	}
+	childOnly := &Project{ResDirs: []string{filepath.Join(dir, "parent", "child", "src", "main", "res")}}
+	if !childOnly.ShapeChangedBy(filepath.Join(parentDebug, "values", "strings.xml"), true) {
+		t.Error("the parent's first debug res file must change a detection that lists only the child's res")
+	}
+}

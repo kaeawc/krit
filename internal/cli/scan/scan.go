@@ -318,7 +318,7 @@ func Run() int {
 	defer r.close()
 
 	exitCode, _ := r.run(ctx)
-	savePersistedHashes(r.cacheFilePath)
+	savePersistedHashes(r.cacheFilePath, *r.f.NoCache)
 	return exitCode
 }
 

@@ -635,3 +635,36 @@ func TestAddRStubsFollowsAnExportedNamespaceChange(t *testing.T) {
 		t.Fatalf("namespace after the export changed = %q", got)
 	}
 }
+
+// Changing only the exported res directories, with every res file and build script unchanged, gives the stub of
+// the new directories on a warm load, the same stub a cold process (an empty memo) writes (#2131).
+func TestAddRStubsFollowsAnExportedResDirsChangeWarm(t *testing.T) {
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	project := writeAndroidProject(t, root, "lib", "com.example.lib", "main_title", missingRJar(root, "lib"))
+	first, second := filepath.Join(root, "lib", "res-first"), filepath.Join(root, "lib", "res-second")
+	write(t, filepath.Join(first, "values", "strings.xml"), `<resources><string name="first_title">x</string></resources>`)
+	write(t, filepath.Join(second, "values", "strings.xml"), `<resources><string name="second_title">x</string></resources>`)
+	main := project["sourceSets"].([]any)[0].(map[string]any)
+	main["resDirs"] = []string{first}
+	warm, _ := loadStubbed(t, writeModel(t, root, project))
+	if source := stubSource(t, stubsByProject(warm)[":lib"]); !strings.Contains(source, "first_title") {
+		t.Fatalf("first stub:\n%s", source)
+	}
+
+	main["resDirs"] = []string{second}
+	dir := writeModel(t, root, project)
+	warm, _ = loadStubbed(t, dir)
+	stubMu.Lock()
+	saved := stubMemo
+	stubMemo = map[string]stubEntry{}
+	stubMu.Unlock()
+	cold, _ := loadStubbed(t, dir)
+	stubMu.Lock()
+	stubMemo = saved
+	stubMu.Unlock()
+	warmSource, coldSource := stubSource(t, stubsByProject(warm)[":lib"]), stubSource(t, stubsByProject(cold)[":lib"])
+	if warmSource != coldSource || !strings.Contains(warmSource, "second_title") || strings.Contains(warmSource, "first_title") {
+		t.Fatalf("warm stub after the resDirs change differs from a cold one or holds the old dirs:\nwarm:\n%s\ncold:\n%s", warmSource, coldSource)
+	}
+}

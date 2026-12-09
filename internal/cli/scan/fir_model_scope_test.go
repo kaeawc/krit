@@ -1,7 +1,9 @@
 package scan
 
 import (
+	"context"
 	"encoding/json"
+	"flag"
 	"io"
 	"os"
 	"path/filepath"
@@ -149,5 +151,26 @@ func TestLoadFIRModelContextKeepsWorkspaceAndDependencyClasspath(t *testing.T) {
 	}
 	if slices.Contains(beta.Classpath, fx.alphaJar) {
 		t.Errorf("beta does not depend on alpha: classpath = %v", beta.Classpath)
+	}
+}
+
+// A scan with no paths scans the working directory: run from a module, its classpath, Kotlin settings and
+// JVM target all come from that module's source sets, as `krit .` there gives (#2313).
+func TestScanWithNoPathsTakesOneContext(t *testing.T) {
+	fx := writeScopeFixture(t, "gradle-model", false)
+	t.Chdir(filepath.Join(fx.root, "alpha"))
+	saved := flag.CommandLine
+	t.Cleanup(func() { flag.CommandLine = saved })
+	flag.CommandLine = flag.NewFlagSet("krit", flag.ContinueOnError)
+	f := registerScanFlags(flag.CommandLine)
+	if err := flag.CommandLine.Parse([]string{"--no-fir"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadScanGradleContext(context.Background(), f); err != nil {
+		t.Fatal(err)
+	}
+	if f.modelJvmTarget != "11" || !slices.Contains(f.modelClasspath, fx.alphaJar) || slices.Contains(f.modelClasspath, fx.betaJar) ||
+		slices.Contains(f.modelKotlin.OptIns, "beta.Opt") {
+		t.Fatalf("target %q, classpath %v, opt-ins %v; want alpha's alone", f.modelJvmTarget, f.modelClasspath, f.modelKotlin.OptIns)
 	}
 }

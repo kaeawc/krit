@@ -114,12 +114,35 @@ func (selection *compileSourceSelection) sourceSetOverlaps(set SourceSet, paths 
 	for _, root := range roots {
 		resolvedRoot := selection.resolvePath(root)
 		for _, path := range paths {
-			if sourcePathsOverlap(resolvedRoot, path) {
-				return true
+			if !sourcePathsOverlap(resolvedRoot, path) {
+				continue
 			}
+			// A set that lists its files (a Bazel target, #1775) can share its directory with other
+			// targets: a path below the directory selects it only when it is or holds one of its files.
+			if len(set.SourceFiles) > 0 && isUnder(path, resolvedRoot) && !selection.holdsListedFile(set, path) {
+				continue
+			}
+			return true
 		}
 	}
 	return false
+}
+
+// holdsListedFile reports whether path is one of the set's listed files or a directory holding one.
+func (selection *compileSourceSelection) holdsListedFile(set SourceSet, path string) bool {
+	for _, file := range set.SourceFiles {
+		resolved := selection.resolvePath(file)
+		if resolved == path || isUnder(resolved, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// isUnder reports whether path lies strictly below dir.
+func isUnder(path, dir string) bool {
+	relative, err := filepath.Rel(dir, path)
+	return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
 func (selection *compileSourceSelection) includeProject(path string, fixtures bool) {

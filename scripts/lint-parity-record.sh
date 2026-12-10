@@ -60,7 +60,7 @@ if [ -f "$case_dir/lint-standalone.txt" ]; then
 	project="$work/standalone-project"
 	rm -rf "$project"
 	mkdir -p "$cli" "$project"
-	printf '%s\n' 'dependencyResolutionManagement { repositories { google(); mavenCentral() } }' \
+	printf '%s\n' 'dependencyResolutionManagement { repositories { google(); maven { name = "GoogleMavenCentralMirror"; url = uri("https://maven-central.storage-download.googleapis.com/maven2/") } } }' \
 		'rootProject.name = "lint-standalone"' > "$cli/settings.gradle.kts"
 	printf '%s\n' 'plugins { java }' 'dependencies { runtimeOnly("com.android.tools.lint:lint:32.4.1") }' \
 		'tasks.register<JavaExec>("lint") {' \
@@ -88,8 +88,8 @@ fi
 
 rm -rf "$work/app"
 cat > "$work/settings.gradle.kts" <<'EOF'
-pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+pluginManagement { repositories { google(); maven { name = "GoogleMavenCentralMirror"; url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }; gradlePluginPortal() } }
+dependencyResolutionManagement { repositories { google(); maven { name = "GoogleMavenCentralMirror"; url = uri("https://maven-central.storage-download.googleapis.com/maven2/") } } }
 include(":app")
 EOF
 cat > "$work/build.gradle.kts" <<'EOF'

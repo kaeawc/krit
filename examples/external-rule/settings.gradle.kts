@@ -1,8 +1,13 @@
 pluginManagement {
     repositories {
         mavenLocal()
-        gradlePluginPortal()
+        maven {
+            name = "GoogleMavenCentralMirror"
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
+        // Fallback for artifacts the mirror has not synced yet.
         mavenCentral()
+        gradlePluginPortal()
     }
     // Build the plugin from source instead of resolving from a Maven
     // repo. Lets the example track local changes without a publish
@@ -17,6 +22,11 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         mavenLocal()
+        maven {
+            name = "GoogleMavenCentralMirror"
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
+        // Fallback for artifacts the mirror has not synced yet.
         mavenCentral()
         // `org.jetbrains.kotlin:kotlin-compiler` (used at compileOnly
         // by the rule API for PSI types) lives in JetBrains' redirector,

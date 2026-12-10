@@ -7,3 +7,6 @@ common --tool_java_runtime_version=remotejdk_21
 
 # The Android rules krit_aspect runs here are opt-in (krit.yml).
 common --@krit//:config=//:krit.yml
+
+# Maven Central downloads try Google's mirror first (downloader.cfg links to bazel/downloader.cfg).
+common --downloader_config=downloader.cfg

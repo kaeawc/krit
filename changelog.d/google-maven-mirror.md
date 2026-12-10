@@ -1,0 +1,2 @@
+### Changed
+- Every build in the repo, local and CI, resolves from Google's mirror of Maven Central first: Bazel through the shared `bazel/downloader.cfg` (set in each workspace's `.bazelrc`, replacing the CI-only `scripts/bazel-ci-downloader.cfg`), Gradle through a mirror repository declared before `mavenCentral()`, and the oracle jar download by default. Maven Central stays as a fallback for artifacts the mirror has not synced yet.

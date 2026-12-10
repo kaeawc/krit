@@ -20,7 +20,8 @@ import (
 	"github.com/kaeawc/krit/internal/fsutil"
 )
 
-const mavenCentralBase = "https://repo1.maven.org/maven2"
+// mavenCentralBase is Google's mirror of Maven Central.
+const mavenCentralBase = "https://maven-central.storage-download.googleapis.com/maven2"
 const jarRepositoryEnv = "KRIT_JAR_REPOSITORY"
 
 // redactURL removes credentials from a URL before it is shown in logs or errors.

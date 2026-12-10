@@ -7,7 +7,7 @@
       "rule": "DependenciesInRootProject",
       "ruleSet": "supply-chain",
       "relPath": "build.gradle.kts",
-      "line": 19,
+      "line": 24,
       "col": 1,
       "severity": "warning",
       "lineHash": "622534058ae3"

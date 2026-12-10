@@ -3,7 +3,7 @@ description: >-
   Install a Gradle init script that tries Google's mirror of Maven Central
   before Maven Central and the Gradle plugin portal, so GitHub runners'
   shared IPs stop failing Gradle builds with 429 Too Many Requests. Bazel's
-  own downloads use scripts/bazel-ci-downloader.cfg instead.
+  own downloads use bazel/downloader.cfg instead.
 runs:
   using: composite
   steps:

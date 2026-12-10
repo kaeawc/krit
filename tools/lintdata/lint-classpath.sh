@@ -12,7 +12,7 @@ rootProject.name = "lintcp"
 S
 cat > "$tmp/build.gradle.kts" <<G
 plugins { java }
-repositories { google(); mavenCentral() }
+repositories { google(); maven { name = "GoogleMavenCentralMirror"; url = uri("https://maven-central.storage-download.googleapis.com/maven2/") } }
 dependencies { implementation("com.android.tools.lint:lint:$ver") }
 tasks.register("printClasspath") { doLast { println("CLASSPATH=" + configurations.runtimeClasspath.get().asPath) } }
 G

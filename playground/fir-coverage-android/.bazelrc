@@ -14,3 +14,6 @@ common --host_cxxopt=-std=c++17
 common --repo_env=ANDROID_HOME
 
 test --test_output=errors
+
+# Maven Central downloads try Google's mirror first (downloader.cfg links to bazel/downloader.cfg).
+common --downloader_config=downloader.cfg

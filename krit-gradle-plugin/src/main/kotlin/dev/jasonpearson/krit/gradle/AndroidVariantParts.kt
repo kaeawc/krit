@@ -16,15 +16,19 @@ internal fun splitAndroidVariant(
     buildTypes: Collection<String>,
 ): AndroidVariantParts? {
     if (variant.isEmpty()) return null
-    for (buildType in buildTypes.filter { it.isNotEmpty() }.distinct().sortedByDescending { it.length }) {
-        if (variant == buildType) return AndroidVariantParts(emptyList(), buildType)
-        val suffix = buildType.replaceFirstChar(Char::uppercase)
-        if (variant.length <= suffix.length || !variant.endsWith(suffix)) continue
-        splitFlavors(variant.dropLast(suffix.length), flavors)?.let { return AndroidVariantParts(it, buildType) }
-    }
+    val split = buildTypes.filter { it.isNotEmpty() }.distinct().sortedByDescending { it.length }
+        .firstNotNullOfOrNull { buildType ->
+            val suffix = buildType.replaceFirstChar(Char::uppercase)
+            when {
+                variant == buildType -> AndroidVariantParts(emptyList(), buildType)
+                variant.length <= suffix.length || !variant.endsWith(suffix) -> null
+                else -> splitFlavors(variant.dropLast(suffix.length), flavors)
+                    ?.let { AndroidVariantParts(it, buildType) }
+            }
+        }
     // A module with flavors and no build type in the name (none declared, or a test-only shape).
-    if (buildTypes.isEmpty()) splitFlavors(variant, flavors)?.let { return AndroidVariantParts(it, null) }
-    return null
+    return split ?: splitFlavors(variant, flavors)?.takeIf { buildTypes.isEmpty() }
+        ?.let { AndroidVariantParts(it, null) }
 }
 
 /** [prefix] as a sequence of [flavors]: the first as declared, each later one capitalized. Null when it is not one. */
@@ -57,7 +61,10 @@ internal fun androidVariantSourceSets(variant: String, parts: AndroidVariantPart
     return (parts.flavors + combination + listOfNotNull(parts.buildType)).filter { it != variant }.distinct()
 }
 
-/** [variant]'s test source sets for the `test` or `androidTest` [prefix]: `test`, `test<Flavor>`, ..., `test<Variant>`. */
+/**
+ * [variant]'s test source sets for the `test` or `androidTest` [prefix]: `test`, `test<Flavor>`, ...,
+ * `test<Variant>`.
+ */
 internal fun androidTestSourceSets(prefix: String, variant: String, parts: AndroidVariantParts?): List<String> =
     (listOf(prefix) + (androidVariantSourceSets(variant, parts) + variant).map {
         prefix + it.replaceFirstChar(Char::uppercase)

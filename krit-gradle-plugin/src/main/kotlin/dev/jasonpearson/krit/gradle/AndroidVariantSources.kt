@@ -107,7 +107,8 @@ internal class AndroidVariantSources(private val project: Project) {
                 ?: pair?.let { runCatching { reflectCall(it, "getSecond").toString() }.getOrNull() }
                 ?: return
         }
-        val buildType = runCatching { variant.javaClass.getMethod("getBuildType").invoke(variant) }.getOrNull()?.toString()
+        val buildType = runCatching { variant.javaClass.getMethod("getBuildType").invoke(variant) }
+            .getOrNull()?.toString()
         variantParts[name] = AndroidVariantParts(flavors, buildType)
     }
 

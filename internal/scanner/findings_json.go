@@ -27,6 +27,7 @@ type findingColumnsJSON struct {
 	BinaryFixStart    []uint32       `json:"binaryFixStart,omitempty"`
 	SuggestedFixStart []uint32       `json:"suggestedFixStart,omitempty"`
 	SuggestedFixCount []uint16       `json:"suggestedFixCount,omitempty"`
+	Verification      []uint8        `json:"verification,omitempty"`
 	N                 int            `json:"n,omitempty"`
 }
 
@@ -55,6 +56,7 @@ func (c FindingColumns) MarshalJSON() ([]byte, error) {
 		BinaryFixStart:    c.BinaryFixStart,
 		SuggestedFixStart: omitZeroUint32Column(c.SuggestedFixStart),
 		SuggestedFixCount: omitZeroUint16Column(c.SuggestedFixCount),
+		Verification:      c.Verification,
 	})
 }
 
@@ -84,6 +86,9 @@ func (c *FindingColumns) UnmarshalJSON(data []byte) error {
 	}
 	if len(payload.EndByte) > 0 {
 		rowSlices = append(rowSlices, len(payload.EndByte))
+	}
+	if len(payload.Verification) > 0 {
+		rowSlices = append(rowSlices, len(payload.Verification))
 	}
 	for _, size := range rowSlices {
 		switch {
@@ -117,6 +122,7 @@ func (c *FindingColumns) UnmarshalJSON(data []byte) error {
 		BinaryFixStart:    append([]uint32(nil), payload.BinaryFixStart...),
 		SuggestedFixStart: normalizeOptionalUint32Column(payload.SuggestedFixStart, rowCount),
 		SuggestedFixCount: normalizeOptionalUint16Column(payload.SuggestedFixCount, rowCount),
+		Verification:      cloneOptionalColumn(payload.Verification),
 		N:                 rowCount,
 	}
 	if len(payload.BinaryFixPool) > 0 {

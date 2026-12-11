@@ -807,9 +807,7 @@ func daemonCompatibleFlags(f *scanFlags) bool {
 	if len(f.Reports) > 0 {
 		return false
 	}
-	// The daemon's delta and fix render paths carry no coverage gate, so a
-	// --min-fir-coverage scan runs in-process.
-	if f.MinFirCoverage != nil && *f.MinFirCoverage > 0 {
+	if firReportFlagsSet(f) {
 		return false
 	}
 	if unwiredInputFlagsSet(f) {
@@ -1011,6 +1009,16 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 		NoFirDaemon:               *f.NoFirDaemon,
 		ClientBinaryHash:          daemonclient.CurrentBinaryHash(),
 	}
+}
+
+// firReportFlagsSet reports whether a flag that shapes the FIR pass's report
+// is set that a delegated scan would ignore. The daemon's delta and fix render
+// paths carry no --min-fir-coverage gate, and the analyze-project wire does
+// not carry --keep-unverified, so a delegated scan would withhold the findings
+// it asks to keep (#1755).
+func firReportFlagsSet(f *scanFlags) bool {
+	return (f.MinFirCoverage != nil && *f.MinFirCoverage > 0) ||
+		(f.KeepUnverified != nil && *f.KeepUnverified)
 }
 
 // daemonDisableRules is the --disable-rules list a delegated scan sends. With

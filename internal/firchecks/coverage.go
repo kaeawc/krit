@@ -31,10 +31,11 @@ var (
 // from disk to find the import an unresolved reference comes from.
 func Coverage(stats VerdictStats, files map[string]*scanner.File) output.FirCoverage {
 	cov := output.FirCoverage{
-		Authoritative: stats.AuthoritativeFiles,
-		Gated:         len(stats.GatedFiles),
-		Excluded:      stats.ExcludedFiles,
-		Withheld:      stats.Withheld,
+		Authoritative:  stats.AuthoritativeFiles,
+		Gated:          len(stats.GatedFiles),
+		Excluded:       stats.ExcludedFiles,
+		Withheld:       stats.Withheld,
+		KeptUnverified: stats.KeptUnverified,
 	}
 	counts := map[string]int{}
 	for path, reason := range stats.GatedFiles {

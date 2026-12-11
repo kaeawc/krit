@@ -113,6 +113,8 @@ func registerAndroidxComposeUILiteralRules() {
 		[]scanner.Language{scanner.LangKotlin, scanner.LangJava}, api.FixSemantic, tag.check)
 }
 
+func init() { registerAndroidxComposeUILiteralRules() }
+
 // acuiCallTargets reports whether a lintCall targets pkg.name: the callee is the fully qualified pkg.name, or a
 // simple (possibly aliased) name the file binds to pkg.name and no enclosing scope redeclares.
 func acuiCallTargets(file *scanner.File, call lintCall, pkg, name string) bool {

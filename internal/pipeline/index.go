@@ -577,11 +577,11 @@ func (p IndexPhase) buildBaseResolver(ctx context.Context, in IndexInput, caps a
 		// provides one — the resolver consults it before falling
 		// through to the on-disk per-file gob cache, turning warm
 		// re-indexes into map lookups instead of disk reads.
-		if in.ResidentFileTypeInfo != nil {
+		if resident := residentTypeInfoFor(in); resident != nil {
 			if setter, ok := interface{}(r).(interface {
 				SetResidentCache(typeinfer.ResidentFileTypeInfoCache)
 			}); ok {
-				setter.SetResidentCache(in.ResidentFileTypeInfo)
+				setter.SetResidentCache(resident)
 			}
 		}
 		if in.TypeIndexCacheDir != "" {
@@ -630,14 +630,16 @@ func (p IndexPhase) buildBaseResolver(ctx context.Context, in IndexInput, caps a
 }
 
 // resolverSourceFiles is the run's Kotlin files followed by its parsed Java
-// files. Java files contribute class facts only (name, FQN, supertypes), so
-// a Kotlin rule's ClassHierarchy lookup sees a Java source supertype (#1885).
+// files and its resolver-only files (#1803), which are indexed from the
+// type-index cache. Java files contribute class facts only (name, FQN,
+// supertypes), so a Kotlin rule's ClassHierarchy lookup sees a Java source
+// supertype (#1885).
 func resolverSourceFiles(in IndexInput) []*scanner.File {
-	if len(in.JavaFiles) == 0 {
+	if len(in.JavaFiles) == 0 && len(in.ResolverOnlyFiles) == 0 {
 		return in.KotlinFiles
 	}
-	files := make([]*scanner.File, 0, len(in.KotlinFiles)+len(in.JavaFiles))
-	return append(append(files, in.KotlinFiles...), in.JavaFiles...)
+	files := make([]*scanner.File, 0, len(in.KotlinFiles)+len(in.JavaFiles)+len(in.ResolverOnlyFiles))
+	return append(append(append(files, in.KotlinFiles...), in.JavaFiles...), in.ResolverOnlyFiles...)
 }
 
 // resolverFingerprint hashes the sorted (path, content-hash) pairs of

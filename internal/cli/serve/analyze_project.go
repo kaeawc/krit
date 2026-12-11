@@ -56,12 +56,34 @@ var errDaemonNotWarm = errors.New("daemon not warm yet")
 // initialising it once at daemon startup. See issue #53.
 // pingOracleDaemonFor health-checks cached oracle daemons unless the request
 // opted out of the oracle: a --no-type-oracle request neither consults nor
-// restarts the oracle JVM, unless it needs one for custom Kotlin rule jars.
+// restarts the oracle JVM up front. One that carries custom Kotlin rule jars
+// health-checks when its custom rules start (customRuleDaemonStarter), so a
+// findings bundle hit touches no JVM.
 func (s *daemonState) pingOracleDaemonFor(args daemon.AnalyzeProjectArgs) {
-	if args.NoTypeOracle && len(args.CustomRuleJars) == 0 {
+	if args.NoTypeOracle {
 		return
 	}
 	s.pingOracleDaemon()
+}
+
+// customRuleDaemonStarter is the pipeline's StartCustomRuleDaemon for a
+// --no-type-oracle request that carries custom Kotlin rule jars: the rules run
+// in the krit-fir JVM, which this request otherwise does not use. The pipeline
+// calls it only when the custom rules run, so a findings bundle hit starts no
+// JVM, as in an in-process scan (#2141). It is nil for any other request: an
+// oracle-backed request starts its daemon up front and the custom rules share it.
+func (s *daemonState) customRuleDaemonStarter(args daemon.AnalyzeProjectArgs, paths []string, backend oracle.Backend) func() (*oracle.Daemon, error) {
+	if !args.NoTypeOracle || len(args.CustomRuleJars) == 0 {
+		return nil
+	}
+	// Install the krit-fir jar now (no JVM): the run fingerprint pins its
+	// identity before the custom rules start, so a lazy download would key the
+	// findings bundle on a missing jar. A failure surfaces when the daemon starts.
+	_ = oracleJarForBackend(paths, backend)
+	return func() (*oracle.Daemon, error) {
+		s.pingOracleDaemon()
+		return s.ensureOracleDaemonFor(paths, backend, oracleContextFor(args))
+	}
 }
 
 func handleAnalyzeProject(ctx context.Context, state *daemonState, raw json.RawMessage) (any, error) {
@@ -588,12 +610,12 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 	// resident JVM stays cached for other requests, but this one neither
 	// starts nor consults it, matching an in-process scan.
 	//
-	// Custom Kotlin rule jars run inside the krit-fir JVM, so a
-	// --no-type-oracle request that carries them still gets a daemon
-	// handle for the plugin RPCs (OracleEnabled stays false), as an
-	// in-process scan does.
+	// Custom Kotlin rule jars run inside the krit-fir JVM. A
+	// --no-type-oracle request that carries them starts that JVM only
+	// when its custom rules run (Host.StartCustomRuleDaemon), so a
+	// findings bundle hit starts none; OracleEnabled stays false.
 	var oracleDaemon *oracle.Daemon
-	if !args.NoTypeOracle || len(args.CustomRuleJars) > 0 {
+	if !args.NoTypeOracle {
 		oracleDaemon, err = s.ensureOracleDaemonFor(paths, backend, oracleContextFor(args))
 	}
 	if err != nil {
@@ -711,6 +733,7 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 			AnalysisCacheLookup:          analysisCache != nil,
 			AnalysisCacheStore:           analysisCacheStore,
 			OracleDaemon:                 oracleDaemon,
+			StartCustomRuleDaemon:        s.customRuleDaemonStarter(args, paths, backend),
 			FindingsBundleStore:          diskCache.findingsBundleStore,
 			FindingsBundleCacheRoot:      diskCache.findingsBundleRoot,
 			FindingsBundleManifestLoader: diskCache.manifestLoader,

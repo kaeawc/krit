@@ -204,6 +204,62 @@ func TestExternalRuleExample_EndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("structured resolver rules fire only on their positive lines", func(t *testing.T) {
+		// #2143: the sample rules for subtype checks, annotations on a
+		// resolved library target, and banned types through a typealias,
+		// a star import and a type argument. Each must report exactly the
+		// listed lines of its positive sample and nothing in the negative
+		// samples (TidyScreen, Unrelated, ModernCalls, AllowedTypes).
+		stdout := runKrit(t, kritBin, repoRoot,
+			"--custom-rule-jars", jarPath,
+			"--daemon",
+			"-f", "json",
+			"--no-cache",
+			"--experimental",
+			"-q",
+			samplesDir,
+		)
+		var payload struct {
+			Findings []struct {
+				File    string `json:"file"`
+				Line    int    `json:"line"`
+				Rule    string `json:"rule"`
+				Message string `json:"message"`
+			} `json:"findings"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+			t.Fatalf("invalid JSON output: %v\n--- stdout ---\n%s", err, stdout)
+		}
+		positive := filepath.Join(samplesDir, "src", "main", "kotlin", "com", "example", "positive")
+		want := map[string]string{
+			"example.RequiredOverride": filepath.Join(positive, "LeakyScreen.kt") + ":7",
+			"example.AnnotatedCall":    filepath.Join(positive, "LegacyCalls.kt") + ":8",
+			"example.BannedType": strings.Join([]string{
+				filepath.Join(positive, "BannedTypes.kt") + ":8",
+				filepath.Join(positive, "BannedTypes.kt") + ":10",
+				filepath.Join(positive, "BannedTypes.kt") + ":12",
+				filepath.Join(positive, "BannedTypes.kt") + ":14",
+			}, ","),
+		}
+		got := map[string][]string{}
+		for _, finding := range payload.Findings {
+			if _, ok := want[finding.Rule]; !ok {
+				continue
+			}
+			abs := finding.File
+			if !filepath.IsAbs(abs) {
+				abs = filepath.Join(samplesDir, abs)
+			}
+			got[finding.Rule] = append(got[finding.Rule], fmt.Sprintf("%s:%d", abs, finding.Line))
+		}
+		for rule, lines := range want {
+			sort.Slice(got[rule], func(i, j int) bool { return lineOrder(got[rule][i]) < lineOrder(got[rule][j]) })
+			if strings.Join(got[rule], ",") != lines {
+				t.Errorf("%s findings = %v, want %s (all findings=%+v)", rule, got[rule], lines, payload.Findings)
+			}
+		}
+	})
+
 	t.Run("one run writes plugin findings to every report", func(t *testing.T) {
 		// #1634: the Gradle plugin's kritCheck passes one --report FORMAT=PATH
 		// per enabled report, custom rules included, so a single analysis run
@@ -536,6 +592,14 @@ func writeJarWithoutRule(t *testing.T, src, dst, rule string) {
 		t.Fatalf("%s lists no rule %s", src, rule)
 	}
 	writeFile(t, dst, buf.String())
+}
+
+// lineOrder sorts "path:line" entries of one file by line number.
+func lineOrder(entry string) int {
+	i := strings.LastIndex(entry, ":")
+	n := 0
+	_, _ = fmt.Sscanf(entry[i+1:], "%d", &n)
+	return n
 }
 
 // countRuleFindings counts the findings of rule in a JSON report.

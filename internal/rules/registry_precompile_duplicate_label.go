@@ -28,3 +28,5 @@ func registerPrecompileDuplicateLabelRules() {
 		OptInReason:    api.OptInReasonDuplicatesCompiler,
 	})
 }
+
+func init() { registerPrecompileDuplicateLabelRules() }

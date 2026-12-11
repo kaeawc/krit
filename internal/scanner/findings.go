@@ -51,7 +51,12 @@ type FindingColumns struct {
 	// stored in pool insertion order. Capped to math.MaxUint16; rules that
 	// emit more share the cap.
 	SuggestedFixCount []uint16
-	N                 int
+	// Verification holds each row's verificationID (Finding.Verification).
+	// It is nil while no row carries a marker, so ordinary scans and the
+	// caches they write keep their shape; once a row has one it holds a
+	// value for every row.
+	Verification []uint8
+	N            int
 
 	fileLexRanks    []uint32
 	ruleSetLexRanks []uint16
@@ -129,7 +134,20 @@ func (c *FindingCollector) Append(f Finding) {
 	start, count := c.appendSuggestedFixes(f.SuggestedFixes)
 	c.columns.SuggestedFixStart = append(c.columns.SuggestedFixStart, start)
 	c.columns.SuggestedFixCount = append(c.columns.SuggestedFixCount, count)
+	c.appendVerification(verificationToID(f.Verification))
 	c.columns.N++
+}
+
+// appendVerification adds the current row's verification ID, keeping the
+// column nil until a row carries a marker. Call it before N is incremented.
+func (c *FindingCollector) appendVerification(id uint8) {
+	if id == 0 && c.columns.Verification == nil {
+		return
+	}
+	if c.columns.Verification == nil {
+		c.columns.Verification = make([]uint8, c.columns.N, c.columns.N+1)
+	}
+	c.columns.Verification = append(c.columns.Verification, id)
 }
 
 // AppendAll adds each finding in order.
@@ -160,6 +178,7 @@ func (c *FindingCollector) AppendRow(columns *FindingColumns, row int) {
 	start, count := c.appendExistingSuggestedFixes(columns, row)
 	c.columns.SuggestedFixStart = append(c.columns.SuggestedFixStart, start)
 	c.columns.SuggestedFixCount = append(c.columns.SuggestedFixCount, count)
+	c.appendVerification(columnValueOrZero(columns.Verification, row))
 	c.columns.N++
 }
 
@@ -240,6 +259,7 @@ func (c *FindingCollector) AppendColumns(columns *FindingColumns) {
 		}
 		c.columns.SuggestedFixStart = append(c.columns.SuggestedFixStart, suggestedStart)
 		c.columns.SuggestedFixCount = append(c.columns.SuggestedFixCount, suggestedCount)
+		c.appendVerification(columnValueOrZero(columns.Verification, i))
 		c.columns.N++
 	}
 }
@@ -308,6 +328,7 @@ func (c *FindingColumns) Clone() FindingColumns {
 		BinaryFixStart:    append([]uint32(nil), c.BinaryFixStart...),
 		SuggestedFixStart: append([]uint32(nil), c.SuggestedFixStart...),
 		SuggestedFixCount: append([]uint16(nil), c.SuggestedFixCount...),
+		Verification:      cloneOptionalColumn(c.Verification),
 		N:                 c.N,
 		fileLexRanks:      append([]uint32(nil), c.fileLexRanks...),
 		ruleSetLexRanks: append([]uint16(nil),
@@ -403,6 +424,12 @@ func (c *FindingColumns) SeverityAt(i int) string {
 // MessageAt returns the message string for row i.
 func (c *FindingColumns) MessageAt(i int) string {
 	return c.Messages[c.MessageIdx[i]]
+}
+
+// VerificationAt returns row i's verification marker (Finding.Verification),
+// or "" when it has none.
+func (c *FindingColumns) VerificationAt(i int) string {
+	return verificationFromID(columnValueOrZero(c.Verification, i))
 }
 
 // ConfidenceAt returns the confidence value for row i in the 0.0-1.0 range.
@@ -538,6 +565,7 @@ func (c *FindingColumns) Finding(i int) Finding {
 		Message:    c.MessageAt(i),
 		Confidence: c.ConfidenceAt(i),
 	}
+	finding.Verification = c.VerificationAt(i)
 	finding.Fix = c.FixAt(i)
 	finding.BinaryFix = c.BinaryFixAt(i)
 	finding.SuggestedFixes = c.SuggestedFixesAt(i)
@@ -748,6 +776,9 @@ func (c *FindingColumns) SortByFileLine() {
 		swapSlice(c.BinaryFixStart, i, j)
 		swapSlice(c.SuggestedFixStart, i, j)
 		swapSlice(c.SuggestedFixCount, i, j)
+		if len(c.Verification) > 0 {
+			swapSlice(c.Verification, i, j)
+		}
 	})
 }
 
@@ -805,7 +836,7 @@ func (c *FindingColumns) sortRowOrderByFileLine(order, scratch []int) {
 	radixSortOrderByUint32Lookup(order, scratch, c.FileIdx, fileRanks)
 }
 
-func columnValueOrZero(values []uint32, row int) uint32 {
+func columnValueOrZero[T uint8 | uint32](values []T, row int) T {
 	if row < 0 || row >= len(values) {
 		return 0
 	}
@@ -1057,6 +1088,30 @@ func applyIndexedPermutationInPlace(destBySrc []int, swap func(i, j int)) {
 			destBySrc[i], destBySrc[j] = destBySrc[j], destBySrc[i]
 		}
 	}
+}
+
+// verificationToID maps Finding.Verification to its column value; 0 is none.
+func verificationToID(verification string) uint8 {
+	if verification == VerificationUnverified {
+		return 1
+	}
+	return 0
+}
+
+// verificationFromID is the inverse of verificationToID.
+func verificationFromID(id uint8) string {
+	if id == 1 {
+		return VerificationUnverified
+	}
+	return ""
+}
+
+// cloneOptionalColumn copies a column that is nil until used.
+func cloneOptionalColumn(values []uint8) []uint8 {
+	if values == nil {
+		return nil
+	}
+	return append([]uint8(nil), values...)
 }
 
 func swapSlice[T any](values []T, i, j int) {

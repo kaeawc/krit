@@ -44,3 +44,5 @@ func registerThirdPartyAnnotationRules() {
 		})
 	}
 }
+
+func init() { registerThirdPartyAnnotationRules() }

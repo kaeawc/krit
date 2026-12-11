@@ -23,3 +23,5 @@ func registerI18nTextDirectionRules() {
 		})
 	}
 }
+
+func init() { registerI18nTextDirectionRules() }

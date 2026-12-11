@@ -85,6 +85,8 @@ func registerLibraryRules() {
 	}
 }
 
+func init() { registerLibraryRules() }
+
 // libraryEffectivelyPublic reports a declaration that is not private, internal or protected itself
 // and sits in no enclosing class or object that is.
 func libraryEffectivelyPublic(file *scanner.File, idx uint32) bool {

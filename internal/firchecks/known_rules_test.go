@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kaeawc/krit/internal/oracle"
+	"github.com/kaeawc/krit/internal/rules/api"
 )
 
 func TestKnownBadHostnameVerifier(t *testing.T) {
@@ -40,6 +41,37 @@ func TestUnsafeCastKnownFIRRule(t *testing.T) {
 	}
 }
 
+// TestKnownFIRRulesComeFromRegistry pins the derivation: every registry rule
+// with FIRChecker is known, a rule without it is not, and the FIR-only list
+// names only IDs that have no Go rule to carry the bit.
+func TestKnownFIRRulesComeFromRegistry(t *testing.T) {
+	registered := map[string]bool{}
+	fir := 0
+	for _, r := range api.Registry {
+		registered[r.ID] = true
+		if r.FIRChecker {
+			fir++
+		}
+		if got := IsKnownFIRRule(r.ID); got != r.FIRChecker {
+			t.Errorf("IsKnownFIRRule(%q) = %v; registry FIRChecker = %v", r.ID, got, r.FIRChecker)
+		}
+	}
+	if fir == 0 {
+		t.Fatal("no registered rule sets FIRChecker; the rules registry was not loaded")
+	}
+	for _, id := range firOnlyRules {
+		if registered[id] {
+			t.Errorf("%s has a Go rule; set FIRChecker on its registration and drop it from firOnlyRules", id)
+		}
+		if !IsKnownFIRRule(id) {
+			t.Errorf("FIR-only rule %s is not known", id)
+		}
+	}
+	if want := fir + len(firOnlyRules); len(knownFIRRules()) != want {
+		t.Errorf("known FIR rules = %d; want %d", len(knownFIRRules()), want)
+	}
+}
+
 func TestKnownFIRRulesMatchJar(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -53,9 +85,14 @@ func TestKnownFIRRulesMatchJar(t *testing.T) {
 	if err != nil {
 		t.Skipf("java unavailable for krit-fir --list-rules: %v", err)
 	}
-	out, err := exec.Command(java, "-jar", jar, "--list-rules").CombinedOutput()
+	// Read stdout only: the JVM prints "Picked up JAVA_TOOL_OPTIONS" and
+	// similar banners on stderr, and they are not rule IDs.
+	cmd := exec.Command(java, "-jar", jar, "--list-rules")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("krit-fir --list-rules failed (%v): %s", err, out)
+		t.Fatalf("krit-fir --list-rules failed (%v): %s%s", err, out, stderr.String())
 	}
 	actual := map[string]bool{}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -65,11 +102,11 @@ func TestKnownFIRRulesMatchJar(t *testing.T) {
 	}
 	var onlyJar, onlyGo []string
 	for id := range actual {
-		if !knownFIRRules[id] {
+		if !IsKnownFIRRule(id) {
 			onlyJar = append(onlyJar, id)
 		}
 	}
-	for id := range knownFIRRules {
+	for id := range knownFIRRules() {
 		if !actual[id] {
 			onlyGo = append(onlyGo, id)
 		}
@@ -77,7 +114,7 @@ func TestKnownFIRRulesMatchJar(t *testing.T) {
 	slices.Sort(onlyJar)
 	slices.Sort(onlyGo)
 	if len(actual) == 0 || len(onlyJar) != 0 || len(onlyGo) != 0 {
-		t.Fatalf("knownFIRRules drift: only in jar: %v; only in Go: %v (jar returned %d IDs)", onlyJar, onlyGo, len(actual))
+		t.Fatalf("FIR checker drift: only in jar (set FIRChecker on the Go registration): %v; only in Go (remove FIRChecker or add the checker): %v (jar returned %d IDs)", onlyJar, onlyGo, len(actual))
 	}
 }
 

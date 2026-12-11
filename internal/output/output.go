@@ -58,6 +58,9 @@ func FormatPlainColumns(w io.Writer, columns *scanner.FindingColumns) {
 		ruleSet := normalized.RuleSetAt(row)
 		rule := normalized.RuleAt(row)
 		message := normalized.MessageAt(row)
+		if verification := normalized.VerificationAt(row); verification != "" {
+			message += " (" + verification + ")"
+		}
 		confidence := normalized.ConfidenceAt(row)
 		if color {
 			sevColor := colorYellow
@@ -208,6 +211,9 @@ type sarifProperties struct {
 	Mitre        []string `json:"mitre,omitempty"`
 	// Project is the Gradle project whose sources hold the result's file (#1635).
 	Project string `json:"project,omitempty"`
+	// Unverified marks a FIR-required rule's Go finding kept by
+	// --keep-unverified in a file FIR could not compile (#1755).
+	Unverified bool `json:"unverified,omitempty"`
 }
 
 func sarifRegionAt(cols scanner.FindingColumns, row int) sarifRegion {
@@ -327,6 +333,7 @@ func FormatSARIFColumnsReport(w io.Writer, columns *scanner.FindingColumns, vers
 		}
 		r.Properties = buildResultProperties(cols.ConfidenceAt(row), precisionMap[ruleID], effortMap[ruleID], capabilityMap[ruleID], securityMap[ruleID])
 		r.Properties = withProject(r.Properties, opts.Projects.ProjectOf(cols.FileAt(row)))
+		r.Properties = withVerification(r.Properties, cols.VerificationAt(row))
 		results = append(results, r)
 	})
 
@@ -399,6 +406,19 @@ func withProject(props *sarifProperties, project string) *sarifProperties {
 		props = &sarifProperties{}
 	}
 	props.Project = project
+	return props
+}
+
+// withVerification sets properties.unverified on a result whose finding
+// carries the unverified marker.
+func withVerification(props *sarifProperties, verification string) *sarifProperties {
+	if verification != scanner.VerificationUnverified {
+		return props
+	}
+	if props == nil {
+		props = &sarifProperties{}
+	}
+	props.Unverified = true
 	return props
 }
 
@@ -538,14 +558,21 @@ func FormatCheckstyleColumns(w io.Writer, columns *scanner.FindingColumns) {
 			currentFile = file
 			fmt.Fprintf(w, "  <file name=\"%s\">\n", xmlEscape(currentFile))
 		}
+		// A finding kept by --keep-unverified also carries
+		// verification="unverified"; Checkstyle readers ignore attributes
+		// they do not know.
+		verification := ""
+		if v := normalized.VerificationAt(row); v != "" {
+			verification = fmt.Sprintf(" verification=\"%s\"", xmlEscape(v))
+		}
 		if confidence := normalized.ConfidenceAt(row); confidence > 0 {
-			fmt.Fprintf(w, "    <error line=\"%d\" column=\"%d\" severity=\"%s\" message=\"%s\" source=\"%s.%s\" confidence=\"%.2f\"/>\n",
+			fmt.Fprintf(w, "    <error line=\"%d\" column=\"%d\" severity=\"%s\" message=\"%s\" source=\"%s.%s\" confidence=\"%.2f\"%s/>\n",
 				normalized.LineAt(row), normalized.ColumnAt(row), normalized.SeverityAt(row), xmlEscape(normalized.MessageAt(row)),
-				normalized.RuleSetAt(row), normalized.RuleAt(row), confidence)
+				normalized.RuleSetAt(row), normalized.RuleAt(row), confidence, verification)
 		} else {
-			fmt.Fprintf(w, "    <error line=\"%d\" column=\"%d\" severity=\"%s\" message=\"%s\" source=\"%s.%s\"/>\n",
+			fmt.Fprintf(w, "    <error line=\"%d\" column=\"%d\" severity=\"%s\" message=\"%s\" source=\"%s.%s\"%s/>\n",
 				normalized.LineAt(row), normalized.ColumnAt(row), normalized.SeverityAt(row), xmlEscape(normalized.MessageAt(row)),
-				normalized.RuleSetAt(row), normalized.RuleAt(row))
+				normalized.RuleSetAt(row), normalized.RuleAt(row), verification)
 		}
 	})
 	if currentFile != "" {

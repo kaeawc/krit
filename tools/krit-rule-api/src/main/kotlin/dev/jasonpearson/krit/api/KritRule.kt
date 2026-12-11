@@ -1,9 +1,14 @@
 package dev.jasonpearson.krit.api
 
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCallableDeclaration
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtReferenceExpression
+import org.jetbrains.kotlin.psi.KtTypeReference
 
 /**
  * ServiceLoader entry point implemented by Kotlin-authored Krit rules.
@@ -93,6 +98,197 @@ interface Resolver {
      * for parsing.
      */
     fun expressionType(expression: KtExpression): String?
+
+    /**
+     * Returns the structured type of [expression], or `null` when the
+     * backend has no type for it. Covers calls, property and variable
+     * accesses, literals, `if` / `when` / `try` expressions, lambdas and
+     * other expressions the compiler types. A parenthesized expression is
+     * looked up through its parentheses. Type aliases are expanded; see
+     * [ResolvedType.typeAliasFqName] for the alias as written.
+     */
+    fun typeOf(expression: KtExpression): ResolvedType? = null
+
+    /**
+     * Resolves [reference] to the declaration it names: a
+     * [org.jetbrains.kotlin.psi.KtNameReferenceExpression] (`foo`,
+     * `Foo` in `Foo.bar`, `Foo` in a type such as `val x: Foo`), a
+     * [KtCallExpression] (its callee), or the
+     * [callableReference][org.jetbrains.kotlin.psi.KtCallableReferenceExpression.callableReference]
+     * of a callable reference (`foo` in `::foo`).
+     * Returns `null` when the reference is unresolved, or when the compiler
+     * only guessed its target through an unresolved receiver.
+     */
+    fun resolve(reference: KtReferenceExpression): ResolvedSymbol? = null
+
+    /**
+     * Returns the resolved target of [call] with its receivers, argument
+     * to parameter mapping and type arguments, or `null` when the call is
+     * unresolved.
+     */
+    fun resolveCall(call: KtCallExpression): ResolvedCall? = null
+
+    /**
+     * Returns the type [typeReference] denotes, with type aliases expanded,
+     * or `null` when it is unresolved. Covers type references nested in type
+     * arguments (`Banned` in `List<Banned>`) too.
+     */
+    fun resolveType(typeReference: KtTypeReference): ResolvedType? = null
+
+    /**
+     * Returns true when [type]'s class is [superFqName] or has it among its
+     * transitive supertypes, wherever the classes are declared (this file,
+     * another module, a classpath jar). Nullability and type arguments are
+     * ignored; a type parameter, an error type or a type the backend did not
+     * record the supertypes of returns false.
+     */
+    fun isSubtypeOf(type: ResolvedType, superFqName: String): Boolean = false
+
+    /**
+     * Returns the FQNs of [declaration]'s transitive supertypes, nearest
+     * first and without duplicates (`kotlin.Any` included), or an empty list
+     * when the backend has no facts for it.
+     */
+    fun supertypes(declaration: KtClassOrObject): List<String> = emptyList()
+
+    /**
+     * Returns the declarations [declaration] (a member function or property)
+     * directly overrides, or an empty list when it overrides nothing or the
+     * backend has no facts for it.
+     */
+    fun overriddenSymbols(declaration: KtCallableDeclaration): List<ResolvedSymbol> = emptyList()
+
+    /**
+     * Returns [declaration]'s effective visibility, the visibility it has
+     * once its containers are taken into account: a `public` member of an
+     * `internal` class is [EffectiveVisibilityKind.INTERNAL]. Returns `null`
+     * when the backend has no facts for it.
+     */
+    fun effectiveVisibility(declaration: KtDeclaration): EffectiveVisibilityKind? = null
+}
+
+/**
+ * A resolved type, as [Resolver.typeOf] and [Resolver.resolveType] return
+ * it. Compare types through these fields rather than through [rendered].
+ */
+data class ResolvedType(
+    /**
+     * The class FQN (`kotlin.collections.List`) after type alias expansion,
+     * the parameter's name when [isTypeParameter], or `null` for an error
+     * type or a type with no single class (an intersection type).
+     */
+    val fqName: String?,
+    /** True when the type is marked nullable (`String?`). */
+    val nullable: Boolean = false,
+    /** Type arguments in declaration order; a `null` entry is a star projection. */
+    val arguments: List<ResolvedType?> = emptyList(),
+    /** True when the type is a type parameter (`T`). */
+    val isTypeParameter: Boolean = false,
+    /** True for a flexible platform type from Java (`String!`). */
+    val isPlatform: Boolean = false,
+    /** True when the compiler could not resolve the type. */
+    val isError: Boolean = false,
+    /** The type alias the source named, before expansion, or null when it named no alias. */
+    val typeAliasFqName: String? = null,
+    /** The type as the backend renders it, for messages only. */
+    val rendered: String = fqName.orEmpty(),
+)
+
+/** What kind of declaration a [ResolvedSymbol] is. */
+enum class SymbolKind {
+    CLASS,
+    INTERFACE,
+    OBJECT,
+    ENUM_CLASS,
+    ANNOTATION_CLASS,
+    TYPE_ALIAS,
+    FUNCTION,
+    CONSTRUCTOR,
+    PROPERTY,
+    FIELD,
+    ENUM_ENTRY,
+    LOCAL_VARIABLE,
+    VALUE_PARAMETER,
+    TYPE_PARAMETER,
+    UNKNOWN,
+}
+
+/** Where a [ResolvedSymbol] is declared. */
+enum class SymbolOrigin {
+    /**
+     * Declared in the analyzed sources: this file, or another file or
+     * module of the same analysis (Krit analyzes a project's modules as one
+     * compilation, so other modules' sources resolve as source too).
+     */
+    SOURCE,
+
+    /** Read from a compiled class on the classpath (a library jar, the JDK). */
+    LIBRARY,
+}
+
+/** The effective visibility of a declaration (see [Resolver.effectiveVisibility]). */
+enum class EffectiveVisibilityKind { PUBLIC, PROTECTED, INTERNAL, PRIVATE, LOCAL }
+
+/**
+ * One annotation on a resolved declaration. [arguments] maps each
+ * argument the annotation sets, by parameter name, to its rendered value:
+ * a literal's value (strings without quotes), an enum entry's FQN
+ * (`kotlin.DeprecationLevel.ERROR`), a class literal (`com.acme.Foo::class`),
+ * a nested annotation (`@kotlin.ReplaceWith`), or an array as `[a, b]`.
+ */
+data class ResolvedAnnotation(val fqName: String, val arguments: Map<String, String> = emptyMap())
+
+/** A resolved declaration, as [Resolver.resolve] and [Resolver.resolveCall] return it. */
+data class ResolvedSymbol(
+    /** The declaration's FQN; a local declaration's bare name. */
+    val fqName: String,
+    val kind: SymbolKind,
+    /** FQN of the class declaring a member, or null for a top-level or local declaration. */
+    val containingClassFqName: String? = null,
+    /**
+     * The annotations on the declaration, including ones read from a
+     * library class file. Annotations with `SOURCE` retention are not in
+     * class files, so a library declaration does not carry them.
+     */
+    val annotations: List<ResolvedAnnotation> = emptyList(),
+    val origin: SymbolOrigin = SymbolOrigin.SOURCE,
+) {
+    /** Returns the annotation with [fqName], or null when the declaration does not carry it. */
+    fun annotation(fqName: String): ResolvedAnnotation? = annotations.firstOrNull { it.fqName == fqName }
+}
+
+/**
+ * One argument of a [ResolvedCall], with the parameter it fills.
+ * [expression] is the argument expression in the rule's [KritFile.ktFile]
+ * (a trailing lambda included), or null when it could not be matched.
+ */
+data class ResolvedArgument(
+    val parameterName: String,
+    /** Index of the parameter in the callee's value parameter list. */
+    val parameterIndex: Int,
+    val parameterType: ResolvedType?,
+    val isVararg: Boolean = false,
+    val expression: KtExpression? = null,
+)
+
+/** A resolved call, as [Resolver.resolveCall] returns it. */
+data class ResolvedCall(
+    val target: ResolvedSymbol,
+    /** The type of the receiver a member is called on, or null when the callee is not a member. */
+    val dispatchReceiverType: ResolvedType? = null,
+    /** The type of the extension receiver, or null when the callee is not an extension. */
+    val extensionReceiverType: ResolvedType? = null,
+    /** The arguments in source order, each with the parameter it fills. */
+    val arguments: List<ResolvedArgument> = emptyList(),
+    /** Names of the parameters no argument fills, which take their default values. */
+    val defaultedParameters: List<String> = emptyList(),
+    /** The call's type arguments, explicit or inferred, in declaration order. */
+    val typeArguments: List<ResolvedType?> = emptyList(),
+    /** The call's result type. */
+    val returnType: ResolvedType? = null,
+) {
+    /** Returns the argument that fills the parameter named [name], or null. */
+    fun argumentFor(name: String): ResolvedArgument? = arguments.firstOrNull { it.parameterName == name }
 }
 
 /**

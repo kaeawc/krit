@@ -27,3 +27,5 @@ func registerAndroidLintSecurityCompileTimeConstantPorts() {
 		}},
 	})
 }
+
+func init() { registerAndroidLintSecurityCompileTimeConstantPorts() }

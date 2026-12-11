@@ -86,6 +86,7 @@ in-process) and a row here.
 | `--no-fir-daemon` | forwarded | `no_fir_daemon` |
 | `--fail-on-degraded` | not needed | the CLI applies it to the daemon's FIR status |
 | `--min-fir-coverage` | in-process | the daemon's delta and fix paths carry no coverage gate |
+| `--keep-unverified` | in-process | the request does not carry it, so a daemon would withhold the findings it keeps |
 | `--min-sdk`, `--target-sdk` | in-process | set a process-wide default a daemon must not keep |
 | `--diff` | forwarded | `diff`; in PR mode the scan runs in-process (see below) |
 | `--delta` | forwarded | `include_columns`; the CLI filters against the base scan. In PR mode the scan runs in-process |

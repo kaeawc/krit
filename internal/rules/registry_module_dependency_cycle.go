@@ -19,3 +19,5 @@ func registerModuleDependencyCycleRules() {
 		})
 	}
 }
+
+func init() { registerModuleDependencyCycleRules() }

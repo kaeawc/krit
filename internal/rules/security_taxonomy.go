@@ -197,8 +197,8 @@ var securityTaxonomyByRuleID = map[string]*api.SecurityTaxonomy{
 }
 
 // applySecurityTaxonomy attaches taxonomy mappings to security-category
-// rules in the registry. Called from registry_bootstrap init() after
-// all rules have been registered.
+// rules in the registry. Called from finalizeRegistry after all rules
+// have been registered.
 func applySecurityTaxonomy() {
 	for _, r := range api.Registry {
 		taxonomy, ok := securityTaxonomyByRuleID[r.ID]

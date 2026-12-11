@@ -34,21 +34,23 @@ func CacheMissPaths(paths []string, cacheResult *cache.Result) []string {
 // RulesNeedParsedSource true, for the warm-path verbose log; "unknown" only
 // when nothing does.
 func ParsedSourceBlockReason(activeRules []*api.Rule, allowCrossFileWithoutParsed bool, allowResourceSourceWithoutParsed bool) string {
-	if reason := parsedSourceReason(activeRules, allowCrossFileWithoutParsed, allowResourceSourceWithoutParsed); reason != "" {
+	if reason := parsedSourceReason(activeRules, allowCrossFileWithoutParsed, allowResourceSourceWithoutParsed, false); reason != "" {
 		return reason
 	}
 	return "unknown"
 }
 
 func RulesNeedParsedSource(activeRules []*api.Rule, allowCrossFileWithoutParsed bool, allowResourceSourceWithoutParsed bool) bool {
-	return parsedSourceReason(activeRules, allowCrossFileWithoutParsed, allowResourceSourceWithoutParsed) != ""
+	return parsedSourceReason(activeRules, allowCrossFileWithoutParsed, allowResourceSourceWithoutParsed, false) != ""
 }
 
 // parsedSourceReason returns why the active rules need every file parsed
 // on a warm run, or "" when parsing only the cache misses is enough. The gate
 // and its log both read it, so the log cannot say "unknown" for a gate
-// that fired (#1957).
-func parsedSourceReason(activeRules []*api.Rule, allowCrossFileWithoutParsed bool, allowResourceSourceWithoutParsed bool) string {
+// that fired (#1957). resolverFromTypeIndex reports that the run can give
+// the resolver every unparsed file's declarations from the type-index cache
+// (#1803), so resolver rules alone do not need a full parse.
+func parsedSourceReason(activeRules []*api.Rule, allowCrossFileWithoutParsed bool, allowResourceSourceWithoutParsed bool, resolverFromTypeIndex bool) string {
 	for _, ru := range activeRules {
 		if ru == nil {
 			continue
@@ -56,7 +58,7 @@ func parsedSourceReason(activeRules []*api.Rule, allowCrossFileWithoutParsed boo
 		if resourceBackedSourceRule(ru) && !allowResourceSourceWithoutParsed {
 			return ru.ID + " needs resource-backed source"
 		}
-		if ru.Needs.Has(api.NeedsResolver) || ru.OptionalResolver {
+		if (ru.Needs.Has(api.NeedsResolver) || ru.OptionalResolver) && !resolverFromTypeIndex {
 			// The resolver is indexed from the parsed files; built from the
 			// cache misses alone it lacks every unchanged file's
 			// declarations, and a re-analyzed file resolves differently

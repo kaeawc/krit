@@ -98,6 +98,8 @@ func registerAndroidxComposeRuntimeRememberRules() {
 		kotlin, frequent.check, acrFrequentlyChangingValueAliases...)
 }
 
+func init() { registerAndroidxComposeRuntimeRememberRules() }
+
 const acrUnrememberedStateMessage = "Creating a state object during composition without using `remember`"
 
 // acrStateFactories are the androidx.compose.runtime functions annotated @StateFactoryMarker in 1.12.1.

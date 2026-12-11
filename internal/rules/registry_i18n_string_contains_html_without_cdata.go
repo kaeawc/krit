@@ -26,3 +26,5 @@ func registerI18nStringContainsHTMLWithoutCDATARules() {
 		})
 	}
 }
+
+func init() { registerI18nStringContainsHTMLWithoutCDATARules() }

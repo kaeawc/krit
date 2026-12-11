@@ -23,6 +23,8 @@ func registerStyleRedundantRules() {
 	registerStyleUselessCallOnNotNull()
 }
 
+func init() { registerStyleRedundantRules() }
+
 func registerStyleRedundantVisibilityModifier() {
 	r := &RedundantVisibilityModifierRule{BaseRule: BaseRule{RuleName: "RedundantVisibilityModifier", RuleSetName: "style", Sev: "warning", Desc: "Detects explicit public modifier which is redundant since public is the default visibility in Kotlin."}}
 	api.Register(&api.Rule{
@@ -460,7 +462,7 @@ func commentQuotesBackticked(file *scanner.File, name string) bool {
 func registerStyleUselessCallOnNotNull() {
 	r := &UselessCallOnNotNullRule{BaseRule: BaseRule{RuleName: "UselessCallOnNotNull", RuleSetName: "style", Sev: "warning", Desc: "Detects calls like .orEmpty() or .isNullOrEmpty() on receivers that are already non-null."}}
 	api.Register(&api.Rule{
-		ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+		ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 		NodeTypes: []string{"call_expression"}, Confidence: api.ConfidenceMedium, Needs: api.NeedsResolver | api.NeedsOracleExprType | api.NeedsOracleSupertypes | api.NeedsOracleMembers, Fix: api.FixIdiomatic, Implementation: r,
 		Check: func(ctx *api.Context) {
 			idx, file := ctx.Idx, ctx.File

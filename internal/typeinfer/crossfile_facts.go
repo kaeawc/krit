@@ -67,6 +67,8 @@ type crossFileClass struct {
 	Annotations []string `json:"a,omitempty"`
 	// MemberAnnotations are the annotations on the class's members (#1620).
 	MemberAnnotations []string `json:"ma,omitempty"`
+	// StringConstants are the class's string-literal constants (#1618): another file's rule reads their values.
+	StringConstants map[string]StringConstant `json:"sc,omitempty"`
 }
 
 type crossFileExtension struct {
@@ -131,6 +133,7 @@ func (f crossFileFrags) addClasses(classes []*ClassInfo, imports *ImportTable) {
 			Annotations:  ci.Annotations,
 
 			MemberAnnotations: ci.MemberAnnotations,
+			StringConstants:   ci.StringConstants,
 		}
 		class.SupertypeImports = supertypeImports(ci, imports)
 		name := ci.FQN

@@ -118,6 +118,8 @@ func registerAndroidxComposeRuntimeRememberArgRules() {
 	registerAcrRule(saver.BaseRule, saver, []string{"call_expression"}, kotlin, saver.check)
 }
 
+func init() { registerAndroidxComposeRuntimeRememberArgRules() }
+
 // acrRuntimeCall reports whether call targets androidx.compose.runtime.<name> (or pkg.<name>) without a receiver,
 // and is the outer node of `name(args) { }`.
 func acrRuntimeCall(file *scanner.File, call uint32, pkg string, names ...string) (string, bool) {

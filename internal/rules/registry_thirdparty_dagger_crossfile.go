@@ -17,6 +17,8 @@ func registerThirdPartyDaggerCrossFileRules() {
 	}
 }
 
+func init() { registerThirdPartyDaggerCrossFileRules() }
+
 func registerDaggerCrossFileRule(id, brief string, check func(*api.Context)) {
 	r := &SlackAnnotationRule{BaseRule: BaseRule{RuleName: id, RuleSetName: moshiRuleSet,
 		Sev: string(api.SeverityError), Desc: brief}}

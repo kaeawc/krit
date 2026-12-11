@@ -16,3 +16,5 @@ func registerAndroidXRecyclerViewChecks() {
 		NeedsLibraryFacts: true, Check: r.check,
 	})
 }
+
+func init() { registerAndroidXRecyclerViewChecks() }

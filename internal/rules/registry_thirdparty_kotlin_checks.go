@@ -57,3 +57,5 @@ func registerThirdPartyKotlinCheckRules() {
 		})
 	}
 }
+
+func init() { registerThirdPartyKotlinCheckRules() }

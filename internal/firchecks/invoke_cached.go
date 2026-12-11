@@ -428,7 +428,7 @@ func missingKnownFIRRules(requested []string, resp *CheckResponse) bool {
 		return false
 	}
 	for _, rule := range requested {
-		if knownFIRRules[rule] {
+		if IsKnownFIRRule(rule) {
 			return true
 		}
 	}

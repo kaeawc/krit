@@ -45,6 +45,8 @@ func registerAndroidxComposeUITestManifestRules() {
 	})
 }
 
+func init() { registerAndroidxComposeUITestManifestRules() }
+
 // check mirrors GradleDebugConfigurationDetector.checkDslPropertyAssignment: any statement (Lint does not look at
 // the enclosing block) whose value is a bare string starting with the ui-test-manifest coordinate, and whose name,
 // lowercased, contains a configuration name but not debugimplementation and starts with a configuration name,

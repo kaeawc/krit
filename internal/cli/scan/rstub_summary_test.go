@@ -173,3 +173,14 @@ func TestRStubLineCountsProjects(t *testing.T) {
 		t.Fatalf("rStubLine = %q", got)
 	}
 }
+
+// Library stubs are counted apart from projects (#2131).
+func TestRStubLineCountsLibraries(t *testing.T) {
+	stubs := []gradlemodel.RStub{{Project: ":app"}, {Library: "/t/material-1.12.0", Namespace: "com.google.android.material"}, {Library: "/t/appcompat-1.7.0"}}
+	if got := rStubLine(stubs); !strings.Contains(got, "for 1 project;") || !strings.Contains(got, "from res/ and the R.txt of 2 libraries") {
+		t.Fatalf("rStubLine = %q", got)
+	}
+	if got := rStubLine(stubs[1:2]); !strings.Contains(got, "krit: R jar missing; using R classes synthesized from the R.txt of 1 library") {
+		t.Fatalf("rStubLine = %q", got)
+	}
+}

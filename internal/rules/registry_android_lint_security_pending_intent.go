@@ -7,3 +7,5 @@ func registerAndroidLintSecurityPendingIntentPorts() {
 		"Mutable Implicit PendingIntent is disallowed", ALCSecurity, ALSError, 5)}
 	registerLintCallRule(r.AndroidRule, r, r.Confidence(), r.check)
 }
+
+func init() { registerAndroidLintSecurityPendingIntentPorts() }

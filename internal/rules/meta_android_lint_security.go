@@ -13,5 +13,7 @@ func (r *AuthLeakRule) Meta() api.RuleDescriptor {
 }
 
 func (r *SecretInSourceRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "SecretInSource", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "SecretInSource", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_security_secret_crossfile_test.go"}}},
+	}
 }

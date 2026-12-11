@@ -48,3 +48,5 @@ func registerThirdPartyDenyListRules() {
 		})
 	}
 }
+
+func init() { registerThirdPartyDenyListRules() }

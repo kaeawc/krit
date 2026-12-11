@@ -14,7 +14,7 @@ func registerStyleIdiomaticRules() {
 	{
 		r := &UseCheckNotNullRule{BaseRule: BaseRule{RuleName: "UseCheckNotNull", RuleSetName: "style", Sev: "warning", Desc: "Detects check(x != null) calls that should use checkNotNull(x) instead."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixIdiomatic,
 			Needs: api.NeedsResolver, Implementation: r,
 			Check: func(ctx *api.Context) {
@@ -25,7 +25,7 @@ func registerStyleIdiomaticRules() {
 	{
 		r := &UseRequireNotNullRule{BaseRule: BaseRule{RuleName: "UseRequireNotNull", RuleSetName: "style", Sev: "warning", Desc: "Detects require(x != null) calls that should use requireNotNull(x) instead."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixIdiomatic,
 			Needs: api.NeedsResolver, Implementation: r,
 			Check: func(ctx *api.Context) {
@@ -36,7 +36,7 @@ func registerStyleIdiomaticRules() {
 	{
 		r := &UseCheckOrErrorRule{BaseRule: BaseRule{RuleName: "UseCheckOrError", RuleSetName: "style", Sev: "warning", Desc: "Detects if (cond) throw IllegalStateException patterns that should use check()."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"jump_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixIdiomatic,
 			Needs: api.NeedsResolver, Implementation: r,
 			Check: func(ctx *api.Context) {
@@ -47,7 +47,7 @@ func registerStyleIdiomaticRules() {
 	{
 		r := &UseRequireRule{BaseRule: BaseRule{RuleName: "UseRequire", RuleSetName: "style", Sev: "warning", Desc: "Detects if (cond) throw IllegalArgumentException patterns that should use require()."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"jump_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixIdiomatic,
 			Needs: api.NeedsResolver, Implementation: r,
 			Check: func(ctx *api.Context) {
@@ -71,7 +71,7 @@ func registerStyleIdiomaticRules() {
 	{
 		r := &UseOrEmptyRule{BaseRule: BaseRule{RuleName: "UseOrEmpty", RuleSetName: "style", Sev: "warning", Desc: "Detects x ?: emptyList() patterns that should use .orEmpty() instead."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"elvis_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixIdiomatic,
 			Implementation: r,
 			Check: func(ctx *api.Context) {
@@ -131,7 +131,7 @@ func registerStyleIdiomaticRules() {
 	{
 		r := &UseAnyOrNoneInsteadOfFindRule{BaseRule: BaseRule{RuleName: "UseAnyOrNoneInsteadOfFind", RuleSetName: "style", Sev: "warning", Desc: "Detects .find {} != null patterns that should use .any {} or .none {} instead."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"equality_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixIdiomatic,
 			Implementation: r,
 			Check: func(ctx *api.Context) {
@@ -218,7 +218,7 @@ func registerStyleIdiomaticRules() {
 	{
 		r := &UseEmptyCounterpartRule{BaseRule: BaseRule{RuleName: "UseEmptyCounterpart", RuleSetName: "style", Sev: "warning", Desc: "Detects listOf(), setOf(), and similar calls with no arguments that should use emptyList(), emptySet(), etc."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixIdiomatic,
 			Implementation: r,
 			Check: func(ctx *api.Context) {
@@ -265,7 +265,7 @@ func registerStyleIdiomaticRules() {
 	{
 		r := &PreferToOverPairSyntaxRule{BaseRule: BaseRule{RuleName: "PreferToOverPairSyntax", RuleSetName: "style", Sev: "warning", Desc: "Detects Pair(a, b) constructor calls that should use the a to b syntax."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression"}, Confidence: api.ConfidenceMedium,
 			Needs: api.NeedsResolver, Implementation: r,
 			Check: func(ctx *api.Context) { checkPreferToOverPairSyntax(ctx, r) },
@@ -274,10 +274,12 @@ func registerStyleIdiomaticRules() {
 	{
 		r := &ExplicitBackingFieldCandidateRule{BaseRule: BaseRule{RuleName: "ExplicitBackingFieldCandidate", RuleSetName: "style", Sev: "info", Desc: "Detects private mutable backing properties that only expose a read-only supertype and can use a Kotlin 2.4 explicit backing field."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"property_declaration"}, Confidence: api.ConfidenceMedium,
 			NeedsLibraryFacts: true, Implementation: r,
 			Check: func(ctx *api.Context) { checkExplicitBackingFieldCandidate(ctx, r) },
 		})
 	}
 }
+
+func init() { registerStyleIdiomaticRules() }

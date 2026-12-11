@@ -79,6 +79,8 @@ func registerAndroidXAppCompatXMLChecks() {
 	registerAppCompatResourceRule(onClick.AndroidRule, onClick, onClick.Confidence(), onClick.check)
 }
 
+func init() { registerAndroidXAppCompatXMLChecks() }
+
 func registerAppCompatResourceRule(rule AndroidRule, impl interface{ AndroidDependencies() AndroidDataDependency },
 	confidence float64, check func(*api.Context)) {
 	api.Register(&api.Rule{

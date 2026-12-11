@@ -97,7 +97,9 @@ func (r *UsingMaterialAndMaterial3LibrariesRule) Meta() api.RuleDescriptor {
 			"material3 use is proven by a material3 import in the same file, or a material3 dependency declared by the " +
 				"build file of the file's own Gradle module (the nearest directory with a build.gradle(.kts)); one added " +
 				"by a convention plugin or arriving through another project module is not seen.",
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_lint_parity_test.go"}}},
+	}
 }
 
 // axlCheckScaffoldPadding mirrors ScaffoldPaddingDetector for the Scaffold in pkg: each unreferenced parameter of

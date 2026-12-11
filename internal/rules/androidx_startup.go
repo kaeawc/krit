@@ -38,7 +38,9 @@ func (r *EnsureInitializerNoArgConstrRule) Meta() api.RuleDescriptor {
 		KnownLimitations: []string{
 			"Initializer hierarchies are followed through the project's own classes; one extending a library base " +
 				"class other than Initializer is not seen.",
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_lint_parity_test.go"}}},
+	}
 }
 
 func (r *EnsureInitializerMetadataRule) Meta() api.RuleDescriptor {
@@ -46,7 +48,9 @@ func (r *EnsureInitializerMetadataRule) Meta() api.RuleDescriptor {
 		KnownLimitations: []string{
 			"As in Lint, a <meta-data> name must be the fully qualified class name (a relative `.Name` does not count), " +
 				"and the value must be androidx.startup or @string/androidx_startup.",
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_lint_parity_test.go"}}},
+	}
 }
 
 // axlStartupClasses returns the project's Initializer classes in Lint's report order.

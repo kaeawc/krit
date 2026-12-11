@@ -14,10 +14,11 @@ func (r *ChannelReceiveWithoutCloseRule) Meta() api.RuleDescriptor {
 
 func (r *CollectInOnCreateWithoutLifecycleRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "CollectInOnCreateWithoutLifecycle",
-		RuleSet:       "coroutines",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonDomainSpecific,
+		ID:              "CollectInOnCreateWithoutLifecycle",
+		RuleSet:         "coroutines",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonDomainSpecific,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Targets Kotlin coroutines `Flow.collect` calls in Android lifecycle callbacks; Java lifecycle code doesn't use the Kotlin Flow API."}},
 	}
 }
 
@@ -102,6 +103,7 @@ func (r *InjectDispatcherRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *InjectDispatcherRule, v []string) { r.DispatcherNames = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Targets Kotlin coroutines `Dispatchers.IO/Default/Unconfined` references; Java callers of the coroutines runtime are out of scope for the heuristic."}},
 	}
 }
 

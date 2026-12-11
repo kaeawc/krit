@@ -628,11 +628,15 @@ func javaDeclaredMethod(file *scanner.File, class uint32, name string, params []
 }
 
 func (r *NotificationTrampolineRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "NotificationTrampoline", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "NotificationTrampoline", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_performance_notification_test.go"}}},
+	}
 }
 
 func (r *LaunchActivityFromNotificationRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "LaunchActivityFromNotification", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "LaunchActivityFromNotification", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_performance_notification_test.go"}}},
+	}
 }
 
 // enclosingClassNames returns the dotted names of the classes around at, innermost first ("Outer.Inner", "Outer").

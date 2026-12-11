@@ -3,7 +3,9 @@ package rules
 import "github.com/kaeawc/krit/internal/rules/api"
 
 func (r *UseRequireInsteadOfGetRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "UseRequireInsteadOfGet", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "UseRequireInsteadOfGet", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_fragment_misc_test.go"}}},
+	}
 }
 
 func (r *UseGetLayoutInflaterRule) Meta() api.RuleDescriptor {

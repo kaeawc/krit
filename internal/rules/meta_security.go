@@ -19,19 +19,21 @@ func (r *ContentProviderQueryWithSelectionInterpolationRule) Meta() api.RuleDesc
 
 func (r *SQLInjectionRawQueryRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "SqlInjectionRawQuery",
-		RuleSet:       "security",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonDomainSpecific,
+		ID:              "SqlInjectionRawQuery",
+		RuleSet:         "security",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonDomainSpecific,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/security_test.go"}}},
 	}
 }
 
 func (r *RuntimeExecUnsafeShapeRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "RuntimeExecUnsafeShape",
-		RuleSet:       "security",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonDomainSpecific,
+		ID:              "RuntimeExecUnsafeShape",
+		RuleSet:         "security",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonDomainSpecific,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/security_test.go"}}},
 	}
 }
 
@@ -46,10 +48,11 @@ func (r *RoomRawQueryStringConcatRule) Meta() api.RuleDescriptor {
 
 func (r *ProcessBuilderShellArgRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "ProcessBuilderShellArg",
-		RuleSet:       "security",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonDomainSpecific,
+		ID:              "ProcessBuilderShellArg",
+		RuleSet:         "security",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonDomainSpecific,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/security_test.go"}}},
 	}
 }
 
@@ -67,47 +70,53 @@ func (r *LogPiiRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *LogPiiRule, v *regexp.Regexp) { r.PiiNamePattern = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/security_test.go"}}},
 	}
 }
 
 func (r *JdbcStatementExecuteRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "JdbcStatementExecute",
-		RuleSet:       "security",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonDomainSpecific,
+		ID:              "JdbcStatementExecute",
+		RuleSet:         "security",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonDomainSpecific,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/security_test.go"}}},
 	}
 }
 
 func (r *XMLExternalEntityRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "XmlExternalEntity",
-		RuleSet:       "security",
-		DefaultActive: true,
+		ID:              "XmlExternalEntity",
+		RuleSet:         "security",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/security_test.go"}}},
 	}
 }
 
 func (r *JavaObjectInputStreamRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "JavaObjectInputStream",
-		RuleSet:       "security",
-		DefaultActive: true,
+		ID:              "JavaObjectInputStream",
+		RuleSet:         "security",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/security_test.go"}}},
 	}
 }
 
 func (r *JacksonDefaultTypingRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "JacksonDefaultTyping",
-		RuleSet:       "security",
-		DefaultActive: true,
+		ID:              "JacksonDefaultTyping",
+		RuleSet:         "security",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/security_test.go"}}},
 	}
 }
 
 func (r *GsonPolymorphicFromJSONRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "GsonPolymorphicFromJson",
-		RuleSet:       "security",
-		DefaultActive: true,
+		ID:              "GsonPolymorphicFromJson",
+		RuleSet:         "security",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/security_test.go"}}},
 	}
 }
 
@@ -122,17 +131,19 @@ func (r *FileFromUntrustedPathRule) Meta() api.RuleDescriptor {
 
 func (r *HardcodedBearerTokenRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "HardcodedBearerToken",
-		RuleSet:       "security",
-		DefaultActive: true,
+		ID:              "HardcodedBearerToken",
+		RuleSet:         "security",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/hardcoded_bearer_token_test.go"}}},
 	}
 }
 
 func (r *HardcodedGcpServiceAccountRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "HardcodedGcpServiceAccount",
-		RuleSet:       "security",
-		DefaultActive: true,
+		ID:              "HardcodedGcpServiceAccount",
+		RuleSet:         "security",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/hardcoded_gcp_service_account_test.go"}}},
 	}
 }
 

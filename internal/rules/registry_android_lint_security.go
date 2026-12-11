@@ -1,5 +1,7 @@
 package rules
 
+import "github.com/kaeawc/krit/internal/rules/api"
+
 // registerAndroidLintSecurityPorts registers the Security checks ported from Android Lint 32.4.1 in
 // android_lint_security_*.go.
 func registerAndroidLintSecurityPorts() {
@@ -9,5 +11,5 @@ func registerAndroidLintSecurityPorts() {
 	registerLintRule(auth.AndroidRule, auth, auth.Confidence(), auth.check, []string{"string_literal"}, 0, nil)
 	secret := &SecretInSourceRule{AndroidRule: lintAndroidRule("SecretInSource", "Secret in source code", ALCSecurity, ALSWarning, 9)}
 	registerLintRule(secret.AndroidRule, secret, secret.Confidence(), secret.check,
-		[]string{"call_expression", "object_creation_expression"}, 0, nil)
+		[]string{"call_expression", "object_creation_expression"}, api.NeedsResolver, nil)
 }

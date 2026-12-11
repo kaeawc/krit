@@ -542,6 +542,10 @@ rules:
     status: supported
     fixtures:
       - internal/rules/android_sdcard_path_test.go
+  SecretInSource:
+    status: supported
+    fixtures:
+      - internal/rules/android_lint_security_secret_crossfile_test.go
   SecureRandom:
     status: supported
     fixtures:

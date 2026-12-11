@@ -138,6 +138,7 @@ var javaSupportReadiness = JavaSupportMatrix{
 		"ReturnFromFinally":                       {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."},
 		"RuntimeExecUnsafeShape":                  {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/security_test.go"}},
 		"RsaNoPadding":                            {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_security_test.go"}},
+		"SecretInSource":                          {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_security_secret_crossfile_test.go"}},
 		"SecureRandom":                            {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_source_test.go"}},
 		"ServiceCast":                             {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_service_cast_test.go"}},
 		"SetJavaScriptEnabled":                    {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_base_test.go"}},

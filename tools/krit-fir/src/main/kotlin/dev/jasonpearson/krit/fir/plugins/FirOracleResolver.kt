@@ -1,12 +1,30 @@
 package dev.jasonpearson.krit.fir.plugins
 
+import com.intellij.psi.PsiElement
+import dev.jasonpearson.krit.api.EffectiveVisibilityKind
+import dev.jasonpearson.krit.api.ResolvedArgument
+import dev.jasonpearson.krit.api.ResolvedCall
+import dev.jasonpearson.krit.api.ResolvedSymbol
+import dev.jasonpearson.krit.api.ResolvedType
 import dev.jasonpearson.krit.api.Resolver
 import dev.jasonpearson.krit.fir.oracle.ExpressionPayload
 import dev.jasonpearson.krit.fir.oracle.FileOffsetTable
+import dev.jasonpearson.krit.fir.oracle.PluginFacts
+import dev.jasonpearson.krit.fir.oracle.PluginFileFacts
 import dev.jasonpearson.krit.fir.oracle.rangeKey
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCallableDeclaration
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtNullableType
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
+import org.jetbrains.kotlin.psi.KtReferenceExpression
+import org.jetbrains.kotlin.psi.KtTypeReference
+import org.jetbrains.kotlin.psi.KtUserType
+import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 
 /**
  * FIR-backed [`Resolver`] for plugin-rule hosting on the krit-fir
@@ -22,15 +40,17 @@ import org.jetbrains.kotlin.psi.KtLambdaExpression
  *    expression types, [lambdaSuspendByKey] for lambda functional
  *    suspend status).
  *
- * `expressionType` for non-call expressions still returns null — the
- * oracle pass only captures resolved types for [FirFunctionCall] node
- * positions today. Most rules query call-expression types; broadening
- * to all FirExpression subtypes is a follow-up.
+ * The structured queries (`typeOf`, `resolve`, `resolveCall`,
+ * `resolveType`, `isSubtypeOf`, `supertypes`, `overriddenSymbols`,
+ * `effectiveVisibility`) answer from [facts], which the oracle pass
+ * records for custom rules only ([PluginFacts]), keyed by each node's
+ * source range.
  */
 internal class FirOracleResolver(
     private val expressionsByKey: Map<String, ExpressionPayload>,
     private val offsets: FileOffsetTable,
     private val lambdaSuspendByKey: Map<String, Boolean> = emptyMap(),
+    private val facts: PluginFileFacts? = null,
 ) : Resolver {
 
     override fun isSuspendCall(call: KtCallExpression): Boolean =
@@ -62,15 +82,106 @@ internal class FirOracleResolver(
         // call chains (via OracleQualifiedAccessChecker). Both write
         // entries into `expressionsByKey` keyed by `"line:col"`, so a
         // single PSI offset → line:col lookup serves either source.
-        // Expressions outside that set (literals, when expressions,
-        // tries, etc.) still return null — broadening coverage is
-        // purely additive on the writer side and doesn't change the
-        // resolver contract.
+        // Other expressions (literals, when expressions, tries,
+        // lambdas) fall back to the plugin facts' rendered type.
         val range = expression.textRange ?: return null
         val (line, col) = offsets.lineColAt(range.startOffset)
         val key = "$line:$col"
         val endByte = offsets.byteOffsetAt(range.endOffset)
-        return expressionAt(key, endByte)?.type?.takeIf { it.isNotBlank() }
+        return expressionAt(key, endByte)?.type?.takeIf { it.isNotBlank() } ?: typeOf(expression)?.rendered
+    }
+
+    override fun typeOf(expression: KtExpression): ResolvedType? {
+        val types = facts?.types ?: return null
+        var current: KtExpression? = expression
+        while (current != null) {
+            types[keyOf(current)]?.let { return it }
+            // The compiler drops parentheses, so `(x)` has the type of `x`.
+            current = (current as? KtParenthesizedExpression)?.expression
+        }
+        return null
+    }
+
+    override fun resolve(reference: KtReferenceExpression): ResolvedSymbol? {
+        val facts = facts ?: return null
+        val element: PsiElement = when (reference) {
+            is KtCallExpression -> reference.calleeExpression ?: reference
+            else -> reference
+        }
+        facts.symbols[keyOf(element)]?.let { return it }
+        facts.symbols[keyOf(reference)]?.let { return it }
+        // `com.acme.Foo` in `com.acme.Foo.bar()` is one qualifier to the compiler.
+        val qualified = reference.parent as? KtQualifiedExpression
+        if (qualified != null && qualified.selectorExpression == reference) facts.symbols[keyOf(qualified)]?.let { return it }
+        // A name in a type position names the class or alias of its type reference.
+        val userType = reference.parent as? KtUserType
+        if (userType != null && userType.referenceExpression == reference) {
+            val typeReference = reference.getStrictParentOfType<KtTypeReference>()
+            if (typeReference != null && outermostUserType(typeReference) == userType) {
+                facts.typeRefSymbols[keyOf(typeReference)]?.let { return it }
+            }
+        }
+        return null
+    }
+
+    override fun resolveCall(call: KtCallExpression): ResolvedCall? {
+        val facts = facts ?: return null
+        val fact = call.calleeExpression?.let { facts.calls[keyOf(it)] }
+            ?: facts.calls[keyOf(call)]
+            ?: (call.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression == call }?.let { facts.calls[keyOf(it)] }
+            ?: return null
+        val argumentExpressions = buildList {
+            call.valueArguments.forEach { argument -> argument.getArgumentExpression()?.let(::add) }
+        }.associateBy { keyOf(it) }
+        return ResolvedCall(
+            target = fact.target,
+            dispatchReceiverType = fact.dispatchReceiverType,
+            extensionReceiverType = fact.extensionReceiverType,
+            arguments = fact.arguments.map { argument ->
+                ResolvedArgument(
+                    parameterName = argument.parameterName,
+                    parameterIndex = argument.parameterIndex,
+                    parameterType = argument.parameterType,
+                    isVararg = argument.isVararg,
+                    expression = argumentExpressions[argument.expressionKey],
+                )
+            },
+            defaultedParameters = fact.defaultedParameters,
+            typeArguments = fact.typeArguments,
+            returnType = fact.returnType,
+        )
+    }
+
+    override fun resolveType(typeReference: KtTypeReference): ResolvedType? = facts?.typeRefs?.get(keyOf(typeReference))
+
+    override fun isSubtypeOf(type: ResolvedType, superFqName: String): Boolean {
+        if (type.isError || type.isTypeParameter) return false
+        val fqn = type.fqName ?: return false
+        if (fqn == superFqName) return true
+        return facts?.classSupertypes?.get(fqn)?.contains(superFqName) == true
+    }
+
+    override fun supertypes(declaration: KtClassOrObject): List<String> =
+        facts?.declarations?.get(keyOf(declaration))?.supertypes
+            ?: declaration.fqName?.asString()?.let { facts?.classSupertypes?.get(it) }
+            ?: emptyList()
+
+    override fun overriddenSymbols(declaration: KtCallableDeclaration): List<ResolvedSymbol> =
+        facts?.declarations?.get(keyOf(declaration))?.overridden.orEmpty()
+
+    override fun effectiveVisibility(declaration: KtDeclaration): EffectiveVisibilityKind? =
+        facts?.declarations?.get(keyOf(declaration))?.effectiveVisibility
+
+    private fun keyOf(element: PsiElement): String {
+        val range = element.textRange
+        return PluginFacts.rangeKey(offsets, range.startOffset, range.endOffset)
+    }
+
+    /** The user type a type reference names, through a nullable wrapper (`Foo?`). */
+    private fun outermostUserType(typeReference: KtTypeReference): KtUserType? {
+        var element = typeReference.typeElement
+        while (element is KtNullableType) element = element.innerType
+        return element as? KtUserType
     }
 
     /**

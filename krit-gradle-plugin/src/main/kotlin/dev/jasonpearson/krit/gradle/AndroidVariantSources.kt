@@ -36,6 +36,8 @@ internal class AndroidVariantSources(private val project: Project) {
      * holds generated ones (#2131).
      */
     private val resRoots = linkedMapOf<String, Provider<*>>()
+    /** Each variant's product flavors and build type as AGP reports them (`Variant.productFlavors`, #2340). */
+    private val variantParts = linkedMapOf<String, AndroidVariantParts>()
     private var registered = false
 
     /** Registers the `onVariants` callback once; a no-op without `androidComponents`. */
@@ -58,6 +60,7 @@ internal class AndroidVariantSources(private val project: Project) {
     }
 
     private fun record(variant: Any) {
+        recordParts(variant)
         val single = listOf("getUnitTest", "getAndroidTest", "getTestFixtures").mapNotNull { getter ->
             runCatching { variant.javaClass.getMethod(getter).invoke(variant) }.getOrNull()
         }
@@ -94,6 +97,23 @@ internal class AndroidVariantSources(private val project: Project) {
             }
         }
     }
+
+    /** Reads `Variant.productFlavors` (dimension to flavor pairs, in dimension order) and `Variant.buildType`. */
+    private fun recordParts(variant: Any) {
+        val name = runCatching { reflectCall(variant, "getName").toString() }.getOrNull() ?: return
+        val pairs = runCatching { reflectCall(variant, "getProductFlavors") }.getOrNull() as? Iterable<*> ?: return
+        val flavors = pairs.map { pair ->
+            (pair as? Pair<*, *>)?.second?.toString()
+                ?: pair?.let { runCatching { reflectCall(it, "getSecond").toString() }.getOrNull() }
+                ?: return
+        }
+        val buildType = runCatching { variant.javaClass.getMethod("getBuildType").invoke(variant) }
+            .getOrNull()?.toString()
+        variantParts[name] = AndroidVariantParts(flavors, buildType)
+    }
+
+    /** [variant]'s product flavors and build type as the Variant API reported them; null when it did not. */
+    fun parts(variant: String): AndroidVariantParts? = variantParts[variant]
 
     /** True when the Variant API reported roots for [component]. */
     fun has(component: String): Boolean = roots.containsKey(component)

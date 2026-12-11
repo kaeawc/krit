@@ -36,7 +36,8 @@ internal const val MODEL_GENERATOR = "krit-gradle-plugin"
  *  - else, with product flavors, a variant of the build type [requested] (`demoDebug` for `debug`), so a flavored
  *    app exports its debug variant, which has the androidTest component, not the alphabetically first one (#2306).
  *    A variant whose name ends in a longer known build type is not of [requested]: `demoBenchmarkRelease` is a
- *    `benchmarkRelease` build. With [buildTypes] unknown, the variant with the fewest flavor segments wins;
+ *    `benchmarkRelease` build, unless the declared [flavors] say `demoBenchmark` is a flavor (#2340). With
+ *    [buildTypes] unknown, the variant with the fewest flavor segments wins;
  *  - else a variant of the flavor [requested] (`prodDebug` for `prod`), its debug build first;
  *  - else a debug build, else the alphabetically first variant.
  */
@@ -44,22 +45,33 @@ internal fun pickAndroidVariant(
     available: List<String>,
     requested: String,
     buildTypes: Collection<String> = emptyList(),
+    flavors: Collection<String> = emptyList(),
 ): String? {
     if (requested in available) return requested
     val sorted = available.sorted()
-    val ofBuildType = sorted.filter { buildTypeOf(it, requested, buildTypes) }
+    val ofBuildType = sorted.filter { buildTypeOf(it, requested, buildTypes, flavors) }
         .minByOrNull { variant -> variant.dropLast(requested.length).count(Char::isUpperCase) }
     if (ofBuildType != null) return ofBuildType
     val ofFlavor = sorted.filter {
         it.length > requested.length && it.startsWith(requested) && it[requested.length].isUpperCase()
     }
-    return ofFlavor.firstOrNull { buildTypeOf(it, "debug", buildTypes) } ?: ofFlavor.firstOrNull()
-        ?: sorted.firstOrNull { buildTypeOf(it, "debug", buildTypes) } ?: sorted.firstOrNull()
+    return ofFlavor.firstOrNull { buildTypeOf(it, "debug", buildTypes, flavors) } ?: ofFlavor.firstOrNull()
+        ?: sorted.firstOrNull { buildTypeOf(it, "debug", buildTypes, flavors) } ?: sorted.firstOrNull()
 }
 
-/** Whether [variant] is a flavored variant of [buildType]: `<flavors><BuildType>`, and no longer known build type. */
-private fun buildTypeOf(variant: String, buildType: String, buildTypes: Collection<String>): Boolean {
+/**
+ * Whether [variant] is a flavored variant of [buildType]: `<flavors><BuildType>`. With the declared [flavors] known,
+ * the name must split into them and [buildType] (#2340); otherwise it must not end in a longer known build type.
+ */
+private fun buildTypeOf(
+    variant: String, buildType: String, buildTypes: Collection<String>, flavors: Collection<String>,
+): Boolean {
     if (buildType.isEmpty() || variant == buildType) return variant == buildType
+    if (flavors.isNotEmpty()) {
+        splitAndroidVariant(variant, flavors, buildTypes + buildType)?.let { parts ->
+            return parts.buildType == buildType && parts.flavors.isNotEmpty()
+        }
+    }
     val suffix = buildType.replaceFirstChar(Char::uppercase)
     if (variant.length <= suffix.length || !variant.endsWith(suffix)) return false
     return buildTypes.none { other ->

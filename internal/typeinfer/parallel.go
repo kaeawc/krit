@@ -670,6 +670,7 @@ func javaClassInfo(facts *javafacts.JavaFileFacts, class javafacts.JavaClassFact
 	}
 	info.Annotations = javaAnnotationNames(facts, class.Annotations)
 	info.MemberAnnotations = javaMethodAnnotations(facts, class)
+	info.StringConstants = javaStringConstants(facts, class)
 	return info
 }
 

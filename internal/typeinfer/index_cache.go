@@ -49,7 +49,8 @@ const (
 	// single-type imports, java.lang names, known on-demand library classes
 	// and the default package (#1983).
 	// Bumped to 29 when classes gained Annotations and MemberAnnotations (#1620).
-	typeIndexCacheVersion = 29
+	// Bumped to 30 when classes gained StringConstants (#1618).
+	typeIndexCacheVersion = 30
 )
 
 var (

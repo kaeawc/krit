@@ -78,6 +78,14 @@ type JavaFieldFact struct {
 	Type        string
 	Annotations []string
 	Static      bool
+	// Final is set for a field declared final, and for an interface field, which is implicitly final.
+	Final bool
+	// StringValue is the initializer's value when HasStringValue: a one-line string literal without escapes (#1618).
+	StringValue    string
+	HasStringValue bool
+	// Suppress lists the string arguments of @SuppressWarnings and @SuppressLint on the field and its enclosing
+	// classes.
+	Suppress []string
 }
 
 var (
@@ -238,7 +246,8 @@ func buildSourceFactsForFile(file *scanner.File) *JavaFileFacts {
 		switch file.FlatType(node) {
 		case "method_declaration":
 			addMethodFact(file, facts, node)
-		case "field_declaration":
+		case "field_declaration", "constant_declaration":
+			// constant_declaration is an interface's field.
 			addFieldFacts(file, facts, node)
 		}
 	})
@@ -409,13 +418,25 @@ func addFieldFacts(file *scanner.File, facts *JavaFileFacts, node uint32) {
 	text := file.FlatNodeText(node)
 	annotations := javaAnnotations(text)
 	static := file.FlatHasModifier(node, "static")
+	final := file.FlatHasModifier(node, "final") || javaFieldInInterface(file, node)
+	var suppress []string
+	if final {
+		suppress = javaSuppressions(file, node)
+	}
 	file.FlatWalkNodes(node, "variable_declarator", func(child uint32) {
 		name := file.FlatChildTextOrEmpty(child, "identifier")
 		if name == "" {
 			return
 		}
 		typ := javaFieldType(text, name)
-		classFact.Fields[name] = JavaFieldFact{Name: name, Type: typ, Annotations: annotations, Static: static}
+		field := JavaFieldFact{Name: name, Type: typ, Annotations: annotations, Static: static, Final: final}
+		if final {
+			field.StringValue, field.HasStringValue = javaDeclaratorStringValue(file, child)
+			if field.HasStringValue {
+				field.Suppress = suppress
+			}
+		}
+		classFact.Fields[name] = field
 	})
 	facts.Classes[ownerName] = classFact
 }
@@ -582,4 +603,75 @@ var javaModifierWords = map[string]bool{
 	"public": true, "private": true, "protected": true, "static": true, "final": true,
 	"abstract": true, "synchronized": true, "native": true, "strictfp": true,
 	"transient": true, "volatile": true, "default": true,
+}
+
+// javaFieldInInterface reports whether the field is declared directly in an interface or annotation type, whose
+// fields are implicitly static and final.
+func javaFieldInInterface(file *scanner.File, field uint32) bool {
+	body, ok := file.FlatParent(field)
+	if !ok {
+		return false
+	}
+	owner, ok := file.FlatParent(body)
+	if !ok {
+		return false
+	}
+	t := file.FlatType(owner)
+	return t == "interface_declaration" || t == "annotation_type_declaration"
+}
+
+// javaDeclaratorStringValue returns the value of a declarator's initializer when it is a one-line string literal
+// without escapes.
+func javaDeclaratorStringValue(file *scanner.File, declarator uint32) (string, bool) {
+	afterEquals := false
+	for child := file.FlatFirstChild(declarator); child != 0; child = file.FlatNextSib(child) {
+		if file.FlatType(child) == "=" {
+			afterEquals = true
+			continue
+		}
+		if !afterEquals || !file.FlatIsNamed(child) {
+			continue
+		}
+		if file.FlatType(child) != "string_literal" {
+			return "", false
+		}
+		text := file.FlatNodeText(child)
+		if len(text) < 2 || text[0] != '"' || text[len(text)-1] != '"' || strings.HasPrefix(text, `"""`) {
+			return "", false
+		}
+		body := text[1 : len(text)-1]
+		if strings.ContainsAny(body, "\\\"\n") {
+			return "", false
+		}
+		return body, true
+	}
+	return "", false
+}
+
+// javaSuppressions returns the string arguments of the suppression annotations on node and its enclosing
+// declarations.
+func javaSuppressions(file *scanner.File, node uint32) []string {
+	var out []string
+	for cur, ok := node, true; ok && cur != 0; cur, ok = file.FlatParent(cur) {
+		mods, found := file.FlatFindChild(cur, "modifiers")
+		if !found {
+			continue
+		}
+		for ann := file.FlatFirstChild(mods); ann != 0; ann = file.FlatNextSib(ann) {
+			if file.FlatType(ann) != "annotation" {
+				continue
+			}
+			name := file.FlatChildTextOrEmpty(ann, "identifier")
+			if name == "" {
+				name = file.FlatChildTextOrEmpty(ann, "scoped_identifier")
+			}
+			if name = name[strings.LastIndexByte(name, '.')+1:]; name != "SuppressWarnings" && name != "SuppressLint" {
+				continue
+			}
+			file.FlatWalkNodes(ann, "string_literal", func(lit uint32) {
+				out = append(out, strings.Trim(file.FlatNodeText(lit), `"`))
+			})
+		}
+	}
+	return out
 }

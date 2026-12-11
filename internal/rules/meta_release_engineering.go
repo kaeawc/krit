@@ -98,9 +98,10 @@ func (r *HardcodedEnvironmentNameRule) Meta() api.RuleDescriptor {
 
 func (r *HardcodedLocalhostURLRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "HardcodedLocalhostUrl",
-		RuleSet:       "release-engineering",
-		DefaultActive: true,
+		ID:              "HardcodedLocalhostUrl",
+		RuleSet:         "release-engineering",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/release_engineering_test.go"}}},
 	}
 }
 

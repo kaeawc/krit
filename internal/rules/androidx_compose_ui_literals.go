@@ -62,7 +62,9 @@ func (r *InvalidLanguageTagDelimiterRule) Meta() api.RuleDescriptor {
 		KnownLimitations: []string{
 			"Language tags are evaluated from string literals, + concatenation and same-file vals and constants; " +
 				"constants declared in other files are not followed.",
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_compose_ui_parity_test.go"}}},
+	}
 }
 
 // registerAcuiRule registers a Compose UI Lint port. Like the Compose runtime ports, these run on test sources too

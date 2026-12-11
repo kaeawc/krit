@@ -13,15 +13,21 @@ func (r *WeekBasedYearRule) Meta() api.RuleDescriptor {
 }
 
 func (r *UsableSpaceRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "UsableSpace", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "UsableSpace", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_storage_test.go"}}},
+	}
 }
 
 func (r *SetWorldReadableRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "SetWorldReadable", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "SetWorldReadable", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_file_permissions_test.go"}}},
+	}
 }
 
 func (r *SetWorldWritableRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "SetWorldWritable", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "SetWorldWritable", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_file_permissions_test.go"}}},
+	}
 }
 
 func (r *CustomX509TrustManagerRule) Meta() api.RuleDescriptor {
@@ -33,19 +39,27 @@ func (r *TrustAllX509TrustManagerRule) Meta() api.RuleDescriptor {
 }
 
 func (r *WakelockTimeoutRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "WakelockTimeout", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "WakelockTimeout", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_wakelock_test.go"}}},
+	}
 }
 
 func (r *InvalidWakeLockTagRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "InvalidWakeLockTag", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "InvalidWakeLockTag", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_wakelock_tag_test.go"}}},
+	}
 }
 
 func (r *ApplySharedPrefRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "ApplySharedPref", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "ApplySharedPref", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_apply_shared_pref_test.go"}}},
+	}
 }
 
 func (r *StaticFieldLeakRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "StaticFieldLeak", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "StaticFieldLeak", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportPending, Reason: "Kotlin property, class and object coverage only; Java static fields and inner classes still need implementation."}},
+	}
 }
 
 func (r *SuspiciousImportRule) Meta() api.RuleDescriptor {
@@ -189,15 +203,21 @@ func (r *InvalidVectorPathRule) Meta() api.RuleDescriptor {
 }
 
 func (r *UnspecifiedRegisterReceiverFlagRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "UnspecifiedRegisterReceiverFlag", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "UnspecifiedRegisterReceiverFlag", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_register_receiver_test.go"}}},
+	}
 }
 
 func (r *SSLCertificateSocketFactoryGetInsecureRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "SSLCertificateSocketFactoryGetInsecure", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "SSLCertificateSocketFactoryGetInsecure", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_security_calls_test.go"}}},
+	}
 }
 
 func (r *SSLCertificateSocketFactoryCreateSocketRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "SSLCertificateSocketFactoryCreateSocket", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "SSLCertificateSocketFactoryCreateSocket", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_security_calls_test.go"}}},
+	}
 }
 
 func (r *DeletedProviderRule) Meta() api.RuleDescriptor {
@@ -233,19 +253,27 @@ func (r *DuplicateDefinitionRule) Meta() api.RuleDescriptor {
 }
 
 func (r *UnsafeDynamicallyLoadedCodeRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "UnsafeDynamicallyLoadedCode", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "UnsafeDynamicallyLoadedCode", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_security_checks_test.go"}}},
+	}
 }
 
 func (r *BadHostnameVerifierRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "BadHostnameVerifier", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "BadHostnameVerifier", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_security_checks_test.go"}}},
+	}
 }
 
 func (r *HardwareIDsRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "HardwareIds", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "HardwareIds", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_security_checks_test.go"}}},
+	}
 }
 
 func (r *DeprecatedProviderRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "DeprecatedProvider", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "DeprecatedProvider", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_security_checks_test.go"}}},
+	}
 }
 
 func (r *ResourceCycleRule) Meta() api.RuleDescriptor {
@@ -317,39 +345,57 @@ func (r *DataBindingWithoutKaptRule) Meta() api.RuleDescriptor {
 }
 
 func (r *SuspiciousIndentationRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "SuspiciousIndentation", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "SuspiciousIndentation", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_suspicious_indentation_test.go"}}},
+	}
 }
 
 func (r *NotificationID0Rule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "NotificationId0", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "NotificationId0", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_accessibility_test.go"}}},
+	}
 }
 
 func (r *GetContentDescriptionOverrideRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "GetContentDescriptionOverride", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "GetContentDescriptionOverride", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_accessibility_test.go"}}},
+	}
 }
 
 func (r *AccessibilityWindowStateChangedEventRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "AccessibilityWindowStateChangedEvent", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "AccessibilityWindowStateChangedEvent", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_accessibility_test.go"}}},
+	}
 }
 
 func (r *AccessibilityFocusRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "AccessibilityFocus", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "AccessibilityFocus", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_accessibility_test.go"}}},
+	}
 }
 
 func (r *ParcelClassLoaderRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "ParcelClassLoader", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "ParcelClassLoader", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_parcel_binder_test.go"}}},
+	}
 }
 
 func (r *BinderGetCallingInMainThreadRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "BinderGetCallingInMainThread", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "BinderGetCallingInMainThread", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_parcel_binder_test.go"}}},
+	}
 }
 
 func (r *MutatingSharedPrefsRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "MutatingSharedPrefs", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "MutatingSharedPrefs", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_parcel_binder_test.go"}}},
+	}
 }
 
 func (r *ObsoleteSdkIntRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "ObsoleteSdkInt", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "ObsoleteSdkInt", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_obsolete_sdk_int_test.go"}}},
+	}
 }
 
 func (r *ObsoleteSdkIntResourceRule) Meta() api.RuleDescriptor {
@@ -361,27 +407,39 @@ func (r *ObsoleteSdkIntManifestRule) Meta() api.RuleDescriptor {
 }
 
 func (r *ConstantLocaleRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "ConstantLocale", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "ConstantLocale", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_source_hygiene_test.go"}}},
+	}
 }
 
 func (r *NotConstructorRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "NotConstructor", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "NotConstructor", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_source_hygiene_test.go"}}},
+	}
 }
 
 func (r *CanvasSizeRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "CanvasSize", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "CanvasSize", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_source_hygiene_test.go"}}},
+	}
 }
 
 func (r *WifiManagerLeakRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "WifiManagerLeak", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "WifiManagerLeak", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_source_hygiene_test.go"}}},
+	}
 }
 
 func (r *WifiManagerPotentialLeakRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "WifiManagerPotentialLeak", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "WifiManagerPotentialLeak", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_source_hygiene_test.go"}}},
+	}
 }
 
 func (r *DiffUtilEqualsRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "DiffUtilEquals", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "DiffUtilEquals", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_source_hygiene_test.go"}}},
+	}
 }
 
 func (r *ReservedSystemPermissionRule) Meta() api.RuleDescriptor {
@@ -429,11 +487,15 @@ func (r *AppLinkWarningRule) Meta() api.RuleDescriptor {
 }
 
 func (r *IntentResetRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "IntentReset", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "IntentReset", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_intent_reset_test.go"}}},
+	}
 }
 
 func (r *IntentWithNullActionLaunchRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "IntentWithNullActionLaunch", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "IntentWithNullActionLaunch", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_intent_reset_test.go"}}},
+	}
 }
 
 func (r *ForegroundServicePermissionRule) Meta() api.RuleDescriptor {

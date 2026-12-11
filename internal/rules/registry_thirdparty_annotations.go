@@ -36,6 +36,7 @@ func registerThirdPartyAnnotationRules() {
 			Languages: []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {
 				Status:   api.LanguageSupportPartial,
+				Reason:   "As in Lint 0.11.1, only Kotlin call sites are checked; Java declarations annotated @RestrictCallsTo are read for them, and @MustUseNamedParams Java methods are skipped.",
 				Evidence: []string{"internal/rules/testdata/slack_lint_crossfile/annotations"},
 			}},
 			Confidence: r.Confidence(), Implementation: r, Check: emitSlackAnnotatedCalls,

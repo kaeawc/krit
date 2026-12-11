@@ -82,7 +82,9 @@ func (r *ComposableNamingRule) Meta() api.RuleDescriptor {
 					}
 				},
 			}),
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_compose_runtime_parity_test.go"}}},
+	}
 }
 
 func (r *ComposableLambdaParameterNamingRule) Meta() api.RuleDescriptor {
@@ -99,7 +101,9 @@ func (r *CompositionLocalNamingRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "CompositionLocalNaming", RuleSet: "compose", DefaultActive: true,
 		KnownLimitations: []string{
 			"A property counts as a CompositionLocal only when its declared type or its compositionLocalOf-style initializer proves it.",
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_compose_runtime_parity_test.go"}}},
+	}
 }
 
 func registerAndroidxComposeRuntimeNamingRules() {

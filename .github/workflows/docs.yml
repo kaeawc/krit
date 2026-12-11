@@ -40,7 +40,8 @@ jobs:
 
       - run: pip install mkdocs mkdocs-material
 
-      # Per-rule pages are generated, not committed (docs/rules/ is gitignored).
+      # Per-rule pages and docs/java-support-readiness.yml are generated, not
+      # committed (both are gitignored).
       - run: go run ./cmd/krit-docgen
 
       - run: mkdocs build --strict

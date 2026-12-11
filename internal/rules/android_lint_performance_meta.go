@@ -13,5 +13,7 @@ func (r *ExpensiveAssertionRule) Meta() api.RuleDescriptor {
 }
 
 func (r *AssertionSideEffectRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "AssertionSideEffect", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "AssertionSideEffect", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_performance_assert_test.go"}}},
+	}
 }

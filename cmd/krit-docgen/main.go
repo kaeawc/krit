@@ -32,6 +32,7 @@ func main() {
 		Fixtures:       os.DirFS(filepath.Join(*root, "tests", "fixtures")),
 		DetektDefaults: config.DetektDefaults(),
 		Migration:      string(migration),
+		Notes:          os.DirFS(filepath.Join(*root, "docs", "rule-notes")),
 	}
 	if err := docgen.Generate(api.Registry, src, *out); err != nil {
 		fmt.Fprintln(os.Stderr, "krit-docgen:", err)

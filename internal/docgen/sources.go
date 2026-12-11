@@ -20,6 +20,8 @@ type Sources struct {
 	DetektDefaults []byte
 	// Migration is the text of docs/detekt-migration.md.
 	Migration string
+	// Notes is rooted at docs/rule-notes: per-rule notes and _groups/ (see notes.go).
+	Notes fs.FS
 }
 
 // detektInfo is what the detekt defaults and migration guide say about rules.

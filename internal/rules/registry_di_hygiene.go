@@ -179,7 +179,7 @@ func registerDiHygieneRules() {
 	{
 		r := &SingletonOnMutableClassRule{BaseRule: BaseRule{RuleName: "SingletonOnMutableClass", RuleSetName: diHygieneRuleSet, Sev: "warning", Desc: "Detects @Singleton classes that hold unprotected mutable state (var properties or mutable collection val initializers)."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"class_declaration"}, Confidence: r.Confidence(), Implementation: r,
 			Check: func(ctx *api.Context) {
 				idx, file := ctx.Idx, ctx.File
@@ -272,7 +272,7 @@ func registerDiHygieneRules() {
 	{
 		r := &ScopeOnParameterizedClassRule{BaseRule: BaseRule{RuleName: "ScopeOnParameterizedClass", RuleSetName: diHygieneRuleSet, Sev: "warning", Desc: "Detects DI scope annotations on generic classes in frameworks that key instances by class (Koin, EJB, JSF) or reject them (CDI); Dagger, Hilt, Metro and Guice key by full type and are not reported."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"class_declaration"}, Confidence: r.Confidence(), Implementation: r,
 			Check: func(ctx *api.Context) {
 				idx, file := ctx.Idx, ctx.File
@@ -379,7 +379,7 @@ func registerDiHygieneRules() {
 	{
 		r := &IntoMapMissingKeyRule{BaseRule: BaseRule{RuleName: "IntoMapMissingKey", RuleSetName: diHygieneRuleSet, Sev: "warning", Desc: "Detects @IntoMap @Provides/@Binds functions that lack a @*Key annotation."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"function_declaration"}, Confidence: r.Confidence(), Implementation: r,
 			Check: func(ctx *api.Context) {
 				idx, file := ctx.Idx, ctx.File
@@ -404,7 +404,7 @@ func registerDiHygieneRules() {
 	{
 		r := &IntoSetOnNonSetReturnRule{BaseRule: BaseRule{RuleName: "IntoSetOnNonSetReturn", RuleSetName: diHygieneRuleSet, Sev: "warning", Desc: "Detects @IntoSet @Provides functions whose return type is a collection wrapper, which silently drops the intended contribution."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"function_declaration"}, Confidence: r.Confidence(), Implementation: r,
 			Check: func(ctx *api.Context) {
 				idx, file := ctx.Idx, ctx.File
@@ -443,7 +443,7 @@ func registerDiHygieneRules() {
 	{
 		r := &BindsInsteadOfProvidesRule{BaseRule: BaseRule{RuleName: "BindsInsteadOfProvides", RuleSetName: diHygieneRuleSet, Sev: "info", Desc: "Detects @Provides functions that return their single parameter unchanged; @Binds is cheaper."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"function_declaration"}, Confidence: r.Confidence(), Implementation: r,
 			Check: func(ctx *api.Context) {
 				idx, file := ctx.Idx, ctx.File
@@ -495,7 +495,7 @@ func registerDiHygieneRules() {
 	{
 		r := &BindsReturnTypeMatchesParamRule{BaseRule: BaseRule{RuleName: "BindsReturnTypeMatchesParam", RuleSetName: diHygieneRuleSet, Sev: "warning", Desc: "Detects @Binds functions whose parameter type equals the return type; a no-op binding."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"function_declaration"}, Confidence: r.Confidence(), Implementation: r,
 			Check: func(ctx *api.Context) {
 				idx, file := ctx.Idx, ctx.File

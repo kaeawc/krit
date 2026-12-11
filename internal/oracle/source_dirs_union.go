@@ -15,11 +15,21 @@ func UnionSourceDirs(convention, model []string) []string {
 	seen := make(map[string]bool, len(convention)+len(model))
 	var out []string
 	all := append(append([]string(nil), convention...), model...)
-	for _, dir := range all {
+	// Only directory roots can hold a file root; equal file roots are
+	// deduplicated by seen below.
+	isFile := make([]bool, len(all))
+	var dirRoots []string
+	for i, dir := range all {
+		if isFile[i] = isSourceFileRoot(dir); !isFile[i] {
+			dirRoots = append(dirRoots, dir)
+		}
+	}
+	dirKeys := sourceRootKeys(dirRoots)
+	for i, dir := range all {
 		if dir == "" {
 			continue
 		}
-		if isSourceFileRoot(dir) && underAnyRoot(SourceDirKey(dir), all) {
+		if isFile[i] && underAnyRoot(SourceDirKey(dir), dirKeys) {
 			continue
 		}
 		key := SourceDirKey(dir)

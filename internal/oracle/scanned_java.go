@@ -16,6 +16,7 @@ import (
 func scannedJavaFiles(scanPaths, roots []string) []string {
 	var out []string
 	seen := map[string]bool{}
+	rootKeys := sourceRootKeys(roots)
 	for _, p := range scanPaths {
 		if !strings.HasSuffix(p, ".java") {
 			continue
@@ -25,7 +26,7 @@ func scannedJavaFiles(scanPaths, roots []string) []string {
 			continue
 		}
 		key := SourceDirKey(p)
-		if seen[key] || underAnyRoot(key, roots) || !InJVMCompilableSourceSet(p) {
+		if seen[key] || underAnyRoot(key, rootKeys) || !InJVMCompilableSourceSet(p) {
 			continue
 		}
 		seen[key] = true
@@ -34,12 +35,23 @@ func scannedJavaFiles(scanPaths, roots []string) []string {
 	return out
 }
 
-// underAnyRoot reports whether the cleaned absolute path abs lies strictly
-// below one of roots.
-func underAnyRoot(abs string, roots []string) bool {
+// sourceRootKeys returns the cleaned absolute key (SourceDirKey) of each
+// root, computed once so containment checks do not re-normalize per file.
+func sourceRootKeys(roots []string) []string {
+	keys := make([]string, 0, len(roots))
 	for _, root := range roots {
-		r := SourceDirKey(root)
-		if r != "" && r != abs && strings.HasPrefix(abs, r+string(filepath.Separator)) {
+		if k := SourceDirKey(root); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// underAnyRoot reports whether the cleaned absolute path abs lies strictly
+// below one of rootKeys (see sourceRootKeys).
+func underAnyRoot(abs string, rootKeys []string) bool {
+	for _, r := range rootKeys {
+		if r != abs && strings.HasPrefix(abs, r+string(filepath.Separator)) {
 			return true
 		}
 	}

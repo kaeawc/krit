@@ -187,22 +187,19 @@ func handleAnalyzeProject(ctx context.Context, state *daemonState, raw json.RawM
 		}, nil
 	}
 	return &streamingAnalyzeResponse{
-		state:           state,
-		in:              in,
-		start:           start,
-		cold:            cold,
-		dirtyN:          len(dirty),
-		dirty:           dirty,
-		profileDispatch: args.ProfileDispatch,
-		cpuProfilePath:  args.CPUProfilePath,
-		memProfilePath:  args.MemProfilePath,
-		basePath:        in.Args.BasePath,
-		createBaseline:  args.CreateBaseline,
-		dryRun:          args.DryRun,
-		includeColumns:  args.IncludeColumns,
-		noParseCache:    args.NoParseCache,
-		noCache:         args.NoCache,
-		releaseLock:     state.analyzeMu.Unlock,
+		state:          state,
+		in:             in,
+		start:          start,
+		cold:           cold,
+		dirtyN:         len(dirty),
+		dirty:          dirty,
+		profile:        args.ProfileOptions,
+		basePath:       in.Args.BasePath,
+		createBaseline: args.CreateBaseline,
+		dryRun:         args.DryRun,
+		includeColumns: args.IncludeColumns,
+		cache:          args.CacheOptions,
+		releaseLock:    state.analyzeMu.Unlock,
 	}, nil
 }
 
@@ -281,22 +278,19 @@ func (s *daemonState) distrustUnvouchedEmptyDirtySet(in *pipeline.ProjectInput) 
 }
 
 type streamingAnalyzeResponse struct {
-	state           *daemonState
-	in              pipeline.ProjectInput
-	start           time.Time
-	cold            bool
-	dirtyN          int
-	dirty           []string // drained from the workspace; restored when the run does not complete (#2162)
-	profileDispatch bool
-	cpuProfilePath  string
-	memProfilePath  string
-	basePath        string
-	createBaseline  bool
-	dryRun          bool
-	includeColumns  bool
-	noParseCache    bool
-	noCache         bool
-	releaseLock     func()
+	state          *daemonState
+	in             pipeline.ProjectInput
+	start          time.Time
+	cold           bool
+	dirtyN         int
+	dirty          []string // drained from the workspace; restored when the run does not complete (#2162)
+	profile        daemon.ProfileOptions
+	basePath       string
+	createBaseline bool
+	dryRun         bool
+	includeColumns bool
+	cache          daemon.CacheOptions
+	releaseLock    func()
 }
 
 var _ daemon.RawResponseWriter = (*streamingAnalyzeResponse)(nil)
@@ -323,14 +317,14 @@ func (r *streamingAnalyzeResponse) WriteRawResponse(ctx context.Context, w io.Wr
 		}
 	}()
 
-	cpuProfile, profileWarnings := startDaemonCPUProfile(r.cpuProfilePath)
+	cpuProfile, profileWarnings := startDaemonCPUProfile(r.profile.CPUProfilePath)
 
 	sink := daemon.StreamSinkFrom(ctx)
 	hw := &analyzeRespWriter{out: w, head: []byte(`{"ok":true,"data":{"findings":`), onHead: sink.Seal}
 	res, err := pipeline.RunProjectStreaming(ctx, r.in, hw)
 	sink.Seal()
 	stopDaemonCPUProfile(cpuProfile)
-	profileWarnings = append(profileWarnings, writeDaemonMemProfile(r.memProfilePath)...)
+	profileWarnings = append(profileWarnings, writeDaemonMemProfile(r.profile.MemProfilePath)...)
 	if err != nil {
 		if !hw.headWritten {
 			return daemon.WriteErrorResponseLine(w, err.Error())
@@ -354,9 +348,9 @@ func (r *streamingAnalyzeResponse) WriteRawResponse(ctx context.Context, w io.Wr
 		Cold:               r.cold,
 		ParseHits:          res.ParseHits,
 		ParseMisses:        res.ParseMisses,
-		ParseCacheBypassed: r.noParseCache,
+		ParseCacheBypassed: r.cache.NoParseCache,
 		// buildProjectInput detached the resident analysis state.
-		ResidentStateBypassed: r.noCache,
+		ResidentStateBypassed: r.cache.NoCache,
 		FindingsBundleHit:     res.FindingsBundleHit,
 		PhaseTimingsMs: daemon.PhaseTimingsMs{
 			Parse:     res.PhaseTimingsMs.Parse,
@@ -396,7 +390,7 @@ func (r *streamingAnalyzeResponse) WriteRawResponse(ctx context.Context, w io.Wr
 	if _, err := w.Write(statsBytes); err != nil {
 		return err
 	}
-	if r.profileDispatch && len(res.FileTimings) > 0 {
+	if r.profile.ProfileDispatch && len(res.FileTimings) > 0 {
 		profile := daemon.DispatchProfile{
 			WallMs:  res.PhaseTimingsMs.Dispatch,
 			Workers: sysres.CPUs(),

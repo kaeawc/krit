@@ -269,61 +269,14 @@ type AnalyzeProjectArgs struct {
 	// disables the handshake (back-compat for clients that don't
 	// know their hash).
 	ClientBinaryHash string `json:"client_binary_hash,omitempty"`
-	// ShowPerf mirrors --perf: when true the daemon wires a
-	// perf.Tracker into the pipeline so OutputPhase emits the
-	// hierarchical timing tree in the JSON header (under
-	// "performance"). PerfRules + ProfileDispatch ride on top of
-	// this flag — both require ShowPerf to be true.
-	ShowPerf bool `json:"show_perf,omitempty"`
-	// PerfRules mirrors --perf-rules: when true (and ShowPerf is
-	// true) the daemon also returns the per-rule execution-stat
-	// ranking. Requires the dispatcher to record per-rule timings,
-	// which the tracker arms automatically when active.
-	PerfRules bool `json:"perf_rules,omitempty"`
-	// NoCache mirrors --no-cache: when true the daemon serves the
-	// request without consulting any on-disk cache (incremental
-	// AnalysisCache, parse cache, findings bundle, cross-file/
-	// findings/type-index disk shards) and without persisting back
-	// to those caches. It also neither reads nor writes the resident
-	// analysis state (type facts, resolver, code index, library facts,
-	// resident bundles), which an earlier request may have built from a
-	// stale tree; only the resident parsed trees stay, which
-	// NoParseCache drops (#1947). A daemon that honours that confirms it
-	// in AnalyzeProjectStats.ResidentStateBypassed; one that predates it
-	// reuses its resident state, and the CLI then falls back to an
-	// in-process scan. This flag is per-call: the next analyze-project
-	// call without NoCache resumes normal cache behavior.
-	NoCache bool `json:"no_cache,omitempty"`
-	// NoParseCache mirrors --no-parse-cache: the request parses every
-	// Kotlin and Java file it does not replay from the findings or
-	// analysis cache (without NoCache the findings bundle still replays,
-	// as in-process). It neither reads nor writes the
-	// daemon's parse cache, nor its resident parsed trees (which are
-	// filled from that cache), so a stale parse-cache entry cannot reach
-	// it. Both stay as they are for later requests. A daemon that
-	// honours the flag confirms it in AnalyzeProjectStats.
-	// ParseCacheBypassed; one that predates it ignores the field, and the
-	// CLI then falls back to an in-process scan.
-	NoParseCache bool `json:"no_parse_cache,omitempty"`
-	// ProfileDispatch mirrors --profile-dispatch: when true the
-	// daemon arms DispatchPhase's per-file timing fan-out and emits
-	// the resulting FileTiming slice plus the dispatch wall in
-	// AnalyzeProjectResult.DispatchProfile, so the CLI can render
-	// the same distribution table as the in-process path.
-	ProfileDispatch bool `json:"profile_dispatch,omitempty"`
-	// CPUProfilePath, when non-empty, asks the daemon to wrap the
-	// analyze-project call in a runtime/pprof CPU profile and write
-	// the resulting profile to this path on the daemon's filesystem.
-	// The CLI sends an absolute path so the daemon can write next to
-	// the calling user's working directory regardless of where the
-	// daemon was launched from. Profiling failures are surfaced via
-	// AnalyzeProjectStats.ProfileWarnings without failing the verb.
-	CPUProfilePath string `json:"cpu_profile_path,omitempty"`
-	// MemProfilePath mirrors CPUProfilePath for the heap profile.
-	// Captured immediately after the dispatch + crossfile work
-	// completes (and after a runtime.GC) so the heap reflects the
-	// run's peak.
-	MemProfilePath string `json:"mem_profile_path,omitempty"`
+	// CacheOptions carries the cache-bypass flags (--no-cache,
+	// --no-parse-cache). It is embedded, so its fields stay top-level
+	// on the wire.
+	CacheOptions
+	// ProfileOptions carries the timing and profiling flags (--perf,
+	// --perf-rules, --profile-dispatch, --cpuprofile, --memprofile),
+	// embedded like CacheOptions.
+	ProfileOptions
 	// BasePath mirrors --base-path: empty means the daemon falls
 	// back to the first scan path (matching CLI semantics). The
 	// value participates in baseline ID generation when

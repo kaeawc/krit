@@ -20,6 +20,11 @@ import (
 // can be called once on a fresh FlagSet and the same struct can be shared
 // with every helper that historically read *flagPointer.
 type scanFlags struct {
+	// Feature flag groups (#2198): a new flag of one of these features adds a
+	// field to its group, not to this struct.
+	cacheFlags
+	profileFlags
+
 	Format *string
 	Report *string
 	// Reports are the --report FORMAT=PATH files, all written from one run.
@@ -27,11 +32,6 @@ type scanFlags struct {
 	// skipPrimary is set when only --report FORMAT=PATH files were asked
 	// for: stdout (or -o) then gets no report.
 	skipPrimary           bool
-	Perf                  *bool
-	PerfRules             *bool
-	CPUProfile            *string
-	MemProfile            *string
-	ProfileDispatch       *bool
 	IncludeGenerated      *bool
 	Output                *string
 	Jobs                  *int
@@ -54,15 +54,8 @@ type scanFlags struct {
 	AbsolutePaths         *bool
 	EditorConfig          *bool
 	Version               *bool
-	NoCache               *bool
-	NoParseCache          *bool
-	ParseCacheCapMB       *int
-	NoResourceCache       *bool
-	ClearCache            *bool
 	NoMatrixCache         *bool
 	ClearMatrixCache      *bool
-	CacheDir              *string
-	StoreDir              *string
 	Config                *string
 	List                  *bool
 	ListRulesCWE          *string
@@ -100,7 +93,6 @@ type scanFlags struct {
 	KeepUnverified           *bool
 	MinSdk                   *int
 	TargetSdk                *int
-	NoCrossFileCache         *bool
 	CustomRuleJars           *string
 	Daemon                   *bool
 	NoOracleFilter           *bool
@@ -165,16 +157,13 @@ type scanFlags struct {
 // pass a fresh FlagSet to introspect defaults without polluting global state.
 func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f := &scanFlags{}
+	f.cacheFlags.register(fs)
+	f.profileFlags.register(fs)
 	f.Format = fs.String("f", "json", "Output format: json, plain, sarif, checkstyle (default json; plain when stdout is a terminal and no -o file is set)")
 	fs.StringVar(f.Format, "format", "json", "Alias for -f")
 	f.Report = new(string)
 	fs.Var(&reportFlag{format: f.Report, targets: &f.Reports}, "report", "Report format: json, plain, sarif, checkstyle (alias for -f, takes precedence); or FORMAT=PATH, repeatable, to write each report file from the same analysis run (stdout then gets no report unless -f, --format or -o is given)")
-	f.Perf = fs.Bool("perf", false, "Include performance timing in output")
 	f.Reproducible = fs.Bool("reproducible", false, "Omit run-dependent JSON fields (durationMs is 0; no cache statistics or perf timings) so the same inputs give byte-identical output")
-	f.PerfRules = fs.Bool("perf-rules", false, "Include per-rule execution ranking in JSON output and stderr table (implies --perf)")
-	f.CPUProfile = fs.String("cpuprofile", "", "Write CPU profile to file (in daemon mode profiles the daemon process; pair with --no-daemon to profile the short-lived CLI)")
-	f.MemProfile = fs.String("memprofile", "", "Write memory profile to file (in daemon mode profiles the daemon process; pair with --no-daemon to profile the short-lived CLI)")
-	f.ProfileDispatch = fs.Bool("profile-dispatch", false, "Debug: emit per-file dispatch timing distribution to stderr (works in both daemon and in-process modes)")
 	f.IncludeGenerated = fs.Bool("include-generated", false, "Include files under */generated/* directories (default: skipped, not user-maintained code)")
 	f.Output = fs.String("o", "", "Write output to file")
 	f.Jobs = fs.Int("j", sysres.CPUs(), "Number of parallel jobs (default GOMAXPROCS, which follows a Linux cgroup CPU quota)")
@@ -198,15 +187,8 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.BasePath = fs.String("base-path", "", "Base path that reported file paths and baseline IDs are relative to (default: first scan path)")
 	f.EditorConfig = fs.Bool("enable-editorconfig", false, "Read .editorconfig for max_line_length, indent_size, etc. Runs in-process")
 	f.Version = fs.Bool("version", false, "Print version")
-	f.NoCache = fs.Bool("no-cache", false, "Disable every cache that can change findings: incremental analysis, cross-file index and findings, findings bundle, Android findings, resource index, file walk, tracked files, type index, library profile, oracle and FIR check caches (none is read or written). In process, the content-keyed parse cache and the content-hash memo stay on; when a change affects parsing, the grammar or tree repair, the cold baseline is --no-daemon --no-cache --no-parse-cache")
-	f.NoParseCache = fs.Bool("no-parse-cache", false, "Disable the on-disk tree-sitter parse cache: every file not replayed from the findings or analysis cache is parsed (a daemon-delegated scan also skips the daemon's in-memory parsed trees)")
-	f.ParseCacheCapMB = fs.Int("parse-cache-cap-mb", 0, "Size cap in MB for .krit/parse-cache/ (0 = use config or default 1024; negative = unlimited). Runs in-process")
-	f.NoResourceCache = fs.Bool("no-resource-cache", false, "Disable the on-disk Android values-XML ResourceIndex cache (forces re-parse of every values XML file)")
-	f.ClearCache = fs.Bool("clear-cache", false, "Delete all on-disk caches (incremental, parse) and exit")
 	f.NoMatrixCache = fs.Bool("no-matrix-cache", false, "Disable the experiment-matrix baseline cache (no read, no write)")
 	f.ClearMatrixCache = fs.Bool("clear-matrix-cache", false, "Delete the experiment-matrix baseline cache and exit")
-	f.CacheDir = fs.String("cache-dir", "", "Override incremental cache directory (default: <repo>/.krit/cache). Runs in-process")
-	f.StoreDir = fs.String("store-dir", "", "Unified store directory (enables store-backed incremental cache; default: .krit/store when present). Runs in-process")
 	f.Config = fs.String("config", "", "Path to YAML config file (default: auto-detect krit.yml or .krit.yml)")
 	f.List = fs.Bool("list-rules", false, "List all rules (add -v to show fixable)")
 	f.ListRulesCWE = fs.String("cwe", "", "Filter --list-rules by taxonomy ID (CWE/OWASP/SEI-CERT/MITRE; case-insensitive)")
@@ -226,7 +208,6 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.GeneratedSrcjars = &clishared.MultiString{}
 	fs.Var(f.GeneratedSrcjars, "generated-srcjar", "Generated-source jar (.srcjar, e.g. KSP, kapt, Wire, SQLDelight or view-binding output) compiled as FIR and type-oracle context, never reported on; repeatable")
 	f.GradleProjectOutputs = fs.String("gradle-project-outputs", "", "Read built outputs of Gradle project dependencies from FILE (JSON, written by the Gradle plugin); those projects resolve from their outputs instead of being compiled from source")
-	f.NoCrossFileCache = fs.Bool("no-cross-file-cache", false, "Disable the on-disk cross-file index cache (forces a full crossFileAnalysis rebuild). Runs in-process unless --no-cache is set")
 	f.CustomRuleJars = fs.String("custom-rule-jars", "", "Comma-separated Kotlin custom-rule jars to load through the krit-fir daemon (experimental)")
 	f.Daemon = fs.Bool("daemon", false, "Use long-lived krit-fir oracle daemon instead of one-shot invocation")
 	f.NoOracleFilter = fs.Bool("no-oracle-filter", false, "Disable the rule-classification oracle filter (feeds every file to the type oracle, matching the pre-filter baseline; used to validate findings-equivalence). Runs in-process")

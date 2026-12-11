@@ -85,9 +85,14 @@ func TestKnownFIRRulesMatchJar(t *testing.T) {
 	if err != nil {
 		t.Skipf("java unavailable for krit-fir --list-rules: %v", err)
 	}
-	out, err := exec.Command(java, "-jar", jar, "--list-rules").CombinedOutput()
+	// Read stdout only: the JVM prints "Picked up JAVA_TOOL_OPTIONS" and
+	// similar banners on stderr, and they are not rule IDs.
+	cmd := exec.Command(java, "-jar", jar, "--list-rules")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("krit-fir --list-rules failed (%v): %s", err, out)
+		t.Fatalf("krit-fir --list-rules failed (%v): %s%s", err, out, stderr.String())
 	}
 	actual := map[string]bool{}
 	for _, line := range strings.Split(string(out), "\n") {

@@ -124,7 +124,38 @@ class NoTodoRule : KritRule {
   `Capability.NEEDS_RESOLVER` and the daemon successfully prepared a
   session for the current file. Methods (see `Resolver` Kdoc):
   `isSuspendCall(KtCallExpression)`, `resolvedCallFqName(...)`,
-  `isLambdaSuspend(KtLambdaExpression)`, `expressionType(...)`.
+  `isLambdaSuspend(KtLambdaExpression)`, `expressionType(...)`, and the
+  structured queries below.
+
+#### Structured resolver queries
+
+These return value types (`ResolvedType`, `ResolvedSymbol`,
+`ResolvedCall`, `ResolvedAnnotation`) instead of rendered strings, so a
+rule compares FQNs and flags rather than parsing a type's spelling.
+Each answers for symbols declared in the same file, in another module of
+the scan, and in a classpath jar or the JDK.
+
+| Method | Returns |
+| --- | --- |
+| `typeOf(KtExpression)` | The expression's `ResolvedType`: calls, accesses, literals, `if` / `when` / `try`, lambdas. Type aliases expanded; `typeAliasFqName` keeps the alias. |
+| `resolve(KtReferenceExpression)` | The `ResolvedSymbol` a name, a call's callee, a qualifier, a name in a type, or a callable reference's `callableReference` names: FQN, kind, containing class, annotations with their arguments, and origin (`SOURCE` or `LIBRARY`). |
+| `resolveCall(KtCallExpression)` | `ResolvedCall`: the target symbol, dispatch and extension receiver types, each argument with the parameter it fills (named arguments and trailing lambdas included), the defaulted parameters, type arguments and return type. |
+| `resolveType(KtTypeReference)` | The `ResolvedType` a type reference denotes, nested type arguments included. |
+| `isSubtypeOf(ResolvedType, fqn)` | Whether the type's class is `fqn` or has it among its transitive supertypes. |
+| `supertypes(KtClassOrObject)` | The declaration's transitive supertype FQNs. |
+| `overriddenSymbols(KtCallableDeclaration)` | The declarations a member function or property directly overrides. |
+| `effectiveVisibility(KtDeclaration)` | The declaration's visibility once its containers are counted (`PUBLIC`, `PROTECTED`, `INTERNAL`, `PRIVATE`, `LOCAL`). |
+
+The krit-fir oracle pass records these facts only for scans that load a
+rule declaring `NEEDS_RESOLVER`, and keeps them in the krit-fir process:
+they are not part of any wire payload. Krit analyzes a project's modules
+as one compilation, so a declaration in another module has origin
+`SOURCE`. A library declaration carries no `SOURCE`-retention
+annotations, which class files do not keep, and Java's
+`@java.lang.Deprecated` reads as `kotlin.Deprecated`. `examples/external-rule`
+has one sample rule per kind of query: `RequiredOverrideRule` (subtypes),
+`AnnotatedCallRule` (annotations on a library call) and `BannedTypeRule`
+(types through a typealias and a star import).
 - `gradle: GradleContext?` — project-wide Gradle facts (SDK versions,
   tool versions, declared dependencies). Non-null when the rule
   declared `Capability.NEEDS_GRADLE` and the daemon could derive
@@ -337,7 +368,7 @@ copy-pasteable diagnostic.
 
 | Capability | Status | What it gives you |
 | --- | --- | --- |
-| `NEEDS_RESOLVER` | **supported** | Populates `RuleContext.resolver` with the [`Resolver`](#) bridge. Methods: `isSuspendCall`, `resolvedCallFqName`, `isLambdaSuspend`, `expressionType`. Answers come from facts the krit-fir oracle pass already collected for the file, so queries are cheap lookups. |
+| `NEEDS_RESOLVER` | **supported** | Populates `RuleContext.resolver` with the [`Resolver`](#structured-resolver-queries) bridge. Methods: `isSuspendCall`, `resolvedCallFqName`, `isLambdaSuspend`, `expressionType`, `typeOf`, `resolve`, `resolveCall`, `resolveType`, `isSubtypeOf`, `supertypes`, `overriddenSymbols`, `effectiveVisibility`. Answers come from facts the krit-fir oracle pass collected for the file, so queries are cheap lookups. |
 | `NEEDS_PARSED_FILES` | **supported (implicit)** | The daemon always parses the Kotlin file before invoking `check()` and exposes the result on `KritFile.ktFile`. Declaring it is a forward-compatible hint; omitting it changes nothing today. |
 | `NEEDS_GRADLE` | **supported** | Populates `RuleContext.gradle` with a `GradleContext`. Properties: `minSdk`, `targetSdk`, `compileSdk`, `kotlinVersion`, `javaTargetVersion`, `agpVersion`. Methods: `hasDependency(group, name)`, `dependencyVersion(group, name)`. Null when the project has no Gradle build files. |
 | `NEEDS_MANIFEST` | **supported** | Populates `RuleContext.manifest` with a `ManifestContext`. Properties: `packageName`, `minSdk`, `targetSdk`. Methods: `hasPermission(name)`, `hasActivity(name)`, `isActivityExported(name)`, plus the matching `hasService`/`isServiceExported`/`hasReceiver`/`isReceiverExported` pairs. Null when the project has no `AndroidManifest.xml`. |

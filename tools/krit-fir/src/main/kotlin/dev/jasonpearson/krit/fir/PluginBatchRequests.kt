@@ -4,6 +4,7 @@ import dev.jasonpearson.krit.api.Capability
 import dev.jasonpearson.krit.api.KritFile
 import dev.jasonpearson.krit.fir.oracle.ExpressionPayload
 import dev.jasonpearson.krit.fir.oracle.FileOffsetTable
+import dev.jasonpearson.krit.fir.oracle.PluginFileFacts
 import dev.jasonpearson.krit.fir.plugins.FirOracleResolver
 import dev.jasonpearson.krit.fir.plugins.KtFileParser
 import dev.jasonpearson.krit.fir.plugins.LoadedPluginRule
@@ -87,7 +88,11 @@ private class FileOutcome(
     val fileError: String? = null,
 )
 
-private class OracleFacts(val expressions: Map<String, ExpressionPayload>, val lambdaSuspend: Map<String, Boolean>)
+private class OracleFacts(
+    val expressions: Map<String, ExpressionPayload>,
+    val lambdaSuspend: Map<String, Boolean>,
+    val plugin: PluginFileFacts?,
+)
 
 private fun checkPluginFile(
     path: String, source: String?, rules: List<LoadedPluginRule>, plugin: PluginSession, oracle: OracleFacts?,
@@ -99,7 +104,7 @@ private fun checkPluginFile(
         // A blank file has nothing to check; an error here would stop the Go side from caching the run.
         if (text.isBlank()) return FileOutcome()
         val resolver = FirOracleResolver(
-            oracle?.expressions.orEmpty(), FileOffsetTable(text), oracle?.lambdaSuspend.orEmpty(),
+            oracle?.expressions.orEmpty(), FileOffsetTable(text), oracle?.lambdaSuspend.orEmpty(), oracle?.plugin,
         )
         KtFileParser.parse(text, pathHint = path).use { parsed ->
             val file = KritFile(path = path, text = text, ktFile = parsed.ktFile)
@@ -119,10 +124,10 @@ private fun checkPluginFile(
  */
 private fun batchOracleFacts(session: AnalysisSession, paths: List<String>): Map<String, OracleFacts> {
     fun analyze(of: List<String>): Map<String, OracleFacts> {
-        val result = session.analyze(of)
+        val result = session.analyzePluginFacts(of)
         return of.mapNotNull { path ->
             val payload = result.files[path] ?: return@mapNotNull null
-            path to OracleFacts(payload.expressions, payload.lambdaSuspendByLineCol)
+            path to OracleFacts(payload.expressions, payload.lambdaSuspendByLineCol, payload.pluginFacts)
         }.toMap()
     }
     @Suppress("TooGenericExceptionCaught")

@@ -422,6 +422,8 @@ func registerPerformanceRules() {
 	}
 }
 
+func init() { registerPerformanceRules() }
+
 var temporaryInstantiationWrappers = map[string]bool{
 	"Boolean": true, "Byte": true, "Short": true, "Integer": true, "Long": true, "Float": true, "Double": true,
 }

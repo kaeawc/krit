@@ -169,3 +169,5 @@ func registerAndroidIconsRules() {
 		CheckIconLauncherShape(ctx.IconIndex, ctx.Collector)
 	})
 }
+
+func init() { registerAndroidIconsRules() }

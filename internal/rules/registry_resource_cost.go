@@ -649,3 +649,5 @@ func registerResourceCostRules() {
 		})
 	}
 }
+
+func init() { registerResourceCostRules() }

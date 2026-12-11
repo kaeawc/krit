@@ -38,7 +38,7 @@ Other capabilities to consider: `NeedsCrossFile`, `NeedsModuleIndex`, `NeedsPars
 
 ## Registry Entry
 
-Rules live in `internal/rules/<category>.go` (or `<category>_*.go`). Register them in the matching `internal/rules/registry_<category>.go`. Fields:
+Rules live in `internal/rules/<category>.go` (or `<category>_*.go`). Register them in the matching `internal/rules/registry_<category>.go`, or in a new file whose registration function is called from its own `func init() { registerXRules() }`. There is no central list to edit: no `meta_index.go`, bootstrap `init()` or Lint-port list. `api.Registry` is sorted by ID after registration, and `Meta()` is read from the registered `Implementation`. Fields:
 
 - `ID`, `Category`, `Description`, `Sev`
 - `NodeTypes` (for FlatDispatch) or omit (for line/manifest/resource/gradle bases)

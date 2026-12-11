@@ -501,6 +501,8 @@ func registerComplexityRules() {
 	}
 }
 
+func init() { registerComplexityRules() }
+
 // namedArgumentsVarargCalls are variadic library functions. Their elements share one vararg parameter, so
 // naming them makes no sense.
 var namedArgumentsVarargCalls = map[string]bool{

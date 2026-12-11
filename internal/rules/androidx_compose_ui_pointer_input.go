@@ -62,6 +62,8 @@ func registerAndroidxComposeUIPointerInputRules() {
 	registerAcuiRule(ret.BaseRule, ret, []string{"call_expression"}, kotlin, api.FixNone, ret.check)
 }
 
+func init() { registerAndroidxComposeUIPointerInputRules() }
+
 // acuiAwaitPointerEventScopeCall reports whether call is a PointerInputScope.awaitPointerEventScope call: the file
 // imports from androidx.compose.ui.input.pointer (the member needs no import of its own) and declares no function
 // of that name. It returns the callee name node and whether the call has an explicit receiver.

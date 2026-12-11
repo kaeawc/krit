@@ -40,6 +40,8 @@ func registerAndroidLintSourceTextChecks() {
 	})
 }
 
+func init() { registerAndroidLintSourceTextChecks() }
+
 // lintSkipTestSources wraps a Lint port's check so it skips test sources, as Lint does unless checkTestSources is on.
 func lintSkipTestSources(check func(*api.Context)) func(*api.Context) {
 	return func(ctx *api.Context) {

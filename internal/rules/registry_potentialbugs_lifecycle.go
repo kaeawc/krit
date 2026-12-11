@@ -353,3 +353,5 @@ func registerPotentialbugsLifecycleRules() {
 		})
 	}
 }
+
+func init() { registerPotentialbugsLifecycleRules() }

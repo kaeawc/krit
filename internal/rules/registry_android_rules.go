@@ -258,6 +258,8 @@ func registerAndroidRules() {
 	}
 }
 
+func init() { registerAndroidRules() }
+
 // composeContentDescriptionImported reports whether the file imports the Compose Image or Icon composable named name.
 func composeContentDescriptionImported(file *scanner.File, name string) bool {
 	candidates := []string{"androidx.compose.foundation.Image"}

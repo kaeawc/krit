@@ -120,6 +120,8 @@ func registerAndroidxComposeUIModifierDeclarationRules() {
 	registerAcuiRule(param.BaseRule, param, []string{"function_declaration"}, kotlin, api.FixNone, param.check)
 }
 
+func init() { registerAndroidxComposeUIModifierDeclarationRules() }
+
 // acuiModifierKind classifies a type: not a Modifier, exactly androidx.compose.ui.Modifier, a Modifier subtype, or
 // a ParentDataModifier (which Lint exempts from the factory checks).
 type acuiModifierKind int

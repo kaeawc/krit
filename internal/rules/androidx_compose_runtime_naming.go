@@ -125,6 +125,8 @@ func registerAndroidxComposeRuntimeNamingRules() {
 		[]scanner.Language{scanner.LangKotlin, scanner.LangJava}, local.check)
 }
 
+func init() { registerAndroidxComposeRuntimeNamingRules() }
+
 func (r *ComposableNamingRule) check(ctx *api.Context) {
 	file, fn := ctx.File, ctx.Idx
 	if file.Language == scanner.LangJava {

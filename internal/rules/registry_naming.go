@@ -35,6 +35,8 @@ func registerNamingRules() {
 	registerNamingVariableMinLength()
 }
 
+func init() { registerNamingRules() }
+
 func registerNamingClassNaming() {
 	r := &ClassNamingRule{BaseRule: BaseRule{RuleName: "ClassNaming", RuleSetName: "naming", Sev: "warning", Desc: "Detects class names that do not match the expected naming pattern."}, Pattern: regexp.MustCompile(`^[A-Z][a-zA-Z0-9]*$`)}
 	api.Register(&api.Rule{

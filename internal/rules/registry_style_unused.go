@@ -352,6 +352,8 @@ func registerStyleUnusedRules() {
 	}
 }
 
+func init() { registerStyleUnusedRules() }
+
 // checkUnusedConstructorParameter reports a private constructor property, or a plain primary-constructor parameter,
 // that nothing in the file refers to. detekt reports both as unused private properties.
 func checkUnusedConstructorParameter(ctx *api.Context, r *UnusedPrivatePropertyRule, param uint32) {

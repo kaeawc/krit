@@ -6,3 +6,5 @@ func registerAndroidLintTraceChecks() {
 		ALCCorrectness, ALSWarning, 2)}
 	registerLintRule(trace.AndroidRule, trace, trace.Confidence(), trace.check, lintCallNodeTypes[:2], 0, nil)
 }
+
+func init() { registerAndroidLintTraceChecks() }

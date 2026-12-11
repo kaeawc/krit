@@ -33,3 +33,5 @@ func registerAndroidxConstraintLayoutRules() {
 		Desc: "Detects chain elements whose margins come from linkTo constraints, which chains ignore; use withChainParams."}}
 	registerAxlRule(chain.BaseRule, chain, []string{"call_expression"}, kotlin, axlRuleOptions{}, mainOnly(chain.check))
 }
+
+func init() { registerAndroidxConstraintLayoutRules() }

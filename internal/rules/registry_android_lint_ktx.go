@@ -5,3 +5,5 @@ func registerAndroidLintKtxChecks() {
 	ktx := &UseKtxRule{AndroidRule: lintAndroidRule("UseKtx", "Use KTX extension function", ALCProductivity, ALSWarning, 6)}
 	registerLintRule(ktx.AndroidRule, ktx, ktx.Confidence(), ktx.check, useKtxNodeTypes, 0, nil)
 }
+
+func init() { registerAndroidLintKtxChecks() }

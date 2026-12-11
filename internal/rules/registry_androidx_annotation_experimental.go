@@ -48,3 +48,5 @@ func registerAndroidxAnnotationExperimentalRules() {
 		Check: func(ctx *api.Context) { axlOptInCheck(ctx, optInWarning.BaseRule, true) },
 	})
 }
+
+func init() { registerAndroidxAnnotationExperimentalRules() }

@@ -698,3 +698,5 @@ func registerTranslationRules() {
 	dd := &DuplicateDefinitionRule{AndroidRule: lintAndroidRule(lintDuplicateDef, "Duplicate definitions of resources", ALCCorrectness, ALSError, 6)}
 	reg(dd.AndroidRule, dd, dd.Confidence(), dd.check)
 }
+
+func init() { registerTranslationRules() }

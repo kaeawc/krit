@@ -38,3 +38,5 @@ func registerPrivacyStorageRules() {
 		})
 	}
 }
+
+func init() { registerPrivacyStorageRules() }

@@ -631,3 +631,5 @@ func registerPotentialbugsMiscRules() {
 		})
 	}
 }
+
+func init() { registerPotentialbugsMiscRules() }

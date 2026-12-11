@@ -84,6 +84,8 @@ func registerAndroidXFragmentLifecycleChecks() {
 		[]string{"call_expression", "method_invocation"}, 0, nil)
 }
 
+func init() { registerAndroidXFragmentLifecycleChecks() }
+
 const (
 	fragmentClass       = "androidx.fragment.app.Fragment"
 	dialogFragmentClass = "androidx.fragment.app.DialogFragment"

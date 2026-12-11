@@ -46,3 +46,5 @@ func registerAndroidxWebkitRules() {
 	registerAxlRule(text.BaseRule, text, []string{"lambda_literal"}, []scanner.Language{scanner.LangKotlin},
 		gated, mainOnly(axlUiautomatorCoordinates, text.check))
 }
+
+func init() { registerAndroidxWebkitRules() }

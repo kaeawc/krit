@@ -281,3 +281,5 @@ func registerStyleIdiomaticRules() {
 		})
 	}
 }
+
+func init() { registerStyleIdiomaticRules() }

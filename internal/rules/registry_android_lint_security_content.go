@@ -38,3 +38,5 @@ func registerAndroidLintSecurityContentPorts() {
 		ALCSecurity, ALSWarning, 6)}
 	registerLintRule(filename.AndroidRule, filename, filename.Confidence(), filename.check, lintCallNodeTypes[:2], 0, nil)
 }
+
+func init() { registerAndroidLintSecurityContentPorts() }

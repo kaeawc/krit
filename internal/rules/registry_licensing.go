@@ -280,3 +280,5 @@ func registerLicensingRules() {
 		})
 	}
 }
+
+func init() { registerLicensingRules() }

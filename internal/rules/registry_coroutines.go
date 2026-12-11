@@ -43,6 +43,8 @@ func registerCoroutinesRules() {
 	registerCoroutinesMainDispatcherInLibraryCode()
 }
 
+func init() { registerCoroutinesRules() }
+
 func registerCoroutinesCollectInOnCreateWithoutLifecycle() {
 	r := &CollectInOnCreateWithoutLifecycleRule{BaseRule: BaseRule{RuleName: "CollectInOnCreateWithoutLifecycle", RuleSetName: "coroutines", Sev: "warning", Desc: "Detects Flow.collect calls in lifecycle callbacks that are not wrapped by repeatOnLifecycle."}}
 	api.Register(&api.Rule{

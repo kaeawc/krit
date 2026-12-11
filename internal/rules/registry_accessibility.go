@@ -397,3 +397,5 @@ func registerAccessibilityRules() {
 		})
 	}
 }
+
+func init() { registerAccessibilityRules() }

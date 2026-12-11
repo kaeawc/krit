@@ -500,3 +500,5 @@ func registerSecurityRules() {
 		})
 	}
 }
+
+func init() { registerSecurityRules() }

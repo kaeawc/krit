@@ -55,3 +55,5 @@ func registerGradleKotlinRules() {
 		})
 	}
 }
+
+func init() { registerGradleKotlinRules() }

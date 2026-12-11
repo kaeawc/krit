@@ -19,3 +19,5 @@ func registerPublicToInternalLeakyAbstractionRules() {
 		})
 	}
 }
+
+func init() { registerPublicToInternalLeakyAbstractionRules() }

@@ -660,3 +660,5 @@ func registerDiHygieneRules() {
 		})
 	}
 }
+
+func init() { registerDiHygieneRules() }

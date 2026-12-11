@@ -27,3 +27,5 @@ func registerPrecompileUnreachableCodeRules() {
 		OptInReason:    api.OptInReasonDuplicatesCompiler,
 	})
 }
+
+func init() { registerPrecompileUnreachableCodeRules() }

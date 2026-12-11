@@ -24,6 +24,8 @@ func registerStyleClassesRules() {
 	registerStyleSerialVersionUIDInSerializableClass()
 }
 
+func init() { registerStyleClassesRules() }
+
 func registerStyleAbstractClassCanBeConcreteClass() {
 	r := &AbstractClassCanBeConcreteClassRule{BaseRule: BaseRule{RuleName: "AbstractClassCanBeConcreteClass", RuleSetName: "style", Sev: "warning", Desc: "Detects abstract classes that have no abstract members and could be made concrete."}}
 	api.Register(&api.Rule{

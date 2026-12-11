@@ -22,3 +22,5 @@ func registerI18nLocaleDefaultForFormattingRules() {
 		DefaultActive:  true,
 	})
 }
+
+func init() { registerI18nLocaleDefaultForFormattingRules() }

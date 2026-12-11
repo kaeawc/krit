@@ -43,6 +43,8 @@ func registerPerformanceNotificationChecks() {
 	}
 }
 
+func init() { registerPerformanceNotificationChecks() }
+
 // NotificationTrampolineRule mirrors Lint's NotificationTrampoline.
 type NotificationTrampolineRule struct {
 	FlatDispatchBase

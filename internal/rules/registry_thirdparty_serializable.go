@@ -34,3 +34,5 @@ func registerThirdPartySerializableRules() {
 		Maturity:      api.MaturityExperimental,
 	})
 }
+
+func init() { registerThirdPartySerializableRules() }

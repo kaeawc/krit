@@ -98,3 +98,5 @@ func registerPotentialbugsExceptionsRules() {
 		})
 	}
 }
+
+func init() { registerPotentialbugsExceptionsRules() }

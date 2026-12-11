@@ -21,6 +21,8 @@ func registerPerformanceClassChecks() {
 		[]string{"source_file", "program"}, []scanner.Language{scanner.LangKotlin, scanner.LangJava})
 }
 
+func init() { registerPerformanceClassChecks() }
+
 // DuplicateDividerRule mirrors Lint's DuplicateDivider: a copy of the support-library sample DividerItemDecoration
 // (a RecyclerView.ItemDecoration subclass named DividerItemDecoration with HORIZONTAL_LIST and VERTICAL_LIST
 // fields), which android.support.v7.widget.DividerItemDecoration replaces.

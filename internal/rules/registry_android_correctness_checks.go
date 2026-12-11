@@ -34,6 +34,8 @@ func registerAndroidCorrectnessChecksRules() {
 	registerAndroidCorrectnessChecksPluralsCandidate()
 }
 
+func init() { registerAndroidCorrectnessChecksRules() }
+
 func registerAndroidCorrectnessChecksOverrideAbstract() {
 	r := &OverrideAbstractRule{AndroidRule: alcRule("OverrideAbstract", "Missing abstract method overrides", ALSError, 6)}
 	api.Register(&api.Rule{

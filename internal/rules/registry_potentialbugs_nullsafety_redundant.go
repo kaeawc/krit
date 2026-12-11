@@ -67,3 +67,5 @@ func registerPotentialbugsNullsafetyRedundantRules() {
 		})
 	}
 }
+
+func init() { registerPotentialbugsNullsafetyRedundantRules() }

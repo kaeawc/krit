@@ -35,7 +35,7 @@ func init() { registerAndroidCorrectnessRules() }
 func registerAndroidCorrectnessDefaultLocale() {
 	r := &DefaultLocaleRule{AndroidRule: alcRule("DefaultLocale", "Implied default locale in case conversion", ALSWarning, 6)}
 	api.Register(&api.Rule{
-		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 		NodeTypes:  []string{"call_expression", "method_invocation"},
 		Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 		Needs:      api.NeedsTypeInfo,
@@ -147,7 +147,7 @@ func defaultLocaleReceiverIsChar(ctx *api.Context, navExpr uint32) bool {
 func registerAndroidCorrectnessCommitPrefEdits() {
 	r := &CommitPrefEditsRule{AndroidRule: alcRule("CommitPrefEdits", "Missing commit() on SharedPreferences editor", ALSWarning, 6)}
 	api.Register(&api.Rule{
-		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 		NodeTypes: []string{"call_expression", "method_invocation"},
 		Languages: []scanner.Language{scanner.LangKotlin, scanner.LangJava}, Confidence: api.ConfidenceMediumHigh, Implementation: r,
 		Needs:             api.NeedsTypeInfo | api.NeedsOracleCallTargets,
@@ -772,7 +772,7 @@ func registerAndroidCorrectnessScrollViewCount() {
 func registerAndroidCorrectnessSimpleDateFormat() {
 	r := &SimpleDateFormatRule{AndroidRule: alcRule("SimpleDateFormat", "Using SimpleDateFormat directly without Locale", ALSWarning, 6)}
 	api.Register(&api.Rule{
-		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 		NodeTypes:  []string{"call_expression", "object_creation_expression"},
 		Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 		Confidence: r.Confidence(), Implementation: r,
@@ -829,7 +829,7 @@ func simpleDateFormatIsJavaText(file *scanner.File, call uint32) bool {
 func registerAndroidCorrectnessSetTextI18n() {
 	r := &SetTextI18nRule{AndroidRule: alcRule("SetTextI18n", "TextView with internationalization issues", ALSWarning, 6)}
 	api.Register(&api.Rule{
-		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 		NodeTypes:  []string{"call_expression"},
 		Needs:      api.NeedsTypeInfo,
 		Confidence: api.ConfidenceMedium, Implementation: r,
@@ -989,7 +989,7 @@ func registerAndroidCorrectnessStopShip() {
 func registerAndroidCorrectnessWrongCall() {
 	r := &WrongCallRule{AndroidRule: alcRule("WrongCall", "Using wrong draw/layout method", ALSError, 6)}
 	api.Register(&api.Rule{
-		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 		NodeTypes:  []string{"call_expression"},
 		Needs:      api.NeedsTypeInfo,
 		Confidence: r.Confidence(), Implementation: r,

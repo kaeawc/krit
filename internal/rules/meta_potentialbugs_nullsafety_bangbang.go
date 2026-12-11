@@ -31,5 +31,6 @@ func (r *UnsafeCallOnNullableTypeRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *UnsafeCallOnNullableTypeRule, v []string) { r.CustomPreviewPrefixes = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Targets the Kotlin `!!` operator; Java has no not-null assertion."}},
 	}
 }

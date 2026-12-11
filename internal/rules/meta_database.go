@@ -32,9 +32,10 @@ func (r *EntityMutableColumnRule) Meta() api.RuleDescriptor {
 
 func (r *DatabaseInstanceRecreatedRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "DatabaseInstanceRecreated",
-		RuleSet:       "resource-cost",
-		DefaultActive: true,
+		ID:              "DatabaseInstanceRecreated",
+		RuleSet:         "resource-cost",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/resource_cost_test.go"}}},
 	}
 }
 
@@ -97,9 +98,10 @@ func (r *RoomRelationWithoutIndexRule) Meta() api.RuleDescriptor {
 
 func (r *SqliteCursorWithoutCloseRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "SqliteCursorWithoutClose",
-		RuleSet:       "database",
-		DefaultActive: true,
+		ID:              "SqliteCursorWithoutClose",
+		RuleSet:         "database",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Rule dispatches on Kotlin property_declaration and matches the val/var initializer chain; Java local variables are syntactically and structurally different."}},
 	}
 }
 

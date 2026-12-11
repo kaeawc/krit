@@ -107,7 +107,7 @@ func registerAndroidSourceRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"class_declaration", "object_literal"}, Confidence: api.ConfidenceMedium, Implementation: r,
 			Check: fragmentConstructorCheck,
 		})
@@ -120,7 +120,7 @@ func registerAndroidSourceRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"as_expression", "cast_expression"},
 			Languages: []scanner.Language{scanner.LangKotlin, scanner.LangJava}, Confidence: api.ConfidenceHigher, Implementation: r,
 			Needs: api.NeedsTypeInfo | api.NeedsOracleCallTargets,
@@ -135,7 +135,7 @@ func registerAndroidSourceRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression"}, Confidence: api.ConfidenceHigh, Implementation: r,
 			Needs: api.NeedsTypeInfo | api.NeedsOracleCallTargets,
 			Check: func(ctx *api.Context) {
@@ -178,7 +178,7 @@ func registerAndroidSourceRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "method_invocation"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r,
@@ -204,7 +204,7 @@ func registerAndroidSourceRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression", "object_creation_expression"},
 			Languages: []scanner.Language{scanner.LangKotlin, scanner.LangJava}, Confidence: api.ConfidenceHigher, Implementation: r,
 			Check: sparseArrayCheck,
@@ -241,7 +241,7 @@ func registerAndroidSourceRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression"}, Confidence: api.ConfidenceMedium, Implementation: r,
 			Needs:             api.NeedsTypeInfo | api.NeedsOracleCallTargets,
 			NeedsLibraryFacts: true,
@@ -367,7 +367,7 @@ func registerAndroidSourceRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression"}, Confidence: r.Confidence(), Implementation: r,
 			Check: func(ctx *api.Context) {
 				if !nonInternationalizedSmsCallFlat(ctx.File, ctx.Idx) {

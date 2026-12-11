@@ -141,19 +141,29 @@ func withoutStubbedRJars(missing []string, stubs []gradlemodel.RStub) []string {
 // rStubLine is the notice a FIR scan prints when it resolves some projects' R
 // from synthesized stubs instead of AGP's R jars (#2131); "" when none.
 func rStubLine(stubs []gradlemodel.RStub) string {
-	if len(stubs) == 0 {
-		return ""
-	}
 	// A project's androidTest stubs come with its own, or alone when only they are missing.
 	seen := map[string]bool{}
+	libraries := 0
 	for _, stub := range stubs {
+		if stub.Library != "" {
+			libraries++
+			continue
+		}
 		seen[stub.Project] = true
 	}
-	projects := "projects"
-	if len(seen) == 1 {
-		projects = "project"
+	if len(seen) == 0 && libraries == 0 {
+		return ""
 	}
-	return fmt.Sprintf("krit: R jar missing for %d %s; using R classes synthesized from res/ (build the project for exact R)", len(seen), projects)
+	var from []string
+	missing := "R jar missing"
+	if len(seen) > 0 {
+		missing += " for " + plural(len(seen), "project", "projects")
+		from = append(from, "res/")
+	}
+	if libraries > 0 {
+		from = append(from, "the R.txt of "+plural(libraries, "library", "libraries"))
+	}
+	return fmt.Sprintf("krit: %s; using R classes synthesized from %s (build the project for exact R)", missing, strings.Join(from, " and "))
 }
 
 func newestModelTime(dir string) time.Time {

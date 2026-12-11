@@ -90,6 +90,14 @@ If the rule declares Java support (`Languages` includes `LanguageJava`):
 
 If the rule is Kotlin-only today but the underlying problem exists in Java, file a follow-up rather than silently leaving Java out.
 
+Record the rule's Java classification with the rule itself: add
+`LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {...}}` to its `Meta()` descriptor (or to its
+`api.Rule` literal when it has no `Meta()`), with `Status` and the `Reason`, `Evidence` or `Fixtures` that justify it.
+Without one the rule inherits its ruleset default from `internal/rules/java_support.go`, which holds only
+infrastructure entries and ruleset defaults. Don't add per-rule entries there, and don't edit
+`docs/java-support-readiness.yml`: `krit-docgen` generates it (#2196). Rules that declare `NeedsResolver` must carry an
+explicit entry (`TestRulesWithTypeInfoDeclareExplicitJavaSupport`).
+
 ## Evidence Guardrails
 
 Before considering the rule done, walk the "Rule Implementation Guardrails" checklist from `CLAUDE.md`:

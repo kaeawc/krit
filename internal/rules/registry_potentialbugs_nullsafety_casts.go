@@ -13,7 +13,7 @@ func registerPotentialbugsNullsafetyCastsRules() {
 			CustomPreviewWildcard: true,
 		}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"as_expression"}, Confidence: api.ConfidenceVeryHigh, Fix: api.FixSemantic,
 			Needs: api.NeedsTypeInfo |
 				api.NeedsOracleCallTargets |
@@ -27,7 +27,7 @@ func registerPotentialbugsNullsafetyCastsRules() {
 	{
 		r := &CastNullableToNonNullableTypeRule{BaseRule: BaseRule{RuleName: "CastNullableToNonNullableType", RuleSetName: "potential-bugs", Sev: "warning", Desc: "Detects casting a nullable expression to a non-nullable type using 'as Type'."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"as_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixSemantic,
 			Needs:          api.NeedsTypeInfo | api.NeedsOracleExprType,
 			TypeInfo:       api.TypeInfoHint{PreferBackend: api.PreferAny, Required: true},

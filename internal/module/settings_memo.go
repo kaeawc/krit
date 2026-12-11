@@ -69,6 +69,13 @@ var settingsMemo = struct {
 	// used are the keys this process looked up or stored: the ones a save keeps, so entries of
 	// settings files that no longer exist age out of the persisted memo.
 	used map[string]bool
+	// stores counts the parses this process stored.
+	stores uint64
+	// filePath, fileKeys and fileStores describe the persisted file as this process last read or wrote
+	// it (and stores at that time), so a save that would write the same entries back leaves it alone.
+	filePath   string
+	fileKeys   map[string]bool
+	fileStores uint64
 }{entries: map[string]settingsMemoEntry{}, used: map[string]bool{}}
 
 // settingsMemoKey identifies a parse: module paths resolve against rootDir, and everything else comes
@@ -111,6 +118,7 @@ func parseSettingsKtsMemo(ctx context.Context, rootDir, src string) parsedSettin
 	}
 	settingsMemo.entries[key] = settingsMemoEntry{Paths: slices.Clone(parsed.paths), Overrides: maps.Clone(parsed.overrides)}
 	settingsMemo.used[key] = true
+	settingsMemo.stores++
 	return parsed
 }
 
@@ -120,6 +128,9 @@ func resetSettingsMemo() {
 	defer settingsMemo.mu.Unlock()
 	clear(settingsMemo.entries)
 	clear(settingsMemo.used)
+	settingsMemo.filePath = ""
+	settingsMemo.fileKeys = nil
+	settingsMemo.fileStores = settingsMemo.stores
 }
 
 type persistedSettingsMemo struct {
@@ -130,6 +141,9 @@ type persistedSettingsMemo struct {
 // LoadPersistedSettings seeds the memo with the parses SavePersistedSettings stored at path. A missing,
 // corrupt or older-version file loads nothing.
 func LoadPersistedSettings(path string) {
+	settingsMemo.mu.Lock()
+	settingsMemo.filePath, settingsMemo.fileKeys = "", nil
+	settingsMemo.mu.Unlock()
 	f, err := os.Open(path)
 	if err != nil {
 		return
@@ -152,6 +166,12 @@ func LoadPersistedSettings(path string) {
 	}
 	settingsMemo.mu.Lock()
 	defer settingsMemo.mu.Unlock()
+	settingsMemo.filePath = path
+	settingsMemo.fileStores = settingsMemo.stores
+	settingsMemo.fileKeys = make(map[string]bool, len(saved.Entries))
+	for key := range saved.Entries {
+		settingsMemo.fileKeys[key] = true
+	}
 	for key, entry := range saved.Entries {
 		if len(settingsMemo.entries) >= maxSettingsMemoEntries {
 			return
@@ -163,7 +183,9 @@ func LoadPersistedSettings(path string) {
 }
 
 // SavePersistedSettings stores the parses this process used at path, replacing it whole. It writes
-// nothing when no parse was used, so a run that discovered no Gradle build keeps the previous file.
+// nothing when no parse was used, so a run that discovered no Gradle build keeps the previous file, and
+// nothing when the run stored no parse and used exactly the entries the file holds (#2342): the file
+// already has those bytes' content, and an unchanged warm run then skips the write.
 func SavePersistedSettings(path string) error {
 	settingsMemo.mu.Lock()
 	saved := persistedSettingsMemo{Version: cacheutil.BuildScopedVersion(settingsMemoVersion), Entries: map[string]settingsMemoEntry{}}
@@ -172,8 +194,18 @@ func SavePersistedSettings(path string) error {
 			saved.Entries[key] = entry
 		}
 	}
+	stores := settingsMemo.stores
+	unchanged := stores == settingsMemo.fileStores && settingsMemo.filePath == path && len(saved.Entries) == len(settingsMemo.fileKeys)
+	if unchanged {
+		for key := range saved.Entries {
+			if !settingsMemo.fileKeys[key] {
+				unchanged = false
+				break
+			}
+		}
+	}
 	settingsMemo.mu.Unlock()
-	if len(saved.Entries) == 0 {
+	if len(saved.Entries) == 0 || unchanged {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -196,5 +228,13 @@ func SavePersistedSettings(path string) error {
 		os.Remove(tmp.Name())
 		return err
 	}
+	settingsMemo.mu.Lock()
+	settingsMemo.filePath = path
+	settingsMemo.fileKeys = make(map[string]bool, len(saved.Entries))
+	for key := range saved.Entries {
+		settingsMemo.fileKeys[key] = true
+	}
+	settingsMemo.fileStores = stores
+	settingsMemo.mu.Unlock()
 	return nil
 }

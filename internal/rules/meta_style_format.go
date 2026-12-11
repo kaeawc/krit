@@ -46,6 +46,7 @@ func (r *MaxChainedCallsOnSameLineRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *MaxChainedCallsOnSameLineRule, v int) { r.MaxCalls = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -93,15 +94,17 @@ func (r *MaxLineLengthRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *MaxLineLengthRule, v int) { r.Max = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
 func (r *NewLineAtEndOfFileRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "NewLineAtEndOfFile",
-		RuleSet:       "style",
-		DefaultActive: true,
-		FixLevel:      "cosmetic",
+		ID:              "NewLineAtEndOfFile",
+		RuleSet:         "style",
+		DefaultActive:   true,
+		FixLevel:        "cosmetic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -121,26 +124,29 @@ func (r *NoTabsRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *NoTabsRule, v int) { r.IndentSize = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
 func (r *SpacingAfterPackageAndImportsRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "SpacingAfterPackageAndImports",
-		RuleSet:       "style",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonOpinionated,
-		FixLevel:      "cosmetic",
+		ID:              "SpacingAfterPackageAndImports",
+		RuleSet:         "style",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonOpinionated,
+		FixLevel:        "cosmetic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"tests/fixtures/fixable/per-rule/SpacingAfterPackageAndImports.java"}}},
 	}
 }
 
 func (r *TrailingWhitespaceRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "TrailingWhitespace",
-		RuleSet:       "style",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonOpinionated,
-		FixLevel:      "cosmetic",
+		ID:              "TrailingWhitespace",
+		RuleSet:         "style",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonOpinionated,
+		FixLevel:        "cosmetic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -165,5 +171,6 @@ func (r *UnderscoresInNumericLiteralsRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *UnderscoresInNumericLiteralsRule, v bool) { r.AllowNonStandardGrouping = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }

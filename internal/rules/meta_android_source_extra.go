@@ -104,10 +104,11 @@ func (r *ResourceNameRule) Meta() api.RuleDescriptor {
 
 func (r *RtlAwareRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "RtlAware",
-		RuleSet:       "android-lint",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonAndroidOnly,
+		ID:              "RtlAware",
+		RuleSet:         "android-lint",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonAndroidOnly,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportPending, Reason: "Kotlin call_expression coverage only; Java method_invocation parity for View.getPaddingLeft/Right still needs implementation."}},
 	}
 }
 

@@ -51,19 +51,21 @@ func (r *PrivateKeyRule) Meta() api.RuleDescriptor {
 
 func (r *SdCardPathRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "SdCardPath",
-		RuleSet:       "android-lint",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonAndroidOnly,
+		ID:              "SdCardPath",
+		RuleSet:         "android-lint",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonAndroidOnly,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_sdcard_path_test.go"}}},
 	}
 }
 
 func (r *SetJavaScriptEnabledRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "SetJavaScriptEnabled",
-		RuleSet:       "android-lint",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonAndroidOnly,
+		ID:              "SetJavaScriptEnabled",
+		RuleSet:         "android-lint",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonAndroidOnly,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_base_test.go"}}},
 	}
 }
 

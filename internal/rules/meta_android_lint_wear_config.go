@@ -24,7 +24,9 @@ func (r *WearBackNavigationRule) Meta() api.RuleDescriptor {
 }
 
 func (r *WearMaterialThemeRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "WearMaterialTheme", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "WearMaterialTheme", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"tests/fixtures/android-lint/WearMaterialTheme/positive"}}},
+	}
 }
 
 var wearConfigLimitations = []string{

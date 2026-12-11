@@ -32,14 +32,16 @@ func (r *ExceptionRaisedInUnexpectedLocationRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *ExceptionRaisedInUnexpectedLocationRule, v []string) { r.MethodNames = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
 func (r *InstanceOfCheckForExceptionRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "InstanceOfCheckForException",
-		RuleSet:       "exceptions",
-		DefaultActive: true,
+		ID:              "InstanceOfCheckForException",
+		RuleSet:         "exceptions",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -63,9 +65,10 @@ func (r *ObjectExtendsThrowableRule) Meta() api.RuleDescriptor {
 
 func (r *RethrowCaughtExceptionRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "RethrowCaughtException",
-		RuleSet:       "exceptions",
-		DefaultActive: true,
+		ID:              "RethrowCaughtException",
+		RuleSet:         "exceptions",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -83,6 +86,7 @@ func (r *ReturnFromFinallyRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *ReturnFromFinallyRule, v bool) { r.IgnoreLabeled = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -111,19 +115,21 @@ func (r *SwallowedExceptionRule) Meta() api.RuleDescriptor {
 
 func (r *ThrowingExceptionFromFinallyRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "ThrowingExceptionFromFinally",
-		RuleSet:       "exceptions",
-		DefaultActive: true,
-		FixLevel:      "semantic",
+		ID:              "ThrowingExceptionFromFinally",
+		RuleSet:         "exceptions",
+		DefaultActive:   true,
+		FixLevel:        "semantic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
 func (r *ThrowingExceptionInMainRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "ThrowingExceptionInMain",
-		RuleSet:       "exceptions",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonOpinionated,
+		ID:              "ThrowingExceptionInMain",
+		RuleSet:         "exceptions",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonOpinionated,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -144,8 +150,9 @@ func (r *ThrowingExceptionsWithoutMessageOrCauseRule) Meta() api.RuleDescriptor 
 
 func (r *ThrowingNewInstanceOfSameExceptionRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "ThrowingNewInstanceOfSameException",
-		RuleSet:       "exceptions",
-		DefaultActive: true,
+		ID:              "ThrowingNewInstanceOfSameException",
+		RuleSet:         "exceptions",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }

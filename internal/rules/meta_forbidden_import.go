@@ -62,5 +62,6 @@ func (r *ForbiddenImportRule) Meta() api.RuleDescriptor {
 				},
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }

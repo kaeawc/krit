@@ -10,14 +10,15 @@ import (
 var lintRulesScanningTests = map[string]bool{}
 
 // registerLintCallRule registers a Lint port that fires on Kotlin and Java calls.
-func registerLintCallRule(rule AndroidRule, impl any, confidence float64, check func(*api.Context)) {
-	registerLintRule(rule, impl, confidence, check, lintCallNodeTypes, 0, nil)
+func registerLintCallRule(rule AndroidRule, impl any, confidence float64, check func(*api.Context)) *api.Rule {
+	return registerLintRule(rule, impl, confidence, check, lintCallNodeTypes, 0, nil)
 }
 
 // registerLintRule registers a Lint port over Kotlin and Java nodes of the given types. An impl declaring
-// fileMentions() only runs on files whose text contains every listed string.
+// fileMentions() only runs on files whose text contains every listed string. It returns the registered rule so a
+// caller can set metadata such as FIRChecker.
 func registerLintRule(rule AndroidRule, impl any, confidence float64, check func(*api.Context), nodeTypes []string,
-	needs api.Capabilities, javaFacts *api.JavaFactProfile) {
+	needs api.Capabilities, javaFacts *api.JavaFactProfile) *api.Rule {
 	// Lint does not analyze test sources unless checkTestSources is on.
 	inner := check
 	if !lintRulesScanningTests[rule.RuleName] {
@@ -28,13 +29,15 @@ func registerLintRule(rule AndroidRule, impl any, confidence float64, check func
 			inner(ctx)
 		}
 	}
-	api.Register(&api.Rule{
+	r := &api.Rule{
 		ID: rule.RuleName, Category: rule.RuleSetName, Description: rule.Description(), Sev: api.Severity(rule.Sev),
 		NodeTypes: nodeTypes, Needs: needs, JavaFacts: javaFacts,
 		Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 		Confidence: confidence, Implementation: impl, Check: check, FileGate: lintFileMentionsGate(impl),
 		NeedsLibraryFacts: true,
-	})
+	}
+	api.Register(r)
+	return r
 }
 
 // lintFileMentionsGate returns the FileGate for an impl declaring fileMentions() (every text) or fileMentionsAny()
@@ -69,7 +72,7 @@ func lintFileMentionsGate(impl any) func(*scanner.File) bool {
 func registerUnspecifiedImmutableFlag() {
 	r := &UnspecifiedImmutableFlagRule{AndroidRule: lintAndroidRule("UnspecifiedImmutableFlag",
 		"Missing `PendingIntent` mutability flag", ALCSecurity, ALSFatal, 5)}
-	registerLintCallRule(r.AndroidRule, r, r.Confidence(), r.check)
+	registerLintCallRule(r.AndroidRule, r, r.Confidence(), r.check).FIRChecker = true
 }
 
 func init() { registerUnspecifiedImmutableFlag() }
@@ -94,11 +97,11 @@ func registerWorldFilePermissions() {
 	readable := &SetWorldReadableRule{AndroidRule: lintAndroidRule("SetWorldReadable",
 		"`File.setReadable()` used to make file world-readable", ALCSecurity, ALSWarning, 6)}
 	registerLintRule(readable.AndroidRule, readable, readable.Confidence(), readable.check, lintCallNodeTypes, needs,
-		&api.JavaFactProfile{ReceiverTypesForCallees: []string{"setReadable"}})
+		&api.JavaFactProfile{ReceiverTypesForCallees: []string{"setReadable"}}).FIRChecker = true
 	writable := &SetWorldWritableRule{AndroidRule: lintAndroidRule("SetWorldWritable",
 		"`File.setWritable()` used to make file world-writable", ALCSecurity, ALSWarning, 6)}
 	registerLintRule(writable.AndroidRule, writable, writable.Confidence(), writable.check, lintCallNodeTypes, needs,
-		&api.JavaFactProfile{ReceiverTypesForCallees: []string{"setWritable"}})
+		&api.JavaFactProfile{ReceiverTypesForCallees: []string{"setWritable"}}).FIRChecker = true
 }
 
 func init() { registerWorldFilePermissions() }
@@ -117,7 +120,7 @@ func init() { registerX509TrustManager() }
 func registerWakelockTimeout() {
 	r := &WakelockTimeoutRule{AndroidRule: lintAndroidRule("WakelockTimeout", "Using wakeLock without timeout", ALCPerformance, ALSWarning, 9)}
 	registerLintRule(r.AndroidRule, r, r.Confidence(), r.check, lintCallNodeTypes,
-		api.NeedsTypeInfo|api.NeedsOracleCallTargets, &api.JavaFactProfile{ReceiverTypesForCallees: []string{"acquire"}})
+		api.NeedsTypeInfo|api.NeedsOracleCallTargets, &api.JavaFactProfile{ReceiverTypesForCallees: []string{"acquire"}}).FIRChecker = true
 }
 
 func init() { registerWakelockTimeout() }
@@ -371,7 +374,7 @@ func registerLintSecurityChecks() {
 	registerLintRule(load.AndroidRule, load, load.Confidence(), load.check, lintCallNodeTypes[:2], 0, nil)
 	verifier := &BadHostnameVerifierRule{AndroidRule: lintAndroidRule("BadHostnameVerifier",
 		"Insecure HostnameVerifier", ALCSecurity, ALSWarning, 6)}
-	registerLintRule(verifier.AndroidRule, verifier, verifier.Confidence(), verifier.check, append(append([]string{}, trustManagerClassNodes...), "call_expression"), 0, nil)
+	registerLintRule(verifier.AndroidRule, verifier, verifier.Confidence(), verifier.check, append(append([]string{}, trustManagerClassNodes...), "call_expression"), 0, nil).FIRChecker = true
 	ids := &HardwareIDsRule{AndroidRule: lintAndroidRule("HardwareIds", "Hardware Id Usage", ALCSecurity, ALSWarning, 6)}
 	registerLintRule(ids.AndroidRule, ids, ids.Confidence(), ids.check,
 		[]string{"call_expression", "method_invocation", "navigation_expression", "field_access"}, 0, nil)

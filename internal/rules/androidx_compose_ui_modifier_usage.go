@@ -85,7 +85,9 @@ func (r *ModifierNodeInspectablePropertiesRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ModifierNodeInspectableProperties", RuleSet: "compose", DefaultActive: true,
 		KnownLimitations: []string{
 			"A class whose superclass chain leaves the file before reaching ModifierNodeElement is not checked.",
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_compose_ui_parity_test.go"}}},
+	}
 }
 
 func (r *SuspiciousCompositionLocalModifierReadRule) Meta() api.RuleDescriptor {

@@ -118,6 +118,8 @@ func isNonJVMSourceSetName(name string) bool {
 }
 
 // FindSourceDirs discovers JVM-compilable Kotlin and Java source directories.
+// A `.java` file named directly in scanPaths that none of those directories
+// holds is returned too, as a root of its own (see scannedJavaFiles).
 func FindSourceDirs(scanPaths []string) []string {
 	var dirs []string
 	seen := map[string]bool{}
@@ -150,7 +152,7 @@ func FindSourceDirs(scanPaths []string) []string {
 			return nil
 		})
 	}
-	return dirs
+	return append(dirs, scannedJavaFiles(scanPaths, dirs)...)
 }
 
 // CachePath returns the path for the cached oracle JSON.
@@ -458,7 +460,7 @@ func InvokeDaemonWithClasspath(scanPaths []string, classpath []string, verbose b
 		opt(&cfg)
 	}
 	sourceDirs := FilterFIRSourceDirs(UnionSourceDirs(FindSourceDirs(scanPaths), cfg.extraSourceDirs))
-	if len(sourceDirs) == 0 {
+	if !CompilesKotlinRoots(sourceDirs) {
 		return nil, fmt.Errorf("no Kotlin source directories found")
 	}
 

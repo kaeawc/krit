@@ -675,7 +675,7 @@ func RunOutputTypesTo(errOut io.Writer, opts RunOutputTypesOpts) int {
 	}
 	// The same source roots a scan's oracle compiles (runJvmAnalyze).
 	sourceDirs := oracle.FilterFIRSourceDirs(oracle.UnionSourceDirs(oracle.FindSourceDirs(opts.Paths), opts.Compile.SourceDirs))
-	if len(sourceDirs) == 0 {
+	if !oracle.CompilesKotlinRoots(sourceDirs) {
 		fmt.Fprintf(errOut, "error: no Kotlin source directories found\n")
 		return 2
 	}

@@ -189,7 +189,8 @@ JSON reports carry the same numbers as `summary.fir`, and SARIF reports as
 `excluded` counts scripts and files outside every JVM compilation. `withheld`
 (present when non-zero) counts the Go findings of FIR-required rules dropped in
 gated files (see `fir.requireAuthoritativeRules` below); the stderr line then
-ends its first clause with `, except N withheld for FIR-required rules`. Up to five
+ends its first clause with `, except N withheld for FIR-required rules`
+(`--keep-unverified` reports `keptUnverified` instead; see below). Up to five
 causes are listed, most frequent first. An unresolved reference is reported as
 the package prefix of the import that names it, so a missing library shows up
 as one cause; other messages have their quoted names blanked (`'…'`).
@@ -352,6 +353,14 @@ that krit-fir has no checker for, or that `goAuthoritativeRules` also lists,
 keeps its Go findings. `-v` reports
 `withheld=N` per rule. The default summary and the JSON/SARIF FIR coverage
 (`summary.fir.withheld`) report the total.
+
+`--keep-unverified` reports those Go findings instead of withholding them,
+marked unverified with their confidence halved, so CI and IDEs can filter
+them: JSON findings carry `"verification": "unverified"`, SARIF results
+`properties.unverified: true`, Checkstyle errors `verification="unverified"`,
+and plain output appends `(unverified)` to the message. They are counted in
+`summary.fir.keptUnverified` (and `kept-unverified=N` per rule under `-v`)
+instead of `withheld`. Such scans run in-process.
 
 ## Analysis depth
 

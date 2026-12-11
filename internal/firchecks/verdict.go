@@ -52,6 +52,23 @@ type VerdictInput struct {
 	// advertise (no checker, or fir.goAuthoritativeRules) keeps Go's findings
 	// too (#1675). The caller leaves it nil when the pass lost every verdict.
 	RequireAuthoritative map[string]bool
+	// KeepUnverified (--keep-unverified) reports the Go findings
+	// RequireAuthoritative would withhold instead of dropping them, marked
+	// scanner.VerificationUnverified with their confidence halved (#1755).
+	KeepUnverified bool
+}
+
+// markUnverified returns g marked as a FIR-required rule's finding FIR could
+// not verify: Verification is scanner.VerificationUnverified and the
+// confidence is halved (an unset confidence counts as 1).
+func markUnverified(g scanner.Finding) scanner.Finding {
+	confidence := g.Confidence
+	if confidence <= 0 {
+		confidence = 1
+	}
+	g.Confidence = confidence / 2
+	g.Verification = scanner.VerificationUnverified
+	return g
 }
 
 // RuleVerdict counts what the merge did for one rule.
@@ -74,6 +91,9 @@ type RuleVerdict struct {
 	// Withheld: Go findings of a FIR-required rule dropped because FIR could
 	// not compile their file.
 	Withheld int
+	// KeptUnverified: Go findings that would have been withheld, reported
+	// with the unverified marker because of --keep-unverified.
+	KeptUnverified int
 }
 
 // RuleError is one (file, rule) pair whose checker threw.
@@ -99,6 +119,10 @@ type VerdictStats struct {
 	// Withheld is the number of Go findings of FIR-required rules dropped
 	// for lack of a FIR verdict (the sum of RuleVerdict.Withheld).
 	Withheld int
+	// KeptUnverified is the number of those findings kept with the
+	// unverified marker instead (--keep-unverified; the sum of
+	// RuleVerdict.KeptUnverified). A finding counts in one of the two.
+	KeptUnverified int
 }
 
 type fileRule struct{ file, rule string }
@@ -151,7 +175,8 @@ func ApplyVerdict(in VerdictInput) ([]scanner.Finding, VerdictStats) {
 		return authoritativeFile[file] && authoritativeRule[rule] && !threw[fileRule{file, rule}]
 	}
 	// A FIR-required rule's Go finding in a file FIR could not compile has no
-	// verdict to stand on.
+	// verdict to stand on: it is withheld, or with --keep-unverified kept
+	// and marked (partitionGoFindings).
 	withheld := func(file, rule string) bool {
 		if !in.RequireAuthoritative[rule] || !authoritativeRule[rule] {
 			return false
@@ -162,12 +187,17 @@ func ApplyVerdict(in VerdictInput) ([]scanner.Finding, VerdictStats) {
 		if _, crashed := in.FIR.Crashed[file]; crashed {
 			return false
 		}
-		stats.Rules[rule].Withheld++
-		stats.Withheld++
+		if in.KeepUnverified {
+			stats.Rules[rule].KeptUnverified++
+			stats.KeptUnverified++
+		} else {
+			stats.Rules[rule].Withheld++
+			stats.Withheld++
+		}
 		return true
 	}
 
-	out, goByKey := partitionGoFindings(in.Go, owned, withheld)
+	out, goByKey := partitionGoFindings(in.Go, owned, withheld, in.KeepUnverified)
 	firByKey := groupFIRFindings(in.FIR.Findings, owned)
 	keys := make([]fileRule, 0, len(goByKey)+len(firByKey))
 	for k := range goByKey {
@@ -244,10 +274,11 @@ func requiresAny(required, advertised map[string]bool) bool {
 }
 
 // partitionGoFindings splits Go findings into the ones FIR does not own
-// (kept in order, except those withheld reports, which are dropped) and the
-// owned ones grouped by absolute file and rule. Go findings carry the scan's
-// spelling of the path (often relative); the checker was sent absolute paths.
-func partitionGoFindings(goFindings []scanner.Finding, owned, withheld func(file, rule string) bool) ([]scanner.Finding, map[fileRule][]scanner.Finding) {
+// (kept in order, except those withheld reports, which are dropped, or with
+// keepUnverified kept and marked by markUnverified) and the owned ones
+// grouped by absolute file and rule. Go findings carry the scan's spelling of
+// the path (often relative); the checker was sent absolute paths.
+func partitionGoFindings(goFindings []scanner.Finding, owned, withheld func(file, rule string) bool, keepUnverified bool) ([]scanner.Finding, map[fileRule][]scanner.Finding) {
 	absByFile := map[string]string{}
 	kept := make([]scanner.Finding, 0, len(goFindings))
 	byKey := map[fileRule][]scanner.Finding{}
@@ -266,6 +297,9 @@ func partitionGoFindings(goFindings []scanner.Finding, owned, withheld func(file
 			continue
 		}
 		if withheld(abs, g.Rule) {
+			if keepUnverified {
+				kept = append(kept, markUnverified(g))
+			}
 			continue
 		}
 		kept = append(kept, g)

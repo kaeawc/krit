@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1344,5 +1345,64 @@ func TestFilterColumnsByFilePathsMatchesScanSpelling(t *testing.T) {
 	filtered = FilterColumnsByFilePaths(&columns, map[string]bool{abs: true})
 	if filtered.Len() != 1 || filtered.FileAt(0) != "src/A.kt" {
 		t.Fatalf("absolute allowed path: kept %d rows", filtered.Len())
+	}
+}
+
+// The verification marker survives every columnar copy: collect, AppendRow
+// (filters), AppendColumns (merges), Clone, sorting and the JSON payload,
+// and the column stays nil while no row carries one (#1755).
+func TestFindingColumnsCarryVerification(t *testing.T) {
+	plain := CollectFindings([]Finding{{File: "B.kt", Line: 1, Rule: "R"}})
+	if plain.Verification != nil {
+		t.Fatalf("Verification = %v; want nil without a marker", plain.Verification)
+	}
+	cols := CollectFindings([]Finding{
+		{File: "B.kt", Line: 9, Rule: "R"},
+		{File: "A.kt", Line: 3, Rule: "R", Verification: VerificationUnverified},
+		{File: "A.kt", Line: 1, Rule: "R"},
+	})
+	marked := func(c *FindingColumns) []string {
+		var out []string
+		for i := 0; i < c.Len(); i++ {
+			if c.VerificationAt(i) != "" {
+				out = append(out, fmt.Sprintf("%s:%d=%s", c.FileAt(i), c.LineAt(i), c.VerificationAt(i)))
+			}
+		}
+		return out
+	}
+	want := []string{"A.kt:3=unverified"}
+	check := func(name string, c FindingColumns) {
+		t.Helper()
+		if got := marked(&c); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: marked rows = %v; want %v", name, got, want)
+		}
+	}
+	check("collect", cols)
+	check("clone", cols.Clone())
+	check("filter", cols.FilterRows(func(int) bool { return true }))
+	merged := NewFindingCollector(4)
+	merged.AppendColumns(&plain)
+	merged.AppendColumns(&cols)
+	check("merge", *merged.Columns())
+	if got := merged.Columns().Len(); len(merged.Columns().Verification) != got {
+		t.Errorf("merged Verification has %d rows; want %d", len(merged.Columns().Verification), got)
+	}
+	sorted := cols.Clone()
+	sorted.SortByFileLine()
+	check("sort", sorted)
+	if sorted.FileAt(1) != "A.kt" || sorted.LineAt(1) != 3 || sorted.VerificationAt(1) != VerificationUnverified {
+		t.Errorf("sorted row 1 = %s:%d %q", sorted.FileAt(1), sorted.LineAt(1), sorted.VerificationAt(1))
+	}
+	raw, err := json.Marshal(cols)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded FindingColumns
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	check("json", decoded)
+	if got := cols.Findings()[1].Verification; got != VerificationUnverified {
+		t.Errorf("Findings()[1].Verification = %q", got)
 	}
 }

@@ -76,7 +76,16 @@ type Finding struct {
 	// Fix / BinaryFix. See suggested_fix.go for details.
 	SuggestedFixes []SuggestedFix
 	Confidence     float64 // 0.0-1.0, 0 means not set
+	// Verification marks a finding whose usual evidence is missing:
+	// VerificationUnverified is a FIR-required rule's Go finding kept by
+	// --keep-unverified in a file FIR could not compile (#1755). Empty for
+	// every other finding.
+	Verification string
 }
+
+// VerificationUnverified is the Finding.Verification of a FIR-required
+// rule's Go finding that FIR could not confirm or refute (#1755).
+const VerificationUnverified = "unverified"
 
 // Fix describes an auto-fix for a finding.
 type Fix struct {

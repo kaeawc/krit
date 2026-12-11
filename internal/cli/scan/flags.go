@@ -97,6 +97,7 @@ type scanFlags struct {
 	firDegraded              *output.FirDegraded
 	FailOnDegraded           *bool
 	MinFirCoverage           *float64
+	KeepUnverified           *bool
 	MinSdk                   *int
 	TargetSdk                *int
 	NoCrossFileCache         *bool
@@ -233,6 +234,7 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.Fir = fs.Bool("fir", true, "Enable FIR checker pass (krit-fir JVM subprocess; default on)")
 	f.NoFir = fs.Bool("no-fir", false, "Disable the default-on FIR checker pass")
 	f.FailOnDegraded = fs.Bool("fail-on-degraded", false, "Exit 2 when the FIR pass is unavailable or fails instead of falling back to Go rules with a warning")
+	f.KeepUnverified = fs.Bool("keep-unverified", false, "With --fir, report the Go findings of FIR-required rules (fir.requireAuthoritativeRules) in files FIR could not compile instead of withholding them, marked unverified (JSON \"verification\", SARIF properties.unverified) with their confidence halved")
 	f.MinFirCoverage = fs.Float64("min-fir-coverage", 0, "Exit 2, like --fail-on-degraded, when FIR analyzed less than this share (0-1) of the files it checked, e.g. 0.8; a scan whose FIR pass did not run fails too")
 	f.MinSdk = fs.Int("min-sdk", 0, "Android minSdk of files whose own build.gradle(.kts) or AndroidManifest.xml (in their directory or above) declares none, e.g. a Bazel android_binary's manifest_values; 0 = unknown. Runs in-process")
 	f.TargetSdk = fs.Int("target-sdk", 0, "Android targetSdk of files whose own build file or manifest declares none, as --min-sdk; 0 = unknown. Runs in-process")

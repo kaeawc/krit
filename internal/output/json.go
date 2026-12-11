@@ -55,7 +55,10 @@ type JSONFinding struct {
 	Fixable    bool            `json:"fixable"`
 	FixLevel   string          `json:"fixLevel,omitempty"`
 	Confidence ConfidenceValue `json:"confidence,omitempty"`
-	Effort     string          `json:"effort,omitempty"`
+	// Verification is "unverified" for a FIR-required rule's Go finding kept
+	// by --keep-unverified in a file FIR could not compile (#1755).
+	Verification string `json:"verification,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 	// SuggestedFixes carries non-autofix, ordered recommendations from the
 	// rule. It is intentionally additive: presence here does NOT change the
 	// fixable / fixLevel semantics, which remain tied to the rule's single
@@ -503,6 +506,7 @@ func buildJSONFindings(columns *scanner.FindingColumns, fixLevels, efforts map[s
 			Fixable:    isFixable,
 			Confidence: ConfidenceValue(cols.ConfidenceAt(row)),
 		}
+		finding.Verification = cols.VerificationAt(row)
 		if isFixable {
 			finding.FixLevel = fixLevels[rule]
 			*fixableCount = *fixableCount + 1

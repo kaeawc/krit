@@ -123,6 +123,8 @@ type FIRPassInputs struct {
 	// ConcurrentSplit lets the settings-group sessions run alongside the
 	// merged check when memory allows (firchecks.PassOptions.SplitGate).
 	ConcurrentSplit bool
+	// KeepUnverified mirrors --keep-unverified (firchecks.PassOptions.KeepUnverified).
+	KeepUnverified bool
 }
 
 // FIRPassOptions builds the --fir pass options the CLI scan runs, so every
@@ -146,6 +148,7 @@ func FIRPassOptions(in FIRPassInputs) firchecks.PassOptions {
 		OnDegraded:          in.OnDegraded,
 		OnCoverage:          in.OnCoverage,
 		Only:                in.Only,
+		KeepUnverified:      in.KeepUnverified,
 	}
 	if in.Enabled && in.Checker != nil {
 		checker := in.Checker

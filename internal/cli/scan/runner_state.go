@@ -983,6 +983,7 @@ func (r *runner) firPassOptions(parsed pipeline.ParseResult) firCheckerOpts {
 		OnCoverage:       func(c output.FirCoverage) { r.firCoverage = &c },
 		Only:             r.prFiles,
 		ConcurrentSplit:  true,
+		KeepUnverified:   *r.f.KeepUnverified,
 	})
 }
 

@@ -132,3 +132,54 @@ func TestGenerateIncludesCheckedInNotes(t *testing.T) {
 		t.Error("notes index lacks the AndroidX Startup group")
 	}
 }
+
+func TestRebaseLinksReferenceDefinitionsAndLongFences(t *testing.T) {
+	body := strings.Join([]string{
+		"[guide][g] and [inline](../rules.md)",
+		"[g]: ../rules.md#x",
+		"[web]: https://x.dev/a.md",
+		"````markdown",
+		"```",
+		"[kept](../rules.md)",
+		"```",
+		"````",
+		"[after](../rules.md)",
+	}, "\n")
+	got := relink(rebaseLinks(body, notesSrc, func(p string) string { return p }), "rules/style")
+	want := strings.Join([]string{
+		"[guide][g] and [inline](../../rules.md)",
+		"[g]: ../../rules.md#x",
+		"[web]: https://x.dev/a.md",
+		"````markdown",
+		"```",
+		"[kept](../rules.md)",
+		"```",
+		"````",
+		"[after](../../rules.md)",
+	}, "\n")
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestDemoteHeadingsCapsAtSixAndHonorsLongFences(t *testing.T) {
+	got := demoteHeadings("# A\n\n##### Deep\n\n````\n```\n# code\n```\n````\n## B", 3)
+	if want := "### A\n\n###### Deep\n\n````\n```\n# code\n```\n````\n#### B"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestGroupNoteRejectsSlugAndAcceptsCRLF(t *testing.T) {
+	slug := "---\ntitle: \"G\"\nsection: \"S\"\nslug: ../style/foo-check\nrules:\n  - FooCheck\n---\n\nx\n"
+	if _, err := generateNotes(t, fstest.MapFS{"_groups/g.md": {Data: []byte(slug)}}); err == nil {
+		t.Error("a slug key in front matter must be rejected; the file name is the slug")
+	}
+	crlf := strings.ReplaceAll(fooBarGroup+"Shared.\n", "\n", "\r\n")
+	out, err := generateNotes(t, fstest.MapFS{"_groups/foo.md": {Data: []byte(crlf)}})
+	if err != nil {
+		t.Fatalf("CRLF group note: %v", err)
+	}
+	if page := read(t, filepath.Join(out, "notes", "foo.md")); !strings.Contains(page, "# Foo ports\n\nShared.\n") {
+		t.Errorf("CRLF group page:\n%q", page)
+	}
+}

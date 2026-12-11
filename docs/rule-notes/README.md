@@ -21,8 +21,9 @@ these files directly.
   The group gets a page under `rules/notes/`, listed under its `section` on the generated
   rule notes index (`rules/notes/index.md`), and its text appears on the page of every rule it lists.
 
-Write links relative to the note file, as GitHub shows them: `../rules.md` for a hand-written page,
-`androidx-startup.md` from one group note to another, `../MagicNumber.md` from a group note to a rule's note.
+Write links relative to the note file, as GitHub shows them. A hand-written page is `../rules.md` from a rule note
+and `../../rules.md` from a group note; another group is `androidx-startup.md` from a group note; a rule's note is
+`../LogConditional.md` from a group note.
 docgen rewrites them for the generated pages. A note that names an unregistered rule fails `krit-docgen`, the docs
 build and `go test ./internal/docgen/`.
 

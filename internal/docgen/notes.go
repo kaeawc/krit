@@ -42,7 +42,7 @@ type ruleNote struct {
 
 // groupNote is a note shared by several rules.
 type groupNote struct {
-	Slug    string
+	Slug    string   `yaml:"-"` // from the file name, never the front matter
 	Title   string   `yaml:"title"`
 	Section string   `yaml:"section"`
 	Rules   []string `yaml:"rules"`
@@ -86,12 +86,14 @@ func loadNotes(rs []*api.Rule, fsys fs.FS) (notes, error) {
 			errs = append(errs, fmt.Errorf("%s/%s: not a .md note", notesSrc, p))
 			return nil
 		}
-		data, err := fs.ReadFile(fsys, p)
+		raw, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return err
 		}
+		// A Windows checkout with core.autocrlf writes CRLF; the notes are parsed as LF.
+		data := strings.ReplaceAll(string(raw), "\r\n", "\n")
 		if path.Dir(p) == groupsDir {
-			g, err := parseGroup(p, string(data), known, target)
+			g, err := parseGroup(p, data, known, target)
 			if err != nil {
 				errs = append(errs, err)
 				return nil
@@ -107,7 +109,7 @@ func loadNotes(rs []*api.Rule, fsys fs.FS) (notes, error) {
 			errs = append(errs, fmt.Errorf("%s/%s: no registered rule %s", notesSrc, p, id))
 			return nil
 		}
-		body := strings.TrimSpace(string(data))
+		body := strings.TrimSpace(data)
 		if body == "" {
 			errs = append(errs, fmt.Errorf("%s/%s: empty note", notesSrc, p))
 			return nil
@@ -180,20 +182,78 @@ var mdLink = regexp.MustCompile(`\]\(([^)\s]+)((?:\s+"[^"]*")?)\)`)
 // path to the page generated from it. Links inside code spans and fenced code
 // blocks are left alone.
 func rebaseLinks(body, dir string, target func(string) string) string {
-	return mapOutsideCode(body, func(s string) string {
+	rebase := func(t string) (string, bool) {
+		if !isRelativeTarget(t) {
+			return t, false
+		}
+		file, frag, _ := strings.Cut(t, "#")
+		resolved := target(path.Clean(path.Join(dir, file)))
+		if frag != "" {
+			resolved += "#" + frag
+		}
+		return docsRootMark + resolved, true
+	}
+	inline := func(s string) string {
 		return mdLink.ReplaceAllStringFunc(s, func(link string) string {
 			m := mdLink.FindStringSubmatch(link)
-			if !isRelativeTarget(m[1]) {
+			t, ok := rebase(m[1])
+			if !ok {
 				return link
 			}
-			file, frag, _ := strings.Cut(m[1], "#")
-			resolved := target(path.Clean(path.Join(dir, file)))
-			if frag != "" {
-				resolved += "#" + frag
-			}
-			return "](" + docsRootMark + resolved + m[2] + ")"
+			return "](" + t + m[2] + ")"
 		})
-	})
+	}
+	var out strings.Builder
+	var fence fenceTracker
+	for _, ln := range strings.SplitAfter(body, "\n") {
+		switch m := refDef.FindStringSubmatchIndex(ln); {
+		case fence.inCode(ln):
+			out.WriteString(ln)
+		case m != nil:
+			t, _ := rebase(ln[m[2]:m[3]])
+			out.WriteString(ln[:m[2]] + t + ln[m[3]:])
+		default:
+			out.WriteString(mapOutsideCodeSpans(ln, inline))
+		}
+	}
+	return out.String()
+}
+
+// refDef matches a reference-style link definition, `[label]: target`; group 1 is the target.
+var refDef = regexp.MustCompile(`^ {0,3}\[[^\]]+\]:[ \t]*<?([^\s>]+)`)
+
+// fenceTracker tracks fenced code blocks line by line. A block closes only on a fence of
+// the same character at least as long as its opener, as CommonMark requires.
+type fenceTracker struct {
+	ch byte
+	n  int
+}
+
+// inCode reports whether ln opens, continues or closes a fenced code block.
+func (f *fenceTracker) inCode(ln string) bool {
+	trimmed := strings.TrimSpace(ln)
+	if f.n > 0 {
+		if run := fenceRun(trimmed, f.ch); run >= f.n && strings.TrimSpace(trimmed[run:]) == "" {
+			f.n = 0
+		}
+		return true
+	}
+	for _, ch := range []byte{'`', '~'} {
+		if run := fenceRun(trimmed, ch); run >= 3 {
+			f.ch, f.n = ch, run
+			return true
+		}
+	}
+	return false
+}
+
+// fenceRun returns the length of the run of ch at the start of s.
+func fenceRun(s string, ch byte) int {
+	n := 0
+	for n < len(s) && s[n] == ch {
+		n++
+	}
+	return n
 }
 
 // generatedPath maps a note source file (relative to the docs directory) to the
@@ -238,30 +298,6 @@ func isRelativeTarget(t string) bool {
 	return true
 }
 
-// mapOutsideCode applies f to the parts of body outside fenced code blocks and code spans.
-func mapOutsideCode(body string, f func(string) string) string {
-	var out strings.Builder
-	lines := strings.SplitAfter(body, "\n")
-	fence := ""
-	for _, ln := range lines {
-		trimmed := strings.TrimSpace(ln)
-		if fence != "" {
-			out.WriteString(ln)
-			if strings.HasPrefix(trimmed, fence) {
-				fence = ""
-			}
-			continue
-		}
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			fence = trimmed[:3]
-			out.WriteString(ln)
-			continue
-		}
-		out.WriteString(mapOutsideCodeSpans(ln, f))
-	}
-	return out.String()
-}
-
 func mapOutsideCodeSpans(s string, f func(string) string) string {
 	var b strings.Builder
 	start := 0
@@ -297,8 +333,9 @@ func demoteHeadings(body string, top int) string {
 		return body
 	}
 	shift := top - shallowest
-	forEachHeading(lines, func(i, _ int) {
-		lines[i] = strings.Repeat("#", shift) + lines[i]
+	forEachHeading(lines, func(i, level int) {
+		// Markdown has six heading levels; deeper ones stay at six.
+		lines[i] = strings.Repeat("#", min(level+shift, 6)) + lines[i][level:]
 	})
 	return strings.Join(lines, "\n")
 }
@@ -306,17 +343,9 @@ func demoteHeadings(body string, top int) string {
 var atxHeading = regexp.MustCompile(`^(#{1,6})\s`)
 
 func forEachHeading(lines []string, f func(i, level int)) {
-	fence := ""
+	var fence fenceTracker
 	for i, ln := range lines {
-		trimmed := strings.TrimSpace(ln)
-		if fence != "" {
-			if strings.HasPrefix(trimmed, fence) {
-				fence = ""
-			}
-			continue
-		}
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			fence = trimmed[:3]
+		if fence.inCode(ln) {
 			continue
 		}
 		if m := atxHeading.FindStringSubmatch(ln); m != nil {

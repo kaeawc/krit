@@ -15,7 +15,7 @@ func registerI18nUnicodeNormalizationRules() {
 			Desc:        "Detects contains() calls inside search/find functions that do not normalize operands; unicode-equivalent characters will not match.",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression"}, Confidence: r.Confidence(), Implementation: r,
 			Check:         r.check,
 			DefaultActive: false,

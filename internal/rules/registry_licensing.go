@@ -124,7 +124,7 @@ func registerLicensingRules() {
 			BaseRule: BaseRule{RuleName: "OptInMarkerExposedPublicly", RuleSetName: "libraries", Sev: "warning", Desc: "Detects public API declarations annotated directly with an opt-in marker, which propagates the opt-in requirement to callers."},
 		}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"annotation"}, Confidence: r.Confidence(), Implementation: r,
 			Check: func(ctx *api.Context) {
 				idx, file := ctx.Idx, ctx.File

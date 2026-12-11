@@ -13,7 +13,7 @@ func registerI18nLocaleDefaultForFormattingRules() {
 		Desc:        "Detects Locale.getDefault() passed to a formatter used for persistence or network IO; use Locale.ROOT or Locale.US instead.",
 	}}
 	api.Register(&api.Rule{
-		ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+		ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 		NodeTypes:      []string{"call_expression"},
 		Languages:      []scanner.Language{scanner.LangKotlin},
 		Confidence:     r.Confidence(),

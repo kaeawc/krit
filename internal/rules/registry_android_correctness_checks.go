@@ -578,7 +578,7 @@ func registerAndroidCorrectnessChecksPropertyEscape() {
 func registerAndroidCorrectnessChecksShortAlarm() {
 	r := &ShortAlarmRule{AndroidRule: alcRule("ShortAlarm", "Short or frequent alarm", ALSWarning, 6)}
 	api.Register(&api.Rule{
-		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 		NodeTypes: []string{"call_expression"}, Confidence: r.Confidence(), Implementation: r,
 		Check: func(ctx *api.Context) {
 			idx, file := ctx.Idx, ctx.File

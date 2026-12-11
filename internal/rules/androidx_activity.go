@@ -46,6 +46,8 @@ func registerAndroidXActivityChecks() {
 	registerLintRule(back.AndroidRule, back, back.Confidence(), back.check, callNodes, 0, nil)
 }
 
+func init() { registerAndroidXActivityChecks() }
+
 func (r *InvalidFragmentVersionForActivityResultRule) check(ctx *api.Context) {
 	call, ok := lintCallAt(ctx.File, ctx.Idx)
 	// Lint matches the method name only.

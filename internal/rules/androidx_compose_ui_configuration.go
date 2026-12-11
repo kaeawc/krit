@@ -118,6 +118,8 @@ func registerAndroidxComposeUIConfigurationRules() {
 	registerAcuiRule(locale.BaseRule, locale, []string{"call_expression"}, kotlin, api.FixNone, locale.check)
 }
 
+func init() { registerAndroidxComposeUIConfigurationRules() }
+
 // acuiCompact returns node's source text without whitespace.
 func acuiCompact(file *scanner.File, node uint32) string {
 	return strings.Join(strings.Fields(file.FlatNodeText(node)), "")

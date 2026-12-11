@@ -385,6 +385,8 @@ func registerAndroidSourceExtraRules() {
 	}
 }
 
+func init() { registerAndroidSourceExtraRules() }
+
 // gridLayoutIsPlatformClass reports whether the file imports a GridLayout view (platform or AndroidX).
 func gridLayoutIsPlatformClass(file *scanner.File) bool {
 	for _, marker := range []string{

@@ -390,6 +390,8 @@ func registerStyleUnnecessaryRules() {
 	}
 }
 
+func init() { registerStyleUnnecessaryRules() }
+
 // unnecessaryBracesCallIsDelegate reports a call that is the delegate expression of a supertype (`by call()`).
 func unnecessaryBracesCallIsDelegate(file *scanner.File, call uint32) bool {
 	for p, ok := file.FlatParent(call); ok; p, ok = file.FlatParent(p) {

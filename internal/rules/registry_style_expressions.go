@@ -26,6 +26,8 @@ func registerStyleExpressionsRules() {
 	registerStyleExplicitItLambdaMultipleParameters()
 }
 
+func init() { registerStyleExpressionsRules() }
+
 func registerStyleExpressionBodySyntax() {
 	r := &ExpressionBodySyntaxRule{BaseRule: BaseRule{RuleName: "ExpressionBodySyntax", RuleSetName: "style", Sev: "warning", Desc: "Detects single-expression functions that could use expression body syntax with the = operator."}}
 	api.Register(&api.Rule{

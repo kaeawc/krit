@@ -502,6 +502,8 @@ func registerPotentialbugsTypesRules() {
 	}
 }
 
+func init() { registerPotentialbugsTypesRules() }
+
 func looksLikeViewIdentityCheck(file *scanner.File, left uint32, right uint32) bool {
 	return looksLikeViewIdentityOperand(file.FlatNodeText(left)) ||
 		looksLikeViewIdentityOperand(file.FlatNodeText(right))

@@ -503,3 +503,5 @@ func registerAndroidSecurityRules() {
 		})
 	}
 }
+
+func init() { registerAndroidSecurityRules() }

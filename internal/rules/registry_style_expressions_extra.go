@@ -243,3 +243,5 @@ func registerStyleExpressionsExtraRules() {
 		})
 	}
 }
+
+func init() { registerStyleExpressionsExtraRules() }

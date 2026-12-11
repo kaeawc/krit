@@ -23,3 +23,5 @@ func registerI18nUnicodeNormalizationRules() {
 		})
 	}
 }
+
+func init() { registerI18nUnicodeNormalizationRules() }

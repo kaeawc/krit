@@ -13,3 +13,5 @@ func registerAndroidLintSecurityPorts() {
 	registerLintRule(secret.AndroidRule, secret, secret.Confidence(), secret.check,
 		[]string{"call_expression", "object_creation_expression"}, api.NeedsResolver, nil)
 }
+
+func init() { registerAndroidLintSecurityPorts() }

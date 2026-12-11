@@ -186,3 +186,5 @@ func registerAndroidManifestFeaturesRules() {
 		})
 	}
 }
+
+func init() { registerAndroidManifestFeaturesRules() }

@@ -599,3 +599,5 @@ func registerDatabaseRules() {
 		})
 	}
 }
+
+func init() { registerDatabaseRules() }

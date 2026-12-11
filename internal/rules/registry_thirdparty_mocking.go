@@ -54,3 +54,5 @@ func registerThirdPartyMockingRules() {
 		})
 	}
 }
+
+func init() { registerThirdPartyMockingRules() }

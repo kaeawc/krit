@@ -30,6 +30,8 @@ func registerComposeRules() {
 	registerComposeRememberSaveableNonParcelable()
 }
 
+func init() { registerComposeRules() }
+
 func registerComposeColumnRowInScrollable() {
 	r := &ComposeColumnRowInScrollableRule{BaseRule: BaseRule{RuleName: "ComposeColumnRowInScrollable", RuleSetName: "compose", Sev: "warning", Desc: "Detects nested same-axis scroll containers such as Column with verticalScroll containing LazyColumn."}}
 	api.Register(&api.Rule{

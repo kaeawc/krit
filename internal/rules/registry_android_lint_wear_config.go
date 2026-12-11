@@ -34,6 +34,8 @@ func registerAndroidLintWearConfigChecks() {
 	})
 }
 
+func init() { registerAndroidLintWearConfigChecks() }
+
 // registerWearConfigManifestRule registers a manifest Lint port that also reads the project's dependencies.
 func registerWearConfigManifestRule(rule AndroidRule, impl any, confidence float64, check func(*api.Context)) {
 	api.Register(&api.Rule{

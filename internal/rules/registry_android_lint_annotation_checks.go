@@ -27,3 +27,5 @@ func registerAndroidLintAnnotationChecks() {
 	registerLintRule(version.AndroidRule, version, version.Confidence(), version.check,
 		[]string{"comparison_expression", "binary_expression"}, 0, nil)
 }
+
+func init() { registerAndroidLintAnnotationChecks() }

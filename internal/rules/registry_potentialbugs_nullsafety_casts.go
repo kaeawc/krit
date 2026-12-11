@@ -44,3 +44,5 @@ func registerPotentialbugsNullsafetyCastsRules() {
 		})
 	}
 }
+
+func init() { registerPotentialbugsNullsafetyCastsRules() }

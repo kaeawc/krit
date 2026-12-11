@@ -36,3 +36,5 @@ func registerPotentialbugsNullsafetyBangbangRules() {
 		})
 	}
 }
+
+func init() { registerPotentialbugsNullsafetyBangbangRules() }

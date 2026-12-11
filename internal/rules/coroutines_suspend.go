@@ -271,8 +271,8 @@ func lambdaCalleeNameFlat(file *scanner.File, lambdaNode uint32) string {
 // SuspendFunWithFlowReturnTypeRule detects suspend fun returning Flow.
 // SuspendFunWithFlowReturnTypeRule has been moved to
 // internal/rules/coroutines as the first rule of the per-domain
-// subpackage migration. The alias keeps Meta() / IsFixable() and the
-// AllMetaProviders sample list working unchanged.
+// subpackage migration. The alias keeps Meta() / IsFixable() working
+// unchanged.
 type SuspendFunWithFlowReturnTypeRule = coroutines.SuspendFunWithFlowReturnTypeRule
 
 // CoroutineLaunchedInTestWithoutRunTestRule detects launch/async in @Test without runTest.

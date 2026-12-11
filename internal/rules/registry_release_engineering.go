@@ -373,3 +373,5 @@ func registerReleaseEngineeringRules() {
 		})
 	}
 }
+
+func init() { registerReleaseEngineeringRules() }

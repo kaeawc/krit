@@ -12,7 +12,7 @@ import (
 // source of truth for those). The remaining fields (DefaultActive,
 // FixLevel, Options, CustomApply, LanguageSupport) are read directly
 // from r when populated, otherwise from the rule's optional
-// MetaProvider implementation, otherwise from the metaByName index.
+// MetaProvider implementation.
 // The dual path supports the in-progress migration from per-rule
 // Meta() methods to descriptor fields on api.Rule itself; once every
 // rule has migrated, the MetaProvider fallback can be deleted.
@@ -30,15 +30,12 @@ func MetaForRule(r *api.Rule) (api.RuleDescriptor, bool) {
 // metaExtraFor returns the rule's MetaProvider descriptor when present,
 // or a zero descriptor otherwise. Used by MetaForRule during the
 // migration period — once all rules carry their descriptor on api.Rule
-// directly, this function and the metaByName fallback go away.
+// directly, this function goes away.
 func metaExtraFor(r *api.Rule) api.RuleDescriptor {
 	if r.Implementation != nil {
 		if mp, ok := r.Implementation.(api.MetaProvider); ok {
 			return mp.Meta()
 		}
-	}
-	if m, ok := metaByName()[r.ID]; ok {
-		return m
 	}
 	return api.RuleDescriptor{}
 }

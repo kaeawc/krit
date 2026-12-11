@@ -196,3 +196,5 @@ func registerSupplyChainRules() {
 		})
 	}
 }
+
+func init() { registerSupplyChainRules() }

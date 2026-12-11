@@ -31,6 +31,8 @@ func registerTestingQualityRules() {
 	registerTestingQualityUntestedPublicAPI()
 }
 
+func init() { registerTestingQualityRules() }
+
 func registerTestingQualityUntestedPublicAPI() {
 	r := &UntestedPublicAPIRule{
 		BaseRule: BaseRule{RuleName: "UntestedPublicApi", RuleSetName: testingQualityRuleSet, Sev: "info", Desc: "Detects public Kotlin API declarations that are not referenced from test sources."},

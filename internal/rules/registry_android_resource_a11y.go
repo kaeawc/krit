@@ -264,3 +264,5 @@ func registerAndroidResourceA11yRules() {
 		})
 	}
 }
+
+func init() { registerAndroidResourceA11yRules() }

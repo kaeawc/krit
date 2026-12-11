@@ -23,6 +23,8 @@ func registerStyleRedundantRules() {
 	registerStyleUselessCallOnNotNull()
 }
 
+func init() { registerStyleRedundantRules() }
+
 func registerStyleRedundantVisibilityModifier() {
 	r := &RedundantVisibilityModifierRule{BaseRule: BaseRule{RuleName: "RedundantVisibilityModifier", RuleSetName: "style", Sev: "warning", Desc: "Detects explicit public modifier which is redundant since public is the default visibility in Kotlin."}}
 	api.Register(&api.Rule{

@@ -30,6 +30,8 @@ func registerAndroidCorrectnessRules() {
 	registerAndroidCorrectnessWrongCall()
 }
 
+func init() { registerAndroidCorrectnessRules() }
+
 func registerAndroidCorrectnessDefaultLocale() {
 	r := &DefaultLocaleRule{AndroidRule: alcRule("DefaultLocale", "Implied default locale in case conversion", ALSWarning, 6)}
 	api.Register(&api.Rule{

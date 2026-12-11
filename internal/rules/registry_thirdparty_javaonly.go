@@ -22,3 +22,5 @@ func registerThirdPartyJavaOnlyRules() {
 		LintIssue: true, DefaultActive: false, OptInReason: api.OptInReasonDomainSpecific, Maturity: api.MaturityExperimental,
 	})
 }
+
+func init() { registerThirdPartyJavaOnlyRules() }

@@ -18,3 +18,5 @@ func registerCorrectnessAbstractRules() {
 		})
 	}
 }
+
+func init() { registerCorrectnessAbstractRules() }

@@ -17,3 +17,5 @@ func registerPotentialbugsSmartCastRules() {
 		})
 	}
 }
+
+func init() { registerPotentialbugsSmartCastRules() }

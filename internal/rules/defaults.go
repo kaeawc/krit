@@ -10,8 +10,8 @@ import (
 // DefaultInactive rules are off by default (opt-in). Users enable them
 // via config or --all-rules.
 //
-// The initial contents are computed from every rule's Meta() descriptor via
-// AllMetaProviders(), so this file does not carry a hand-maintained map. Adding
+// The initial contents are computed from every registered rule's
+// descriptor, so this file does not carry a hand-maintained map. Adding
 // a new opt-in rule requires setting DefaultActive=false in the descriptor.
 //
 // Population is lazy (via ensureDefaultInactive) because the initializer
@@ -52,11 +52,8 @@ func ensureDefaultInactive() {
 		// Walk the api.Registry: rules migrated to inline descriptor
 		// fields contribute via r.DefaultActive, rules that still
 		// implement MetaProvider contribute via the merge in
-		// MetaForRule. AllMetaProviders is consulted for any rule
-		// not present in the registry.
-		seen := make(map[string]struct{}, len(api.Registry))
+		// MetaForRule.
 		for _, r := range api.Registry {
-			seen[r.ID] = struct{}{}
 			switch r.Maturity {
 			case api.MaturityExperimental:
 				experimentalRules[r.ID] = true
@@ -76,19 +73,6 @@ func ensureDefaultInactive() {
 				DefaultInactive[desc.ID] = true
 			}
 		}
-		// Cover any rule whose Meta() is published via AllMetaProviders
-		// but which has not been seen in the registry walk (e.g. a rule
-		// registered under an alias whose canonical ID still lives in
-		// the meta index).
-		for _, p := range AllMetaProviders() {
-			m := p.Meta()
-			if _, alreadySeen := seen[m.ID]; alreadySeen {
-				continue
-			}
-			if !m.DefaultActive {
-				DefaultInactive[m.ID] = true
-			}
-		}
 		// Alias registrations (primary ID vs. registered name) — Meta()
 		// represents the primary only, so the alias needs an explicit
 		// entry mirroring the primary's default. All 4 aliases below are
@@ -104,7 +88,7 @@ func ensureDefaultInactive() {
 // every reader (IsDefaultActive, ApplyConfig) calls it on first use, and
 // sync.Once makes it idempotent. We deliberately do NOT call
 // ensureDefaultInactive() from a package-level init() here — defaults.go
-// sorts alphabetically before registry_bootstrap.go, so an init() in this
+// sorts alphabetically before most rule files, so an init() in this
 // file would run before api.Registry is populated and capture a stale
 // (empty) snapshot under sync.Once.
 

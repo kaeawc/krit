@@ -13,3 +13,5 @@ func registerAndroidLintAnnotationAPIChecks() {
 	half := &HalfFloatRule{AndroidRule: lintAndroidRule("HalfFloat", "Incorrect Half Float", ALCCorrectness, ALSError, 3)}
 	registerLintRule(half.AndroidRule, half, half.Confidence(), half.check, halfFloatNodeTypes, 0, nil)
 }
+
+func init() { registerAndroidLintAnnotationAPIChecks() }

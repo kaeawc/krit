@@ -380,6 +380,8 @@ func registerAndroidSourceRules() {
 	}
 }
 
+func init() { registerAndroidSourceRules() }
+
 // fileDeclaresTypeVisibleAt reports whether a same-named declaration visible at at shadows platformType.
 // Type aliases that resolve to platformType are not shadows.
 func fileDeclaresTypeVisibleAt(file *scanner.File, name, platformType string, at uint32) bool {

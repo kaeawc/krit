@@ -59,3 +59,5 @@ func registerThirdPartyAndroidUIRules() {
 		api.Register(reg)
 	}
 }
+
+func init() { registerThirdPartyAndroidUIRules() }

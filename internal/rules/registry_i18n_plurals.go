@@ -65,3 +65,5 @@ func registerI18nPluralsRules() {
 		})
 	}
 }
+
+func init() { registerI18nPluralsRules() }

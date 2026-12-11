@@ -91,6 +91,8 @@ func registerAndroidxComposeRuntimeCompositionCallRules() {
 		value.check)
 }
 
+func init() { registerAndroidxComposeRuntimeCompositionCallRules() }
+
 func (r *CoroutineCreationDuringCompositionRule) check(ctx *api.Context) {
 	file, call := ctx.File, ctx.Idx
 	if acrIsInnerCallOfTrailingLambda(file, call) {

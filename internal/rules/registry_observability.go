@@ -376,3 +376,5 @@ func registerObservabilityRules() {
 		})
 	}
 }
+
+func init() { registerObservabilityRules() }

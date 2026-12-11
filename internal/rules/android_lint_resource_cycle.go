@@ -428,3 +428,5 @@ func registerResourceCycle() {
 		Needs: api.NeedsResources, AndroidDeps: uint32(AndroidDepValues), Confidence: r.Confidence(), Implementation: r, Check: r.check,
 	})
 }
+
+func init() { registerResourceCycle() }

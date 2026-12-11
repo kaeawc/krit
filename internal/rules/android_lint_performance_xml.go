@@ -29,6 +29,8 @@ func registerPerformanceXMLChecks() {
 	registerLintResourceRule(dup.AndroidRule, dup, dup.Confidence(), dup.check)
 }
 
+func init() { registerPerformanceXMLChecks() }
+
 // ---------------------------------------------------------------------------
 // WearableBindListener
 // ---------------------------------------------------------------------------

@@ -25,3 +25,5 @@ func registerI18nMarkupRules() {
 		})
 	}
 }
+
+func init() { registerI18nMarkupRules() }

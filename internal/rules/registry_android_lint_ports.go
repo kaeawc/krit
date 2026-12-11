@@ -5,84 +5,6 @@ import (
 	"github.com/kaeawc/krit/internal/scanner"
 )
 
-// registerAndroidLintPortRules registers checks ported from Android Lint's own detectors, in Lint's semantics.
-func registerAndroidLintPortRules() {
-	registerUnspecifiedImmutableFlag()
-	registerWeekBasedYear()
-	registerUsableSpace()
-	registerWorldFilePermissions()
-	registerX509TrustManager()
-	registerWakelockTimeout()
-	registerInvalidWakeLockTag()
-	registerApplySharedPref()
-	registerLintSecurityChecks()
-	registerStaticFieldLeak()
-	registerSuspiciousImport()
-	registerPropertyFileRules()
-	registerManifestPermissionRules()
-	registerManifestApplicationRules()
-	registerManifestTvRules()
-	registerTypographyRules()
-	registerMiscLintChecks()
-	registerLayoutLintChecks()
-	registerManifestMiscChecks()
-	registerAttributeChecks()
-	registerNetworkSecurityChecks()
-	registerVectorChecks()
-	registerReceiverFlag()
-	registerSecurityCallChecks()
-	registerMissingInflatedID()
-	registerTranslationRules()
-	registerResourceCycle()
-	registerWearChecks()
-	registerLintGradleScriptChecks()
-	registerSuspiciousIndentation()
-	registerAccessibilityLintChecks()
-	registerParcelBinderLintChecks()
-	registerObsoleteSdkInt()
-	registerSourceHygieneLintChecks()
-	registerDiffUtilEquals()
-	registerManifestPermissionNameChecks()
-	registerManifestOrientationChecks()
-	registerManifestAppLinkChecks()
-	registerManifestForegroundServiceChecks()
-	registerIntentLintChecks()
-	registerAndroidLintSecurityCompileTimeConstantPorts()
-	registerAndroidLintSecurityPorts()
-	registerAndroidLintSecurityProjectPorts()
-	registerAndroidLintSecurityContentPorts()
-	registerAndroidLintSecurityPendingIntentPorts()
-	registerAndroidLintSecurityManifestSourcePorts()
-	registerAndroidXAppCompatXMLChecks()
-	registerAndroidXFragmentBuildChecks()
-	registerAndroidXActivityChecks()
-	registerAndroidXAppCompatCallChecks()
-	registerAndroidXFragmentLifecycleChecks()
-	registerPerformanceAssertChecks()
-	registerPerformanceGradleChecks()
-	registerPerformanceNotificationChecks()
-	registerPerformanceXMLChecks()
-	registerPerformanceClassChecks()
-	registerPerformanceAnimatorChecks()
-	registerAndroidXFragmentMiscChecks()
-	registerAndroidXWorkCallsiteChecks()
-	registerAndroidXWorkProjectChecks()
-	registerAndroidXWorkManifestChecks()
-	registerAndroidXRecyclerViewChecks()
-	registerAndroidLintWearConfigChecks()
-	registerAndroidLintWearTileChecks()
-	registerAndroidLintSourceTextChecks()
-	registerAndroidLintResourceXMLChecks()
-	registerAndroidLintManifestResourceMiscChecks()
-	registerAndroidLintSourceProjectMiscChecks()
-	registerAndroidLintAnnotationChecks()
-	registerAndroidLintAPIUsageChecks()
-	registerAndroidLintAnnotationAPIChecks()
-	registerAndroidLintMiscAPIChecks()
-	registerAndroidLintTraceChecks()
-	registerAndroidLintKtxChecks()
-}
-
 // lintRulesScanningTests lists the ports that also analyze test sources. Lint skips them by default for every detector
 // (checkTestSources is off), so the set is empty.
 var lintRulesScanningTests = map[string]bool{}
@@ -150,16 +72,22 @@ func registerUnspecifiedImmutableFlag() {
 	registerLintCallRule(r.AndroidRule, r, r.Confidence(), r.check)
 }
 
+func init() { registerUnspecifiedImmutableFlag() }
+
 func registerWeekBasedYear() {
 	r := &WeekBasedYearRule{AndroidRule: lintAndroidRule("WeekBasedYear", "Week Based Year", ALCI18N, ALSWarning, 6)}
 	registerLintCallRule(r.AndroidRule, r, r.Confidence(), r.check)
 }
+
+func init() { registerWeekBasedYear() }
 
 func registerUsableSpace() {
 	r := &UsableSpaceRule{AndroidRule: lintAndroidRule("UsableSpace", "Using getUsableSpace()", ALCPerformance, ALSWarning, 3)}
 	registerLintRule(r.AndroidRule, r, r.Confidence(), r.check, []string{"call_expression", "method_invocation", "navigation_expression"},
 		api.NeedsTypeInfo|api.NeedsOracleCallTargets, &api.JavaFactProfile{ReceiverTypesForCallees: []string{"getUsableSpace"}})
 }
+
+func init() { registerUsableSpace() }
 
 func registerWorldFilePermissions() {
 	needs := api.NeedsTypeInfo | api.NeedsOracleCallTargets
@@ -173,6 +101,8 @@ func registerWorldFilePermissions() {
 		&api.JavaFactProfile{ReceiverTypesForCallees: []string{"setWritable"}})
 }
 
+func init() { registerWorldFilePermissions() }
+
 func registerX509TrustManager() {
 	custom := &CustomX509TrustManagerRule{AndroidRule: lintAndroidRule("CustomX509TrustManager",
 		"Implements custom TLS trust manager", ALCSecurity, ALSWarning, 5)}
@@ -182,11 +112,15 @@ func registerX509TrustManager() {
 	registerLintRule(trustAll.AndroidRule, trustAll, trustAll.Confidence(), trustAll.check, trustManagerClassNodes, 0, nil)
 }
 
+func init() { registerX509TrustManager() }
+
 func registerWakelockTimeout() {
 	r := &WakelockTimeoutRule{AndroidRule: lintAndroidRule("WakelockTimeout", "Using wakeLock without timeout", ALCPerformance, ALSWarning, 9)}
 	registerLintRule(r.AndroidRule, r, r.Confidence(), r.check, lintCallNodeTypes,
 		api.NeedsTypeInfo|api.NeedsOracleCallTargets, &api.JavaFactProfile{ReceiverTypesForCallees: []string{"acquire"}})
 }
+
+func init() { registerWakelockTimeout() }
 
 func registerInvalidWakeLockTag() {
 	r := &InvalidWakeLockTagRule{AndroidRule: lintAndroidRule("InvalidWakeLockTag", "Invalid Wake Lock Tag", ALCCorrectness, ALSWarning, 6)}
@@ -194,16 +128,22 @@ func registerInvalidWakeLockTag() {
 		api.NeedsTypeInfo|api.NeedsOracleCallTargets, &api.JavaFactProfile{ReceiverTypesForCallees: []string{"newWakeLock"}})
 }
 
+func init() { registerInvalidWakeLockTag() }
+
 func registerApplySharedPref() {
 	r := &ApplySharedPrefRule{AndroidRule: lintAndroidRule("ApplySharedPref", "Use `apply()` on `SharedPreferences`", ALCPerformance, ALSWarning, 6)}
 	registerLintRule(r.AndroidRule, r, r.Confidence(), r.check, lintCallNodeTypes,
 		api.NeedsTypeInfo|api.NeedsOracleCallTargets, &api.JavaFactProfile{ReceiverTypesForCallees: []string{"edit"}})
 }
 
+func init() { registerApplySharedPref() }
+
 func registerSuspiciousImport() {
 	r := &SuspiciousImportRule{AndroidRule: lintAndroidRule("SuspiciousImport", "'import android.R' statement", ALCCorrectness, ALSWarning, 9)}
 	registerLintRule(r.AndroidRule, r, r.Confidence(), r.check, []string{"import_header", "import_declaration"}, 0, nil)
 }
+
+func init() { registerSuspiciousImport() }
 
 func registerPropertyFileRules() {
 	http := &UsingHTTPRule{AndroidRule: lintAndroidRule("UsingHttp", "Using HTTP instead of HTTPS", ALCSecurity, ALSWarning, 6)}
@@ -218,6 +158,8 @@ func registerPropertyFileRules() {
 	})
 }
 
+func init() { registerPropertyFileRules() }
+
 func registerManifestPermissionRules() {
 	exact := &ExactAlarmRule{AndroidRule: lintAndroidRule("ExactAlarm", "Invalid Usage of Exact Alarms", ALCCorrectness, ALSError, 6)}
 	registerLintManifestRule(exact.AndroidRule, exact, exact.Confidence(), exact.check)
@@ -226,6 +168,8 @@ func registerManifestPermissionRules() {
 	registerLintManifestRule(photo.AndroidRule, photo, photo.Confidence(), photo.check)
 }
 
+func init() { registerManifestPermissionRules() }
+
 func registerManifestApplicationRules() {
 	backup := &DataExtractionRulesRule{AndroidRule: lintAndroidRule("DataExtractionRules",
 		"Missing data extraction rules", ALCSecurity, ALSWarning, 3)}
@@ -233,6 +177,8 @@ func registerManifestApplicationRules() {
 	label := &RedundantLabelRule{AndroidRule: lintAndroidRule("RedundantLabel", "Redundant label on activity", ALCCorrectness, ALSWarning, 5)}
 	registerLintManifestRule(label.AndroidRule, label, label.Confidence(), label.check)
 }
+
+func init() { registerManifestApplicationRules() }
 
 func registerManifestTvRules() {
 	banner := &MissingTvBannerRule{AndroidRule: lintAndroidRule("MissingTvBanner", "TV Missing Banner", ALCCorrectness, ALSError, 7)}
@@ -244,6 +190,8 @@ func registerManifestTvRules() {
 		"Touchscreen not optional", ALCCorrectness, ALSError, 6)}
 	registerLintManifestRule(touch.AndroidRule, touch, touch.Confidence(), touch.check)
 }
+
+func init() { registerManifestTvRules() }
 
 func registerTypographyRules() {
 	mk := func(id, brief string, prio int) AndroidRule {
@@ -263,6 +211,8 @@ func registerTypographyRules() {
 	registerLintResourceRule(other.AndroidRule, other, other.Confidence(), other.check)
 }
 
+func init() { registerTypographyRules() }
+
 func registerMiscLintChecks() {
 	sig := &SignatureOrSystemPermissionsRule{AndroidRule: lintAndroidRule("SignatureOrSystemPermissions",
 		"Declaring signatureOrSystem permissions", ALCSecurity, ALSWarning, 5)}
@@ -278,6 +228,8 @@ func registerMiscLintChecks() {
 	})
 }
 
+func init() { registerMiscLintChecks() }
+
 func registerLayoutLintChecks() {
 	bar := &BottomAppBarRule{AndroidRule: lintAndroidRule("BottomAppBar", "BottomAppBar Problems", ALCCorrectness, ALSError, 9)}
 	registerLintResourceRule(bar.AndroidRule, bar, bar.Confidence(), bar.check)
@@ -286,6 +238,8 @@ func registerLayoutLintChecks() {
 	title := &MenuTitleRule{AndroidRule: lintAndroidRule("MenuTitle", "Missing menu title", ALCUsability, ALSError, 5)}
 	registerLintResourceRule(title.AndroidRule, title, title.Confidence(), title.check)
 }
+
+func init() { registerLayoutLintChecks() }
 
 func registerManifestMiscChecks() {
 	c2dm := &UsingC2DMRule{AndroidRule: lintAndroidRule("UsingC2DM", "Using C2DM", ALCSecurity, ALSError, 8)}
@@ -302,6 +256,8 @@ func registerManifestMiscChecks() {
 	registerLintManifestRule(feature.AndroidRule, feature, feature.Confidence(), feature.check)
 }
 
+func init() { registerManifestMiscChecks() }
+
 func registerAttributeChecks() {
 	alias := &InvalidManifestAttributeRule{AndroidRule: lintAndroidRule("InvalidManifestAttribute", "Invalid manifest attribute", ALCCorrectness, ALSWarning, 5)}
 	registerLintManifestRule(alias.AndroidRule, alias, alias.Confidence(), alias.check)
@@ -312,6 +268,8 @@ func registerAttributeChecks() {
 		Implementation: ellipsize, NeedsLibraryFacts: true, Check: ellipsize.check,
 	})
 }
+
+func init() { registerAttributeChecks() }
 
 func registerNetworkSecurityChecks() {
 	nsc := &NetworkSecurityConfigRule{AndroidRule: lintAndroidRule("NetworkSecurityConfig", "Valid Network Security Config File", ALCCorrectness, ALSFatal, 5)}
@@ -324,6 +282,8 @@ func registerNetworkSecurityChecks() {
 	registerLintManifestRule(user.AndroidRule, user, user.Confidence(), user.check)
 }
 
+func init() { registerNetworkSecurityChecks() }
+
 func registerVectorChecks() {
 	raster := &VectorRasterRule{AndroidRule: lintAndroidRule("VectorRaster", "Vector Image Generation", ALCCorrectness, ALSWarning, 5)}
 	registerLintVectorRule(raster.AndroidRule, raster, raster.Confidence(), raster.check)
@@ -332,6 +292,8 @@ func registerVectorChecks() {
 	invalid := &InvalidVectorPathRule{AndroidRule: lintAndroidRule("InvalidVectorPath", "Invalid vector paths", ALCCorrectness, ALSError, 5)}
 	registerLintVectorRule(invalid.AndroidRule, invalid, invalid.Confidence(), invalid.check)
 }
+
+func init() { registerVectorChecks() }
 
 func registerLintVectorRule(rule AndroidRule, impl interface{ AndroidDependencies() AndroidDataDependency }, confidence float64, check func(*api.Context)) {
 	api.Register(&api.Rule{
@@ -347,6 +309,8 @@ func registerReceiverFlag() {
 	registerLintRule(r.AndroidRule, r, r.Confidence(), r.check, lintCallNodeTypes,
 		api.NeedsTypeInfo|api.NeedsOracleCallTargets, &api.JavaFactProfile{ReceiverTypesForCallees: []string{"registerReceiver"}})
 }
+
+func init() { registerReceiverFlag() }
 
 func registerSecurityCallChecks() {
 	needs := api.NeedsTypeInfo | api.NeedsOracleCallTargets
@@ -365,6 +329,8 @@ func registerSecurityCallChecks() {
 	registerLintRule(client.AndroidRule, client, client.Confidence(), client.check, trustManagerClassNodes, 0, nil)
 }
 
+func init() { registerSecurityCallChecks() }
+
 func registerMissingInflatedID() {
 	r := &MissingInflatedIDRule{AndroidRule: lintAndroidRule("MissingInflatedId", "ID not found in inflated resource", ALCCorrectness, ALSError, 5)}
 	api.Register(&api.Rule{
@@ -379,6 +345,8 @@ func registerMissingInflatedID() {
 		},
 	})
 }
+
+func init() { registerMissingInflatedID() }
 
 func registerStaticFieldLeak() {
 	r := &StaticFieldLeakRule{AndroidRule: lintAndroidRule("StaticFieldLeak", "Static Field Leaks", ALCPerformance, ALSWarning, 6)}
@@ -395,6 +363,8 @@ func registerStaticFieldLeak() {
 	})
 }
 
+func init() { registerStaticFieldLeak() }
+
 func registerLintSecurityChecks() {
 	load := &UnsafeDynamicallyLoadedCodeRule{AndroidRule: lintAndroidRule("UnsafeDynamicallyLoadedCode",
 		"`load` used to dynamically load code", ALCSecurity, ALSWarning, 6)}
@@ -408,6 +378,8 @@ func registerLintSecurityChecks() {
 	provider := &DeprecatedProviderRule{AndroidRule: lintAndroidRule("DeprecatedProvider", "Using BC Provider", ALCSecurity, ALSWarning, 9)}
 	registerLintRule(provider.AndroidRule, provider, provider.Confidence(), provider.check, lintCallNodeTypes[:2], 0, nil)
 }
+
+func init() { registerLintSecurityChecks() }
 
 func registerWearChecks() {
 	feature := &InvalidWearFeatureAttributeRule{AndroidRule: lintAndroidRule("InvalidWearFeatureAttribute",
@@ -435,10 +407,14 @@ func registerWearChecks() {
 	registerLintResourceRule(password.AndroidRule, password, password.Confidence(), password.check)
 }
 
+func init() { registerWearChecks() }
+
 func registerSuspiciousIndentation() {
 	r := &SuspiciousIndentationRule{AndroidRule: lintAndroidRule("SuspiciousIndentation", "Suspicious indentation", ALCCorrectness, ALSError, 6)}
 	registerLintRule(r.AndroidRule, r, r.Confidence(), r.check, []string{"statements", "block", "constructor_body"}, 0, nil)
 }
+
+func init() { registerSuspiciousIndentation() }
 
 func registerAccessibilityLintChecks() {
 	needs := api.NeedsTypeInfo | api.NeedsOracleCallTargets | api.NeedsResolver
@@ -462,6 +438,8 @@ func registerAccessibilityLintChecks() {
 		&api.JavaFactProfile{ReceiverTypesForCallees: []string{"performAccessibilityAction"}})
 }
 
+func init() { registerAccessibilityLintChecks() }
+
 func registerParcelBinderLintChecks() {
 	needs := api.NeedsTypeInfo | api.NeedsOracleCallTargets | api.NeedsResolver
 	callNodes := []string{"call_expression", "method_invocation"}
@@ -480,6 +458,8 @@ func registerParcelBinderLintChecks() {
 		&api.JavaFactProfile{ReceiverTypesForCallees: []string{"getStringSet"}})
 }
 
+func init() { registerParcelBinderLintChecks() }
+
 func registerObsoleteSdkInt() {
 	r := &ObsoleteSdkIntRule{AndroidRule: lintAndroidRule("ObsoleteSdkInt", "Obsolete SDK_INT Version Check", ALCPerformance, ALSWarning, 6)}
 	registerLintRule(r.AndroidRule, r, r.Confidence(), r.check,
@@ -489,6 +469,8 @@ func registerObsoleteSdkInt() {
 	man := &ObsoleteSdkIntManifestRule{AndroidRule: lintAndroidRule("ObsoleteSdkIntManifest", "Obsolete SDK_INT Version Check", ALCPerformance, ALSWarning, 6)}
 	registerLintManifestRule(man.AndroidRule, man, man.Confidence(), man.check)
 }
+
+func init() { registerObsoleteSdkInt() }
 
 func registerSourceHygieneLintChecks() {
 	locale := &ConstantLocaleRule{AndroidRule: lintAndroidRule("ConstantLocale", "Constant Locale", ALCI18N, ALSWarning, 6)}
@@ -509,11 +491,15 @@ func registerSourceHygieneLintChecks() {
 	registerLintCallRule(potential.AndroidRule, potential, potential.Confidence(), potential.check)
 }
 
+func init() { registerSourceHygieneLintChecks() }
+
 func registerDiffUtilEquals() {
 	r := &DiffUtilEqualsRule{AndroidRule: lintAndroidRule("DiffUtilEquals", "Suspicious DiffUtil Equality", ALCCorrectness, ALSError, 4)}
 	registerLintRule(r.AndroidRule, r, r.Confidence(), r.check,
 		[]string{"equality_expression", "binary_expression", "call_expression", "method_invocation"}, 0, nil)
 }
+
+func init() { registerDiffUtilEquals() }
 
 func registerManifestPermissionNameChecks() {
 	reserved := &ReservedSystemPermissionRule{AndroidRule: lintAndroidRule("ReservedSystemPermission",
@@ -533,6 +519,8 @@ func registerManifestPermissionNameChecks() {
 	registerLintManifestRule(custom.AndroidRule, custom, custom.Confidence(), custom.check)
 }
 
+func init() { registerManifestPermissionNameChecks() }
+
 func registerManifestOrientationChecks() {
 	locked := &LockedOrientationActivityRule{AndroidRule: lintAndroidRule("LockedOrientationActivity",
 		"Incompatible screenOrientation value", ALCCorrectness, ALSWarning, 4)}
@@ -548,6 +536,8 @@ func registerManifestOrientationChecks() {
 	registerLintManifestRule(discouraged.AndroidRule, discouraged, discouraged.Confidence(), discouraged.check)
 }
 
+func init() { registerManifestOrientationChecks() }
+
 func registerManifestAppLinkChecks() {
 	urlError := &AppLinkURLErrorRule{AndroidRule: lintAndroidRule("AppLinkUrlError", "URI invalid",
 		ALCCorrectness, ALSError, 5)}
@@ -556,6 +546,8 @@ func registerManifestAppLinkChecks() {
 		ALCCorrectness, ALSWarning, 5)}
 	registerLintManifestRule(warning.AndroidRule, warning, warning.Confidence(), warning.check)
 }
+
+func init() { registerManifestAppLinkChecks() }
 
 func registerIntentLintChecks() {
 	reset := &IntentResetRule{AndroidRule: lintAndroidRule("IntentReset", "Suspicious mix of `setType` and `setData`", ALCCorrectness, ALSWarning, 6)}
@@ -568,6 +560,8 @@ func registerIntentLintChecks() {
 		[]string{"call_expression", "object_creation_expression"}, 0, nil)
 }
 
+func init() { registerIntentLintChecks() }
+
 func registerManifestForegroundServiceChecks() {
 	permission := &ForegroundServicePermissionRule{AndroidRule: lintAndroidRule("ForegroundServicePermission",
 		"Missing permissions required by foregroundServiceType", ALCCorrectness, ALSError, 5)}
@@ -576,3 +570,5 @@ func registerManifestForegroundServiceChecks() {
 		"Using the QUERY_ALL_PACKAGES permission", ALCCompliance, ALSError, 8)}
 	registerLintManifestRule(queryAll.AndroidRule, queryAll, queryAll.Confidence(), queryAll.check)
 }
+
+func init() { registerManifestForegroundServiceChecks() }

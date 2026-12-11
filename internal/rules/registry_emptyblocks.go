@@ -27,6 +27,8 @@ func registerEmptyblocksRules() {
 	registerEmptyblocksEmptyWhileBlock()
 }
 
+func init() { registerEmptyblocksRules() }
+
 func registerEmptyblocksEmptyCatchBlock() {
 	r := &EmptyCatchBlockRule{BaseRule: BaseRule{RuleName: "EmptyCatchBlock", RuleSetName: "empty-blocks", Sev: "warning", Desc: "Detects catch blocks with an empty body that silently swallow exceptions."}}
 	// Fix neutered: the previous autofix inserted a `// TODO: handle

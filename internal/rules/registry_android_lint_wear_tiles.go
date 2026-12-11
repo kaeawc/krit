@@ -18,3 +18,5 @@ func registerAndroidLintWearTileChecks() {
 	registerLintRule(collapse.AndroidRule, collapse, collapse.Confidence(), collapse.check, lintCallNodeTypes[:2],
 		api.NeedsTypeInfo|api.NeedsOracleCallTargets, &api.JavaFactProfile{ReceiverTypesForCallees: []string{tileCollapseMethod}})
 }
+
+func init() { registerAndroidLintWearTileChecks() }

@@ -33,3 +33,5 @@ func registerPackageNamingConventionDriftRules() {
 		})
 	}
 }
+
+func init() { registerPackageNamingConventionDriftRules() }

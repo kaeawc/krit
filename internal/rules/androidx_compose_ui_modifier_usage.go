@@ -116,6 +116,8 @@ func registerAndroidxComposeUIModifierUsageRules() {
 	registerAcuiRule(local.BaseRule, local, []string{"call_expression"}, kotlin, api.FixNone, local.check)
 }
 
+func init() { registerAndroidxComposeUIModifierUsageRules() }
+
 // acuiCallee returns the callee name, its name node and whether it has an explicit receiver, looking through the
 // inner call of `foo(args) { }`. It reports false for the inner call itself, which the outer node represents.
 func acuiCallee(file *scanner.File, call uint32) (name string, nameNode uint32, qualified, ok bool) {

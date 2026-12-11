@@ -20,3 +20,5 @@ func registerI18nUpperLowerRules() {
 		})
 	}
 }
+
+func init() { registerI18nUpperLowerRules() }

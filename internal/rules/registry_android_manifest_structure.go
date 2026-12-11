@@ -296,3 +296,5 @@ func registerAndroidManifestStructureRules() {
 		})
 	}
 }
+
+func init() { registerAndroidManifestStructureRules() }

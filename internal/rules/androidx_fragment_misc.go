@@ -75,6 +75,8 @@ func registerAndroidXFragmentMiscChecks() {
 		[]string{"call_expression", "method_invocation"}, 0, nil)
 }
 
+func init() { registerAndroidXFragmentMiscChecks() }
+
 // requirableFragmentGetters maps each Fragment getter, and its Kotlin property, to the require variant.
 var requirableFragmentGetters = map[string]string{
 	"getArguments": "requireArguments", "getContext": "requireContext", "getActivity": "requireActivity",

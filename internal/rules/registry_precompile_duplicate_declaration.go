@@ -27,3 +27,5 @@ func registerPrecompileDuplicateDeclarationRules() {
 		OptInReason:    api.OptInReasonDuplicatesCompiler,
 	})
 }
+
+func init() { registerPrecompileDuplicateDeclarationRules() }

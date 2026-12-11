@@ -705,3 +705,5 @@ func registerLintGradleScriptChecks() {
 		"Data Binding without Annotation Processing", ALCCorrectness, ALSWarning, 1)}
 	registerLintGradleRule(kapt.AndroidRule, kapt, kapt.Confidence(), kapt.check)
 }
+
+func init() { registerLintGradleScriptChecks() }

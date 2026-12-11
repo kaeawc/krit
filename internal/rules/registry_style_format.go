@@ -152,3 +152,5 @@ func registerStyleFormatRules() {
 		})
 	}
 }
+
+func init() { registerStyleFormatRules() }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,10 @@ type RStub struct {
 	Dir string
 	// RJars are the missing R jars the stub stands in for.
 	RJars []string
+	// Library is the exploded AAR whose R.txt a library stub is rendered from; empty for a
+	// project's stub. A library stub has no Project: the missing R jars of the sets it is
+	// attached to would have held its R class.
+	Library string
 }
 
 // RStubNotes are what AddRStubs has to say about a model: Warnings always
@@ -120,11 +125,15 @@ func (m *Model) AddRStubs(modelDir string, scanPaths []string) RStubNotes {
 			return pass.notes
 		}
 	}
+	if err := pass.synthesizeLibraries(); err != nil {
+		pass.notes.Warnings = append(pass.notes.Warnings, fmt.Sprintf("R stubs: no krit home directory (%v); set KRIT_HOME", err))
+		return pass.notes
+	}
 	if pass.wrote {
 		rstub.SweepTemp(pass.root)
 		rstub.SweepModules(pass.root)
 	}
-	if len(pass.stubOf) > 0 {
+	if len(pass.stubOf) > 0 || len(pass.libDirs) > 0 {
 		pass.attach()
 	}
 	return pass.notes
@@ -149,12 +158,17 @@ type stubPass struct {
 	notes                      RStubNotes
 	// compiledTests are the androidTest sets the scan compiles, as project path + "\x00" + set name.
 	compiledTests map[string]bool
+	// libStubOf maps an exploded AAR to its library stub's root ("" when it could not be written).
+	libStubOf map[string]string
+	// libDirs are the library stub roots each source set gets (synthesizeLibraries).
+	libDirs map[*SourceSet][]string
 }
 
 func newStubPass(m *Model, buildRoot string) *stubPass {
 	pass := &stubPass{
 		model: m, buildRoot: buildRoot, byPath: make(map[string]*Project, len(m.Projects)),
 		infos: map[string]moduleInfo{}, scans: map[string]resScan{}, missing: map[string][][]string{}, stubOf: map[string]string{},
+		libStubOf: map[string]string{}, libDirs: map[*SourceSet][]string{},
 	}
 	for i := range m.Projects {
 		pass.byPath[m.Projects[i].Path] = &m.Projects[i]
@@ -271,11 +285,9 @@ func (pass *stubPass) synthesize(project *Project) error {
 	nonTransitive := pass.nonTransitive(project)
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00%t\x00%s\x00", info.namespace, nonTransitive, pass.scan(project).fingerprint)
+	var libs []aarLibrary
 	if !nonTransitive {
-		deps = projectDepClosure(project.Path, mainDeps(project), pass.byPath)
-		for _, dep := range deps {
-			fmt.Fprintf(h, "%s\x00%s\x00", dep.Path, pass.scan(dep).fingerprint)
-		}
+		deps, libs = pass.transitiveInputs(project, pass.mainLibraries(project), h)
 	}
 	fingerprint := hex.EncodeToString(h.Sum(nil))
 	dir := cachedStubDir(key, fingerprint)
@@ -292,6 +304,9 @@ func (pass *stubPass) synthesize(project *Project) error {
 		for _, dep := range deps {
 			symbols.Merge(pass.scan(dep).symbols)
 		}
+		for _, lib := range libs {
+			symbols.Merge(lib.symbols)
+		}
 		var err error
 		if dir, err = rstub.Write(pass.root, key, info.namespace, rstub.JavaSource(info.namespace, symbols)); err != nil {
 			pass.notes.Warnings = append(pass.notes.Warnings, fmt.Sprintf("project %s: R stub: %v", project.Path, err))
@@ -303,6 +318,20 @@ func (pass *stubPass) synthesize(project *Project) error {
 	pass.stubOf[project.Path] = dir
 	pass.model.RStubs = append(pass.model.RStubs, RStub{Project: project.Path, Namespace: info.namespace, Dir: dir, RJars: rJars})
 	return nil
+}
+
+// transitiveInputs are what a transitive R class of the project holds besides its own resources:
+// its project dependencies, transitively, and the Android libraries libs. Each one's fingerprint is
+// written to h.
+func (pass *stubPass) transitiveInputs(project *Project, libs []aarLibrary, h io.Writer) ([]*Project, []aarLibrary) {
+	deps := projectDepClosure(project.Path, mainDeps(project), pass.byPath)
+	for _, dep := range deps {
+		fmt.Fprintf(h, "%s\x00%s\x00", dep.Path, pass.scan(dep).fingerprint)
+	}
+	for _, lib := range libs {
+		fmt.Fprintf(h, "aar\x00%s\x00%s\x00", lib.dir, lib.fingerprint)
+	}
+	return deps, libs
 }
 
 // synthesizeTests writes a test R stub for each androidTest source set of the
@@ -349,11 +378,9 @@ func (pass *stubPass) synthesizeTests(project *Project) error {
 		fmt.Fprintf(h, "test\x00%s\x00%s\x00%s\x00", namespace, ownFingerprint, main.fingerprint)
 		// With transitive R classes a test R also holds the module's dependencies' resources, as its stub does.
 		var deps []*Project
+		var libs []aarLibrary
 		if !pass.nonTransitive(project) {
-			deps = projectDepClosure(project.Path, mainDeps(project), pass.byPath)
-			for _, dep := range deps {
-				fmt.Fprintf(h, "%s\x00%s\x00", dep.Path, pass.scan(dep).fingerprint)
-			}
+			deps, libs = pass.transitiveInputs(project, pass.libraries(set), h)
 		}
 		fingerprint := hex.EncodeToString(h.Sum(nil))
 		key := rstub.ModuleKey(pass.buildRoot, project.Path+"\x00"+set.Name)
@@ -372,6 +399,9 @@ func (pass *stubPass) synthesizeTests(project *Project) error {
 			for _, dep := range deps {
 				symbols.Merge(pass.scan(dep).symbols)
 			}
+			for _, lib := range libs {
+				symbols.Merge(lib.symbols)
+			}
 			var err error
 			if dir, err = rstub.Write(pass.root, key, namespace, rstub.JavaSource(namespace, symbols)); err != nil {
 				pass.notes.Warnings = append(pass.notes.Warnings, fmt.Sprintf("project %s: R stub for %s: %v", project.Path, set.Name, err))
@@ -389,7 +419,8 @@ func (pass *stubPass) synthesizeTests(project *Project) error {
 }
 
 // attach adds to each source set in scope its project's stub, when the set's
-// R jar is missing, and the stubs of the projects it depends on. Only projects
+// R jar is missing, the stubs of the projects it depends on, and, when its R jar
+// is missing, those of the Android libraries on its classpath. Only projects
 // whose main R jar is missing have a stub.
 func (pass *stubPass) attach() {
 	for i := range pass.model.Projects {
@@ -414,6 +445,7 @@ func (pass *stubPass) attach() {
 					dirs = append(dirs, dir)
 				}
 			}
+			dirs = append(dirs, pass.libDirs[set]...)
 			for _, dir := range dirs {
 				if !slices.Contains(set.GeneratedSourceDirs, dir) {
 					set.GeneratedSourceDirs = append(set.GeneratedSourceDirs, dir)

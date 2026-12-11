@@ -941,6 +941,12 @@ class KritExportModelTest {
         runWithFakeAndroid(root, "kritExportModel", "-PfakeTwoDimensions", "--rerun-tasks")
         val release = sourceSets(File(root, ".krit/gradle-model/app.json")).single { it["kind"] == "main" }
         assertEquals("bQaRelease", release["variant"])
+
+        // #2340: only the declared flavors tell that fooBenchmarkRelease is a release build of the flavor
+        // fooBenchmark, not a benchmarkRelease build; without them the export falls back to barDebug.
+        runWithFakeAndroid(root, "kritExportModel", "-PfakeBenchmarkFlavor", "--rerun-tasks")
+        val flavorRelease = sourceSets(File(root, ".krit/gradle-model/app.json")).single { it["kind"] == "main" }
+        assertEquals("fooBenchmarkRelease", flavorRelease["variant"])
     }
 
     // #2340: a variant of two flavor dimensions merges each flavor's source set and the combination's, not only the

@@ -387,14 +387,17 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         // benchmarkRelease build type, unit tests per variant and androidTest for the debug test build type only.
         // -PfakeTwoDimensions has a flavor `a` with the benchmarkRelease build type and flavors `b` x `qa` with
         // release, so only the build types tell which variant is a release build.
-        ((Android) project.getExtensions().getByName("android")).flavors =
-                project.hasProperty("fakeFlavors") || project.hasProperty("fakeTwoDimensions");
+        // -PfakeBenchmarkFlavor has flavors fooBenchmark and bar beside the benchmarkRelease build type, so only the
+        // declared flavors tell that fooBenchmarkRelease is a release build (#2340).
+        ((Android) project.getExtensions().getByName("android")).flavors = project.hasProperty("fakeFlavors")
+                || project.hasProperty("fakeTwoDimensions") || project.hasProperty("fakeBenchmarkFlavor");
         // -PfakeFlavorDimensions has flavor dimensions tier (full) and mode (demo), declared in the DSL (#2340);
         // -PfakeVariantFlavors has the same variants, whose flavors only the Variant API reports.
         boolean flavorDimensions = project.hasProperty("fakeFlavorDimensions") || project.hasProperty("fakeVariantFlavors");
         Android dsl = (Android) project.getExtensions().getByName("android");
         if (project.hasProperty("fakeFlavors")) dsl.productFlavors = List.of("demo", "prod");
         if (project.hasProperty("fakeTwoDimensions")) dsl.productFlavors = List.of("a", "b", "qa");
+        if (project.hasProperty("fakeBenchmarkFlavor")) dsl.productFlavors = List.of("fooBenchmark", "bar");
         if (project.hasProperty("fakeFlavorDimensions")) dsl.productFlavors = List.of("full", "demo");
         if (flavorDimensions) {
             // demoDebug is no source set of fullDemoDebug: its name only contains `demo` and `debug`.
@@ -413,6 +416,8 @@ public class FakeAndroidPlugin implements Plugin<Project> {
                 "demoDebugAndroidTestCompileClasspath", "prodDebugAndroidTestCompileClasspath")
                 : project.hasProperty("fakeTwoDimensions")
                 ? List.of("aBenchmarkReleaseCompileClasspath", "bQaReleaseCompileClasspath")
+                : project.hasProperty("fakeBenchmarkFlavor")
+                ? List.of("barDebugCompileClasspath", "fooBenchmarkReleaseCompileClasspath")
                 : flavorDimensions
                 ? List.of("fullDemoDebugCompileClasspath", "fullDemoReleaseCompileClasspath",
                 "fullDemoDebugUnitTestCompileClasspath", "fullDemoDebugAndroidTestCompileClasspath")

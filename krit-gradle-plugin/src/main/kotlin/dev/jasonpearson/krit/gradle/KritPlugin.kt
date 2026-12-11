@@ -496,7 +496,7 @@ class KritPlugin : Plugin<Project> {
             .filter { it.endsWith("CompileClasspath") }
             .map { it.removeSuffix("CompileClasspath") }
             .filterNot { it.endsWith("UnitTest") || it.endsWith("AndroidTest") ||
-                it.endsWith("TestFixtures") }, requested, androidBuildTypes(project))
+                it.endsWith("TestFixtures") }, requested, androidBuildTypes(project), androidFlavors(project))
         if (selected != null) {
             val fallback = if (selected == requested) "" else "; falling back from requested '$requested'"
             project.logger.info("krit: kritExportModel for ${project.path} selected Android variant '$selected'$fallback")

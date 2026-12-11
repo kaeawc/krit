@@ -320,6 +320,9 @@ func RunProjectAnalysis(ctx context.Context, in ProjectInput) (ProjectAnalysisRe
 	if err != nil {
 		return ProjectAnalysisResult{}, fmt.Errorf("index: %w", err)
 	}
+	// The #1778 pass parsed the resolver-only files it re-analyzes (#1803);
+	// the parse-error filter and other post-dispatch steps read them here.
+	parseResult = mergeParsedFiles(parseResult, indexResult.ResolverParsed.Kotlin, indexResult.ResolverParsed.Java)
 	// Oracle facts are produced inside IndexPhase for daemon/input-types
 	// project runs. Make the current lookup available to the bundle manifest
 	// builder that runs immediately afterward.

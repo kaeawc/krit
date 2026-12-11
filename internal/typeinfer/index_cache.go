@@ -246,6 +246,26 @@ func typeIndexCachePath(cacheDir, key string) string {
 	return filepath.Join(cacheDir, key[:2], key+".gob.zst")
 }
 
+// CachedFileTypeInfo returns file's type information without parsing it:
+// the resident entry for its path when resident holds one, else the
+// type-index entry for its path and content in cacheDir. file needs only
+// Path, Language and Content. A disk hit is stored into resident.
+func CachedFileTypeInfo(cacheDir string, resident ResidentFileTypeInfoCache, file *scanner.File) (*FileTypeInfo, bool) {
+	if file == nil {
+		return nil, false
+	}
+	if resident != nil {
+		if info, ok := resident.LookupFileTypeInfo(file.Path); ok {
+			return info, true
+		}
+	}
+	info, ok := loadFileTypeInfoCached(cacheDir, file)
+	if ok && resident != nil {
+		resident.StoreFileTypeInfo(file.Path, info)
+	}
+	return info, ok
+}
+
 func loadFileTypeInfoCached(cacheDir string, file *scanner.File) (*FileTypeInfo, bool) {
 	if cacheDir == "" || file == nil {
 		typeIndexMisses.Add(1)

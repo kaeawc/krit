@@ -1517,7 +1517,7 @@ func (p IndexPhase) runJvmAnalyze(in IndexInput, oracleRules []*api.Rule, scanPa
 	jvmTracker.TrackVoid("findSourceDirs", func() {
 		sourceDirs = oracle.FilterFIRSourceDirs(oracle.UnionSourceDirs(oracle.FindSourceDirs(scanPaths), in.OracleSourceDirs))
 	})
-	if len(sourceDirs) == 0 {
+	if !oracle.CompilesKotlinRoots(sourceDirs) {
 		return ""
 	}
 	// Tagged releases download a missing krit-fir jar. Resolved after the
@@ -2175,7 +2175,7 @@ func (p IndexPhase) refreshGroupShards(in IndexInput, scanPaths []string, cached
 		return
 	}
 	sourceDirs := oracle.FilterFIRSourceDirs(oracle.UnionSourceDirs(oracle.FindSourceDirs(scanPaths), in.OracleSourceDirs))
-	if len(sourceDirs) == 0 {
+	if !oracle.CompilesKotlinRoots(sourceDirs) {
 		return
 	}
 	backend := in.OracleBackend

@@ -232,6 +232,11 @@ An androidTest source set the scan compiles whose R jar is missing also gets
 an R class in its test namespace (the one the Gradle model exports, else
 `<namespace>.test`) built from its own res and the module's, and, when the
 module's own R jar is missing too, the module's stub.
+A source set whose R jar is missing also gets the `R` class of each Android
+library (AAR) on its classpath, which AGP would compile into that jar. Krit
+renders it from the `R.txt` and manifest package beside the `jars/classes.jar`
+Gradle extracted from the AAR. With `android.nonTransitiveRClass=false`, the
+module's own stub also holds those libraries' resources.
 
 With a Gradle model loaded, JSON and SARIF reports also say which project each
 finding belongs to: the project whose directory or source root holds its file,

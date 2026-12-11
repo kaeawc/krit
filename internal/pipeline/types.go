@@ -172,6 +172,16 @@ type ParseResult struct {
 	// fingerprints over it would cover only part of the source set, so the
 	// findings bundle is neither loaded nor saved.
 	PartialSources bool
+	// ResolverOnlyFiles are cached sources a miss-only parse left unparsed
+	// although a resolver rule is active (#1803): Path, Language and
+	// Content only. The resolver indexes them from ResolverOnlyInfos, their
+	// type-index cache entries, so it sees every file's declarations
+	// without parsing them. Dispatch never sees them; the #1778 pass parses
+	// the ones it re-analyzes.
+	ResolverOnlyFiles []*scanner.File
+	// ResolverOnlyInfos holds the type information of each
+	// ResolverOnlyFiles path, loaded for its current content.
+	ResolverOnlyInfos map[string]*typeinfer.FileTypeInfo
 }
 
 // SourceSet groups parsed source files by language while providing a unified
@@ -242,6 +252,10 @@ type IndexResult struct {
 	// (invalidateResolverDependents). The bundle replay paths must
 	// re-dispatch them rather than replay their prior findings.
 	ResolverInvalidated map[string]bool
+	// ResolverParsed holds the ResolverOnlyFiles the #1778 pass parsed
+	// because it re-analyzes them; they are already in KotlinFiles and
+	// JavaFiles, and the caller adds them to its own ParseResult.
+	ResolverParsed SourceSet
 	// CodeIndex is the cross-file symbol/reference index. Nil when
 	// no active rule declares NeedsCrossFile.
 	CodeIndex *scanner.CodeIndex

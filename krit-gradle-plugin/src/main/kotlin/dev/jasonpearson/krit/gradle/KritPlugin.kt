@@ -382,13 +382,13 @@ class KritPlugin : Plugin<Project> {
                 kmp -> {
                     val kmpSpecs = kmpModels(project, extension, android)
                     if (android && kmpSpecs.none { it.platform == "android" }) {
-                        val androidModels = androidModels(project, extension)
+                        val androidModels = androidModels(project, extension, variantSources)
                         androidModelSkipped = androidModels.skipped
                         kmpSpecs + androidModels.specs
                     } else kmpSpecs
                 }
                 android -> {
-                    val androidModels = androidModels(project, extension)
+                    val androidModels = androidModels(project, extension, variantSources)
                     androidModelSkipped = androidModels.skipped
                     androidModels.specs
                 }
@@ -512,6 +512,23 @@ class KritPlugin : Plugin<Project> {
         }
     }.getOrDefault(emptyList())
 
+    /** The names of the Android extension's product flavors, or none when it has none to read. */
+    private fun androidFlavors(project: Project): List<String> = runCatching {
+        val android = project.extensions.findByName("android") ?: return emptyList()
+        (reflect(android, "getProductFlavors") as Iterable<*>).mapNotNull { flavor ->
+            flavor?.let { runCatching { reflect(it, "getName").toString() }.getOrNull() }
+        }
+    }.getOrDefault(emptyList())
+
+    /**
+     * [variant]'s product flavors and build type: from AGP's Variant API when it reported them, else by splitting the
+     * name with the flavors and build types the Android extension declares; null when neither tells (#2340).
+     */
+    private fun androidVariantParts(
+        project: Project, variantSources: AndroidVariantSources, variant: String,
+    ): AndroidVariantParts? = variantSources.parts(variant)
+        ?: splitAndroidVariant(variant, androidFlavors(project), androidBuildTypes(project))
+
     private fun jvmModels(project: Project): List<ModelSpec> {
         val sourceSets = project.extensions.getByType(SourceSetContainer::class.java)
         val empty = project.provider { emptyList<String>() }
@@ -533,7 +550,9 @@ class KritPlugin : Plugin<Project> {
         }
     }
 
-    private fun androidModels(project: Project, extension: KritExtension): AndroidModelsResult {
+    private fun androidModels(
+        project: Project, extension: KritExtension, variantSources: AndroidVariantSources,
+    ): AndroidModelsResult {
         val candidates = project.configurations.map { it.name }
             .filter { it.endsWith("CompileClasspath") }
             .map { it.removeSuffix("CompileClasspath") }
@@ -551,10 +570,11 @@ class KritPlugin : Plugin<Project> {
             val target = listOfNotNull(androidTargetProjectPath(project, android))
             // A com.android.test module has only `main` (no unit-test or androidTest
             // components), so the test and androidTest entries find no configuration.
+            val parts = androidVariantParts(project, variantSources, variant)
             val entries = listOf(
-                Triple(variant, "main", listOf("main", variant) + androidVariantFallbacks(variant)),
-                Triple("${variant}UnitTest", "test", androidTestSourceNames("test", variant)),
-                Triple("${variant}AndroidTest", "androidTest", androidTestSourceNames("androidTest", variant)),
+                Triple(variant, "main", listOf("main", variant) + androidVariantSourceSets(variant, parts)),
+                Triple("${variant}UnitTest", "test", androidTestSourceSets("test", variant, parts)),
+                Triple("${variant}AndroidTest", "androidTest", androidTestSourceSets("androidTest", variant, parts)),
             )
             val specs = entries.mapNotNull { (name, kind, sourceNames) ->
                 val config = project.configurations.findByName("${name}CompileClasspath")
@@ -572,7 +592,8 @@ class KritPlugin : Plugin<Project> {
             candidates.forEach { candidate ->
                 val dirs = try {
                     androidSourceDirs(project, android,
-                        listOf("main", candidate) + androidVariantFallbacks(candidate), true)
+                        listOf("main", candidate) + androidVariantSourceSets(candidate,
+                            androidVariantParts(project, variantSources, candidate)), true)
                 } catch (error: Exception) {
                     project.logger.warn("krit: Android source set reflection failed for ${project.path} $candidate: ${error.message}")
                     emptyList()
@@ -598,18 +619,6 @@ class KritPlugin : Plugin<Project> {
             AndroidModelsResult(emptyList(), skipped = true)
         }
     }
-
-    private fun androidVariantFallbacks(variant: String): List<String> =
-        Regex("([A-Z][a-z0-9]*)$").find(variant)?.let { match ->
-            listOfNotNull(match.value.replaceFirstChar(Char::lowercase),
-                variant.substring(0, match.range.first).takeIf { it.isNotEmpty() }
-                    ?.replaceFirstChar(Char::lowercase))
-        } ?: emptyList()
-
-    private fun androidTestSourceNames(prefix: String, variant: String): List<String> =
-        listOf(prefix) + androidVariantFallbacks(variant).asReversed().map {
-            prefix + it.replaceFirstChar(Char::uppercase)
-        } + (prefix + variant.replaceFirstChar(Char::uppercase))
 
     private fun androidBootClasspath(project: Project): Provider<List<String>> {
         val components = project.extensions.findByName("androidComponents")

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/kaeawc/krit/internal/cli/clishared"
 	"github.com/kaeawc/krit/internal/gradlemodel"
 	"github.com/kaeawc/krit/internal/output"
 	"github.com/kaeawc/krit/internal/sysres"
@@ -28,38 +27,26 @@ type scanFlags struct {
 	outputFlags
 	firFlags
 	oracleFlags
+	ruleSelectionFlags
+	baselineFlags
+	modelFlags
 
-	IncludeGenerated *bool
-	Jobs             *int
-	Quiet            *bool
-	Verbose          *bool
-	AllRules         *bool
-	Experimental     *bool
-	Maturity         *string
-	Strict           *bool
-	Baseline         *string
-	CreateBaseline   *string
-	DetektConfig     *string
-	NoDetektConfig   *bool
-	EditorConfig     *bool
-	Version          *bool
-	NoMatrixCache    *bool
-	ClearMatrixCache *bool
-	Config           *string
-	List             *bool
-	ListRulesCWE     *string
-	ValidateConfig   *bool
-	GenerateSchema   *bool
-	GradleModel      *string
-	NoGradleModel    *bool
-	ModuleGraphModel *string
-	// BaseModuleGraphModel is --base-module-graph-model: the base revision's
-	// module graph model for --delta's base-ref scan.
-	BaseModuleGraphModel *string
-	GradleProjectOutputs *string
-	// GeneratedSrcjars are --generated-srcjar archives: generated sources
-	// compiled as FIR and oracle context and never reported on.
-	GeneratedSrcjars         *clishared.MultiString
+	IncludeGenerated         *bool
+	Jobs                     *int
+	Quiet                    *bool
+	Verbose                  *bool
+	Maturity                 *string
+	DetektConfig             *string
+	NoDetektConfig           *bool
+	EditorConfig             *bool
+	Version                  *bool
+	NoMatrixCache            *bool
+	ClearMatrixCache         *bool
+	Config                   *string
+	List                     *bool
+	ListRulesCWE             *string
+	ValidateConfig           *bool
+	GenerateSchema           *bool
 	modelClasspath           []string
 	projectOutputs           map[string][]string
 	modelSourceDirs          []string
@@ -79,12 +66,6 @@ type scanFlags struct {
 	NoPRMode                 *bool
 	Delta                    *string
 	PRFiles                  *string
-	DisableRules             *string
-	DisableRelated           *bool
-	EnableRules              *string
-	MaxCost                  *string
-	OnlyScope                *string
-	ExcludeScope             *string
 	Experiment               *string
 	ExperimentOff            *string
 	ListExperiments          *bool
@@ -109,7 +90,6 @@ type scanFlags struct {
 	RuleAuditSamples         *int
 	RuleAuditContext         *int
 	RuleAuditCluster         *string
-	BaselineAudit            *bool
 	Depth                    *string
 	NoDaemon                 *bool
 	DaemonSocket             *string
@@ -130,19 +110,16 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.outputFlags.register(fs)
 	f.firFlags.register(fs)
 	f.oracleFlags.register(fs)
+	f.ruleSelectionFlags.register(fs)
+	f.baselineFlags.register(fs)
+	f.modelFlags.register(fs)
 	f.IncludeGenerated = fs.Bool("include-generated", false, "Include files under */generated/* directories (default: skipped, not user-maintained code)")
 	f.Jobs = fs.Int("j", sysres.CPUs(), "Number of parallel jobs (default GOMAXPROCS, which follows a Linux cgroup CPU quota)")
 	f.Quiet = fs.Bool("q", false, "Only print findings")
 	f.Verbose = fs.Bool("v", false, "Verbose output")
-	f.AllRules = fs.Bool("all-rules", false, "Enable all rules including opt-in")
-	f.Experimental = fs.Bool("experimental", false, "Enable rules whose Maturity is experimental (does not enable deprecated rules)")
-	fs.BoolVar(f.Experimental, "enable-experimental", false, "Alias for --experimental")
 	f.Maturity = fs.String("maturity", "", "With --list-rules: filter to rules whose Maturity matches (stable, experimental, or deprecated)")
-	f.Strict = fs.Bool("strict", false, "Strict preset: exclude rules declared NoisinessNoisy. Combine with config strict: true.")
-	f.Baseline = fs.String("baseline", "", "Baseline file to suppress known issues (XML or JSON)")
 	f.DetektConfig = fs.String("detekt-config", "", "Import this detekt.yml under krit.yml (default: auto-discover config/detekt/detekt.yml, detekt.yml, .detekt.yml)")
 	f.NoDetektConfig = fs.Bool("no-detekt-config", false, "Do not import a detekt config, even when one is auto-discoverable")
-	f.CreateBaseline = fs.String("create-baseline", "", "Create a baseline file from current findings")
 	f.EditorConfig = fs.Bool("enable-editorconfig", false, "Read .editorconfig for max_line_length, indent_size, etc. Runs in-process")
 	f.Version = fs.Bool("version", false, "Print version")
 	f.NoMatrixCache = fs.Bool("no-matrix-cache", false, "Disable the experiment-matrix baseline cache (no read, no write)")
@@ -152,13 +129,6 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.ListRulesCWE = fs.String("cwe", "", "Filter --list-rules by taxonomy ID (CWE/OWASP/SEI-CERT/MITRE; case-insensitive)")
 	f.ValidateConfig = fs.Bool("validate-config", false, "Validate config file and exit")
 	f.GenerateSchema = fs.Bool("generate-schema", false, "Print JSON Schema for krit.yml to stdout")
-	f.GradleModel = fs.String("gradle-model", "", "Read exported Gradle model from DIR (overrides --no-gradle-model)")
-	f.NoGradleModel = fs.Bool("no-gradle-model", false, "Disable automatic Gradle model discovery")
-	f.ModuleGraphModel = fs.String("module-graph-model", "", "Read the module graph of module-aware rules from FILE, a krit model of Bazel targets with their source files, deps and exports (krit_project_report writes it), instead of discovering modules from build files. Runs in-process")
-	f.BaseModuleGraphModel = fs.String("base-module-graph-model", "", "With --delta and --module-graph-model, the base-ref scan reads its module graph from FILE, the model of the base revision's targets, instead of this checkout's, so a finding the change causes by removing a deps edge or moving files between targets is reported as new")
-	f.GeneratedSrcjars = &clishared.MultiString{}
-	fs.Var(f.GeneratedSrcjars, "generated-srcjar", "Generated-source jar (.srcjar, e.g. KSP, kapt, Wire, SQLDelight or view-binding output) compiled as FIR and type-oracle context, never reported on; repeatable")
-	f.GradleProjectOutputs = fs.String("gradle-project-outputs", "", "Read built outputs of Gradle project dependencies from FILE (JSON, written by the Gradle plugin); those projects resolve from their outputs instead of being compiled from source")
 	f.MinSdk = fs.Int("min-sdk", 0, "Android minSdk of files whose own build.gradle(.kts) or AndroidManifest.xml (in their directory or above) declares none, e.g. a Bazel android_binary's manifest_values; 0 = unknown. Runs in-process")
 	f.TargetSdk = fs.Int("target-sdk", 0, "Android targetSdk of files whose own build file or manifest declares none, as --min-sdk; 0 = unknown. Runs in-process")
 	f.Completions = fs.String("completions", "", "Print shell completions (bash, zsh, fish)")
@@ -168,12 +138,6 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.NoPRMode = fs.Bool("no-pr-mode", false, "With --diff or --delta, run FIR and the type oracle over the whole repository instead of compiling only the modules of the changed files (PR mode)")
 	f.Delta = fs.String("delta", "", "Only fail/report findings newly introduced since git ref (e.g., main, origin/main)")
 	f.PRFiles = fs.String("pr-files", "", "Internal (--delta's base-ref scan): run PR mode over the absolute paths listed one per line in FILE")
-	f.DisableRules = fs.String("disable-rules", "", "Comma-separated rules to disable (e.g., MagicNumber,MaxLineLength)")
-	f.DisableRelated = fs.Bool("disable-related", false, "Also disable every rule listed in the RelatedRules metadata of each --disable-rules entry (non-transitive: only one hop is followed).")
-	f.EnableRules = fs.String("enable-rules", "", "Comma-separated rules to enable (overrides config)")
-	f.MaxCost = fs.String("max-cost", "", "Maximum rule weight class to run: trivial, line, ast (fast), crossfile (balanced), oracle, fir (thorough). Filters the active rule set so higher-cost rules are skipped.")
-	f.OnlyScope = fs.String("only-scope", "", "Run only rules in these comma-separated scopes: file (per-file rules), project (cross-file, module, Android and Gradle rules), or a dispatcher scope such as cross-file or line-pass")
-	f.ExcludeScope = fs.String("exclude-scope", "", "Skip rules in these comma-separated scopes (same values as --only-scope)")
 	f.Experiment = fs.String("experiment", "", "Comma-separated experiment feature flags to enable. Runs in-process")
 	f.ExperimentOff = fs.String("experiment-off", "", "Comma-separated experiment feature flags to disable. Runs in-process")
 	f.ListExperiments = fs.Bool("list-experiments", false, "List available experiment feature flags")
@@ -198,7 +162,6 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.RuleAuditSamples = fs.Int("rule-audit-samples", 2, "Samples per rule printed in the --rule-audit details section")
 	f.RuleAuditContext = fs.Int("rule-audit-context", 2, "Source context lines above/below each --rule-audit sample")
 	f.RuleAuditCluster = fs.String("rule-audit-cluster", "", "Filter --rule-audit to rules whose cluster label contains this substring (e.g. 'res/', 'manifest', 'kt')")
-	f.BaselineAudit = fs.Bool("baseline-audit", false, "Audit a baseline file for dead entries and removed rules, then exit")
 	f.Depth = fs.String("depth", "", "Analysis depth preset: fast (skip JVM oracle), balanced (default), thorough. Overrides krit.yml analysis.depth; individual --no-* flags still take precedence.")
 	f.NoDaemon = fs.Bool("no-daemon", false, "Force in-process execution; do not contact the krit daemon even if a socket is reachable.")
 	f.DaemonSocket = fs.String("daemon-socket", "", "Override the krit daemon socket path (default <repoRoot>/.krit/daemon.sock, or a short per-user temp path when that exceeds the unix socket length limit).")

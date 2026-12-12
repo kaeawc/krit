@@ -8,9 +8,10 @@ import org.junit.runner.RunWith
 import com.google.android.material.R as MaterialR
 
 // An instrumented test that uses an Android library's R
-// (com.google.android.material.R). FIR compiles it against that AAR's R class;
-// on an unbuilt checkout, with no R jars, krit synthesizes the class from the
-// AAR's R.txt, so this file stays FIR-checked (#2131).
+// (com.google.android.material.R). On AGP 9 that class comes from the AAR's
+// transformed api jar, not from the module's R jar, so it stays FIR-checked
+// when the fir-coverage workflow deletes every R jar (#2131). krit's R.txt
+// stubs (for AGP's jars/classes.jar layout) are not exercised here.
 @RunWith(AndroidJUnit4::class)
 class MaterialStringsInstrumentedTest {
     @Test

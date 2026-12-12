@@ -30,23 +30,27 @@ type scanFlags struct {
 	ruleSelectionFlags
 	baselineFlags
 	modelFlags
+	experimentFlags
+	auditFlags
+	changeScopeFlags
+	configFlags
+	sdkFlags
+	listRulesFlags
+	delegationFlags
 
-	IncludeGenerated         *bool
-	Jobs                     *int
-	Quiet                    *bool
-	Verbose                  *bool
-	Maturity                 *string
-	DetektConfig             *string
-	NoDetektConfig           *bool
-	EditorConfig             *bool
-	Version                  *bool
-	NoMatrixCache            *bool
-	ClearMatrixCache         *bool
-	Config                   *string
-	List                     *bool
-	ListRulesCWE             *string
-	ValidateConfig           *bool
-	GenerateSchema           *bool
+	// General and one-shot verb flags that belong to no feature group.
+	IncludeGenerated *bool
+	Jobs             *int
+	Quiet            *bool
+	Verbose          *bool
+	Version          *bool
+	GenerateSchema   *bool
+	Completions      *string
+	Init             *bool
+	Doctor           *bool
+	Depth            *string
+
+	// State filled after parsing, not flags.
 	modelClasspath           []string
 	projectOutputs           map[string][]string
 	modelSourceDirs          []string
@@ -54,45 +58,9 @@ type scanFlags struct {
 	modelJvmTarget           string
 	// modelKotlin is the effective Kotlin compiler settings of the Gradle model
 	// (zero when there is no model: the embedded compiler defaults apply).
-	modelKotlin              gradlemodel.KotlinSettings
-	firPreflightPassed       bool
-	firDegraded              *output.FirDegraded
-	MinSdk                   *int
-	TargetSdk                *int
-	Completions              *string
-	Init                     *bool
-	Doctor                   *bool
-	Diff                     *string
-	NoPRMode                 *bool
-	Delta                    *string
-	PRFiles                  *string
-	Experiment               *string
-	ExperimentOff            *string
-	ListExperiments          *bool
-	ExperimentCandidates     *string
-	ExperimentIntent         *string
-	ExperimentMatrix         *string
-	ExperimentRuns           *int
-	ExperimentTargets        *string
-	PromoteExperiment        *string
-	DeprecateExperiment      *string
-	NewExperiment            *string
-	NewExperimentDescription *string
-	NewExperimentIntent      *string
-	NewExperimentTargetRules *string
-	NewExperimentWireFile    *string
-	SampleRule               *string
-	SampleCount              *int
-	SampleContext            *int
-	RuleAudit                *bool
-	RuleAuditMin             *int
-	RuleAuditDetails         *int
-	RuleAuditSamples         *int
-	RuleAuditContext         *int
-	RuleAuditCluster         *string
-	Depth                    *string
-	NoDaemon                 *bool
-	DaemonSocket             *string
+	modelKotlin        gradlemodel.KotlinSettings
+	firPreflightPassed bool
+	firDegraded        *output.FirDegraded
 }
 
 // registerScanFlags declares every scan-verb flag against fs and returns a
@@ -113,58 +81,23 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.ruleSelectionFlags.register(fs)
 	f.baselineFlags.register(fs)
 	f.modelFlags.register(fs)
+	f.experimentFlags.register(fs)
+	f.auditFlags.register(fs)
+	f.changeScopeFlags.register(fs)
+	f.configFlags.register(fs)
+	f.sdkFlags.register(fs)
+	f.listRulesFlags.register(fs)
+	f.delegationFlags.register(fs)
 	f.IncludeGenerated = fs.Bool("include-generated", false, "Include files under */generated/* directories (default: skipped, not user-maintained code)")
 	f.Jobs = fs.Int("j", sysres.CPUs(), "Number of parallel jobs (default GOMAXPROCS, which follows a Linux cgroup CPU quota)")
 	f.Quiet = fs.Bool("q", false, "Only print findings")
 	f.Verbose = fs.Bool("v", false, "Verbose output")
-	f.Maturity = fs.String("maturity", "", "With --list-rules: filter to rules whose Maturity matches (stable, experimental, or deprecated)")
-	f.DetektConfig = fs.String("detekt-config", "", "Import this detekt.yml under krit.yml (default: auto-discover config/detekt/detekt.yml, detekt.yml, .detekt.yml)")
-	f.NoDetektConfig = fs.Bool("no-detekt-config", false, "Do not import a detekt config, even when one is auto-discoverable")
-	f.EditorConfig = fs.Bool("enable-editorconfig", false, "Read .editorconfig for max_line_length, indent_size, etc. Runs in-process")
 	f.Version = fs.Bool("version", false, "Print version")
-	f.NoMatrixCache = fs.Bool("no-matrix-cache", false, "Disable the experiment-matrix baseline cache (no read, no write)")
-	f.ClearMatrixCache = fs.Bool("clear-matrix-cache", false, "Delete the experiment-matrix baseline cache and exit")
-	f.Config = fs.String("config", "", "Path to YAML config file (default: auto-detect krit.yml or .krit.yml)")
-	f.List = fs.Bool("list-rules", false, "List all rules (add -v to show fixable)")
-	f.ListRulesCWE = fs.String("cwe", "", "Filter --list-rules by taxonomy ID (CWE/OWASP/SEI-CERT/MITRE; case-insensitive)")
-	f.ValidateConfig = fs.Bool("validate-config", false, "Validate config file and exit")
 	f.GenerateSchema = fs.Bool("generate-schema", false, "Print JSON Schema for krit.yml to stdout")
-	f.MinSdk = fs.Int("min-sdk", 0, "Android minSdk of files whose own build.gradle(.kts) or AndroidManifest.xml (in their directory or above) declares none, e.g. a Bazel android_binary's manifest_values; 0 = unknown. Runs in-process")
-	f.TargetSdk = fs.Int("target-sdk", 0, "Android targetSdk of files whose own build file or manifest declares none, as --min-sdk; 0 = unknown. Runs in-process")
 	f.Completions = fs.String("completions", "", "Print shell completions (bash, zsh, fish)")
 	f.Init = fs.Bool("init", false, "Generate a starter krit.yml config file")
 	f.Doctor = fs.Bool("doctor", false, "Check environment: Java, config, tools")
-	f.Diff = fs.String("diff", "", "Only report findings in files changed since git ref (e.g., HEAD~1, main, origin/main)")
-	f.NoPRMode = fs.Bool("no-pr-mode", false, "With --diff or --delta, run FIR and the type oracle over the whole repository instead of compiling only the modules of the changed files (PR mode)")
-	f.Delta = fs.String("delta", "", "Only fail/report findings newly introduced since git ref (e.g., main, origin/main)")
-	f.PRFiles = fs.String("pr-files", "", "Internal (--delta's base-ref scan): run PR mode over the absolute paths listed one per line in FILE")
-	f.Experiment = fs.String("experiment", "", "Comma-separated experiment feature flags to enable. Runs in-process")
-	f.ExperimentOff = fs.String("experiment-off", "", "Comma-separated experiment feature flags to disable. Runs in-process")
-	f.ListExperiments = fs.Bool("list-experiments", false, "List available experiment feature flags")
-	f.ExperimentCandidates = fs.String("experiment-candidates", "", "Comma-separated experiment flags used as matrix candidates")
-	f.ExperimentIntent = fs.String("experiment-intent", "", "Filter experiment candidates by intent (e.g. performance, fp-reduction, correctness)")
-	f.ExperimentMatrix = fs.String("experiment-matrix", "", "Run an experiment matrix: baseline,singles,pairs,cumulative or explicit cases separated by ';' and '+'")
-	f.ExperimentRuns = fs.Int("experiment-runs", 3, "Number of runs per experiment-matrix case; findings are intersected across runs for run-to-run stability filtering (pass 1 to disable)")
-	f.ExperimentTargets = fs.String("experiment-targets", "", "Comma-separated repo targets to run matrix cases against separately")
-	f.PromoteExperiment = fs.String("promote-experiment", "", "Promote NAME in internal/experiment/experiment.go to Status: \"promoted\" (rewrite + go build; revert on failure)")
-	f.DeprecateExperiment = fs.String("deprecate-experiment", "", "Mark NAME in internal/experiment/experiment.go as Status: \"deprecated\" (rewrite + go build; revert on failure)")
-	f.NewExperiment = fs.String("new-experiment", "", "Scaffold a new experiment: kebab-case name to register in the catalog")
-	f.NewExperimentDescription = fs.String("new-experiment-description", "", "Scaffold: human-readable description for the new experiment")
-	f.NewExperimentIntent = fs.String("new-experiment-intent", "fp-reduction", "Scaffold: experiment intent (fp-reduction or performance)")
-	f.NewExperimentTargetRules = fs.String("new-experiment-target-rules", "", "Scaffold: comma-separated target rule names the new experiment gates")
-	f.NewExperimentWireFile = fs.String("new-experiment-wire-file", "", "Scaffold: rule file (relative to repo root) where the experiment guard will be wired")
-	f.SampleRule = fs.String("sample-rule", "", "Sample findings for a rule (suppresses normal output)")
-	f.SampleCount = fs.Int("sample-count", 10, "Number of finding samples to print for --sample-rule")
-	f.SampleContext = fs.Int("sample-context", 3, "Source context lines shown above/below each --sample-rule sample")
-	f.RuleAudit = fs.Bool("rule-audit", false, "Print a prioritized per-rule audit of findings (count, existing experiment, sample) and exit")
-	f.RuleAuditMin = fs.Int("rule-audit-min-findings", 1, "Minimum findings for a rule to appear in --rule-audit")
-	f.RuleAuditDetails = fs.Int("rule-audit-details", 5, "Number of top unexperimented rules to print samples for in --rule-audit")
-	f.RuleAuditSamples = fs.Int("rule-audit-samples", 2, "Samples per rule printed in the --rule-audit details section")
-	f.RuleAuditContext = fs.Int("rule-audit-context", 2, "Source context lines above/below each --rule-audit sample")
-	f.RuleAuditCluster = fs.String("rule-audit-cluster", "", "Filter --rule-audit to rules whose cluster label contains this substring (e.g. 'res/', 'manifest', 'kt')")
 	f.Depth = fs.String("depth", "", "Analysis depth preset: fast (skip JVM oracle), balanced (default), thorough. Overrides krit.yml analysis.depth; individual --no-* flags still take precedence.")
-	f.NoDaemon = fs.Bool("no-daemon", false, "Force in-process execution; do not contact the krit daemon even if a socket is reachable.")
-	f.DaemonSocket = fs.String("daemon-socket", "", "Override the krit daemon socket path (default <repoRoot>/.krit/daemon.sock, or a short per-user temp path when that exceeds the unix socket length limit).")
 	return f
 }
 

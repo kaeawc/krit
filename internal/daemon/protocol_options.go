@@ -140,3 +140,45 @@ type OracleOptions struct {
 	// facts afresh for this request. NoCache implies it.
 	NoCacheOracle bool `json:"no_cache_oracle,omitempty"`
 }
+
+// RuleSelectionOptions are the flags of an analyze-project request that
+// choose which rules run.
+type RuleSelectionOptions struct {
+	// AllRules opts into experimental rules in addition to the
+	// default core set.
+	AllRules bool `json:"all_rules,omitempty"`
+	// Experimental enables experimental flags whose default-off behavior
+	// the daemon would otherwise suppress.
+	Experimental bool `json:"experimental,omitempty"`
+	// Strict enables the strict preset: rules whose effective Noisiness
+	// is NoisinessNoisy are excluded unless explicitly named in
+	// EnableRules.
+	Strict bool `json:"strict,omitempty"`
+	// EnableRules / DisableRules are comma-separated rule-id lists.
+	EnableRules  string `json:"enable_rules,omitempty"`
+	DisableRules string `json:"disable_rules,omitempty"`
+}
+
+// BaselineOptions are the baseline flags of an analyze-project request.
+type BaselineOptions struct {
+	// BaselinePath, when non-empty, points at a baseline file used
+	// to suppress known findings.
+	BaselinePath string `json:"baseline,omitempty"`
+	// CreateBaseline, when true, signals the daemon to compute
+	// baseline IDs from the final findings and return them via
+	// AnalyzeProjectStats.BaselineIDs. The CLI writes the XML
+	// baseline file locally so the daemon never touches user
+	// files. The findings JSON is still produced (and ignored by
+	// the CLI) to keep the streaming envelope unchanged.
+	CreateBaseline bool `json:"create_baseline,omitempty"`
+}
+
+// ModelOptions are the build-model flags of an analyze-project request.
+type ModelOptions struct {
+	// GradleModel mirrors --gradle-model: read the exported Gradle model
+	// from this directory.
+	GradleModel string `json:"gradle_model,omitempty"`
+	// NoGradleModel mirrors --no-gradle-model: skip automatic Gradle model
+	// discovery.
+	NoGradleModel bool `json:"no_gradle_model,omitempty"`
+}

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -915,15 +914,6 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 	if *f.SampleRule != "" {
 		format = "json"
 	}
-	// CreateBaseline mirrors applyBaselinesAndDiff: when set, the
-	// in-process flow short-circuits before baseline filtering, so
-	// the daemon must too. The daemon's analyze_project drops
-	// BaselinePath internally when CreateBaseline is true, but
-	// leaving it empty here keeps the wire intent explicit.
-	baselinePath := *f.Baseline
-	if *f.CreateBaseline != "" {
-		baselinePath = ""
-	}
 	// --rule-audit / --baseline-audit / --delta / --fix / --fix-binary
 	// / --remove-dead-code need the post-pipeline FindingColumns
 	// shipped back so the CLI can run the audit / delta filter / fix
@@ -956,24 +946,18 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 		Cwd:                       callerCwd(),
 		Format:                    wireFormat,
 		Verbose:                   *f.Verbose,
-		BaselinePath:              baselinePath,
 		DiffRef:                   *f.Diff,
 		IncludeGenerated:          *f.IncludeGenerated,
-		AllRules:                  *f.AllRules,
-		Experimental:              *f.Experimental,
-		Strict:                    *f.Strict,
-		EnableRules:               *f.EnableRules,
-		DisableRules:              daemonDisableRules(f),
+		RuleSelectionOptions:      f.ruleSelectionFlags.daemonOptions(),
+		BaselineOptions:           f.baselineFlags.daemonOptions(),
+		ModelOptions:              f.modelFlags.daemonOptions(),
 		CacheOptions:              f.cacheFlags.daemonOptions(),
 		ProfileOptions:            f.profileFlags.daemonOptions(),
 		FixOptions:                f.fixFlags.daemonOptions(),
 		ReportOptions:             f.outputFlags.daemonOptions(paths),
 		FIROptions:                f.firFlags.daemonOptions(),
 		OracleOptions:             f.oracleFlags.daemonOptions(),
-		CreateBaseline:            *f.CreateBaseline != "",
 		IncludeColumns:            includeColumns,
-		GradleModel:               *f.GradleModel,
-		NoGradleModel:             *f.NoGradleModel,
 		FirPreflightPassed:        f.firPreflightPassed,
 		OracleClasspath:           effectiveOracleClasspath(f.modelClasspath, loadScanConfig(f)),
 		OracleSourceDirs:          f.modelSourceDirs,
@@ -992,21 +976,6 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 func firReportFlagsSet(f *scanFlags) bool {
 	return (f.MinFirCoverage != nil && *f.MinFirCoverage > 0) ||
 		(f.KeepUnverified != nil && *f.KeepUnverified)
-}
-
-// daemonDisableRules is the --disable-rules list a delegated scan sends. With
-// --disable-related the CLI adds the related rules itself, so the daemon
-// disables the same rules as an in-process scan without knowing the flag.
-func daemonDisableRules(f *scanFlags) string {
-	if !*f.DisableRelated {
-		return *f.DisableRules
-	}
-	names := make([]string, 0, 8)
-	for name := range scanDisabledRuleSet(f) {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return strings.Join(names, ",")
 }
 
 // callerCwd returns the working directory the daemon must resolve this

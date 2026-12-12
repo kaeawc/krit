@@ -9,7 +9,10 @@ import (
 
 // flagGroups returns the feature flag groups (#2198) embedded in f.
 func flagGroups(f *scanFlags) []any {
-	return []any{f.cacheFlags, f.profileFlags, f.fixFlags, f.outputFlags, f.firFlags, f.oracleFlags}
+	return []any{
+		f.cacheFlags, f.profileFlags, f.fixFlags, f.outputFlags, f.firFlags, f.oracleFlags,
+		f.ruleSelectionFlags, f.baselineFlags, f.modelFlags,
+	}
 }
 
 // TestFlagGroupFieldsRegistered fails when a flag field added to a feature
@@ -44,6 +47,10 @@ func TestFlagGroupsReachDaemonArgs(t *testing.T) {
 		"--no-fir-daemon", "--custom-rule-jars", "a.jar, b.jar",
 		"--input-types", "types.json", "--oracle-backend", "fir",
 		"--no-type-oracle", "--no-cache-oracle",
+		"--all-rules", "--experimental", "--strict",
+		"--enable-rules", "A", "--disable-rules", "B",
+		"--baseline", "baseline.xml",
+		"--gradle-model", "model", "--no-gradle-model",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -51,12 +58,13 @@ func TestFlagGroupsReachDaemonArgs(t *testing.T) {
 	for _, group := range []any{
 		args.CacheOptions, args.ProfileOptions, args.FixOptions,
 		args.ReportOptions, args.FIROptions, args.OracleOptions,
+		args.RuleSelectionOptions, args.BaselineOptions, args.ModelOptions,
 	} {
 		v := reflect.ValueOf(group)
 		for i := range v.NumField() {
 			name := v.Type().Field(i).Name
-			if name == "NoFir" {
-				continue // checked below: --fir and --no-fir exclude each other
+			if name == "NoFir" || name == "CreateBaseline" {
+				continue // checked below: --fir and --no-fir, and --baseline and --create-baseline, exclude each other
 			}
 			if v.Field(i).IsZero() {
 				t.Errorf("%s.%s is not sent to the daemon", v.Type().Name(), name)
@@ -81,12 +89,15 @@ func TestFlagGroupsReachDaemonArgs(t *testing.T) {
 
 	fs = flag.NewFlagSet("test", flag.ContinueOnError)
 	f = registerScanFlags(fs)
-	if err := fs.Parse([]string{"--no-fir"}); err != nil {
+	if err := fs.Parse([]string{"--no-fir", "--baseline", "b.xml", "--create-baseline", "new.xml"}); err != nil {
 		t.Fatal(err)
 	}
 	args = buildDaemonAnalyzeArgs(f, []string{"/tmp"})
 	if !args.NoFir || args.Fir {
 		t.Errorf("--no-fir sent as Fir=%v NoFir=%v; want Fir=false NoFir=true", args.Fir, args.NoFir)
+	}
+	if !args.CreateBaseline || args.BaselinePath != "" {
+		t.Errorf("--create-baseline sent as CreateBaseline=%v BaselinePath=%q; want true and no baseline path", args.CreateBaseline, args.BaselinePath)
 	}
 	if args.BasePath != "/tmp" {
 		t.Errorf("BasePath = %q; want the first scan path", args.BasePath)

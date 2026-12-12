@@ -183,5 +183,5 @@ func emitDaemonFilteredColumns(f *scanFlags, paths []string, columns *scanner.Fi
 // callers with --custom-rule-jars on the in-process path).
 func activeRulesForDaemonEmit(f *scanFlags) []*api.Rule {
 	enabledSet := clishared.ParseRuleNameSetCSV(*f.EnableRules)
-	return rules.ActiveRulesV2(scanDisabledRuleSet(f), enabledSet, *f.AllRules, *f.Experimental, *f.Strict)
+	return rules.ActiveRulesV2(f.disabledRuleSet(), enabledSet, *f.AllRules, *f.Experimental, *f.Strict)
 }

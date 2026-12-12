@@ -221,27 +221,11 @@ type AnalyzeProjectArgs struct {
 	// Format is the output format. Empty defaults to "json".
 	Format  string `json:"format,omitempty"`
 	Verbose bool   `json:"verbose,omitempty"`
-	// BaselinePath, when non-empty, points at a baseline file used
-	// to suppress known findings.
-	BaselinePath string `json:"baseline,omitempty"`
 	// DiffRef, when non-empty, restricts findings to files changed
 	// since the given git ref.
 	DiffRef string `json:"diff,omitempty"`
 	// IncludeGenerated retains files under */generated/* during parse.
 	IncludeGenerated bool `json:"include_generated,omitempty"`
-	// AllRules opts into experimental rules in addition to the
-	// default core set.
-	AllRules bool `json:"all_rules,omitempty"`
-	// Experimental enables experimental flags whose default-off behavior
-	// the daemon would otherwise suppress.
-	Experimental bool `json:"experimental,omitempty"`
-	// Strict enables the strict preset: rules whose effective Noisiness
-	// is NoisinessNoisy are excluded unless explicitly named in
-	// EnableRules.
-	Strict bool `json:"strict,omitempty"`
-	// EnableRules / DisableRules are comma-separated rule-id lists.
-	EnableRules  string `json:"enable_rules,omitempty"`
-	DisableRules string `json:"disable_rules,omitempty"`
 	// RequireWarm, when true, makes the verb fail fast (with a typed
 	// error) instead of paying cold-warm cost. Clients that want a
 	// hard SLA set this — useful for IDE workflows that can show a
@@ -273,15 +257,14 @@ type AnalyzeProjectArgs struct {
 	ReportOptions
 	FIROptions
 	OracleOptions
-	GradleModel   string `json:"gradle_model,omitempty"`
-	NoGradleModel bool   `json:"no_gradle_model,omitempty"`
-	// CreateBaseline, when true, signals the daemon to compute
-	// baseline IDs from the final findings and return them via
-	// AnalyzeProjectStats.BaselineIDs. The CLI writes the XML
-	// baseline file locally so the daemon never touches user
-	// files. The findings JSON is still produced (and ignored by
-	// the CLI) to keep the streaming envelope unchanged.
-	CreateBaseline bool `json:"create_baseline,omitempty"`
+	// RuleSelectionOptions carries the rule-selection flags (--all-rules,
+	// --experimental, --strict, --enable-rules, --disable-rules),
+	// BaselineOptions the baseline flags (--baseline, --create-baseline) and
+	// ModelOptions the build-model flags (--gradle-model,
+	// --no-gradle-model), all embedded like CacheOptions.
+	RuleSelectionOptions
+	BaselineOptions
+	ModelOptions
 	// IncludeColumns, when true, asks the daemon to serialize the
 	// post-pipeline scanner.FindingColumns into the response under
 	// the optional "columns" segment. Used by CLI flows that need to

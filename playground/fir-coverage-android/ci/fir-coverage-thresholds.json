@@ -4,7 +4,7 @@
     "gradle-model-cli": {"minAuthoritative": 21, "minCoverage": 1.0},
     "gradle-kritCheckAll": {"minAuthoritative": 21, "minCoverage": 1.0},
     "gradle-kritCheck": {"minAuthoritative": 20, "minCoverage": 1.0},
-    "bazel-krit_aspect": {"minAuthoritative": 6, "minCoverage": 0.8571, "maxCheckerErrors": 2}
+    "bazel-krit_aspect": {"minAuthoritative": 11, "minCoverage": 1.0, "maxCheckerErrors": 2}
   },
   "checks": {
     "gradle-configuration-cache": {"required": true},

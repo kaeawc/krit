@@ -12,6 +12,8 @@ func flagGroups(f *scanFlags) []any {
 	return []any{
 		f.cacheFlags, f.profileFlags, f.fixFlags, f.outputFlags, f.firFlags, f.oracleFlags,
 		f.ruleSelectionFlags, f.baselineFlags, f.modelFlags,
+		f.experimentFlags, f.auditFlags, f.changeScopeFlags, f.configFlags,
+		f.sdkFlags, f.listRulesFlags, f.delegationFlags,
 	}
 }
 
@@ -101,5 +103,45 @@ func TestFlagGroupsReachDaemonArgs(t *testing.T) {
 	}
 	if args.BasePath != "/tmp" {
 		t.Errorf("BasePath = %q; want the first scan path", args.BasePath)
+	}
+}
+
+// TestScanFlagsBelongToGroups fails when a new scan flag is registered
+// directly on scanFlags instead of in a feature group (#2198). Only the
+// general and one-shot verb flags below stay ungrouped.
+func TestScanFlagsBelongToGroups(t *testing.T) {
+	ungrouped := map[string]bool{
+		"include-generated": true, "j": true, "q": true, "v": true,
+		"version": true, "generate-schema": true, "completions": true,
+		"init": true, "doctor": true, "depth": true,
+	}
+	grouped := map[string]bool{}
+	var f scanFlags
+	for _, register := range []func(*flag.FlagSet){
+		f.cacheFlags.register, f.profileFlags.register, f.fixFlags.register,
+		f.outputFlags.register, f.firFlags.register, f.oracleFlags.register,
+		f.ruleSelectionFlags.register, f.baselineFlags.register, f.modelFlags.register,
+		f.experimentFlags.register, f.auditFlags.register, f.changeScopeFlags.register,
+		f.configFlags.register, f.sdkFlags.register, f.listRulesFlags.register,
+		f.delegationFlags.register,
+	} {
+		fs := flag.NewFlagSet("group", flag.ContinueOnError)
+		register(fs)
+		fs.VisitAll(func(fl *flag.Flag) { grouped[fl.Name] = true })
+	}
+	all := flag.NewFlagSet("test", flag.ContinueOnError)
+	registerScanFlags(all)
+	all.VisitAll(func(fl *flag.Flag) {
+		if !grouped[fl.Name] && !ungrouped[fl.Name] {
+			t.Errorf("--%s is registered outside a feature flag group", fl.Name)
+		}
+	})
+	for name := range ungrouped {
+		if grouped[name] {
+			t.Errorf("--%s is in a feature group; drop it from the ungrouped list", name)
+		}
+		if all.Lookup(name) == nil {
+			t.Errorf("--%s is no longer registered; drop it from the ungrouped list", name)
+		}
 	}
 }

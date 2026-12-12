@@ -42,9 +42,10 @@ rules:
 ---
 
 Lint loads the checks bundled in an AndroidX AAR only when that AAR is on the module's classpath. Krit's ports of
-them run only when the project declares the library (or one that brings it, such as Material for appcompat, or
+the checks that need a declared dependency run only when the project declares the library (or one that brings it, such as Material for appcompat, or
 appcompat or Material for fragment); a library declared through buildSrc constants or a convention plugin, or that
-arrives only transitively, is not seen, so those checks stay silent there.
+arrives only transitively, is not seen, so those checks stay silent there. Checks gated on an import instead (the
+Compose checks below) run wherever the import appears, however the library arrives.
 
 The ports of the Compose material, animation, foundation and ConstraintLayout checks and of the activity, lifecycle,
 annotation, startup, webkit and UiAutomator checks are described in [AndroidX Lint ports](../../androidx-lint-ports.md).

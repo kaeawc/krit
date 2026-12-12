@@ -48,5 +48,7 @@ Gradle module (recorded with `scripts/lint-parity-record.sh`, AGP 9.4.1); `TestA
   and the argument an `Intent` (a constructor call, a variable declared or initialized as one, or an `Intent` builder
   call on one); the `PendingIntent` overload and same-named methods of other classes are not reported.
 
-Lint checks the merged manifest; krit checks each manifest file, so components declared only in a variant or library
-manifest are not seen, and the watch face dependency is read from build scripts and version catalogs.
+Lint checks the merged manifest; krit checks each manifest file it finds (variant manifests included) on its own, so
+a finding that needs entries from two manifests combined, such as watch face metadata in one and a component in
+another, or a component declared only in a library manifest, is not seen. The watch face dependency is read from
+build scripts and version catalogs.

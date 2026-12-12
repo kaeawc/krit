@@ -90,7 +90,8 @@ rules:
 The `slack-lint` rule set ports checks from [slack-lints](https://github.com/slackhq/slack-lints) 0.11.1. Each rule
 uses its Lint issue ID, message and severity, so `@SuppressLint("MoshiUsageEnumCasing")`, `tools:ignore` and
 `lint.xml` entries for the Lint ID apply to the krit rule. The rules are experimental and off by default; turn them
-on by ID (`--enable-rules MoshiUsageEnumCasing`) or with `--experimental`.
+on by ID (`--enable-rules MoshiUsageEnumCasing`) or with `--experimental`. `DoNotMockAnything` is the exception: it is
+not experimental, so `--experimental` leaves it off; enable it by ID.
 
 The `MoshiUsage*` rules port `MoshiUsageDetector`. As in Lint, one pass over the project serves all of them, and
 they need Kotlin or Java sources that import Moshi (`com.squareup.moshi`) or moshix (`dev.zacsweers.moshix`).

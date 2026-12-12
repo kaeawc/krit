@@ -16,6 +16,14 @@ func TestAnalyzeProjectArgsOptionGroupsStayTopLevel(t *testing.T) {
 			ShowPerf: true, PerfRules: true, ProfileDispatch: true,
 			CPUProfilePath: "/c", MemProfilePath: "/m",
 		},
+		FixOptions: FixOptions{DryRun: true, FixLevel: "semantic"},
+		ReportOptions: ReportOptions{
+			MinConfidence: 0.5, WarningsAsErrors: true, BasePath: "/b", AbsolutePaths: true,
+		},
+		FIROptions: FIROptions{Fir: true, NoFir: true, NoFirDaemon: true, CustomRuleJars: []string{"a.jar"}},
+		OracleOptions: OracleOptions{
+			InputTypesPath: "/t", OracleBackend: "fir", NoTypeOracle: true, NoCacheOracle: true,
+		},
 	}
 	data, err := json.Marshal(args)
 	if err != nil {
@@ -28,22 +36,29 @@ func TestAnalyzeProjectArgsOptionGroupsStayTopLevel(t *testing.T) {
 	for _, key := range []string{
 		"no_cache", "no_parse_cache", "show_perf", "perf_rules",
 		"profile_dispatch", "cpu_profile_path", "mem_profile_path",
+		"dry_run", "fix_level", "min_confidence", "warnings_as_errors",
+		"base_path", "absolute_paths", "fir", "no_fir", "no_fir_daemon",
+		"custom_rule_jars", "input_types_path", "oracle_backend",
+		"no_type_oracle", "no_cache_oracle",
 	} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("key %q missing from %s", key, data)
 		}
 	}
-	for _, nested := range []string{"CacheOptions", "ProfileOptions"} {
+	for _, nested := range []string{
+		"CacheOptions", "ProfileOptions", "FixOptions", "ReportOptions", "FIROptions", "OracleOptions",
+	} {
 		if _, ok := got[nested]; ok {
 			t.Errorf("option group %s marshalled as a nested object: %s", nested, data)
 		}
 	}
 
 	var back AnalyzeProjectArgs
-	if err := json.Unmarshal([]byte(`{"no_cache":true,"no_parse_cache":true,"show_perf":true,"cpu_profile_path":"/c"}`), &back); err != nil {
+	if err := json.Unmarshal([]byte(`{"no_cache":true,"no_parse_cache":true,"show_perf":true,"cpu_profile_path":"/c","dry_run":true,"base_path":"/b","no_fir":true,"no_type_oracle":true}`), &back); err != nil {
 		t.Fatal(err)
 	}
-	if !back.NoCache || !back.NoParseCache || !back.ShowPerf || back.CPUProfilePath != "/c" {
+	if !back.NoCache || !back.NoParseCache || !back.ShowPerf || back.CPUProfilePath != "/c" ||
+		!back.DryRun || back.BasePath != "/b" || !back.NoFir || !back.NoTypeOracle {
 		t.Errorf("flat wire fields not decoded into the option groups: %+v", back)
 	}
 }

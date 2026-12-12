@@ -915,18 +915,6 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 	if *f.SampleRule != "" {
 		format = "json"
 	}
-	// Resolve --input-types to an absolute path before forwarding:
-	// the daemon process has its own CWD (the project root) and a
-	// caller-relative path would resolve elsewhere. filepath.Abs
-	// only fails when CWD is unreadable; in that case forward the
-	// raw value so the daemon can return a clean "open" error rather
-	// than silently swallowing the flag.
-	inputTypesPath := *f.InputTypes
-	if inputTypesPath != "" {
-		if abs, err := filepath.Abs(inputTypesPath); err == nil {
-			inputTypesPath = abs
-		}
-	}
 	// CreateBaseline mirrors applyBaselinesAndDiff: when set, the
 	// in-process flow short-circuits before baseline filtering, so
 	// the daemon must too. The daemon's analyze_project drops
@@ -970,29 +958,20 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 		Verbose:                   *f.Verbose,
 		BaselinePath:              baselinePath,
 		DiffRef:                   *f.Diff,
-		MinConfidence:             *f.MinConfidence,
-		WarningsAsErrors:          *f.WarningsAsErrors,
 		IncludeGenerated:          *f.IncludeGenerated,
 		AllRules:                  *f.AllRules,
 		Experimental:              *f.Experimental,
 		Strict:                    *f.Strict,
 		EnableRules:               *f.EnableRules,
 		DisableRules:              daemonDisableRules(f),
-		CustomRuleJars:            parseCustomRuleJars(*f.CustomRuleJars),
-		InputTypesPath:            inputTypesPath,
 		CacheOptions:              f.cacheFlags.daemonOptions(),
 		ProfileOptions:            f.profileFlags.daemonOptions(),
-		BasePath:                  resolveBasePath(*f.BasePath, paths),
-		AbsolutePaths:             *f.AbsolutePaths,
+		FixOptions:                f.fixFlags.daemonOptions(),
+		ReportOptions:             f.outputFlags.daemonOptions(paths),
+		FIROptions:                f.firFlags.daemonOptions(),
+		OracleOptions:             f.oracleFlags.daemonOptions(),
 		CreateBaseline:            *f.CreateBaseline != "",
-		DryRun:                    *f.DryRun,
-		FixLevel:                  *f.FixLevel,
 		IncludeColumns:            includeColumns,
-		OracleBackend:             *f.OracleBackend,
-		Fir:                       *f.Fir && !*f.NoFir,
-		NoFir:                     *f.NoFir || !*f.Fir,
-		NoTypeOracle:              *f.NoTypeOracle,
-		NoCacheOracle:             *f.NoCacheOracle,
 		GradleModel:               *f.GradleModel,
 		NoGradleModel:             *f.NoGradleModel,
 		FirPreflightPassed:        f.firPreflightPassed,
@@ -1001,7 +980,6 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 		OracleGeneratedSourceDirs: f.modelGeneratedSourceDirs,
 		OracleJvmTarget:           f.modelJvmTarget,
 		OracleKotlin:              f.modelKotlin,
-		NoFirDaemon:               *f.NoFirDaemon,
 		ClientBinaryHash:          daemonclient.CurrentBinaryHash(),
 	}
 }

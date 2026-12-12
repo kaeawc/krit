@@ -70,3 +70,73 @@ type ProfileOptions struct {
 	// run's peak.
 	MemProfilePath string `json:"mem_profile_path,omitempty"`
 }
+
+// FixOptions are the fix flags of an analyze-project request.
+type FixOptions struct {
+	// DryRun, when true, runs the pipeline's fixup phase in
+	// count-only mode and reports the fixable-file list and
+	// strip/fixable counts via AnalyzeProjectStats.DryRun*. No
+	// files are touched. Pairs with FixLevel to cap which fix
+	// levels are counted.
+	DryRun bool `json:"dry_run,omitempty"`
+	// FixLevel caps the fix levels considered by the dry-run
+	// count: "cosmetic", "idiomatic", or "semantic". Empty means
+	// no cap (matches FixupPhase MaxFixLevel == 0).
+	FixLevel string `json:"fix_level,omitempty"`
+}
+
+// ReportOptions are the flags of an analyze-project request that shape
+// which findings are reported and how their paths are spelled.
+type ReportOptions struct {
+	// MinConfidence drops findings below the threshold from output.
+	MinConfidence float64 `json:"min_confidence,omitempty"`
+	// WarningsAsErrors promotes warning-severity findings to errors
+	// before format dispatch.
+	WarningsAsErrors bool `json:"warnings_as_errors,omitempty"`
+	// BasePath mirrors --base-path: empty means the daemon falls
+	// back to the first scan path (matching CLI semantics). The
+	// value participates in baseline ID generation when
+	// CreateBaseline is set.
+	BasePath string `json:"base_path,omitempty"`
+	// AbsolutePaths mirrors --absolute-paths: report finding paths as absolute.
+	AbsolutePaths bool `json:"absolute_paths,omitempty"`
+}
+
+// FIROptions are the FIR checker pass flags of an analyze-project request.
+type FIROptions struct {
+	// Fir mirrors --fir (after --no-fir): run the FIR checker pass and
+	// apply its authoritative verdict, like an in-process scan does.
+	Fir bool `json:"fir,omitempty"`
+	// NoFir explicitly opts a daemon scan out of the default FIR pass.
+	NoFir bool `json:"no_fir,omitempty"`
+	// NoFirDaemon mirrors --no-fir-daemon: run the FIR checkers one-shot
+	// instead of through the persistent krit-fir daemon.
+	NoFirDaemon bool `json:"no_fir_daemon,omitempty"`
+	// CustomRuleJars are Kotlin custom-rule plugin jars loaded by the
+	// resident krit-fir daemon.
+	CustomRuleJars []string `json:"custom_rule_jars,omitempty"`
+}
+
+// OracleOptions are the type-oracle flags of an analyze-project request.
+type OracleOptions struct {
+	// InputTypesPath mirrors --input-types: an absolute path to a
+	// prebuilt oracle JSON dump. When non-empty, the daemon bypasses
+	// its resident OracleDaemon for this call and loads the dump
+	// directly. The path is read by the daemon process, so callers
+	// must hand the daemon a path it can open (the CLI resolves to
+	// absolute before forwarding).
+	InputTypesPath string `json:"input_types_path,omitempty"`
+	// OracleBackend mirrors --oracle-backend. Only "fir" (or empty)
+	// is accepted; any other value, including the removed "kaa",
+	// triggers a typed error response so a stale selection is
+	// reported rather than silently ignored.
+	OracleBackend string `json:"oracle_backend,omitempty"`
+	// NoTypeOracle mirrors --no-type-oracle: the request runs without any
+	// JVM type oracle (no krit-fir oracle daemon is started or
+	// consulted) even though the resident daemon may hold one warm for other
+	// requests. Findings caches are keyed apart from oracle-backed runs.
+	NoTypeOracle bool `json:"no_type_oracle,omitempty"`
+	// NoCacheOracle mirrors --no-cache-oracle: the oracle computes its
+	// facts afresh for this request. NoCache implies it.
+	NoCacheOracle bool `json:"no_cache_oracle,omitempty"`
+}

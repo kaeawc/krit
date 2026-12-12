@@ -24,53 +24,35 @@ type scanFlags struct {
 	// field to its group, not to this struct.
 	cacheFlags
 	profileFlags
+	fixFlags
+	outputFlags
+	firFlags
+	oracleFlags
 
-	Format *string
-	Report *string
-	// Reports are the --report FORMAT=PATH files, all written from one run.
-	Reports []reportTarget
-	// skipPrimary is set when only --report FORMAT=PATH files were asked
-	// for: stdout (or -o) then gets no report.
-	skipPrimary           bool
-	IncludeGenerated      *bool
-	Output                *string
-	Jobs                  *int
-	Quiet                 *bool
-	Verbose               *bool
-	Fix                   *bool
-	FixSuffix             *string
-	FixLevel              *string
-	FixFindingID          *string
-	DryRun                *bool
-	AllRules              *bool
-	Experimental          *bool
-	Maturity              *string
-	Strict                *bool
-	Baseline              *string
-	CreateBaseline        *string
-	DetektConfig          *string
-	NoDetektConfig        *bool
-	BasePath              *string
-	AbsolutePaths         *bool
-	EditorConfig          *bool
-	Version               *bool
-	NoMatrixCache         *bool
-	ClearMatrixCache      *bool
-	Config                *string
-	List                  *bool
-	ListRulesCWE          *string
-	NoTypeInfer           *bool
-	ValidateConfig        *bool
-	GenerateSchema        *bool
-	InputTypes            *string
-	OutputTypes           *string
-	DumpOracleDiagnostics *bool
-	NoTypeOracle          *bool
-	OracleBackend         *string
-	NoCacheOracle         *bool
-	GradleModel           *string
-	NoGradleModel         *bool
-	ModuleGraphModel      *string
+	IncludeGenerated *bool
+	Jobs             *int
+	Quiet            *bool
+	Verbose          *bool
+	AllRules         *bool
+	Experimental     *bool
+	Maturity         *string
+	Strict           *bool
+	Baseline         *string
+	CreateBaseline   *string
+	DetektConfig     *string
+	NoDetektConfig   *bool
+	EditorConfig     *bool
+	Version          *bool
+	NoMatrixCache    *bool
+	ClearMatrixCache *bool
+	Config           *string
+	List             *bool
+	ListRulesCWE     *string
+	ValidateConfig   *bool
+	GenerateSchema   *bool
+	GradleModel      *string
+	NoGradleModel    *bool
+	ModuleGraphModel *string
 	// BaseModuleGraphModel is --base-module-graph-model: the base revision's
 	// module graph model for --delta's base-ref scan.
 	BaseModuleGraphModel *string
@@ -88,25 +70,11 @@ type scanFlags struct {
 	modelKotlin              gradlemodel.KotlinSettings
 	firPreflightPassed       bool
 	firDegraded              *output.FirDegraded
-	FailOnDegraded           *bool
-	MinFirCoverage           *float64
-	KeepUnverified           *bool
 	MinSdk                   *int
 	TargetSdk                *int
-	CustomRuleJars           *string
-	Daemon                   *bool
-	NoOracleFilter           *bool
-	OracleFilterFingerprint  *bool
-	Fir                      *bool
-	NoFir                    *bool
-	NoFirDaemon              *bool
-	FixBinary                *bool
-	WarningsAsErrors         *bool
-	MinConfidence            *float64
 	Completions              *string
 	Init                     *bool
 	Doctor                   *bool
-	RemoveDeadCode           *bool
 	Diff                     *string
 	NoPRMode                 *bool
 	Delta                    *string
@@ -116,7 +84,6 @@ type scanFlags struct {
 	EnableRules              *string
 	MaxCost                  *string
 	OnlyScope                *string
-	Reproducible             *bool
 	ExcludeScope             *string
 	Experiment               *string
 	ExperimentOff            *string
@@ -159,21 +126,14 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f := &scanFlags{}
 	f.cacheFlags.register(fs)
 	f.profileFlags.register(fs)
-	f.Format = fs.String("f", "json", "Output format: json, plain, sarif, checkstyle (default json; plain when stdout is a terminal and no -o file is set)")
-	fs.StringVar(f.Format, "format", "json", "Alias for -f")
-	f.Report = new(string)
-	fs.Var(&reportFlag{format: f.Report, targets: &f.Reports}, "report", "Report format: json, plain, sarif, checkstyle (alias for -f, takes precedence); or FORMAT=PATH, repeatable, to write each report file from the same analysis run (stdout then gets no report unless -f, --format or -o is given)")
-	f.Reproducible = fs.Bool("reproducible", false, "Omit run-dependent JSON fields (durationMs is 0; no cache statistics or perf timings) so the same inputs give byte-identical output")
+	f.fixFlags.register(fs)
+	f.outputFlags.register(fs)
+	f.firFlags.register(fs)
+	f.oracleFlags.register(fs)
 	f.IncludeGenerated = fs.Bool("include-generated", false, "Include files under */generated/* directories (default: skipped, not user-maintained code)")
-	f.Output = fs.String("o", "", "Write output to file")
 	f.Jobs = fs.Int("j", sysres.CPUs(), "Number of parallel jobs (default GOMAXPROCS, which follows a Linux cgroup CPU quota)")
 	f.Quiet = fs.Bool("q", false, "Only print findings")
 	f.Verbose = fs.Bool("v", false, "Verbose output")
-	f.Fix = fs.Bool("fix", false, "Apply auto-fixes to files")
-	f.FixSuffix = fs.String("fix-suffix", "", "Write fixed files with this suffix instead of editing in place (e.g., '.new')")
-	f.FixLevel = fs.String("fix-level", "idiomatic", "Maximum fix level: cosmetic, idiomatic, semantic")
-	f.FixFindingID = fs.String("finding-id", "", "With --fix: restrict fix application to a single finding id (<rule>:<file>:<line>:<col>)")
-	f.DryRun = fs.Bool("dry-run", false, "Show what --fix would change without modifying files")
 	f.AllRules = fs.Bool("all-rules", false, "Enable all rules including opt-in")
 	f.Experimental = fs.Bool("experimental", false, "Enable rules whose Maturity is experimental (does not enable deprecated rules)")
 	fs.BoolVar(f.Experimental, "enable-experimental", false, "Alias for --experimental")
@@ -183,8 +143,6 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.DetektConfig = fs.String("detekt-config", "", "Import this detekt.yml under krit.yml (default: auto-discover config/detekt/detekt.yml, detekt.yml, .detekt.yml)")
 	f.NoDetektConfig = fs.Bool("no-detekt-config", false, "Do not import a detekt config, even when one is auto-discoverable")
 	f.CreateBaseline = fs.String("create-baseline", "", "Create a baseline file from current findings")
-	f.AbsolutePaths = fs.Bool("absolute-paths", false, "Report finding file paths as absolute (default: relative to --base-path, using forward slashes)")
-	f.BasePath = fs.String("base-path", "", "Base path that reported file paths and baseline IDs are relative to (default: first scan path)")
 	f.EditorConfig = fs.Bool("enable-editorconfig", false, "Read .editorconfig for max_line_length, indent_size, etc. Runs in-process")
 	f.Version = fs.Bool("version", false, "Print version")
 	f.NoMatrixCache = fs.Bool("no-matrix-cache", false, "Disable the experiment-matrix baseline cache (no read, no write)")
@@ -192,15 +150,8 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.Config = fs.String("config", "", "Path to YAML config file (default: auto-detect krit.yml or .krit.yml)")
 	f.List = fs.Bool("list-rules", false, "List all rules (add -v to show fixable)")
 	f.ListRulesCWE = fs.String("cwe", "", "Filter --list-rules by taxonomy ID (CWE/OWASP/SEI-CERT/MITRE; case-insensitive)")
-	f.NoTypeInfer = fs.Bool("no-type-inference", false, "Deprecated alias of --no-type-oracle: turns off only the type oracle; source-level type inference still runs (#1973)")
 	f.ValidateConfig = fs.Bool("validate-config", false, "Validate config file and exit")
 	f.GenerateSchema = fs.Bool("generate-schema", false, "Print JSON Schema for krit.yml to stdout")
-	f.InputTypes = fs.String("input-types", "", "Load pre-built type oracle JSON (skip JVM invocation)")
-	f.OutputTypes = fs.String("output-types", "", "Run the krit-fir type oracle and write oracle JSON to this path, then exit")
-	f.DumpOracleDiagnostics = fs.Bool("dump-oracle-diagnostics", false, "Print retained Kotlin compiler diagnostics as JSON, then exit")
-	f.NoTypeOracle = fs.Bool("no-type-oracle", false, "Skip the JVM type oracle entirely (faster, less precise); source-level type inference still runs")
-	f.OracleBackend = fs.String("oracle-backend", "", "Type oracle backend; only 'fir' (krit-fir) is supported. Overrides the oracle.backend value in krit.yml.")
-	f.NoCacheOracle = fs.Bool("no-cache-oracle", false, "Disable the on-disk incremental oracle cache (forces a full JVM run)")
 	f.GradleModel = fs.String("gradle-model", "", "Read exported Gradle model from DIR (overrides --no-gradle-model)")
 	f.NoGradleModel = fs.Bool("no-gradle-model", false, "Disable automatic Gradle model discovery")
 	f.ModuleGraphModel = fs.String("module-graph-model", "", "Read the module graph of module-aware rules from FILE, a krit model of Bazel targets with their source files, deps and exports (krit_project_report writes it), instead of discovering modules from build files. Runs in-process")
@@ -208,25 +159,11 @@ func registerScanFlags(fs *flag.FlagSet) *scanFlags {
 	f.GeneratedSrcjars = &clishared.MultiString{}
 	fs.Var(f.GeneratedSrcjars, "generated-srcjar", "Generated-source jar (.srcjar, e.g. KSP, kapt, Wire, SQLDelight or view-binding output) compiled as FIR and type-oracle context, never reported on; repeatable")
 	f.GradleProjectOutputs = fs.String("gradle-project-outputs", "", "Read built outputs of Gradle project dependencies from FILE (JSON, written by the Gradle plugin); those projects resolve from their outputs instead of being compiled from source")
-	f.CustomRuleJars = fs.String("custom-rule-jars", "", "Comma-separated Kotlin custom-rule jars to load through the krit-fir daemon (experimental)")
-	f.Daemon = fs.Bool("daemon", false, "Use long-lived krit-fir oracle daemon instead of one-shot invocation")
-	f.NoOracleFilter = fs.Bool("no-oracle-filter", false, "Disable the rule-classification oracle filter (feeds every file to the type oracle, matching the pre-filter baseline; used to validate findings-equivalence). Runs in-process")
-	f.OracleFilterFingerprint = fs.Bool("oracle-filter-fingerprint", false, "Compute the oracle filter input-set fingerprint for the given paths and print JSON to stdout; exits without running rules. Used by the CI drift gate.")
-	f.Fir = fs.Bool("fir", true, "Enable FIR checker pass (krit-fir JVM subprocess; default on)")
-	f.NoFir = fs.Bool("no-fir", false, "Disable the default-on FIR checker pass")
-	f.FailOnDegraded = fs.Bool("fail-on-degraded", false, "Exit 2 when the FIR pass is unavailable or fails instead of falling back to Go rules with a warning")
-	f.KeepUnverified = fs.Bool("keep-unverified", false, "With --fir, report the Go findings of FIR-required rules (fir.requireAuthoritativeRules) in files FIR could not compile instead of withholding them, marked unverified (JSON \"verification\", SARIF properties.unverified) with their confidence halved")
-	f.MinFirCoverage = fs.Float64("min-fir-coverage", 0, "Exit 2, like --fail-on-degraded, when FIR analyzed less than this share (0-1) of the files it checked, e.g. 0.8; a scan whose FIR pass did not run fails too")
 	f.MinSdk = fs.Int("min-sdk", 0, "Android minSdk of files whose own build.gradle(.kts) or AndroidManifest.xml (in their directory or above) declares none, e.g. a Bazel android_binary's manifest_values; 0 = unknown. Runs in-process")
 	f.TargetSdk = fs.Int("target-sdk", 0, "Android targetSdk of files whose own build file or manifest declares none, as --min-sdk; 0 = unknown. Runs in-process")
-	f.NoFirDaemon = fs.Bool("no-fir-daemon", false, "Run the FIR checker and type-oracle cache misses one-shot; with --no-daemon, no krit-fir daemon outlives the scan (useful for hermetic CI runners)")
-	f.FixBinary = fs.Bool("fix-binary", false, "Apply binary file fixes (image conversion, optimization, file operations)")
-	f.WarningsAsErrors = fs.Bool("warnings-as-errors", false, "Treat warnings as errors (exit code 1)")
-	f.MinConfidence = fs.Float64("min-confidence", 0, "Minimum confidence (0.0-1.0) for findings to be reported; 0 keeps all. Rules that don't set confidence are treated as 0 and dropped when this flag is > 0.")
 	f.Completions = fs.String("completions", "", "Print shell completions (bash, zsh, fish)")
 	f.Init = fs.Bool("init", false, "Generate a starter krit.yml config file")
 	f.Doctor = fs.Bool("doctor", false, "Check environment: Java, config, tools")
-	f.RemoveDeadCode = fs.Bool("remove-dead-code", false, "Bulk-remove directly fixable dead code findings; pair with --dry-run to preview")
 	f.Diff = fs.String("diff", "", "Only report findings in files changed since git ref (e.g., HEAD~1, main, origin/main)")
 	f.NoPRMode = fs.Bool("no-pr-mode", false, "With --diff or --delta, run FIR and the type oracle over the whole repository instead of compiling only the modules of the changed files (PR mode)")
 	f.Delta = fs.String("delta", "", "Only fail/report findings newly introduced since git ref (e.g., main, origin/main)")

@@ -227,11 +227,6 @@ type AnalyzeProjectArgs struct {
 	// DiffRef, when non-empty, restricts findings to files changed
 	// since the given git ref.
 	DiffRef string `json:"diff,omitempty"`
-	// MinConfidence drops findings below the threshold from output.
-	MinConfidence float64 `json:"min_confidence,omitempty"`
-	// WarningsAsErrors promotes warning-severity findings to errors
-	// before format dispatch.
-	WarningsAsErrors bool `json:"warnings_as_errors,omitempty"`
 	// IncludeGenerated retains files under */generated/* during parse.
 	IncludeGenerated bool `json:"include_generated,omitempty"`
 	// AllRules opts into experimental rules in addition to the
@@ -247,16 +242,6 @@ type AnalyzeProjectArgs struct {
 	// EnableRules / DisableRules are comma-separated rule-id lists.
 	EnableRules  string `json:"enable_rules,omitempty"`
 	DisableRules string `json:"disable_rules,omitempty"`
-	// CustomRuleJars are Kotlin custom-rule plugin jars loaded by the
-	// resident krit-fir daemon.
-	CustomRuleJars []string `json:"custom_rule_jars,omitempty"`
-	// InputTypesPath mirrors --input-types: an absolute path to a
-	// prebuilt oracle JSON dump. When non-empty, the daemon bypasses
-	// its resident OracleDaemon for this call and loads the dump
-	// directly. The path is read by the daemon process, so callers
-	// must hand the daemon a path it can open (the CLI resolves to
-	// absolute before forwarding).
-	InputTypesPath string `json:"input_types_path,omitempty"`
 	// RequireWarm, when true, makes the verb fail fast (with a typed
 	// error) instead of paying cold-warm cost. Clients that want a
 	// hard SLA set this — useful for IDE workflows that can show a
@@ -277,13 +262,19 @@ type AnalyzeProjectArgs struct {
 	// --perf-rules, --profile-dispatch, --cpuprofile, --memprofile),
 	// embedded like CacheOptions.
 	ProfileOptions
-	// BasePath mirrors --base-path: empty means the daemon falls
-	// back to the first scan path (matching CLI semantics). The
-	// value participates in baseline ID generation when
-	// CreateBaseline is set.
-	BasePath string `json:"base_path,omitempty"`
-	// AbsolutePaths mirrors --absolute-paths: report finding paths as absolute.
-	AbsolutePaths bool `json:"absolute_paths,omitempty"`
+	// FixOptions carries the dry-run fix flags (--dry-run, --fix-level),
+	// ReportOptions the report-shaping flags (--min-confidence,
+	// --warnings-as-errors, --base-path, --absolute-paths), FIROptions the
+	// FIR pass flags (--fir, --no-fir, --no-fir-daemon, --custom-rule-jars)
+	// and OracleOptions the type-oracle flags (--input-types,
+	// --oracle-backend, --no-type-oracle, --no-cache-oracle), all embedded
+	// like CacheOptions.
+	FixOptions
+	ReportOptions
+	FIROptions
+	OracleOptions
+	GradleModel   string `json:"gradle_model,omitempty"`
+	NoGradleModel bool   `json:"no_gradle_model,omitempty"`
 	// CreateBaseline, when true, signals the daemon to compute
 	// baseline IDs from the final findings and return them via
 	// AnalyzeProjectStats.BaselineIDs. The CLI writes the XML
@@ -291,16 +282,6 @@ type AnalyzeProjectArgs struct {
 	// files. The findings JSON is still produced (and ignored by
 	// the CLI) to keep the streaming envelope unchanged.
 	CreateBaseline bool `json:"create_baseline,omitempty"`
-	// DryRun, when true, runs the pipeline's fixup phase in
-	// count-only mode and reports the fixable-file list and
-	// strip/fixable counts via AnalyzeProjectStats.DryRun*. No
-	// files are touched. Pairs with FixLevel to cap which fix
-	// levels are counted.
-	DryRun bool `json:"dry_run,omitempty"`
-	// FixLevel caps the fix levels considered by the dry-run
-	// count: "cosmetic", "idiomatic", or "semantic". Empty means
-	// no cap (matches FixupPhase MaxFixLevel == 0).
-	FixLevel string `json:"fix_level,omitempty"`
 	// IncludeColumns, when true, asks the daemon to serialize the
 	// post-pipeline scanner.FindingColumns into the response under
 	// the optional "columns" segment. Used by CLI flows that need to
@@ -311,26 +292,6 @@ type AnalyzeProjectArgs struct {
 	// existing {findings,stats[,dispatch_profile]} shape so common
 	// scans stay byte-identical.
 	IncludeColumns bool `json:"include_columns,omitempty"`
-	// OracleBackend mirrors --oracle-backend. Only "fir" (or empty)
-	// is accepted; any other value, including the removed "kaa",
-	// triggers a typed error response so a stale selection is
-	// reported rather than silently ignored.
-	OracleBackend string `json:"oracle_backend,omitempty"`
-	// Fir mirrors --fir (after --no-fir): run the FIR checker pass and
-	// apply its authoritative verdict, like an in-process scan does.
-	Fir bool `json:"fir,omitempty"`
-	// NoFir explicitly opts a daemon scan out of the default FIR pass.
-	NoFir bool `json:"no_fir,omitempty"`
-	// NoTypeOracle mirrors --no-type-oracle: the request runs without any
-	// JVM type oracle (no krit-fir oracle daemon is started or
-	// consulted) even though the resident daemon may hold one warm for other
-	// requests. Findings caches are keyed apart from oracle-backed runs.
-	NoTypeOracle bool `json:"no_type_oracle,omitempty"`
-	// NoCacheOracle mirrors --no-cache-oracle: the oracle computes its
-	// facts afresh for this request. NoCache implies it.
-	NoCacheOracle bool   `json:"no_cache_oracle,omitempty"`
-	GradleModel   string `json:"gradle_model,omitempty"`
-	NoGradleModel bool   `json:"no_gradle_model,omitempty"`
 	// FirPreflightPassed means the CLI checked the FIR requirements and
 	// supplied the resolved OracleClasspath for this request.
 	FirPreflightPassed bool `json:"fir_preflight_passed,omitempty"`
@@ -344,9 +305,6 @@ type AnalyzeProjectArgs struct {
 	// OracleKotlin is the caller-resolved effective Kotlin compiler settings of
 	// the Gradle model; part of the daemon's analysis and cache identity.
 	OracleKotlin gradlemodel.KotlinSettings `json:"oracle_kotlin,omitzero"`
-	// NoFirDaemon mirrors --no-fir-daemon: run the FIR checkers one-shot
-	// instead of through the persistent krit-fir daemon.
-	NoFirDaemon bool `json:"no_fir_daemon,omitempty"`
 	// StreamVerbose asks the daemon to send Verbose output as stream
 	// frames while the scan runs. Text it cannot stream still arrives in
 	// AnalyzeProjectResult.VerboseOutput, and a daemon that predates the

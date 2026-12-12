@@ -3,23 +3,31 @@ package rules_test
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
 
-// axlParityRoots are the testdata directories of the AndroidX Lint ports checked by TestAndroidxLintParity.
-var axlParityRoots = []string{
-	"androidx_compose_foundation",
-	"androidx_annotation_experimental",
-	"androidx_activity_compose",
-	"androidx_compose_animation",
-	"androidx_compose_material",
-	"androidx_lifecycle",
-	"androidx_lifecycle_runtime",
-	"androidx_constraintlayout",
-	"androidx_startup",
-	"androidx_uiautomator",
-	"androidx_webkit",
+// axlParityMarker marks a testdata directory whose cases TestAndroidxLintParity checks, so adding a parity root
+// needs no edit here (#2195).
+const axlParityMarker = "axl-parity.txt"
+
+// axlParityRoots returns the testdata directories that hold axlParityMarker, sorted.
+func axlParityRoots(t *testing.T) []string {
+	t.Helper()
+	markers, err := filepath.Glob(filepath.Join("testdata", "*", axlParityMarker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(markers) == 0 {
+		t.Fatalf("no testdata/*/%s markers found", axlParityMarker)
+	}
+	roots := make([]string, 0, len(markers))
+	for _, m := range markers {
+		roots = append(roots, filepath.Base(filepath.Dir(m)))
+	}
+	sort.Strings(roots)
+	return roots
 }
 
 // TestAndroidxLintParity checks the AndroidX Lint ports against the real detectors.
@@ -36,7 +44,7 @@ var axlParityRoots = []string{
 // report exactly Lint's findings with those adjustments. dependencies.txt, when present, lists the `group:name`
 // artifacts the project declares, for checks that, like Lint, run only when the artifact shipping them is one.
 func TestAndroidxLintParity(t *testing.T) {
-	for _, root := range axlParityRoots {
+	for _, root := range axlParityRoots(t) {
 		dir := filepath.Join("testdata", root)
 		cases, err := os.ReadDir(dir)
 		if err != nil {

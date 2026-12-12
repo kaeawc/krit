@@ -11,10 +11,15 @@ import (
 	"github.com/kaeawc/krit/internal/rules/api"
 )
 
-// Generate writes docs/rules/<category>/index.md, one page per rule, and
-// categories.md under outDir (the docs "rules" directory).
+// Generate writes docs/rules/<category>/index.md, one page per rule,
+// categories.md, and the rule-note group pages under notes/ in outDir (the docs
+// "rules" directory).
 func Generate(rs []*api.Rule, src Sources, outDir string) error {
 	if err := checkSlugs(rs); err != nil {
+		return err
+	}
+	ruleNotes, err := loadNotes(rs, src.Notes)
+	if err != nil {
 		return err
 	}
 	detekt := loadDetektInfo(src)
@@ -29,16 +34,32 @@ func Generate(rs []*api.Rule, src Sources, outDir string) error {
 			return err
 		}
 		for _, r := range byCat[cat] {
-			page := newRuleView(r, src, detekt, fixtures).render()
+			page := newRuleView(r, src, detekt, fixtures, ruleNotes).render()
 			if err := writeFile(filepath.Join(dir, api.DocsSlug(r.ID)+".md"), page); err != nil {
 				return err
 			}
 		}
 	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+	if err := writeNoteGroups(rs, ruleNotes, filepath.Join(outDir, notesOut)); err != nil {
 		return err
 	}
 	return writeFile(filepath.Join(outDir, "categories.md"), renderCategories(byCat))
+}
+
+func writeNoteGroups(rs []*api.Rule, n notes, dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	byID := make(map[string]*api.Rule, len(rs))
+	for _, r := range rs {
+		byID[r.ID] = r
+	}
+	for _, g := range n.groups {
+		if err := writeFile(filepath.Join(dir, g.Slug+".md"), renderGroup(g, byID)); err != nil {
+			return err
+		}
+	}
+	return writeFile(filepath.Join(dir, "index.md"), renderNotesIndex(n))
 }
 
 func writeFile(p, content string) error {
@@ -67,6 +88,9 @@ func checkSlugs(rs []*api.Rule) error {
 		}
 		if api.DocsSlug(r.ID) == "index" {
 			return fmt.Errorf("rule %s collides with the category index page", r.ID)
+		}
+		if api.DocsSlug(r.Category) == notesOut {
+			return fmt.Errorf("category %s collides with the generated rules/%s/ pages", r.Category, notesOut)
 		}
 		seen[key] = r.ID
 	}

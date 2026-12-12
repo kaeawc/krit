@@ -117,6 +117,13 @@ instead.
 7. Create `tests/fixtures/negative/<category>/YourRule.kt` (code that does not trigger).
 8. Optionally add auto-fix: populate `f.Fix` in the rule and set the v2
    registry `Fix` safety level.
+9. Document semantics, divergences from Lint and known limits in
+   `docs/rule-notes/<RuleID>.md`, or in the group note under
+   `docs/rule-notes/_groups/` that its port batch shares (see
+   [`docs/rule-notes/README.md`](docs/rule-notes/README.md)). `krit-docgen`
+   puts them on the rule's page; don't add rule prose to `docs/rules.md` or
+   `docs/androidx-lint-ports.md`. An AndroidX Lint parity root under
+   `internal/rules/testdata/` needs an `axl-parity.txt` marker, not a test edit.
 
 Fixes must declare a safety level: `FixCosmetic`, `FixIdiomatic`, or `FixSemantic`.
 Auto-fixes must produce ktfmt-compatible output.

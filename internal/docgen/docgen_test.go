@@ -24,6 +24,7 @@ func realSources(t *testing.T) Sources {
 		Fixtures:       os.DirFS(filepath.Join(repoRoot, "tests", "fixtures")),
 		DetektDefaults: config.DetektDefaults(),
 		Migration:      string(migration),
+		Notes:          os.DirFS(filepath.Join(repoRoot, "docs", "rule-notes")),
 	}
 }
 
@@ -117,7 +118,13 @@ func TestGeneratedLinksResolve(t *testing.T) {
 			return err
 		}
 		for _, m := range link.FindAllStringSubmatch(read(t, p), -1) {
-			if _, statErr := os.Stat(filepath.Join(filepath.Dir(p), m[1])); statErr != nil {
+			target := filepath.Join(filepath.Dir(p), m[1])
+			// out stands in for docs/rules; a link out of it (a rule note's link to a
+			// hand-written page) resolves against the checked-in docs directory.
+			if rel, relErr := filepath.Rel(filepath.Dir(out), target); relErr == nil && !strings.HasPrefix(rel, "rules"+string(filepath.Separator)) {
+				target = filepath.Join(repoRoot, "docs", rel)
+			}
+			if _, statErr := os.Stat(target); statErr != nil {
 				t.Errorf("%s: broken link %s", p, m[1])
 			}
 		}

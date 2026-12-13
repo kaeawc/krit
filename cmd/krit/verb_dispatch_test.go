@@ -36,6 +36,7 @@ func TestClassifyVerb(t *testing.T) {
 		{"editorconfig-drift", verbEditorConfigDrift},
 		{"gen", verbGen},
 		{"graph", verbGraph},
+		{"play-sdk-index", verbPlaySdkIndex},
 		{"", verbNone},
 		{"scan", verbNone},
 		{"--help", verbNone},

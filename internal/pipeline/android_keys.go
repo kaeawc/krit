@@ -393,7 +393,13 @@ func (in AndroidInput) writeManifestFingerprints(h hash.Hash, resDirFPs *resDirF
 	for _, path := range in.Project.ManifestPaths {
 		h.Write([]byte("manifest-module\x00" + in.manifestModuleFP(path, resDirFPs) + "\x00"))
 	}
+	// The res/xml files the manifest key covers for the res/xml rules (manifestKeyScope), res* folders such as
+	// res-custom included, which neither the module fingerprint nor Project.ResDirs lists: a bundle hit returns
+	// before the manifest phase checks that key.
 	reads := buildFileReadersOf(in.ActiveRules)
+	if reads.manifestResXML {
+		writeManifestResXMLHashes(h, in.Project.ManifestPaths)
+	}
 	if !reads.moduleGraph && !reads.gradleInfo {
 		return true
 	}

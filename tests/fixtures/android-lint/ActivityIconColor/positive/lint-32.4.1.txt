@@ -1,0 +1,4 @@
+src/main/java/com/example/ongoing/JavaWorkout.java:10:34: ActivityIconColor: The animated icon for an ongoing activity should be white with a transparent background
+src/main/java/com/example/ongoing/Workout.kt:15:33: ActivityIconColor: The animated icon for an ongoing activity should be white with a transparent background
+src/main/res/drawable/ic_ongoing_stroke.xml:8:30: ActivityIconColor: The static icon for an ongoing activity should be white with a transparent background
+src/main/res/drawable/ic_ongoing_vector.xml:7:28: ActivityIconColor: The static icon for an ongoing activity should be white with a transparent background

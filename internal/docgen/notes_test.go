@@ -144,6 +144,8 @@ func TestRebaseLinksReferenceDefinitionsAndLongFences(t *testing.T) {
 		"```",
 		"````",
 		"[after](../rules.md)",
+		"[angle](<../rules.md#y>) and [titled](<../rules.md> \"T\")",
+		"[^n]: Explanation here, see [rules](../rules.md).",
 	}, "\n")
 	got := relink(rebaseLinks(body, notesSrc, func(p string) string { return p }), "rules/style")
 	want := strings.Join([]string{
@@ -156,6 +158,8 @@ func TestRebaseLinksReferenceDefinitionsAndLongFences(t *testing.T) {
 		"```",
 		"````",
 		"[after](../../rules.md)",
+		"[angle](<../../rules.md#y>) and [titled](<../../rules.md> \"T\")",
+		"[^n]: Explanation here, see [rules](../../rules.md).",
 	}, "\n")
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)

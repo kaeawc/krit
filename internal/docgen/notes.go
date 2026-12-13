@@ -173,8 +173,10 @@ func parseGroup(p, text string, known map[string]bool, target func(string) strin
 	return g, nil
 }
 
-// mdLink matches an inline link or image target: ](target) or ](target "title").
-var mdLink = regexp.MustCompile(`\]\(([^)\s]+)((?:\s+"[^"]*")?)\)`)
+// mdLink matches an inline link or image target: ](target), ](<target>) or
+// ](target "title"). Group 1 is an angle-bracketed target without its delimiters,
+// group 2 a bare target and group 3 the optional title.
+var mdLink = regexp.MustCompile(`\]\((?:<([^<>\n]*)>|([^)\s]+))((?:\s+"[^"]*")?)\)`)
 
 // rebaseLinks rewrites relative link targets written from dir (relative to the docs
 // directory) to be relative to the docs directory itself, behind docsRootMark, which
@@ -196,11 +198,15 @@ func rebaseLinks(body, dir string, target func(string) string) string {
 	inline := func(s string) string {
 		return mdLink.ReplaceAllStringFunc(s, func(link string) string {
 			m := mdLink.FindStringSubmatch(link)
-			t, ok := rebase(m[1])
+			dest, open, closing := m[2], "", ""
+			if strings.HasPrefix(link, "](<") {
+				dest, open, closing = m[1], "<", ">"
+			}
+			t, ok := rebase(dest)
 			if !ok {
 				return link
 			}
-			return "](" + t + m[2] + ")"
+			return "](" + open + t + closing + m[3] + ")"
 		})
 	}
 	var out strings.Builder
@@ -219,8 +225,10 @@ func rebaseLinks(body, dir string, target func(string) string) string {
 	return out.String()
 }
 
-// refDef matches a reference-style link definition, `[label]: target`; group 1 is the target.
-var refDef = regexp.MustCompile(`^ {0,3}\[[^\]]+\]:[ \t]*<?([^\s>]+)`)
+// refDef matches a reference-style link definition, `[label]: target`; group 1 is the
+// target. Footnote definitions (`[^n]: text`) are excluded, so their text goes through
+// the inline-link path instead.
+var refDef = regexp.MustCompile(`^ {0,3}\[[^\]^][^\]]*\]:[ \t]*<?([^\s>]+)`)
 
 // fenceTracker tracks fenced code blocks line by line. A block closes only on a fence of
 // the same character at least as long as its opener, as CommonMark requires.

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<actions supportedLocales="en, en-US, zh-Hant-TW">
+    <action intentName="actions.intent.OPEN_APP_FEATURE">
+        <parameter name="feature">
+            <entity-set-reference urlFilter="https://example.com/{feature}" />
+        </parameter>
+        <fulfillment urlTemplate="https://example.com/{feature}{?url}">
+            <parameter-mapping intentParameter="feature" urlParameter="feature" required="true" />
+        </fulfillment>
+        <fulfillment urlTemplate="https://example.com/{+url}" />
+    </action>
+    <action intentName="actions.intent.GET_ORDER">
+        <action-display labelTemplate="@string/order" />
+        <parameter name="order">
+            <entity-set-reference urlFilter="https://example.com/orders/{id}" />
+        </parameter>
+    </action>
+    <!-- Unrecognized elements are ignored, as the Play console ignores them. -->
+    <entity-set entitySetId="orders" />
+</actions>

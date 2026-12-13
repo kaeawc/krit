@@ -8005,6 +8005,39 @@
             }
           }
         },
+        "MissingMediaBrowserServiceIntentFilter": {
+          "description": "Missing MediaBrowserService intent-filter [precision: project-structure-aware] [noisiness: normal] [capabilities: manifest]\nCaveat: Each main AndroidManifest.xml is checked on its own: a MediaBrowserService intent-filter declared in another source set's manifest or in a dependency's manifest is not seen, as in Lint's per-module analysis.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable MissingMediaBrowserServiceIntentFilter (default: false).",
+              "type": "boolean",
+              "default": false
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "MissingOnPlayFromSearch": {
           "description": "Missing `onPlayFromSearch` [precision: project-structure-aware] [noisiness: normal] [capabilities: parsed-files, resources]\nCaveat: The car application \u003cmeta-data\u003e is read from the manifest of the res directory's source set and the module's main manifest, not from the merged manifest; the descriptor it names must be in the same res directory.\nCaveat: The MediaSession.Callback or MediaSessionCompat.Callback superclass is resolved from imports, wildcard imports, qualified names and classes declared in the project sources. A superclass from a library, or one only type information could prove, is a known false negative.\nCaveat: onPlayFromSearch parameters are matched by their written types (String and Bundle, simple or qualified); a type alias for either is not followed.",
           "type": "object",

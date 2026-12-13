@@ -36,3 +36,11 @@ func (r *TranslucentOrientationRule) Meta() api.RuleDescriptor {
 			"Themes set at runtime with setTheme() in an activity are not followed.",
 		}}
 }
+
+func (r *MissingMediaBrowserServiceIntentFilterRule) Meta() api.RuleDescriptor {
+	return api.RuleDescriptor{ID: "MissingMediaBrowserServiceIntentFilter", RuleSet: "android-lint", DefaultActive: false,
+		OptInReason: api.OptInReasonAndroidOnly,
+		KnownLimitations: []string{
+			"Each main AndroidManifest.xml is checked on its own: a MediaBrowserService intent-filter declared in another source set's manifest or in a dependency's manifest is not seen, as in Lint's per-module analysis.",
+		}}
+}

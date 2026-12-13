@@ -34,6 +34,11 @@ func mediaManifest(appBody string) string {
 `
 }
 
+// aPrefixed binds the prefix "a" to the Android namespace in place of "android".
+func aPrefixed(manifest string) string {
+	return strings.ReplaceAll(strings.Replace(manifest, "xmlns:android=", "xmlns:a=", 1), "android:", "a:")
+}
+
 // runMissingMediaBrowser writes files under a module directory and runs the rule on its src/main manifest,
 // returning "line:col" positions.
 func runMissingMediaBrowser(t *testing.T, files map[string]string) string {
@@ -128,6 +133,19 @@ func TestMissingMediaBrowserServiceIntentFilter(t *testing.T) {
 			"src/androidTest/res/xml/automotive_app_desc.xml": mediaDescriptor,
 			"src/test/res/xml/automotive_app_desc.xml":        mediaDescriptor,
 		}, ""},
+		{"manifest binding another prefix to the android namespace", map[string]string{
+			"src/main/AndroidManifest.xml":             aPrefixed(mediaManifest(mediaMetaData)),
+			"src/main/res/xml/automotive_app_desc.xml": mediaDescriptor,
+		}, "3:5"},
+		{"browser service under another android prefix", map[string]string{
+			"src/main/AndroidManifest.xml":             aPrefixed(mediaManifest(mediaMetaData + `<service android:name=".S">` + mediaFilter + `</service>`)),
+			"src/main/res/xml/automotive_app_desc.xml": mediaDescriptor,
+		}, ""},
+		{"unbound android prefix under another android prefix", map[string]string{
+			"src/main/AndroidManifest.xml": strings.Replace(strings.Replace(mediaManifest(mediaMetaData+`<service android:name=".S">`+mediaFilter+`</service>`),
+				"xmlns:android=", "xmlns:a=", 1), `<meta-data android:name="com.google.android.gms.car.application" android:resource=`, `<meta-data a:name="com.google.android.gms.car.application" a:resource=`, 1),
+			"src/main/res/xml/automotive_app_desc.xml": mediaDescriptor,
+		}, "3:5"},
 		{"descriptor missing", map[string]string{
 			"src/main/AndroidManifest.xml": mediaManifest(mediaMetaData),
 		}, ""},

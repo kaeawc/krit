@@ -173,6 +173,21 @@ func registerManifestPermissionRules() {
 
 func init() { registerManifestPermissionRules() }
 
+// registerScheduleExactAlarmRule registers ScheduleExactAlarm in the manifest-source scope: Lint joins exact-alarm
+// calls in Kotlin and Java with the app's merged manifest.
+func registerScheduleExactAlarmRule() {
+	r := &ScheduleExactAlarmRule{AndroidRule: lintAndroidRule("ScheduleExactAlarm",
+		"Scheduling Exact Alarms Without Required Permission", ALCCorrectness, ALSError, 6)}
+	api.Register(&api.Rule{
+		ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+		Needs: api.NeedsManifest | api.NeedsParsedFiles, AndroidDeps: uint32(AndroidDepManifest),
+		Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
+		Confidence: r.Confidence(), Implementation: r, Check: r.check,
+	})
+}
+
+func init() { registerScheduleExactAlarmRule() }
+
 func registerManifestApplicationRules() {
 	backup := &DataExtractionRulesRule{AndroidRule: lintAndroidRule("DataExtractionRules",
 		"Missing data extraction rules", ALCSecurity, ALSWarning, 3)}
@@ -286,6 +301,14 @@ func registerNetworkSecurityChecks() {
 }
 
 func init() { registerNetworkSecurityChecks() }
+
+func registerAndroidAutoManifestChecks() {
+	search := &MissingIntentFilterForMediaSearchRule{AndroidRule: lintAndroidRule("MissingIntentFilterForMediaSearch",
+		"Missing MEDIA_PLAY_FROM_SEARCH intent-filter", ALCCorrectness, ALSError, 6)}
+	registerLintManifestRule(search.AndroidRule, search, search.Confidence(), search.check)
+}
+
+func init() { registerAndroidAutoManifestChecks() }
 
 func registerVectorChecks() {
 	raster := &VectorRasterRule{AndroidRule: lintAndroidRule("VectorRaster", "Vector Image Generation", ALCCorrectness, ALSWarning, 5)}

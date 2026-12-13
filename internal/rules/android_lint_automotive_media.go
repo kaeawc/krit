@@ -29,7 +29,6 @@ type MissingMediaBrowserServiceIntentFilterRule struct {
 func (r *MissingMediaBrowserServiceIntentFilterRule) Confidence() float64 { return api.ConfidenceHigh }
 
 const (
-	carApplicationMetaDataName = "com.google.android.gms.car.application"
 	actionMediaBrowserService  = "android.media.browse.MediaBrowserService"
 	missingMediaBrowserMessage = "Missing `intent-filter` for action `android.media.browse.MediaBrowserService` " +
 		"that is required for android auto support"
@@ -42,6 +41,7 @@ func (r *MissingMediaBrowserServiceIntentFilterRule) check(ctx *api.Context) {
 	}
 	// Lint keeps the last <application> it visits and remembers the first car-application meta-data, anywhere in
 	// the manifest, whose resource is an @xml/ reference.
+	name, resource := androidAttrName(m.Root, "name"), androidAttrName(m.Root, "resource")
 	var app *manifest.Node
 	descriptor := ""
 	browserFilter := false
@@ -50,13 +50,13 @@ func (r *MissingMediaBrowserServiceIntentFilterRule) check(ctx *api.Context) {
 		case "application":
 			app = n
 		case "meta-data":
-			if descriptor == "" && n.AttrValue("android:name") == carApplicationMetaDataName {
-				if res := n.AttrValue("android:resource"); strings.HasPrefix(res, "@xml/") {
+			if descriptor == "" && n.AttrValue(name) == carApplicationMetadataName {
+				if res := n.AttrValue(resource); strings.HasPrefix(res, "@xml/") {
 					descriptor = strings.TrimPrefix(res, "@xml/") + ".xml"
 				}
 			}
 		case "service":
-			browserFilter = browserFilter || serviceHasMediaBrowserFilter(n)
+			browserFilter = browserFilter || serviceHasMediaBrowserFilter(n, name)
 		}
 	})
 	if app == nil || descriptor == "" || browserFilter || isLibraryOrTestModuleManifest(m.Path) {
@@ -68,6 +68,18 @@ func (r *MissingMediaBrowserServiceIntentFilterRule) check(ctx *api.Context) {
 	ctx.Emit(baseFindingAt(m.Path, app.Line, app.Col, r.BaseRule, missingMediaBrowserMessage))
 }
 
+// androidAttrName returns local, an attribute of the Android namespace, under the prefix the manifest root binds
+// to that namespace (xmlns:a="http://schemas.android.com/apk/res/android" gives "a:name"), or "android:" when the
+// root binds none. Lint resolves attributes by namespace, not by prefix.
+func androidAttrName(root *manifest.Node, local string) string {
+	for _, a := range root.Attrs {
+		if prefix, ok := strings.CutPrefix(a.Name, "xmlns:"); ok && a.Value == androidNSURI {
+			return prefix + ":" + local
+		}
+	}
+	return "android:" + local
+}
+
 func walkManifestNodes(n *manifest.Node, visit func(*manifest.Node)) {
 	visit(n)
 	for _, c := range n.Children {
@@ -76,11 +88,11 @@ func walkManifestNodes(n *manifest.Node, visit func(*manifest.Node)) {
 }
 
 // serviceHasMediaBrowserFilter reports whether a <service> has an <intent-filter> child with an <action> for
-// android.media.browse.MediaBrowserService.
-func serviceHasMediaBrowserFilter(service *manifest.Node) bool {
+// android.media.browse.MediaBrowserService. name is the android:name attribute under the manifest's prefix.
+func serviceHasMediaBrowserFilter(service *manifest.Node, name string) bool {
 	for _, filter := range service.ChildrenByTag("intent-filter") {
 		for _, action := range filter.ChildrenByTag("action") {
-			if action.AttrValue("android:name") == actionMediaBrowserService {
+			if action.AttrValue(name) == actionMediaBrowserService {
 				return true
 			}
 		}
@@ -117,25 +129,4 @@ func automotiveDescriptorUsesMedia(manifestPath, descriptor string) bool {
 // whose resources are not part of the app variant Lint analyzes.
 func isTestSourceSetResXML(path string) bool {
 	return scanner.IsTestSourceSetName(filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))))
-}
-
-func automotiveAppUsesMedia(n *android.XMLNode) bool {
-	if n.Tag == "automotiveApp" {
-		for _, uses := range n.Children {
-			if uses.Tag != "uses" {
-				continue
-			}
-			for _, attr := range uses.Attrs {
-				if attr.Name == "name" && attr.Value == "media" {
-					return true
-				}
-			}
-		}
-	}
-	for _, c := range n.Children {
-		if automotiveAppUsesMedia(c) {
-			return true
-		}
-	}
-	return false
 }

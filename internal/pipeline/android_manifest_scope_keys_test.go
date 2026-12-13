@@ -182,36 +182,42 @@ func TestManifestKeys_CoverSDKLevelWalkOnlyForSDKLevelRules(t *testing.T) {
 }
 
 const (
-	resXMLManifest = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.example\">\n    <application android:allowBackup=\"false\" android:networkSecurityConfig=\"@xml/net\" android:localeConfig=\"@xml/locales\" />\n</manifest>\n"
-	resXMLBadNet   = "<network-security-config>\n    <domain-config>\n        <domain>example.com</domain>\n        <pin-set />\n    </domain-config>\n</network-security-config>\n"
-	resXMLGoodNet  = "<network-security-config>\n    <base-config />\n</network-security-config>\n"
-	resXMLLocales  = "<locale-config />\n"
+	resXMLManifest     = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.example\">\n    <application android:allowBackup=\"false\" android:networkSecurityConfig=\"@xml/net\" android:localeConfig=\"@xml/locales\" />\n</manifest>\n"
+	resXMLBadNet       = "<network-security-config>\n    <domain-config>\n        <domain>example.com</domain>\n        <pin-set />\n    </domain-config>\n</network-security-config>\n"
+	resXMLGoodNet      = "<network-security-config>\n    <base-config />\n</network-security-config>\n"
+	resXMLLocales      = "<locale-config />\n"
+	resXMLAutoManifest = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.example\">\n    <application>\n        <meta-data android:name=\"com.google.android.gms.car.application\" android:resource=\"@xml/auto\" />\n    </application>\n</manifest>\n"
+	resXMLAutoMedia    = "<automotiveApp>\n    <uses name=\"media\" />\n</automotiveApp>\n"
+	resXMLAutoSms      = "<automotiveApp>\n    <uses name=\"sms\" />\n</automotiveApp>\n"
 )
 
-// NetworkSecurityConfig and LocaleConfigMissing read res/xml files of source sets beside the manifest's, test ones
+// NetworkSecurityConfig, LocaleConfigMissing and MissingIntentFilterForMediaSearch read res/xml files of source sets beside the manifest's, test ones
 // included, so a manifest key covers them when one of those rules is active and only then (#2224). A warm run after
 // the edit misses that manifest alone and reports what a cache-free run reports.
 func TestManifestKeys_CoverTestSourceSetResXML(t *testing.T) {
 	const (
 		netRel     = "alpha/src/test/res/xml/net.xml"
 		localesRel = "alpha/src/androidTest/res/xml/locales.xml"
+		autoRel    = "alpha/src/test/res/xml/auto.xml"
 	)
 	for _, test := range []struct {
-		rule, rel, edit string
+		rule, rel, edit, manifest string
 	}{
-		{"NetworkSecurityConfig", netRel, resXMLGoodNet},
-		{"LocaleConfigMissing", localesRel, ""},
+		{"NetworkSecurityConfig", netRel, resXMLGoodNet, resXMLManifest},
+		{"LocaleConfigMissing", localesRel, "", resXMLManifest},
+		{"MissingIntentFilterForMediaSearch", autoRel, resXMLAutoSms, resXMLAutoManifest},
 	} {
 		t.Run(test.rule, func(t *testing.T) {
 			p, project := newScopeProject(t)
-			p.write(scopeManifestRel("alpha"), resXMLManifest)
+			p.write(scopeManifestRel("alpha"), test.manifest)
 			p.write(netRel, resXMLBadNet)
 			p.write(localesRel, resXMLLocales)
+			p.write(autoRel, resXMLAutoMedia)
 			active := []*api.Rule{registeredRule(t, test.rule)}
 			cacheDir := filepath.Join(p.dir, ".krit", "android-findings-cache")
 			cold, _ := runScopeManifestPhase(t, project, active, cacheDir)
-			if test.rule == "NetworkSecurityConfig" && len(cold) == 0 {
-				t.Fatalf("cold findings empty, want the bad config reported")
+			if test.rule != "LocaleConfigMissing" && len(cold) == 0 {
+				t.Fatalf("cold findings empty, want the res/xml file's finding reported")
 			}
 			if test.edit == "" {
 				if err := os.Remove(p.path(test.rel)); err != nil {

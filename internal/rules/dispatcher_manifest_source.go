@@ -76,6 +76,28 @@ func (d *Dispatcher) filterManifestSourceFindings(cols scanner.FindingColumns, m
 	if cols.Len() == 0 {
 		return cols
 	}
+	cols = d.filterSourceFileFindings(cols, files, true)
+	manifestPaths := make(map[string]bool, len(manifests))
+	for _, m := range manifests {
+		if m != nil && m.Path != "" {
+			manifestPaths[m.Path] = true
+		}
+	}
+	// tools:ignore on the element or any ancestor silences a manifest finding.
+	cols = filterXMLToolsIgnored(cols, func(path string) bool { return manifestPaths[path] }, func(path string) []byte {
+		data, _ := os.ReadFile(path)
+		return data
+	})
+	return cols
+}
+
+// filterSourceFileFindings applies the per-file excludes of every finding's file, and the @Suppress / @SuppressLint
+// suppression of the parsed source file a finding lands in, for project rules that report into sources.
+// With memoize, a filter built here is kept on the file; callers that may run beside each other pass false.
+func (d *Dispatcher) filterSourceFileFindings(cols scanner.FindingColumns, files []*scanner.File, memoize bool) scanner.FindingColumns {
+	if cols.Len() == 0 {
+		return cols
+	}
 	excludedByPath := map[string]map[string]bool{}
 	cols = cols.FilterRows(func(row int) bool {
 		path := cols.FileAt(row)
@@ -92,7 +114,7 @@ func (d *Dispatcher) filterManifestSourceFindings(cols scanner.FindingColumns, m
 			sources[f.Path] = f
 		}
 	}
-	cols = cols.FilterRows(func(row int) bool {
+	return cols.FilterRows(func(row int) bool {
 		file := sources[cols.FileAt(row)]
 		if file == nil {
 			return true
@@ -100,21 +122,11 @@ func (d *Dispatcher) filterManifestSourceFindings(cols scanner.FindingColumns, m
 		filter := file.Suppression
 		if filter == nil {
 			filter = scanner.BuildSuppressionFilterAt(file, nil, allRuleExcludes(), "", d.ProjectRoot()).WithRuleAliases(AllSuppressionAliases()).WithExcludedRules(ScriptPolicyExcludes(file))
-			file.Suppression = filter
-			file.SuppressionIdx = filter.Annotations()
+			if memoize {
+				file.Suppression = filter
+				file.SuppressionIdx = filter.Annotations()
+			}
 		}
 		return !filter.IsSuppressedAtColumn(cols.RuleAt(row), cols.RuleSetAt(row), cols.LineAt(row), cols.ColumnAt(row))
 	})
-	manifestPaths := make(map[string]bool, len(manifests))
-	for _, m := range manifests {
-		if m != nil && m.Path != "" {
-			manifestPaths[m.Path] = true
-		}
-	}
-	// tools:ignore on the element or any ancestor silences a manifest finding.
-	cols = filterXMLToolsIgnored(cols, func(path string) bool { return manifestPaths[path] }, func(path string) []byte {
-		data, _ := os.ReadFile(path)
-		return data
-	})
-	return cols
 }

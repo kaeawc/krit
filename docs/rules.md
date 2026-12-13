@@ -518,6 +518,19 @@ Gradle module (recorded with `scripts/lint-parity-record.sh`, AGP 9.4.1); `TestA
 Lint checks the merged manifest; krit checks each manifest file, so components declared only in a variant or library
 manifest are not seen, and the watch face dependency is read from build scripts and version catalogs.
 
+- `ActivityIconColor` (warning, Kotlin and Java) ports Lint 32.4.1's `ActivityIconColorDetector`. It collects the
+  `R.<type>.<name>` arguments of `setAnimatedIcon` and `setStaticIcon` on an `androidx.wear.ongoing.OngoingActivity.Builder`
+  (a builder constructor, a chain of builder methods on one, a variable declared or initialized as one, or the receiver
+  of an `apply`, `run` or `with` lambda) in the module's non-test sources, keyed by resource name as Lint does. In
+  the module's `drawable*` and `mipmap*` folders it then reports, at the value, each `fillColor`, `strokeColor` or
+  `color` attribute of an XML file with that name whose value is a `#rrggbb` color other than black or white, and, at
+  the setter's argument, each PNG, JPEG or GIF with that name that is not white: every pixel transparent, white, or a
+  gray anti-aliasing pixel that differs from a neighbor. The message names the setter ("The static icon for an ongoing
+  activity should be white with a transparent background"). `@SuppressLint("ActivityIconColor")` silences a bitmap
+  finding and `tools:ignore` a vector one. A builder only type information could prove, a resource ID held in a
+  variable, and WebP icons (no `ImageIO` reader in Lint either) are not reported. Its project fixtures under
+  `tests/fixtures/android-lint/ActivityIconColor/` follow the detector's bytecode but have no recorded Lint output yet.
+
 ## Android Lint Source Text Checks
 
 Ports of Android Lint 32.4.1 source checks, with project fixtures and recorded Lint output under
@@ -1167,3 +1180,28 @@ manifest and source file:
   `dataSync`, `mediaPlayback`, `phoneCall`, `location`, `connectedDevice` and `mediaProjection` in the folded `type`
   that no `SystemForegroundService` `<service>` lists in `android:foregroundServiceType`. Types are collected from every
   manifest of the scan.
+
+## ScheduleExactAlarm
+
+`ScheduleExactAlarm` ports Android Lint 32.4.1's check of the same ID (`AlarmDetector`), so `@SuppressLint`,
+`tools:ignore`, `lint.xml` severities and Lint baseline entries carry over. It runs once per scan with every manifest
+and Kotlin or Java source file, and reports a call of `AlarmManager.setExact`, `setExactAndAllowWhileIdle` or
+`setAlarmClock` (the public methods the platform annotates with `@RequiresPermission(SCHEDULE_EXACT_ALARM)`) when all
+of these hold:
+
+- The call is in the main sources of an application module whose manifest declares
+  `android.permission.SCHEDULE_EXACT_ALARM` as a top-level `<uses-permission>`, and the module's build script proves a
+  literal `targetSdk` of 31 or higher. Library modules are skipped: Lint judges them by the app that includes them.
+- No manifest of the scan declares `android.permission.USE_EXACT_ALARM`, and no manifest of the module removes
+  `SCHEDULE_EXACT_ALARM` with `tools:node="remove"`.
+- No Kotlin or Java file of the scan, test sources included, references a member named `canScheduleExactAlarms`.
+  Like Lint, any such reference (`AlarmManagerCompat.canScheduleExactAlarms` or a project helper of that name)
+  silences every call.
+- No enclosing `try` catches `SecurityException`, and no enclosing function declares it with Java `throws` or Kotlin
+  `@Throws`. As in Lint, a catch of a wider type such as `Exception` or `RuntimeException` does not count, while a type
+  Lint might fail to resolve does.
+
+The receiver must be proven an `android.app.AlarmManager`: a name declared with that type or initialized from one, a
+cast to it, or a `getSystemService` call naming the class. A receiver krit cannot type, a call inside
+`with(alarmManager) { ... }`, a method reference, `AlarmManagerCompat.setExact` and a call in a library module are
+known false negatives.

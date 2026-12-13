@@ -212,6 +212,8 @@ func registerTypographyRules() {
 	registerLintResourceRule(ellipsis.AndroidRule, ellipsis, ellipsis.Confidence(), ellipsis.check)
 	other := &TypographyOtherRule{AndroidRule: mk("TypographyOther", "Other typographical problems", 3)}
 	registerLintResourceRule(other.AndroidRule, other, other.Confidence(), other.check)
+	allCaps := &AllCapsRule{AndroidRule: mk("AllCaps", "Combining textAllCaps and markup", 8)}
+	registerLintResourceRule(allCaps.AndroidRule, allCaps, allCaps.Confidence(), allCaps.check)
 }
 
 func init() { registerTypographyRules() }

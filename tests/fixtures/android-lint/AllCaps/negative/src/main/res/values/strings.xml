@@ -1,0 +1,5 @@
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="plain">Home Sample</string>
+    <string name="has_markup">This is <b>bold</b></string>
+    <string name="placeholder">Hello <xliff:g id="name">%s</xliff:g></string>
+</resources>

@@ -555,6 +555,11 @@ Cases whose resources AGP cannot compile carry `lint-standalone.txt` and are rec
   `restrictionType`, unique literal keys, `entries`/`entryValues` for choice and multi-select, a `defaultValue` for
   hidden, an `Integer.decode`-able integer default, nesting only under `bundle` and `bundle_array`, and Lint's size
   limits.
+- `AllCaps` (warning) reports `android:textAllCaps="true"` on a layout view whose `android:text` is an `@string/`
+  (or `@<package>:string/`) reference to a string with styling markup (`<b>`, `<i>`, ...), at the `textAllCaps`
+  attribute. The definition that wins the source-set overlay decides; framework strings are skipped. An `xliff:g`
+  placeholder is not styling and aapt strips it, so krit does not count it, although Lint's raw-XML `<` test may;
+  markup that appears only in a translation is not read.
 - `ValidActionsXml` (fatal, opt-in as in Lint) validates `res/xml*/` App Actions descriptors rooted at `<actions>`
   (and reports a root `<action>`): each element under its required parent (`<action>` in `<actions>`, `<parameter>`,
   `<fulfillment>` and `<action-display>` in `<action>`, `<parameter-mapping>` in `<fulfillment>`,

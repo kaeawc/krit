@@ -34,8 +34,8 @@ import (
 // Bump the version whenever a cached type (View, Layout, ...) gains a field, or a
 // cache written by an older build is reused without it.
 const (
-	resourceCacheVersion    uint32 = 21
-	resourceCacheVersionStr        = "21"
+	resourceCacheVersion    uint32 = 22
+	resourceCacheVersionStr        = "22"
 
 	resourceCacheDirName = "resource-cache"
 	resourceCacheEntries = "entries"

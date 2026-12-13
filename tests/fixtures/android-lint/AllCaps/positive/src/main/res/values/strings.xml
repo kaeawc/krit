@@ -1,0 +1,3 @@
+<resources>
+    <string name="has_markup">This is <b>bold</b></string>
+</resources>

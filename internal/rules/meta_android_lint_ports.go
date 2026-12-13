@@ -102,6 +102,10 @@ func (r *ImpliedTouchscreenHardwareRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ImpliedTouchscreenHardware", RuleSet: "android-lint", DefaultActive: true}
 }
 
+func (r *AllCapsRule) Meta() api.RuleDescriptor {
+	return api.RuleDescriptor{ID: "AllCaps", RuleSet: "android-lint", DefaultActive: true}
+}
+
 func (r *TypographyDashesRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "TypographyDashes", RuleSet: "android-lint", DefaultActive: true}
 }

@@ -560,6 +560,39 @@
             }
           }
         },
+        "ActivityIconColor": {
+          "description": "Ongoing activity icon is not white [precision: project-structure-aware] [noisiness: normal] [capabilities: parsed-files, resources]\nCaveat: The setAnimatedIcon or setStaticIcon receiver must be proven an androidx.wear.ongoing.OngoingActivity.Builder from source: a builder constructor (imported, star-imported or qualified), a chain of builder methods on one, a variable declared or initialized as one, or the receiver of an apply, run or with lambda around an unqualified call. A builder that only type information could prove is a known false negative.\nCaveat: The argument must be an R.\u003ctype\u003e.\u003cname\u003e reference; a resource ID held in a variable or returned by a function is not followed. Like Lint, the resource is matched by name alone.\nCaveat: Icons are read from the drawable and mipmap folders of the module's res directories. PNG, JPEG and GIF bitmaps are decoded; WebP and other formats, on which Lint's ImageIO has no reader, are skipped.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable ActivityIconColor (default: true).",
+              "type": "boolean",
+              "default": true
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "AdapterViewChildrenResource": {
           "description": "AdapterView cannot have children in XML [precision: project-structure-aware] [noisiness: normal] [capabilities: resources]",
           "type": "object",

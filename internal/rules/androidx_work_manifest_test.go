@@ -30,8 +30,12 @@ func workManifestSourceFindings(t *testing.T, ruleID string, files map[string]st
 	for rel := range files {
 		path := filepath.Join(dir, rel)
 		switch filepath.Ext(rel) {
-		case ".kt":
-			f, err := scanner.ParseFile(context.Background(), path)
+		case ".kt", ".java":
+			parse := scanner.ParseFile
+			if filepath.Ext(rel) == ".java" {
+				parse = scanner.ParseJavaFile
+			}
+			f, err := parse(context.Background(), path)
 			if err != nil {
 				t.Fatal(err)
 			}

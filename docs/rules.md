@@ -555,6 +555,10 @@ Cases whose resources AGP cannot compile carry `lint-standalone.txt` and are rec
   `restrictionType`, unique literal keys, `entries`/`entryValues` for choice and multi-select, a `defaultValue` for
   hidden, an `Integer.decode`-able integer default, nesting only under `bundle` and `bundle_array`, and Lint's size
   limits.
+- `AllCaps` (warning) reports `android:textAllCaps="true"` on a layout view whose `android:text` is an `@string/`
+  reference to a default-locale string with styling markup (`<b>`, `<i>`, ...), at the `textAllCaps` attribute.
+  Framework strings are skipped. An `xliff:g` placeholder is not styling and aapt strips it, so krit does not count
+  it, although Lint's raw-XML `<` test may; markup that appears only in a translation is not read.
 - `RelativeClassResolution` (fatal; warning when the applicationId equals the namespace) reports
   `layout_behavior` or `layoutManager` values starting with `.` in layouts. The namespace and applicationId are read
   from literal assignments in the module's build script (or the manifest package); without a namespace the check is

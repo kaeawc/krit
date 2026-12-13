@@ -374,6 +374,12 @@ func (r *AccessibilityFocusRule) Meta() api.RuleDescriptor {
 	}
 }
 
+func (r *AccessibilityScrollActionsRule) Meta() api.RuleDescriptor {
+	return api.RuleDescriptor{ID: "AccessibilityScrollActions", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_accessibility_test.go"}}},
+	}
+}
+
 func (r *ParcelClassLoaderRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ParcelClassLoader", RuleSet: "android-lint", DefaultActive: true,
 		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_parcel_binder_test.go"}}},

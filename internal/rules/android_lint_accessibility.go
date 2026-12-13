@@ -625,3 +625,536 @@ func lintHierarchyReaches(resolver typeinfer.TypeResolver, name, fqn string, kno
 	}
 	return false
 }
+
+// ---- AccessibilityScrollActions ----
+
+const (
+	accessibilityNodeInfoClass    = "android.view.accessibility.AccessibilityNodeInfo"
+	androidScrollViewClass        = "android.widget.ScrollView"
+	accessibilityScrollActionsMsg = "Views that behave like `ScrollView` and support `ACTION_SCROLL_{FORWARD,BACKWARD}` should also " +
+		"support `ACTION_SCROLL_{LEFT,RIGHT}` and/or `ACTION_SCROLL_{UP,DOWN}`"
+)
+
+var accessibilityScrollViewKnown = map[string]struct{}{"ScrollView": {}}
+
+// accessibilityScopeFunctions are Kotlin calls that hand their receiver to a lambda, where Lint's data flow analysis
+// keeps following it as `it` or `this`. krit does not, so such a call ends the analysis.
+var accessibilityScopeFunctions = map[string]bool{
+	"let": true, "also": true, "apply": true, "run": true, "with": true, "takeIf": true, "takeUnless": true, "use": true,
+}
+
+// AccessibilityScrollActionsRule mirrors Lint's AccessibilityScrollActions (AccessibilityViewScrollActionsDetector): a
+// View subclass, not a ScrollView, whose onInitializeAccessibilityNodeInfo override adds ACTION_SCROLL_FORWARD or
+// ACTION_SCROLL_BACKWARD and none of ACTION_SCROLL_{UP,DOWN,LEFT,RIGHT}, while the view presents itself as a scroll view:
+// it sets collection info, sets a class name naming ScrollView, or returns one from getAccessibilityClassName.
+type AccessibilityScrollActionsRule struct {
+	FlatDispatchBase
+	AndroidRule
+}
+
+// Confidence reports a tier-2 (medium) base confidence: View subclasses are recognized by name and resolver hierarchy.
+func (r *AccessibilityScrollActionsRule) Confidence() float64 { return api.ConfidenceMedium }
+
+func (r *AccessibilityScrollActionsRule) check(ctx *api.Context) {
+	file := ctx.File
+	fn := ctx.Idx
+	param, ok := accessibilityInitializeParam(file, fn)
+	if !ok {
+		return
+	}
+	cls, ok := lintDirectClassOf(file, fn)
+	if !ok || accessibilityCountInitializeMethods(file, cls) != 1 {
+		return
+	}
+	if !lintClassExtends(ctx, cls, androidViewClass, lintKnownViewSimpleNames) ||
+		lintClassExtends(ctx, cls, androidScrollViewClass, accessibilityScrollViewKnown) {
+		return
+	}
+	scan, ok := accessibilityScanInitialize(file, fn, param)
+	if !ok || !scan.forwardBackward || scan.upDownLeftRight {
+		return
+	}
+	if !scan.collectionInfo && !scan.classNameScrollView && !accessibilityClassNameIsScrollView(file, cls) {
+		return
+	}
+	ctx.Emit(lintFindingAtNode(ctx, fn, "", accessibilityScrollActionsMsg))
+}
+
+// accessibilityInitializeParam returns the parameter name when fn overrides
+// `void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo)`.
+func accessibilityInitializeParam(file *scanner.File, fn uint32) (string, bool) {
+	name := lintDeclaredMethodName(file, fn)
+	if name == 0 || file.FlatNodeText(name) != "onInitializeAccessibilityNodeInfo" || lintDeclaredParamCount(file, fn) != 1 {
+		return "", false
+	}
+	if file.FlatType(fn) == "method_declaration" {
+		if _, ok := file.FlatFindChild(fn, "void_type"); !ok || file.FlatHasModifier(fn, "static") {
+			return "", false
+		}
+		params, _ := file.FlatFindChild(fn, "formal_parameters")
+		p, ok := file.FlatFindChild(params, "formal_parameter")
+		if !ok {
+			return "", false
+		}
+		var typ, pname string
+		for child := file.FlatFirstChild(p); child != 0; child = file.FlatNextSib(child) {
+			switch file.FlatType(child) {
+			case "type_identifier", "scoped_type_identifier":
+				typ = file.FlatNodeText(child)
+			case "identifier":
+				pname = file.FlatNodeText(child)
+			}
+		}
+		if pname == "" || !lintTypeRefMatches(file, typ, accessibilityNodeInfoClass) {
+			return "", false
+		}
+		return pname, true
+	}
+	if !file.FlatHasModifier(fn, "override") {
+		return "", false
+	}
+	if ret := kotlinDeclaredReturnType(file, fn); ret != "" && ret != "Unit" && ret != "kotlin.Unit" {
+		return "", false
+	}
+	params, _ := file.FlatFindChild(fn, "function_value_parameters")
+	p, ok := file.FlatFindChild(params, "parameter")
+	if !ok {
+		return "", false
+	}
+	pname := file.FlatChildTextOrEmpty(p, "simple_identifier")
+	typ := ""
+	for child := file.FlatFirstChild(p); child != 0; child = file.FlatNextSib(child) {
+		switch file.FlatType(child) {
+		case "user_type", "nullable_type":
+			typ = strings.TrimSuffix(strings.TrimSpace(file.FlatNodeText(child)), "?")
+		}
+	}
+	if pname == "" || !lintTypeRefMatches(file, typ, accessibilityNodeInfoClass) {
+		return "", false
+	}
+	return pname, true
+}
+
+// kotlinDeclaredReturnType returns the text of a Kotlin function's declared return type, or "".
+func kotlinDeclaredReturnType(file *scanner.File, fn uint32) string {
+	afterParams := false
+	for child := file.FlatFirstChild(fn); child != 0; child = file.FlatNextSib(child) {
+		switch file.FlatType(child) {
+		case "function_value_parameters":
+			afterParams = true
+		case "user_type", "nullable_type", "function_type", "parenthesized_type":
+			if afterParams {
+				return strings.TrimSpace(file.FlatNodeText(child))
+			}
+		case "function_body":
+			return ""
+		}
+	}
+	return ""
+}
+
+// accessibilityCountInitializeMethods counts the class's onInitializeAccessibilityNodeInfo overrides; Lint analyzes
+// the class only when there is exactly one.
+func accessibilityCountInitializeMethods(file *scanner.File, cls uint32) int {
+	body, ok := file.FlatFindChild(cls, "class_body")
+	if !ok {
+		return 0
+	}
+	n := 0
+	for member := file.FlatFirstChild(body); member != 0; member = file.FlatNextSib(member) {
+		switch file.FlatType(member) {
+		case "function_declaration", "method_declaration":
+			if _, ok := accessibilityInitializeParam(file, member); ok {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+type accessibilityScrollScan struct {
+	forwardBackward, upDownLeftRight, collectionInfo, classNameScrollView bool
+}
+
+// accessibilityScanInitialize follows the node info parameter through the method body as Lint's
+// EscapeCheckingDataFlowAnalyzer does. It reports false when the parameter escapes, or when krit cannot follow it:
+// a declaration that shadows it, or a scope function that hands it to a lambda.
+func accessibilityScanInitialize(file *scanner.File, fn uint32, param string) (accessibilityScrollScan, bool) {
+	var scan accessibilityScrollScan
+	body, ok := file.FlatFindChild(fn, "function_body")
+	ident := "simple_identifier"
+	if file.FlatType(fn) == "method_declaration" {
+		body, ok = file.FlatFindChild(fn, "block")
+		ident = "identifier"
+	}
+	if !ok {
+		return scan, false
+	}
+	followed := true
+	file.FlatWalkNodes(body, ident, func(ref uint32) {
+		if !followed || file.FlatNodeText(ref) != param {
+			return
+		}
+		if file.Language == scanner.LangJava {
+			followed = accessibilityJavaUse(file, ref, &scan)
+		} else {
+			followed = accessibilityKotlinUse(file, ref, &scan)
+		}
+	})
+	return scan, followed
+}
+
+// accessibilityKotlinUse classifies one Kotlin identifier spelled like the parameter. It reports false when the
+// parameter escapes or krit cannot follow it.
+func accessibilityKotlinUse(file *scanner.File, ref uint32, scan *accessibilityScrollScan) bool {
+	parent, ok := file.FlatParent(ref)
+	if !ok {
+		return false
+	}
+	switch file.FlatType(parent) {
+	case "navigation_suffix":
+		return true // a member of something else: `x.info`
+	case "variable_declaration", "parameter", "class_parameter", "lambda_parameters":
+		return false // a declaration that shadows the parameter
+	case "value_argument":
+		if next, ok := file.FlatNextSibling(ref); ok && file.FlatNodeText(next) == "=" {
+			return true // an argument label: `f(info = x)`
+		}
+		return accessibilityIsSuperInitializeArg(file, parent)
+	case "directly_assignable_expression":
+		if file.FlatFirstChild(parent) != ref {
+			return false
+		}
+		suffix, ok := file.FlatNextSibling(ref)
+		if !ok || file.FlatType(suffix) != "navigation_suffix" {
+			return false
+		}
+		assign, ok := file.FlatParent(parent)
+		if !ok || file.FlatType(assign) != "assignment" {
+			return true // `info.x += y` and the like read and write a property; no escape
+		}
+		op := ""
+		for child := file.FlatFirstChild(assign); child != 0; child = file.FlatNextSib(child) {
+			if !file.FlatIsNamed(child) {
+				op = file.FlatNodeText(child)
+				break
+			}
+		}
+		if op != "=" {
+			return true
+		}
+		var value uint32 // the last child: `null` is an anonymous token in the Kotlin grammar
+		for child := file.FlatFirstChild(assign); child != 0; child = file.FlatNextSib(child) {
+			value = child
+		}
+		switch file.FlatChildTextOrEmpty(suffix, "simple_identifier") {
+		case "collectionInfo":
+			accessibilityNoteCollectionInfo(file, value, scan)
+		case "className":
+			accessibilityNoteClassName(file, value, scan)
+		}
+		return true
+	case "navigation_expression":
+		if file.FlatFirstChild(parent) != ref {
+			return false
+		}
+		suffix, ok := file.FlatNextSibling(ref)
+		if !ok || file.FlatType(suffix) != "navigation_suffix" {
+			return false
+		}
+		method := file.FlatChildTextOrEmpty(suffix, "simple_identifier")
+		call, ok := file.FlatParent(parent)
+		if !ok || file.FlatType(call) != "call_expression" {
+			return true // a property read: `info.className`
+		}
+		if accessibilityScopeFunctions[method] {
+			return false
+		}
+		accessibilityNoteCall(file, method, lintCallArgsOf(file, call), scan)
+		return true
+	}
+	return false
+}
+
+// accessibilityJavaUse classifies one Java identifier spelled like the parameter. It reports false when the
+// parameter escapes or krit cannot follow it.
+func accessibilityJavaUse(file *scanner.File, ref uint32, scan *accessibilityScrollScan) bool {
+	parent, ok := file.FlatParent(ref)
+	if !ok {
+		return false
+	}
+	switch file.FlatType(parent) {
+	case "method_invocation":
+		if file.FlatFirstChild(parent) != ref {
+			return true // the method name itself: `info(...)` or `x.info(...)`
+		}
+		dot, ok := file.FlatNextSibling(ref)
+		if !ok || file.FlatNodeText(dot) != "." {
+			return true // an unqualified call named like the parameter
+		}
+		name, ok := file.FlatNextSibling(dot)
+		if !ok || file.FlatType(name) != "identifier" {
+			return false
+		}
+		accessibilityNoteCall(file, file.FlatNodeText(name), lintCallArgsOf(file, parent), scan)
+		return true
+	case "field_access":
+		// `info.x` reads a member; `x.info` names a member of something else.
+		return true
+	case "argument_list":
+		return accessibilityIsSuperInitializeArg(file, parent)
+	}
+	return false
+}
+
+// lintCallArgsOf returns the argument expressions of the call at idx.
+func lintCallArgsOf(file *scanner.File, call uint32) []uint32 {
+	if c, ok := lintCallAt(file, call); ok {
+		return c.Args
+	}
+	return nil
+}
+
+// accessibilityIsSuperInitializeArg reports whether the argument (a Kotlin value_argument or Java argument_list)
+// belongs to `super.onInitializeAccessibilityNodeInfo(...)`, which Lint does not count as an escape.
+func accessibilityIsSuperInitializeArg(file *scanner.File, arg uint32) bool {
+	node := arg
+	for i := 0; i < 3; i++ {
+		parent, ok := file.FlatParent(node)
+		if !ok {
+			return false
+		}
+		node = parent
+		switch file.FlatType(node) {
+		case "call_expression", "method_invocation":
+			c, ok := lintCallAt(file, node)
+			if !ok || c.Name != "onInitializeAccessibilityNodeInfo" {
+				return false
+			}
+			recv := strings.TrimSpace(c.ReceiverText)
+			return recv == "super" || strings.HasPrefix(recv, "super<") || strings.HasSuffix(recv, ".super")
+		}
+	}
+	return false
+}
+
+func accessibilityNoteCall(file *scanner.File, method string, args []uint32, scan *accessibilityScrollScan) {
+	if len(args) == 0 || args[0] == 0 {
+		return
+	}
+	switch method {
+	case "addAction":
+		accessibilityNoteAction(file, args[0], scan)
+	case "setCollectionInfo":
+		accessibilityNoteCollectionInfo(file, args[0], scan)
+	case "setClassName":
+		accessibilityNoteClassName(file, args[0], scan)
+	}
+}
+
+// accessibilityNoteAction classifies an addAction argument as Lint does: a field reference by its name, any other
+// expression by its constant value (ACTION_SCROLL_FORWARD is 1 << 12, ACTION_SCROLL_BACKWARD 1 << 13).
+func accessibilityNoteAction(file *scanner.File, arg uint32, scan *accessibilityScrollScan) {
+	if name, ok := accessibilityReferenceName(file, arg); ok {
+		switch name {
+		case "ACTION_SCROLL_FORWARD", "ACTION_SCROLL_BACKWARD":
+			scan.forwardBackward = true
+		case "ACTION_SCROLL_LEFT", "ACTION_SCROLL_RIGHT", "ACTION_SCROLL_UP", "ACTION_SCROLL_DOWN":
+			scan.upDownLeftRight = true
+		}
+		return
+	}
+	if v, ok := lintEvalIntLenient(file, arg, nil); ok && (v == 1<<12 || v == 1<<13) {
+		scan.forwardBackward = true
+	}
+}
+
+// accessibilityReferenceName returns the referenced name of a simple or qualified name expression.
+func accessibilityReferenceName(file *scanner.File, expr uint32) (string, bool) {
+	switch file.FlatType(expr) {
+	case "simple_identifier", "identifier":
+		return file.FlatNodeText(expr), true
+	case "navigation_expression":
+		last := file.FlatNamedChild(expr, file.FlatNamedChildCount(expr)-1)
+		if file.FlatType(last) != "navigation_suffix" {
+			return "", false
+		}
+		if file.FlatType(file.FlatFirstChild(expr)) == "call_expression" {
+			return "", false
+		}
+		name := file.FlatChildTextOrEmpty(last, "simple_identifier")
+		return name, name != ""
+	case "field_access":
+		last := file.FlatNamedChild(expr, file.FlatNamedChildCount(expr)-1)
+		if file.FlatType(last) != "identifier" {
+			return "", false
+		}
+		return file.FlatNodeText(last), true
+	}
+	return "", false
+}
+
+// accessibilityIsLiteral reports whether the expression is a literal Lint skips as "assume this is null": in Kotlin a
+// constant expression (null, number, boolean, character), in Java any literal, strings included.
+func accessibilityIsLiteral(file *scanner.File, expr uint32) bool {
+	switch file.FlatType(expr) {
+	case "null", "null_literal", "boolean_literal", "true", "false", "character_literal", "integer_literal", "long_literal",
+		"hex_literal", "bin_literal", "real_literal", "unsigned_literal", "decimal_integer_literal", "hex_integer_literal",
+		"octal_integer_literal", "binary_integer_literal", "decimal_floating_point_literal", "hex_floating_point_literal":
+		return true
+	case "string_literal", "text_block":
+		return file.Language == scanner.LangJava
+	}
+	return false
+}
+
+func accessibilityNoteCollectionInfo(file *scanner.File, value uint32, scan *accessibilityScrollScan) {
+	if value != 0 && !accessibilityIsLiteral(file, value) {
+		scan.collectionInfo = true
+	}
+}
+
+func accessibilityNoteClassName(file *scanner.File, value uint32, scan *accessibilityScrollScan) {
+	if value != 0 && !accessibilityIsLiteral(file, value) && accessibilityIsScrollViewName(file, value) {
+		scan.classNameScrollView = true
+	}
+}
+
+// accessibilityIsScrollViewName mirrors Lint's isScrollViewClassNameString: a constant string containing "ScrollView",
+// or an expression containing the class literal of android.widget.ScrollView (`ScrollView::class.java.name`).
+func accessibilityIsScrollViewName(file *scanner.File, expr uint32) bool {
+	if s, ok := lintEvalStringStrict(file, expr); ok && strings.Contains(s, "ScrollView") {
+		return true
+	}
+	found := false
+	file.FlatWalkAllNodes(expr, func(n uint32) {
+		if found {
+			return
+		}
+		switch file.FlatType(n) {
+		case "callable_reference":
+			text := file.FlatNodeText(n)
+			typ, member, ok := strings.Cut(text, "::")
+			found = ok && strings.TrimSpace(member) == "class" && lintTypeRefMatches(file, strings.TrimSpace(typ), androidScrollViewClass)
+		case "class_literal":
+			typ := strings.TrimSuffix(strings.TrimSpace(file.FlatNodeText(n)), ".class")
+			found = lintTypeRefMatches(file, strings.TrimSpace(typ), androidScrollViewClass)
+		}
+	})
+	return found
+}
+
+// accessibilityClassNameIsScrollView reports whether the class has exactly one
+// `CharSequence getAccessibilityClassName()` override whose body only returns a ScrollView class name.
+func accessibilityClassNameIsScrollView(file *scanner.File, cls uint32) bool {
+	body, ok := file.FlatFindChild(cls, "class_body")
+	if !ok {
+		return false
+	}
+	var method uint32
+	count := 0
+	for member := file.FlatFirstChild(body); member != 0; member = file.FlatNextSib(member) {
+		if accessibilityIsClassNameGetter(file, member) {
+			method = member
+			count++
+		}
+	}
+	if count != 1 {
+		return false
+	}
+	value := accessibilitySingleReturnValue(file, method)
+	return value != 0 && accessibilityIsScrollViewName(file, value)
+}
+
+func accessibilityIsClassNameGetter(file *scanner.File, member uint32) bool {
+	switch file.FlatType(member) {
+	case "function_declaration":
+		if !file.FlatHasModifier(member, "override") {
+			return false
+		}
+	case "method_declaration":
+		if file.FlatHasModifier(member, "static") {
+			return false
+		}
+	default:
+		return false
+	}
+	name := lintDeclaredMethodName(file, member)
+	if name == 0 || file.FlatNodeText(name) != "getAccessibilityClassName" || lintDeclaredParamCount(file, member) != 0 {
+		return false
+	}
+	var ret string
+	if file.FlatType(member) == "function_declaration" {
+		ret = strings.TrimSuffix(kotlinDeclaredReturnType(file, member), "?")
+	} else {
+		for child := file.FlatFirstChild(member); child != 0; child = file.FlatNextSib(child) {
+			switch file.FlatType(child) {
+			case "type_identifier", "scoped_type_identifier":
+				ret = file.FlatNodeText(child)
+			}
+			if file.FlatType(child) == "identifier" {
+				break
+			}
+		}
+	}
+	switch strings.TrimSpace(ret) {
+	case "CharSequence", "kotlin.CharSequence", "java.lang.CharSequence":
+		return true
+	}
+	return false
+}
+
+// accessibilitySingleReturnValue returns the returned expression of a method whose body is one return statement, or a
+// Kotlin expression body, or 0.
+func accessibilitySingleReturnValue(file *scanner.File, method uint32) uint32 {
+	if file.FlatType(method) == "function_declaration" {
+		body, ok := file.FlatFindChild(method, "function_body")
+		if !ok {
+			return 0
+		}
+		first := file.FlatFirstChild(body)
+		if first != 0 && file.FlatNodeText(first) == "=" {
+			return file.FlatNamedChild(body, 0)
+		}
+		stmts, ok := file.FlatFindChild(body, "statements")
+		if !ok {
+			return 0
+		}
+		only := accessibilityOnlyStatement(file, stmts)
+		if only == 0 || file.FlatType(only) != "jump_expression" || !strings.HasPrefix(file.FlatNodeText(only), "return") {
+			return 0
+		}
+		if file.FlatNamedChildCount(only) != 1 {
+			return 0
+		}
+		return file.FlatNamedChild(only, 0)
+	}
+	block, ok := file.FlatFindChild(method, "block")
+	if !ok {
+		return 0
+	}
+	only := accessibilityOnlyStatement(file, block)
+	if only == 0 || file.FlatType(only) != "return_statement" || file.FlatNamedChildCount(only) != 1 {
+		return 0
+	}
+	return file.FlatNamedChild(only, 0)
+}
+
+// accessibilityOnlyStatement returns the single statement of a block, ignoring comments, or 0.
+func accessibilityOnlyStatement(file *scanner.File, block uint32) uint32 {
+	var only uint32
+	for child := file.FlatFirstChild(block); child != 0; child = file.FlatNextSib(child) {
+		if !file.FlatIsNamed(child) {
+			continue
+		}
+		switch file.FlatType(child) {
+		case "line_comment", "block_comment", "comment", "multiline_comment":
+			continue
+		}
+		if only != 0 {
+			return 0
+		}
+		only = child
+	}
+	return only
+}

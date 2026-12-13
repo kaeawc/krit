@@ -439,6 +439,11 @@ func registerAccessibilityLintChecks() {
 	focus := &AccessibilityFocusRule{AndroidRule: lintAndroidRule("AccessibilityFocus", "Forcing accessibility focus", ALCAccessibility, ALSWarning, 5)}
 	registerLintRule(focus.AndroidRule, focus, focus.Confidence(), focus.check, lintCallNodeTypes, needs,
 		&api.JavaFactProfile{ReceiverTypesForCallees: []string{"performAccessibilityAction"}})
+
+	scroll := &AccessibilityScrollActionsRule{AndroidRule: lintAndroidRule("AccessibilityScrollActions",
+		"Incomplete Scroll Action support", ALCAccessibility, ALSWarning, 5)}
+	registerLintRule(scroll.AndroidRule, scroll, scroll.Confidence(), scroll.check,
+		[]string{"function_declaration", "method_declaration"}, api.NeedsResolver, nil)
 }
 
 func init() { registerAccessibilityLintChecks() }

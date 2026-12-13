@@ -102,6 +102,32 @@ func TestMissingMediaBrowserServiceIntentFilter(t *testing.T) {
 			"src/main/AndroidManifest.xml":             mediaManifest(mediaMetaData + `<service android:name=".S">` + mediaFilter + `</service>`),
 			"src/main/res/xml/automotive_app_desc.xml": mediaDescriptor,
 		}, ""},
+		{"Android prefix declared on the action itself", map[string]string{
+			"src/main/AndroidManifest.xml": mediaManifest(mediaMetaData + `<service android:name=".S"><intent-filter>` +
+				`<action xmlns:a="http://schemas.android.com/apk/res/android" a:name="android.media.browse.MediaBrowserService" />` +
+				`</intent-filter></service>`),
+			"src/main/res/xml/automotive_app_desc.xml": mediaDescriptor,
+		}, ""},
+		{"second Android prefix on the service beside the root android prefix", map[string]string{
+			"src/main/AndroidManifest.xml": mediaManifest(mediaMetaData + `<service xmlns:a="http://schemas.android.com/apk/res/android" a:name=".S">` +
+				`<intent-filter><action a:name="android.media.browse.MediaBrowserService" /></intent-filter></service>`),
+			"src/main/res/xml/automotive_app_desc.xml": mediaDescriptor,
+		}, ""},
+		{"meta-data under a prefix declared on the meta-data", map[string]string{
+			"src/main/AndroidManifest.xml": mediaManifest(`<meta-data xmlns:b="http://schemas.android.com/apk/res/android" ` +
+				`b:name="com.google.android.gms.car.application" b:resource="@xml/automotive_app_desc" />`),
+			"src/main/res/xml/automotive_app_desc.xml": mediaDescriptor,
+		}, "3:5"},
+		{"android prefix rebound to another namespace on the service", map[string]string{
+			"src/main/AndroidManifest.xml": mediaManifest(mediaMetaData + `<service xmlns:android="urn:other" android:name=".S">` +
+				mediaFilter + `</service>`),
+			"src/main/res/xml/automotive_app_desc.xml": mediaDescriptor,
+		}, "3:5"},
+		{"prefix bound on a sibling is out of scope", map[string]string{
+			"src/main/AndroidManifest.xml": mediaManifest(mediaMetaData + `<activity xmlns:a="http://schemas.android.com/apk/res/android" a:name=".A" />` +
+				`<service android:name=".S"><intent-filter><action a:name="android.media.browse.MediaBrowserService" /></intent-filter></service>`),
+			"src/main/res/xml/automotive_app_desc.xml": mediaDescriptor,
+		}, "3:5"},
 		{"library module", map[string]string{
 			"src/main/AndroidManifest.xml":             mediaManifest(mediaMetaData),
 			"src/main/res/xml/automotive_app_desc.xml": mediaDescriptor,

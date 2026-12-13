@@ -618,6 +618,12 @@ Ports of Android Lint 32.4.1 checks with recorded Lint output under `tests/fixtu
 - `TranslucentOrientation` (warning, target SDK 26+) reports the first `android:windowIsFloating` (or un-prefixed
   `windowIsTranslucent`, matching Lint) item of a style used by an activity with a fixed portrait or landscape
   orientation, or of the application theme when such an activity has no theme. `setTheme()` calls are not followed.
+- `MissingMediaBrowserServiceIntentFilter` (error, opt-in) ports `AndroidAutoDetector`: an app module's main manifest
+  that names an Android Auto descriptor (`<meta-data android:name="com.google.android.gms.car.application"
+  android:resource="@xml/NAME">`, anywhere in the manifest), where a `res*/xml*/NAME.xml` of a non-test source set has
+  an `<automotiveApp>` with `<uses name="media">`, and no `<service>` has an `<intent-filter>` action
+  `android.media.browse.MediaBrowserService`, is reported at its `<application>` element. Library modules are skipped;
+  a service declared in another source set's or a dependency's manifest is not seen, as in Lint's per-module analysis.
 
 ## Android Lint Source and Gradle Checks (adapters, views, handlers)
 

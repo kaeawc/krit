@@ -6,7 +6,7 @@ import (
 )
 
 // registerAndroidLintManifestResourceMiscChecks registers the Android Lint 32.4.1 ScopedStorage, SelectableText,
-// CustomSplashScreen, VectorDrawableCompat and TranslucentOrientation checks.
+// CustomSplashScreen, VectorDrawableCompat, TranslucentOrientation and MissingMediaBrowserServiceIntentFilter checks.
 func registerAndroidLintManifestResourceMiscChecks() {
 	storage := &ScopedStorageRule{AndroidRule: lintAndroidRule("ScopedStorage", "Affected by scoped storage", ALCCorrectness, ALSWarning, 8)}
 	registerLintManifestRule(storage.AndroidRule, storage, storage.Confidence(), storage.check)
@@ -33,6 +33,10 @@ func registerAndroidLintManifestResourceMiscChecks() {
 	translucent := &TranslucentOrientationRule{AndroidRule: lintAndroidRule("TranslucentOrientation",
 		"Mixing screenOrientation and translucency", ALCCorrectness, ALSWarning, 8)}
 	registerLintResourceRule(translucent.AndroidRule, translucent, translucent.Confidence(), translucent.check)
+
+	media := &MissingMediaBrowserServiceIntentFilterRule{AndroidRule: lintAndroidRule("MissingMediaBrowserServiceIntentFilter",
+		"Missing MediaBrowserService intent-filter", ALCCorrectness, ALSError, 6)}
+	registerLintManifestRule(media.AndroidRule, media, media.Confidence(), media.check)
 }
 
 func init() { registerAndroidLintManifestResourceMiscChecks() }

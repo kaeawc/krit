@@ -505,3 +505,7 @@ func (r *ForegroundServicePermissionRule) Meta() api.RuleDescriptor {
 func (r *QueryAllPackagesPermissionRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "QueryAllPackagesPermission", RuleSet: "android-lint", DefaultActive: false, OptInReason: api.OptInReasonAndroidOnly}
 }
+
+func (r *MissingIntentFilterForMediaSearchRule) Meta() api.RuleDescriptor {
+	return api.RuleDescriptor{ID: "MissingIntentFilterForMediaSearch", RuleSet: "android-lint", DefaultActive: true}
+}

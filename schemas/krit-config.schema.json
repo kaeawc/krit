@@ -7840,6 +7840,39 @@
             }
           }
         },
+        "MissingIntentFilterForMediaSearch": {
+          "description": "Missing MEDIA_PLAY_FROM_SEARCH intent-filter [precision: project-structure-aware] [noisiness: normal] [capabilities: manifest]",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable MissingIntentFilterForMediaSearch (default: true).",
+              "type": "boolean",
+              "default": true
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "MissingLeanbackLauncherManifest": {
           "description": "Leanback feature without LEANBACK_LAUNCHER activity [precision: project-structure-aware] [noisiness: normal] [capabilities: manifest]",
           "type": "object",

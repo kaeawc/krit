@@ -8,9 +8,11 @@ import (
 )
 
 // manifestResXMLRuleIDs are the manifest rules that read res/xml files beyond the manifest module's own non-test res
-// directories: the network security config family (nscConfigFiles) and LocaleConfigMissing (localeConfigResourceExists).
+// directories: the network security config family and MissingIntentFilterForMediaSearch (nscConfigFiles), and
+// LocaleConfigMissing (localeConfigResourceExists).
 var manifestResXMLRuleIDs = map[string]bool{
 	nscIssue: true, nscExpiry: true, nscBackupPin: true, nscUserCerts: true, "LocaleConfigMissing": true,
+	"MissingIntentFilterForMediaSearch": true,
 }
 
 // ReadsManifestResXML reports whether an active rule reads res/xml files of sibling source sets, test ones included.

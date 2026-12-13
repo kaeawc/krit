@@ -287,6 +287,14 @@ func registerNetworkSecurityChecks() {
 
 func init() { registerNetworkSecurityChecks() }
 
+func registerAndroidAutoManifestChecks() {
+	search := &MissingIntentFilterForMediaSearchRule{AndroidRule: lintAndroidRule("MissingIntentFilterForMediaSearch",
+		"Missing MEDIA_PLAY_FROM_SEARCH intent-filter", ALCCorrectness, ALSError, 6)}
+	registerLintManifestRule(search.AndroidRule, search, search.Confidence(), search.check)
+}
+
+func init() { registerAndroidAutoManifestChecks() }
+
 func registerVectorChecks() {
 	raster := &VectorRasterRule{AndroidRule: lintAndroidRule("VectorRaster", "Vector Image Generation", ALCCorrectness, ALSWarning, 5)}
 	registerLintVectorRule(raster.AndroidRule, raster, raster.Confidence(), raster.check)

@@ -11058,6 +11058,39 @@
             }
           }
         },
+        "ScheduleExactAlarm": {
+          "description": "Scheduling Exact Alarms Without Required Permission [precision: project-structure-aware] [noisiness: normal] [capabilities: manifest, parsed-files]",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable ScheduleExactAlarm (default: true).",
+              "type": "boolean",
+              "default": true
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "ScopedStorage": {
           "description": "Affected by scoped storage [precision: project-structure-aware] [noisiness: normal] [capabilities: manifest]\nCaveat: Each AndroidManifest.xml is checked with its own module's target SDK and its own MANAGE_EXTERNAL_STORAGE and requestLegacyExternalStorage declarations; Lint reads the main project's merged manifest.",
           "type": "object",

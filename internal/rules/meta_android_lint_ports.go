@@ -78,6 +78,10 @@ func (r *ExactAlarmRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ExactAlarm", RuleSet: "android-lint", DefaultActive: true}
 }
 
+func (r *ScheduleExactAlarmRule) Meta() api.RuleDescriptor {
+	return api.RuleDescriptor{ID: "ScheduleExactAlarm", RuleSet: "android-lint", DefaultActive: true}
+}
+
 func (r *SelectedPhotoAccessRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "SelectedPhotoAccess", RuleSet: "android-lint", DefaultActive: true}
 }

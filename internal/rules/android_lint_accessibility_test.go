@@ -411,3 +411,443 @@ object Other { const val TYPE_WINDOW_STATE_CHANGED = 1 }
 		t.Errorf("got %s, want no findings", findingPositions(findings))
 	}
 }
+
+// AccessibilityScrollActions: the sources and the expected lines of the Kotlin and Java cases below are those of
+// Android Lint's AccessibilityViewScrollActionsDetectorTest, which runs the real detector; Lint reports at the start
+// of the onInitializeAccessibilityNodeInfo declaration, annotations included.
+
+func TestAccessibilityScrollActionsKotlinClassNameOverrides(t *testing.T) {
+	init := `
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+  }
+`
+	got := findingPositions(runRuleByName(t, "AccessibilityScrollActions", `package com.my.app
+
+import android.content.Context
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.ScrollView
+
+class MyView(context: Context) : View(context) {`+init+`
+  override fun getAccessibilityClassName(): CharSequence {
+    return ScrollView::class.java.name
+  }
+}
+
+class MyView2(context: Context) : View(context) {`+init+`
+  override fun getAccessibilityClassName(): CharSequence {
+    return ScrollView::class.java.canonicalName!!
+  }
+}
+
+class MyView3(context: Context) : View(context) {`+init+`
+  override fun getAccessibilityClassName(): CharSequence {
+    return "CustomScrollView"
+  }
+}
+
+class MyView4(context: Context) : View(context) {`+init+`
+  override fun getAccessibilityClassName(): CharSequence = ScrollView::class.java.name
+}
+
+class MyView5(context: Context) : View(context) {`+init+`
+  override fun getAccessibilityClassName(): CharSequence = "CustomScrollView"
+}
+
+class MyView6(context: Context) : View(context) {`+init+`
+  // No warning.
+  override fun getAccessibilityClassName(): CharSequence = "MyView"
+}
+`))
+	if want := "9:3,21:3,33:3,45:3,55:3"; got != want {
+		t.Errorf("AccessibilityScrollActions positions = %s, want %s", got, want)
+	}
+}
+
+func TestAccessibilityScrollActionsJavaClassNameOverrides(t *testing.T) {
+	got := findingPositions(runRuleByNameOnJava(t, "AccessibilityScrollActions", `package com.my.app;
+
+import android.content.Context;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ScrollView;
+
+public class MyViewJava extends View {
+    public MyViewJava(Context context) {
+        super(context);
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+    }
+
+    @Override
+    public CharSequence getAccessibilityClassName() {
+        return "CustomScrollView";
+    }
+}
+
+class MyViewJava2 extends View {
+    public MyViewJava2(Context context) {
+        super(context);
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+    }
+
+    @Override
+    public CharSequence getAccessibilityClassName() {
+        return ScrollView.class.getName();
+    }
+}
+
+class MyViewJava3 extends View {
+    public MyViewJava3(Context context) {
+        super(context);
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+    }
+
+    @Override
+    public CharSequence getAccessibilityClassName() {
+        return ScrollView.class.getCanonicalName();
+    }
+}
+
+class MyViewJava4 extends View {
+    public MyViewJava3(Context context) {
+        super(context);
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+    }
+
+    @Override
+    public CharSequence getAccessibilityClassName() {
+        // No warning.
+        return "MyView";
+    }
+}
+`))
+	if want := "13:5,31:5,49:5"; got != want {
+		t.Errorf("AccessibilityScrollActions positions = %s, want %s", got, want)
+	}
+}
+
+func TestAccessibilityScrollActionsKotlinNodeInfoSignals(t *testing.T) {
+	cases := []struct {
+		name, src, want string
+	}{
+		{"no scroll view signal", `class MyView(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+  }
+}
+`, ""},
+		{"collection info", `class MyView(context: Context) : View(context) {
+
+  var collectionInfo: AccessibilityNodeInfo.CollectionInfo? = null
+
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    info.collectionInfo = collectionInfo
+  }
+}
+
+class MyView2(context: Context) : View(context) {
+
+  var collectionInfo: AccessibilityNodeInfo.CollectionInfo? = null
+
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    // No warning if set to null.
+    info.collectionInfo = null
+  }
+}
+`, "12:3"},
+		{"class name", `class MyView(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    info.className = "ScrollView"
+  }
+}
+
+class MyView2(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    info.className = ScrollView::class.java.name
+  }
+}
+
+class MyView3(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    // No warning if set to null.
+    info.className = null
+  }
+}
+
+class MyView3(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    // No warning if the name does not contain "ScrollView".
+    info.className = "MyView"
+  }
+}
+`, "9:3,18:3"},
+		{"up action present", `class MyView(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    // Even a single up/down/left/right is sufficient to avoid the warning, although up and
+    // down or left and right is more likely.
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP)
+
+    info.className = "ScrollView"
+  }
+}
+`, ""},
+		{"int addAction overload", `class MyView(context: Context) : View(context) {
+
+  var collectionInfo: AccessibilityNodeInfo.CollectionInfo? = null
+
+  @Suppress("DEPRECATION")
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    // Here, ACTION_SCROLL_{FORWARD,BACKWARD} is an int constant, not a field containing a
+    // reference to an object. This overload of addAction is deprecated, but we still want
+    // to report the warning.
+    info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+    info.collectionInfo = collectionInfo
+  }
+}
+`, "12:3"},
+		{"escaped", `class MyView(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    // No warning because info escapes.
+    foo(info)
+  }
+
+  abstract fun foo(info: AccessibilityNodeInfo)
+
+  override fun getAccessibilityClassName(): CharSequence = ScrollView::class.java.name
+
+}
+`, ""},
+		// The cases below are krit's own.
+		{"int literal action and setter calls", `class MyView(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    info.addAction(4096)
+    info.addAction(1 shl 13)
+    info.setClassName(ScrollView::class.java.name)
+  }
+}
+`, "9:3"},
+		{"ScrollView subclass", `class MyScroll(context: Context) : ScrollView(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.className = "ScrollView"
+  }
+}
+`, ""},
+		{"not a view", `class Plain {
+  fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.className = "ScrollView"
+  }
+}
+`, ""},
+		{"scope function hands info to a lambda", `class MyView(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.apply { addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP) }
+    info.className = "ScrollView"
+  }
+}
+`, ""},
+		{"shadowed parameter", `class MyView(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    listOf(1).forEach { info -> println(info) }
+    info.className = "ScrollView"
+  }
+}
+`, ""},
+		{"passed to a helper", `class MyView(context: Context) : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.className = "ScrollView"
+    addVerticalActions(info)
+  }
+  private fun addVerticalActions(i: AccessibilityNodeInfo) {}
+}
+`, ""},
+		{"anonymous view", `fun make(context: Context): View = object : View(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    info.className = "android.widget.ScrollView"
+  }
+}
+`, "9:3"},
+	}
+	header := `package com.my.app
+
+import android.content.Context
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.ScrollView
+
+`
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := findingPositions(runRuleByName(t, "AccessibilityScrollActions", header+tc.src))
+			if got != tc.want {
+				t.Errorf("AccessibilityScrollActions positions = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAccessibilityScrollActionsLookalikeNodeInfo(t *testing.T) {
+	got := findingPositions(runRuleByName(t, "AccessibilityScrollActions", `package com.my.app
+
+import android.content.Context
+import android.view.View
+
+class AccessibilityNodeInfo {
+  fun addAction(a: Any) {}
+  var className: CharSequence? = null
+  object AccessibilityAction { val ACTION_SCROLL_FORWARD = 1 }
+}
+
+open class Base(context: Context) : View(context) {
+  open fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {}
+}
+
+class MyView(context: Context) : Base(context) {
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+    info.className = "ScrollView"
+  }
+}
+`))
+	if got != "" {
+		t.Errorf("AccessibilityScrollActions positions = %q, want none", got)
+	}
+}
+
+func TestAccessibilityScrollActionsJavaNodeInfoSignals(t *testing.T) {
+	got := findingPositions(runRuleByNameOnJava(t, "AccessibilityScrollActions", `package com.my.app;
+
+import android.content.Context;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ScrollView;
+
+class Collection extends View {
+    Collection(Context c) { super(c); }
+    AccessibilityNodeInfo.CollectionInfo collectionInfo;
+
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+        info.setCollectionInfo(collectionInfo);
+    }
+}
+
+class ClassLiteral extends View {
+    ClassLiteral(Context c) { super(c); }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+        info.setClassName(ScrollView.class.getName());
+    }
+}
+
+// Lint skips a literal class name in Java ("assume this is null"), strings included.
+class StringLiteral extends View {
+    StringLiteral(Context c) { super(c); }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        info.setClassName("android.widget.ScrollView");
+    }
+}
+
+class WithDown extends View {
+    WithDown(Context c) { super(c); }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN);
+        info.setClassName(ScrollView.class.getName());
+    }
+}
+
+class Escapes extends View {
+    Escapes(Context c) { super(c); }
+    static void more(AccessibilityNodeInfo i) {}
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        info.setClassName(ScrollView.class.getName());
+        more(info);
+    }
+}
+
+class Scroller extends ScrollView {
+    Scroller(Context c) { super(c); }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        info.setClassName(ScrollView.class.getName());
+    }
+}
+`))
+	if want := "12:5,21:5"; got != want {
+		t.Errorf("AccessibilityScrollActions positions = %s, want %s", got, want)
+	}
+}

@@ -79,6 +79,14 @@ go test ./internal/rules/ -run TestNegativeFixtures -v
 go test ./internal/rules/ -run TestFixableFixtures -v
 ```
 
+## Documentation
+
+Rule prose (semantics, divergences from Lint, known limits) goes in `docs/rule-notes/<RuleID>.md`; prose shared by
+a port batch goes in a group note, `docs/rule-notes/_groups/<group>.md`, whose front matter lists its rules (format in
+`docs/rule-notes/README.md`). `go run ./cmd/krit-docgen` renders both on the rule's page and fails on a note for an
+unregistered rule. Do not add rule sections to `docs/rules.md` or `docs/androidx-lint-ports.md`. A new AndroidX Lint
+parity root under `internal/rules/testdata/` gets an `axl-parity.txt` marker so `TestAndroidxLintParity` picks it up.
+
 ## Java Parity
 
 If the rule declares Java support (`Languages` includes `LanguageJava`):

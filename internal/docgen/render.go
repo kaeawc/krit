@@ -20,11 +20,12 @@ type ruleView struct {
 	detekt   detektInfo
 	fixtures fixtureIndex
 	fsys     fs.FS
+	notes    notes
 }
 
-func newRuleView(r *api.Rule, src Sources, d detektInfo, f fixtureIndex) ruleView {
+func newRuleView(r *api.Rule, src Sources, d detektInfo, f fixtureIndex, n notes) ruleView {
 	meta, _ := rules.MetaForRule(r)
-	return ruleView{rule: r, meta: meta, detekt: d, fixtures: f, fsys: src.Fixtures}
+	return ruleView{rule: r, meta: meta, detekt: d, fixtures: f, fsys: src.Fixtures, notes: n}
 }
 
 // renderRule returns the markdown page for one rule.
@@ -39,6 +40,7 @@ func (v ruleView) render() string {
 	v.writeConfig(&b)
 	v.writeCompatibility(&b)
 	v.writeLimitations(&b)
+	v.writeNotes(&b)
 	v.writeExamples(&b)
 	v.writeRelated(&b)
 	return b.String()

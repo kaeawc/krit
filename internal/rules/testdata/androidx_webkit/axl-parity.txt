@@ -1,0 +1,1 @@
+This directory's cases are checked by TestAndroidxLintParity (androidx_lint_parity_test.go).

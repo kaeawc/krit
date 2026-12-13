@@ -34,6 +34,11 @@ theme:
 plugins:
   - search
 
+# Rule-note sources are rendered into the generated rule pages by krit-docgen
+# (rules/notes/ and each rule's page), not published as they are.
+exclude_docs: |
+  rule-notes/
+
 markdown_extensions:
   - smarty
   - codehilite
@@ -65,6 +70,7 @@ nav:
   - AndroidX Lint ports: androidx-lint-ports.md
   - Rule reference:
     - Categories: rules/categories.md
+    - Rule notes: rules/notes/index.md
     - a11y: rules/a11y/index.md
     - android-lint: rules/android-lint/index.md
     - architecture: rules/architecture/index.md

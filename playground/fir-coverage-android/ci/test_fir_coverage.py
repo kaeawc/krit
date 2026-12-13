@@ -126,5 +126,71 @@ class ParityTest(unittest.TestCase):
         fir_coverage.load_allowlist(os.path.join(here, "findings-parity-allowlist.json"))
 
 
+class RStubsTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def write(self, name, text):
+        path = os.path.join(self.dir.name, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text if isinstance(text, str) else json.dumps(text))
+        return path
+
+    UNUSED = {"rule": "UnusedVariable", "file": "app/P.kt", "line": 4, "column": 9, "message": "unused"}
+    SAFE_CALL = {"rule": "UnnecessarySafeCall", "file": "app/P.kt", "line": 7, "column": 5, "message": "safe call"}
+    NOTICE = "krit: R jar missing for 2 projects; using R classes synthesized from res/ (build the project for exact R)\n"
+
+    def run_check(self, built, stubbed, log=NOTICE, deleted="app/build/R.jar\n"):
+        return fir_coverage.r_stubs(
+            os.path.join(self.dir.name, "out.json"),
+            self.write("built.json", {"findings": built}),
+            self.write("stubbed.json", {"findings": stubbed}),
+            self.write("stubbed.log", log),
+            self.write("deleted.txt", deleted),
+        )
+
+    def test_same_findings_pass(self):
+        result = self.run_check([self.UNUSED, self.SAFE_CALL], [self.SAFE_CALL, self.UNUSED])
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["matched"], 2)
+        self.assertEqual(result["deletedRJars"], 1)
+
+    def test_finding_lost_with_stubs_fails(self):
+        result = self.run_check([self.UNUSED, self.SAFE_CALL], [self.UNUSED])
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["onlyBuilt"], ["UnnecessarySafeCall app/P.kt:7:5 safe call"])
+        self.assertEqual(result["onlyStubbed"], [])
+
+    def test_changed_message_fails(self):
+        result = self.run_check([self.UNUSED], [dict(self.UNUSED, message="other")])
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["onlyStubbed"], ["UnusedVariable app/P.kt:4:9 other"])
+
+    def test_no_deleted_jar_fails(self):
+        result = self.run_check([self.UNUSED], [self.UNUSED], deleted="")
+        self.assertFalse(result["passed"])
+
+    def test_missing_notice_fails(self):
+        # No notice: the scan did not use stubs, so it proves nothing about them.
+        result = self.run_check([self.UNUSED], [self.UNUSED], log="verbose: FIR verdict: ...\n")
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["stubNotice"])
+
+    def test_no_findings_fails(self):
+        result = self.run_check([], [])
+        self.assertFalse(result["passed"])
+
+    def test_main_writes_the_check(self):
+        out = os.path.join(self.dir.name, "main.json")
+        code = fir_coverage.main(["fir_coverage.py", "r-stubs", out,
+                                  self.write("b.json", {"findings": [self.UNUSED]}),
+                                  self.write("s.json", {"findings": [self.UNUSED]}),
+                                  self.write("s.log", self.NOTICE), self.write("d.txt", "R.jar\n")])
+        self.assertEqual(code, 0)
+        with open(out, encoding="utf-8") as f:
+            self.assertTrue(json.load(f)["passed"])
+
+
 if __name__ == "__main__":
     unittest.main()

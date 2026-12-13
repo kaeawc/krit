@@ -18,8 +18,8 @@ import (
 // what its own findings depend on (ResourceBuildInfoLocalReader).
 func TestResourceBuildInfoReaders(t *testing.T) {
 	want := []string{
-		"LabelForResource", "LibraryCustomView", "RelativeClassResolution", "TranslucentOrientation",
-		"UnusedAttributeResource", "UnusedIds", "UnusedResources", "ValidActionsXml", "VectorDrawableCompat",
+		"LabelForResource", "LibraryCustomView", "MissingOnPlayFromSearch", "RelativeClassResolution",
+		"TranslucentOrientation", "UnusedAttributeResource", "UnusedIds", "UnusedResources", "ValidActionsXml", "VectorDrawableCompat",
 	}
 	var got []string
 	for _, r := range api.Registry {
@@ -48,8 +48,8 @@ func TestResourceBuildInfoReaders(t *testing.T) {
 	}
 	sort.Strings(local)
 	if wantLocal := []string{
-		"LabelForResource", "LibraryCustomView", "RelativeClassResolution", "TranslucentOrientation",
-		"UnusedAttributeResource", "ValidActionsXml", "VectorDrawableCompat",
+		"LabelForResource", "LibraryCustomView", "MissingOnPlayFromSearch", "RelativeClassResolution",
+		"TranslucentOrientation", "UnusedAttributeResource", "ValidActionsXml", "VectorDrawableCompat",
 	}; !reflect.DeepEqual(local, wantLocal) {
 		t.Fatalf("ResourceBuildInfoLocalReader rules = %v, want %v", local, wantLocal)
 	}

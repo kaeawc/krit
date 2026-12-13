@@ -146,21 +146,9 @@ const defaultSDKLevelsCacheMarker = "\x00default-sdk-levels:"
 // projectRuleHashForArgs is projectRuleHashWithEditorConfig for a hosted run:
 // it additionally separates --no-type-oracle runs from oracle-backed ones.
 func projectRuleHashForArgs(args ProjectArgs, editorConfigEnabled bool) string {
-	return perFileRuleHash(cacheRuleNames(args.ActiveRules, args.NoTypeOracle), args.Config, editorConfigEnabled, args.ActiveRules, args.Paths, args.ModuleGraphModel)
-}
-
-// perFileRuleHash is the one place the per-file analysis cache's rule hash is
-// composed from the run's inputs, for both the hosted run
-// (projectRuleHashForArgs) and IndexPhase (computeRuleHash, runCacheLoad).
-// A new input that changes per-file verdicts is folded in here, so the two
-// paths cannot drift apart (#2198). Project-level facts (SDK levels, library
-// facts and scopes) are added on top by indexAnalysisRuleHash and
-// projectAnalysisCacheRuleHash.
-func perFileRuleHash(ruleNames []string, cfg *config.Config, editorConfigEnabled bool, activeRules []*api.Rule, scanPaths []string, moduleGraphModel string) string {
-	ruleHash := cache.ComputeCacheKeyHash(ruleNames, cfg, editorConfigEnabled)
-	ruleHash = withOracleIdentity(ruleHash, scanPaths)
-	ruleHash = withProjectRootIdentity(ruleHash, scanPaths)
-	return withPerFileModuleGraph(ruleHash, activeRules, scanPaths, moduleGraphModel)
+	in := args.RuleHashInputs
+	in.EditorConfigEnabled = editorConfigEnabled
+	return perFileRuleHash(cacheRuleNames(args.ActiveRules, args.NoTypeOracle), args.ActiveRules, args.Paths, in)
 }
 
 // projectAnalysisCacheRuleHash is the rule hash that keys the per-file analysis cache. It matches what IndexPhase
@@ -194,8 +182,6 @@ func wireAnalysisCacheLookup(in *IndexInput, args ProjectArgs, host ProjectHostS
 	in.PreloadedAnalysisCache = host.AnalysisCache
 	in.CacheFilePath = host.AnalysisCacheFilePath
 	in.CacheScanPaths = args.Paths
-	in.CacheConfig = args.Config
-	in.CacheEditorConfigEnabled = args.EditorConfigEnabled
 	in.CacheRuleNames = cacheRuleNames(args.ActiveRules, args.NoTypeOracle)
 	in.CacheDirty = host.AnalysisCacheDirty
 	in.AnalysisCacheStore = host.AnalysisCacheStore
@@ -210,8 +196,6 @@ func wireRuleHashInputs(in *IndexInput, args ProjectArgs, host ProjectHostState)
 		return
 	}
 	in.CacheRuleNames = cacheRuleNames(args.ActiveRules, args.NoTypeOracle)
-	in.CacheConfig = args.Config
-	in.CacheEditorConfigEnabled = args.EditorConfigEnabled
 }
 
 // wireOracleHandles fills in the oracle-related IndexInput fields when

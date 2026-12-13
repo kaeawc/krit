@@ -108,7 +108,7 @@ func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHos
 		ModuleHasAwareRule:  hasModuleAwareRule,
 		GradleModelDir:      args.GradleModelDir,
 		NoGradleModel:       args.NoGradleModel,
-		ModuleGraphModel:    args.ModuleGraphModel,
+		RuleHashInputs:      args.RuleHashInputs,
 		InputTypesPath:      args.InputTypesPath,
 		OracleClasspath:     args.OracleClasspath,
 		OracleSourceDirs:    args.OracleSourceDirs,

@@ -9,7 +9,6 @@ import (
 	"github.com/kaeawc/krit/internal/android"
 	"github.com/kaeawc/krit/internal/cache"
 	"github.com/kaeawc/krit/internal/cacheutil"
-	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/diag"
 	"github.com/kaeawc/krit/internal/firchecks"
 	"github.com/kaeawc/krit/internal/gradlemodel"
@@ -37,8 +36,10 @@ type ProjectArgs struct {
 	// WarnedModelDirs are the Gradle model directories whose warnings a FIR preflight already printed
 	// (IndexInput.WarnedModelDirs).
 	WarnedModelDirs []string
-	// Config is the loaded krit.yml / .krit.yml. Required.
-	Config *config.Config
+	// RuleHashInputs (Config, EditorConfigEnabled, NoTypeOracle,
+	// ModuleGraphModel) are the options that key the per-file analysis
+	// cache. A new cache input from a flag goes there, not here.
+	RuleHashInputs
 	// OracleClasspath is the caller-resolved compile classpath.
 	OracleClasspath  []string
 	OracleSourceDirs []string
@@ -80,13 +81,6 @@ type ProjectArgs struct {
 	// --no-gradle-model for the oracle's file-to-project map.
 	GradleModelDir string
 	NoGradleModel  bool
-	// ModuleGraphModel mirrors --module-graph-model: the Bazel target graph
-	// module-aware rules read instead of discovered modules.
-	ModuleGraphModel string
-	// EditorConfigEnabled participates in the analysis-cache rule hash.
-	// CLI callers set this from --editorconfig; false preserves the
-	// daemon's existing hash contract.
-	EditorConfigEnabled bool
 	// Workers overrides per-phase worker counts. Zero falls back to
 	// sysres.CPUs().
 	Workers int
@@ -107,11 +101,6 @@ type ProjectArgs struct {
 	// daemon sets this true when ensureOracleDaemon found a
 	// krit-fir JAR; the CLI sets it from --type-oracle.
 	OracleEnabled bool
-	// NoTypeOracle mirrors --no-type-oracle for hosted runs. It forces the
-	// oracle off and folds a marker into the rule hash so every cache keyed
-	// on it (analysis cache, cross-file findings, findings bundles) is kept
-	// apart from oracle-backed runs over the same sources.
-	NoTypeOracle bool
 	// NoCacheOracle mirrors --no-cache-oracle (and --no-cache): the oracle
 	// neither reuses a cached types.json nor runs through its incremental
 	// cache, so its facts are computed afresh.

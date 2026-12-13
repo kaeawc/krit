@@ -531,6 +531,18 @@ manifest are not seen, and the watch face dependency is read from build scripts 
   variable, and WebP icons (no `ImageIO` reader in Lint either) are not reported. Its project fixtures under
   `tests/fixtures/android-lint/ActivityIconColor/` follow the detector's bytecode but have no recorded Lint output yet.
 
+- `MissingOnPlayFromSearch` (error, Kotlin and Java) ports Lint 32.4.1's `AndroidAutoDetector` check of that ID. A
+  module is an Android Auto media app when a manifest `<meta-data android:name="com.google.android.gms.car.application"
+  android:resource="@xml/<name>">` (in the res directory's source set manifest or the module's main manifest) names an
+  XML resource whose `<automotiveApp>` has a `<uses name="media"/>` child. In such a module it reports, at the class
+  name, each non-test class, object or anonymous class that is not abstract or sealed and extends
+  `android.media.session.MediaSession.Callback` or `android.support.v4.media.session.MediaSessionCompat.Callback`
+  (directly or through project classes) without declaring `onPlayFromSearch(String, Bundle)` anywhere in its body.
+  Like Lint, the `MEDIA_PLAY_FROM_SEARCH` intent-filter is not part of the condition. A callback superclass from a
+  library class, or one only type information could prove, is not reported. Its project fixtures under
+  `tests/fixtures/android-lint/MissingOnPlayFromSearch/` reproduce Lint's own test case (`MSessionCallback.java:5`) but
+  have no recorded Lint output yet.
+
 ## Android Lint Source Text Checks
 
 Ports of Android Lint 32.4.1 source checks, with project fixtures and recorded Lint output under

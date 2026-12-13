@@ -13,7 +13,6 @@ import (
 
 	"github.com/kaeawc/krit/internal/android"
 	"github.com/kaeawc/krit/internal/cache"
-	"github.com/kaeawc/krit/internal/config"
 	"github.com/kaeawc/krit/internal/diag"
 	"github.com/kaeawc/krit/internal/firchecks"
 	"github.com/kaeawc/krit/internal/gradlemodel"
@@ -279,14 +278,14 @@ type IndexInput struct {
 	// the per-file cache lookup. When nil, IndexInput.KotlinFilePaths is
 	// used.
 	CacheFilePaths []string
-	// CacheConfig is the *config.Config used to compute the rule hash.
-	CacheConfig *config.Config
+	// RuleHashInputs are the run's per-file cache key options
+	// (ProjectArgs.RuleHashInputs), copied whole. Config and
+	// EditorConfigEnabled count only once CacheRuleNames is wired;
+	// ModuleGraphModel also names the module graph this phase loads.
+	RuleHashInputs RuleHashInputs
 	// CacheRuleNames are the active rule names used to compute the rule hash.
 	// When nil, derived from ActiveRules.
 	CacheRuleNames []string
-	// CacheEditorConfigEnabled is the --editorconfig flag value used by
-	// ComputeCacheKeyHash.
-	CacheEditorConfigEnabled bool
 
 	// PreloadedAnalysisCache, when non-nil, is used in place of cache.Load
 	// during the cacheLoad phase. The CLI runner kicks off the load in a
@@ -401,10 +400,6 @@ type IndexInput struct {
 	// the scan root unless NoGradleModel is set.
 	GradleModelDir string
 	NoGradleModel  bool
-	// ModuleGraphModel, when non-empty, is the --module-graph-model file:
-	// module-aware rules read the Bazel target graph from it instead of
-	// discovering modules from build files (#1694).
-	ModuleGraphModel string
 }
 
 // logf forwards verbose progress lines to Reporter when set.
@@ -660,11 +655,11 @@ func (p IndexPhase) discoverModuleGraph(ctx context.Context, in IndexInput, reso
 	if p.SkipModules || in.BuildModuleIndex {
 		return nil
 	}
-	if in.ModuleGraphModel != "" {
+	if in.RuleHashInputs.ModuleGraphModel != "" {
 		// A warm cross-findings hit skips runModuleIndexBuild, and
 		// module-aware rules then run over this graph: it must be the
 		// model's, not one discovered from build files.
-		graph, err := module.LoadBazelModuleGraph(in.ModuleGraphModel)
+		graph, err := module.LoadBazelModuleGraph(in.RuleHashInputs.ModuleGraphModel)
 		if err != nil {
 			// Without module-aware rules nothing is skipped (#2217).
 			if in.ModuleHasAwareRule {
@@ -772,16 +767,21 @@ func (in IndexInput) cacheIdentityPaths() []string {
 // run: perFileRuleHash plus the project-level facts the run resolved.
 func (in IndexInput) analysisRuleHash(result *IndexResult) string {
 	ruleNames := in.CacheRuleNames
+	hashIn := in.RuleHashInputs
 	if ruleNames == nil {
+		// No cache lookup or cross-findings save wired the rule names
+		// (wireAnalysisCacheLookup, wireRuleHashInputs): the hash keeps its
+		// bare shape, the rule IDs without the config.
 		ruleNames = make([]string, 0, len(in.ActiveRules))
 		for _, r := range in.ActiveRules {
 			if r != nil {
 				ruleNames = append(ruleNames, r.ID)
 			}
 		}
+		hashIn.Config, hashIn.EditorConfigEnabled = nil, false
 	}
 	paths := in.cacheIdentityPaths()
-	return indexAnalysisRuleHash(perFileRuleHash(ruleNames, in.CacheConfig, in.CacheEditorConfigEnabled, in.ActiveRules, paths, in.ModuleGraphModel), in, result)
+	return indexAnalysisRuleHash(perFileRuleHash(ruleNames, in.ActiveRules, paths, hashIn), in, result)
 }
 
 // indexAnalysisRuleHash adds the project-level facts the index run resolved to a rule hash.

@@ -144,10 +144,10 @@ func (p IndexPhase) runModuleIndexBuild(ctx context.Context, in IndexInput, resu
 		modErr error
 	)
 	moduleTracker.TrackVoid("moduleDiscovery", func() {
-		if in.ModuleGraphModel != "" {
+		if in.RuleHashInputs.ModuleGraphModel != "" {
 			// A Bazel action has no BUILD files to discover; the model
 			// names the targets and their deps instead (#1694).
-			graph, modErr = module.LoadBazelModuleGraph(in.ModuleGraphModel)
+			graph, modErr = module.LoadBazelModuleGraph(in.RuleHashInputs.ModuleGraphModel)
 			return
 		}
 		graph, modErr = module.DiscoverModules(ctx, scanRoot)

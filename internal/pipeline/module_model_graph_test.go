@@ -218,7 +218,7 @@ func TestDiscoverModuleGraphWarnsOnlyWithModuleAwareRule(t *testing.T) {
 	writeFile(t, model, `{"schema": 2, "projects": [`)
 	for _, aware := range []bool{false, true} {
 		var warn bytes.Buffer
-		in := IndexInput{ModuleGraphModel: model, ModuleHasAwareRule: aware, Reporter: &diag.Reporter{Warning: &warn}}
+		in := IndexInput{RuleHashInputs: RuleHashInputs{ModuleGraphModel: model}, ModuleHasAwareRule: aware, Reporter: &diag.Reporter{Warning: &warn}}
 		if graph := (IndexPhase{}).discoverModuleGraph(context.Background(), in, nil); graph != nil {
 			t.Errorf("aware=%v: graph = %+v from a broken model", aware, graph.Modules)
 		}

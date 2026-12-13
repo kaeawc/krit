@@ -12,7 +12,7 @@ import (
 )
 
 // IndexPhase derives the RuleHash that keys the cross-file findings cache
-// from CacheRuleNames and CacheConfig. Without an analysis-cache lookup they
+// from CacheRuleNames and RuleHashInputs.Config. Without an analysis-cache lookup they
 // were filled only under --no-type-oracle, so a run that saves cross findings
 // keyed them blind to the rule config (#1893).
 func TestCrossFindingsRuleHashCoversConfigWithoutAnalysisCache(t *testing.T) {
@@ -35,7 +35,7 @@ func TestCrossFindingsRuleHashCoversConfigWithoutAnalysisCache(t *testing.T) {
 	if len(seen) != 1 {
 		t.Fatalf("saw %d IndexInputs, want 1", len(seen))
 	}
-	if seen[0].CacheConfig != cfg || seen[0].CacheRuleNames == nil {
-		t.Fatalf("cross findings wired without an analysis cache: CacheConfig=%p (want %p), CacheRuleNames=%v", seen[0].CacheConfig, cfg, seen[0].CacheRuleNames)
+	if seen[0].RuleHashInputs.Config != cfg || seen[0].CacheRuleNames == nil {
+		t.Fatalf("cross findings wired without an analysis cache: RuleHashInputs.Config=%p (want %p), CacheRuleNames=%v", seen[0].RuleHashInputs.Config, cfg, seen[0].CacheRuleNames)
 	}
 }

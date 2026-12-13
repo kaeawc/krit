@@ -101,7 +101,7 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 	return pipeline.ProjectInput{
 		Args: pipeline.ProjectArgs{
 			WarnedModelDirs:     r.warnedModelDirs(),
-			Config:              r.cfg,
+			RuleHashInputs:      r.ruleHashInputs(),
 			Paths:               r.paths,
 			KotlinPaths:         r.files,
 			JavaPaths:           r.allJavaPaths,
@@ -111,17 +111,14 @@ func (r *runner) projectInput() pipeline.ProjectInput {
 			GeneratedSourceDirs: r.f.modelGeneratedSourceDirs,
 			GradleModelDir:      *r.f.GradleModel,
 			NoGradleModel:       *r.f.NoGradleModel,
-			ModuleGraphModel:    *r.f.ModuleGraphModel,
-			EditorConfigEnabled: *r.f.EditorConfig,
 			Workers:             *r.f.Jobs,
 			StartTime:           r.start,
 			Version:             Version,
 			ExperimentNames:     experiment.Current().Names(),
 			JSONCompact:         *r.f.Output != "",
 			OracleEnabled:       false,
-			// Separates --no-type-oracle (and --depth fast) runs from
-			// oracle-backed ones in the findings bundle's rule hash.
-			NoTypeOracle:         *r.f.NoTypeOracle,
+			// The cache key inputs (--no-type-oracle among them) are in
+			// RuleHashInputs above, read by ruleHashInputs.
 			NoCacheOracle:        *r.f.NoCacheOracle,
 			CustomRuleJars:       customJars,
 			CustomRuleClasspath:  customClasspath,

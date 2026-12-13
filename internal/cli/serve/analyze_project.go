@@ -651,7 +651,7 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 		Args: pipeline.ProjectArgs{
 			// This scan's FIR preflight, or the client's, printed these models' warnings.
 			WarnedModelDirs:     warnedModelDirs(args, paths, s.root),
-			Config:              cfg,
+			RuleHashInputs:      ruleHashInputs(args, cfg),
 			Paths:               paths,
 			KotlinPaths:         kotlinPaths,
 			JavaPaths:           javaPaths,
@@ -665,7 +665,6 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 			GeneratedSourceDirs: args.OracleGeneratedSourceDirs,
 			Version:             kritVersion(),
 			OracleEnabled:       !args.NoTypeOracle && (oracleDaemon != nil || args.InputTypesPath != ""),
-			NoTypeOracle:        args.NoTypeOracle,
 			NoCacheOracle:       noCacheOracle(args),
 			ShowPerf:            args.ShowPerf || args.PerfRules,
 			PerfRules:           args.PerfRules,

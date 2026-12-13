@@ -255,7 +255,7 @@ func (s *daemonState) runStrictVerify(ctx context.Context, args daemon.AnalyzePr
 	}
 
 	baselineArgs := pipeline.ProjectArgs{
-		Config:           cfg,
+		RuleHashInputs:   ruleHashInputs(args, cfg),
 		Paths:            paths,
 		ActiveRules:      activeRules,
 		Format:           args.Format,
@@ -269,7 +269,6 @@ func (s *daemonState) runStrictVerify(ctx context.Context, args daemon.AnalyzePr
 		// daemon call used; wireOracleHandles consumes host.OracleDaemon
 		// from the matching ensureOracleDaemon slot.
 		OracleEnabled: oracleDaemon != nil,
-		NoTypeOracle:  args.NoTypeOracle,
 		NoCacheOracle: noCacheOracle(args),
 	}
 	applyOracleModelArgs(args, &baselineArgs)

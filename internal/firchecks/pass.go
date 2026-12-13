@@ -87,6 +87,10 @@ type PassOptions struct {
 	// files, the changed ones of a --diff scan, and every other file keeps
 	// Go's verdict. Empty checks nothing.
 	Only []string
+	// KeepUnverified mirrors --keep-unverified: the Go findings of
+	// FIR-required rules in files FIR gated are reported with the unverified
+	// marker instead of withheld (#1755).
+	KeepUnverified bool
 }
 
 // PendingPass owns an in-flight check. Check is not interruptible through the
@@ -429,6 +433,7 @@ func (p *PendingPass) Finish(base []scanner.Finding) ([]scanner.Finding, error) 
 		DisplayPath:          p.targets.display,
 		Suppressed:           newSuppressor(p.targets.files, opts.ProjectRoot).suppressed,
 		RequireAuthoritative: required,
+		KeepUnverified:       opts.KeepUnverified,
 	})
 	if opts.OnCoverage != nil {
 		cov := Coverage(stats, p.targets.files)
@@ -609,6 +614,9 @@ func writeVerdictSummary(w io.Writer, stats VerdictStats, buildLogicExcluded ...
 	if stats.Withheld > 0 {
 		fmt.Fprintf(w, "verbose: FIR verdict: %d Go findings withheld in gated files for FIR-required rules (fir.requireAuthoritativeRules)\n", stats.Withheld)
 	}
+	if stats.KeptUnverified > 0 {
+		fmt.Fprintf(w, "verbose: FIR verdict: %d Go findings of FIR-required rules kept as unverified in gated files (--keep-unverified)\n", stats.KeptUnverified)
+	}
 }
 
 // writeRuleVerdicts writes one verdict line per rule that has any; a rule with
@@ -627,6 +635,9 @@ func writeRuleVerdicts(w io.Writer, stats VerdictStats) {
 		withheld := ""
 		if r.Withheld > 0 {
 			withheld = fmt.Sprintf(" withheld=%d", r.Withheld)
+		}
+		if r.KeptUnverified > 0 {
+			withheld += fmt.Sprintf(" kept-unverified=%d", r.KeptUnverified)
 		}
 		fmt.Fprintf(w, "verbose: FIR verdict %s: confirmed=%d go-dropped=%d fir-added=%d enriched-with-fix=%d suppressed=%d files-gated=%d confirm-only-dropped=%d rule-errors=%d%s\n",
 			id, r.Confirmed, r.GoDropped, r.FirAdded, r.EnrichedWithFix, r.Suppressed, len(stats.GatedFiles), r.ConfirmOnlyDropped, r.RuleErrorFiles, withheld)

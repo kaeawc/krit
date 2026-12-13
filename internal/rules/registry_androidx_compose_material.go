@@ -31,3 +31,5 @@ func registerAndroidxComposeMaterialRules() {
 	registerAxlRule(imports.BaseRule, imports, []string{"import_header", "import_declaration"},
 		[]scanner.Language{scanner.LangKotlin, scanner.LangJava}, axlRuleOptions{NeedsLibraryFacts: true}, imports.check)
 }
+
+func init() { registerAndroidxComposeMaterialRules() }

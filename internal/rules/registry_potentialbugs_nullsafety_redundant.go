@@ -19,7 +19,7 @@ func registerPotentialbugsNullsafetyRedundantRules() {
 	{
 		r := &UnnecessaryNotNullOperatorRule{BaseRule: BaseRule{RuleName: "UnnecessaryNotNullOperator", RuleSetName: "potential-bugs", Sev: "warning", Desc: "Detects the !! operator applied to expressions that are already non-nullable."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"postfix_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixSemantic,
 			Needs:          api.NeedsResolver | api.NeedsOracleDiagnostics,
 			Implementation: r,
@@ -29,7 +29,7 @@ func registerPotentialbugsNullsafetyRedundantRules() {
 	{
 		r := &UnnecessarySafeCallRule{BaseRule: BaseRule{RuleName: "UnnecessarySafeCall", RuleSetName: "potential-bugs", Sev: "warning", Desc: "Detects the ?. safe-call operator applied to expressions that are already non-nullable."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"navigation_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixSemantic,
 			Needs: api.NeedsResolver | api.NeedsOracleDiagnostics, Implementation: r,
 			Check: r.check,
@@ -46,7 +46,7 @@ func registerPotentialbugsNullsafetyRedundantRules() {
 	{
 		r := &UselessElvisOnNonNullRule{BaseRule: BaseRule{RuleName: "UselessElvisOnNonNull", RuleSetName: "potential-bugs", Sev: "warning", Desc: "Detects the ?: elvis operator applied to expressions that are already non-nullable, making the fallback dead code."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:      []string{"elvis_expression"},
 			Confidence:     0.85,
 			Fix:            api.FixSemantic,
@@ -58,7 +58,7 @@ func registerPotentialbugsNullsafetyRedundantRules() {
 	{
 		r := &NullableToStringCallRule{BaseRule: BaseRule{RuleName: "NullableToStringCall", RuleSetName: "potential-bugs", Sev: "warning", Desc: "Detects .toString() calls on nullable receivers that may produce the string \"null\"."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression", "string_literal"}, Confidence: api.ConfidenceMedium,
 			Needs:          api.NeedsTypeInfo | api.NeedsOracleCallTargets,
 			Oracle:         &api.OracleFilter{Identifiers: []string{"toString", "$"}},
@@ -67,3 +67,5 @@ func registerPotentialbugsNullsafetyRedundantRules() {
 		})
 	}
 }
+
+func init() { registerPotentialbugsNullsafetyRedundantRules() }

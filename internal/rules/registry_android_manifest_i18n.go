@@ -24,3 +24,5 @@ func registerAndroidManifestI18nRules() {
 		})
 	}
 }
+
+func init() { registerAndroidManifestI18nRules() }

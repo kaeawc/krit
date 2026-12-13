@@ -1,8 +1,6 @@
 package rules
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -111,8 +109,18 @@ func TestMetaForRuleIncludesJavaSupportClassification(t *testing.T) {
 	}
 }
 
-func TestJavaSupportReadinessDocsMirrorCode(t *testing.T) {
-	doc := loadJavaReadinessMatrix(t)
+// TestJavaSupportReadinessYAMLMirrorsCode checks that the
+// docs/java-support-readiness.yml document krit-docgen writes carries the
+// whole matrix, per-rule entries included.
+func TestJavaSupportReadinessYAMLMirrorsCode(t *testing.T) {
+	raw, err := JavaSupportReadinessYAML()
+	if err != nil {
+		t.Fatalf("rendering Java support matrix: %v", err)
+	}
+	var doc javaReadinessMatrix
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parsing rendered Java support matrix: %v", err)
+	}
 	code := JavaSupportReadiness()
 
 	if doc.Version != code.Version {
@@ -126,18 +134,36 @@ func TestJavaSupportReadinessDocsMirrorCode(t *testing.T) {
 	assertReadinessMapsMirrorCode(t, "rule", doc.Rules, code.Rules)
 }
 
-func loadJavaReadinessMatrix(t *testing.T) javaReadinessMatrix {
-	t.Helper()
-	path := filepath.Join("..", "..", "docs", "java-support-readiness.yml")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("reading %s: %v", path, err)
+// TestJavaSupportForRuleReadsTheRulesOwnClassification pins where a rule's
+// Java classification comes from: its Meta() descriptor, its api.Rule
+// literal, or its ruleset default (#2196).
+func TestJavaSupportForRuleReadsTheRulesOwnClassification(t *testing.T) {
+	cases := []struct {
+		id     string
+		status api.LanguageSupportStatus
+		source string
+	}{
+		{"AddJavascriptInterface", api.LanguageSupportSupported, "Meta() descriptor"},
+		{"OptInMarkerExposedPublicly", api.LanguageSupportNotApplicable, "api.Rule literal"},
+		{"JavaOnlyDetector", api.LanguageSupportPartial, "api.Rule literal"},
+		{"LongMethod", api.LanguageSupportPending, "ruleset default"},
 	}
-	var matrix javaReadinessMatrix
-	if err := yaml.Unmarshal(raw, &matrix); err != nil {
-		t.Fatalf("parsing %s: %v", path, err)
+	matrix := JavaSupportReadiness()
+	for _, tc := range cases {
+		r := mustV2RuleByID(t, tc.id)
+		got, ok := JavaSupportForRule(r)
+		if !ok || got.Status != tc.status {
+			t.Errorf("JavaSupportForRule(%s) = %v, %v; want %s from its %s", tc.id, got.Status, ok, tc.status, tc.source)
+		}
+		_, inMatrix := matrix.Rules[tc.id]
+		if wantInMatrix := tc.source != "ruleset default"; inMatrix != wantInMatrix {
+			t.Errorf("%s in derived matrix.Rules = %v, want %v", tc.id, inMatrix, wantInMatrix)
+		}
+		meta, _ := MetaForRule(r)
+		if meta.LanguageSupport[JavaLanguageSupportKey].Status != tc.status {
+			t.Errorf("MetaForRule(%s) Java status = %s, want %s", tc.id, meta.LanguageSupport[JavaLanguageSupportKey].Status, tc.status)
+		}
 	}
-	return matrix
 }
 
 func validateJavaSupportEntry(t *testing.T, label string, entry api.LanguageSupport) {

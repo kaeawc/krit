@@ -56,3 +56,5 @@ func registerThirdPartyRxRules() {
 		})
 	}
 }
+
+func init() { registerThirdPartyRxRules() }

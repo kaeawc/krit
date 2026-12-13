@@ -191,3 +191,5 @@ func registerPrivacyPermissionsRules() {
 		})
 	}
 }
+
+func init() { registerPrivacyPermissionsRules() }

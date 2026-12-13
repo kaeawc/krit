@@ -14,7 +14,7 @@ func registerPotentialbugsExceptionsRules() {
 	{
 		r := &PrintStackTraceRule{BaseRule: BaseRule{RuleName: "PrintStackTrace", RuleSetName: "exceptions", Sev: "warning", Desc: "Detects printStackTrace() calls that should use a logger instead."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression"}, Confidence: api.ConfidenceMedium, Fix: api.FixSemantic, Implementation: r,
 			Check: func(ctx *api.Context) {
 				idx, file := ctx.Idx, ctx.File
@@ -64,7 +64,7 @@ func registerPotentialbugsExceptionsRules() {
 	{
 		r := &TooGenericExceptionCaughtRule{BaseRule: BaseRule{RuleName: "TooGenericExceptionCaught", RuleSetName: "exceptions", Sev: "warning", Desc: "Detects catching overly generic exception types like Exception or Throwable."}, AllowedExceptionNameRegex: regexp.MustCompile(`^(?:_|(ignore|expected).*)$`)}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"catch_block"}, Implementation: r,
 			Check: r.checkNode,
 		})
@@ -72,7 +72,7 @@ func registerPotentialbugsExceptionsRules() {
 	{
 		r := &TooGenericExceptionThrownRule{BaseRule: BaseRule{RuleName: "TooGenericExceptionThrown", RuleSetName: "exceptions", Sev: "warning", Desc: "Detects throwing overly generic exception types like Exception or Throwable."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"jump_expression", "throw_expression", "throw_statement"}, Needs: api.NeedsResolver, Implementation: r,
 			Check: r.check,
 		})
@@ -80,7 +80,7 @@ func registerPotentialbugsExceptionsRules() {
 	{
 		r := &UnreachableCatchBlockRule{BaseRule: BaseRule{RuleName: "UnreachableCatchBlock", RuleSetName: "potential-bugs", Sev: "warning", Desc: "Detects catch blocks that are unreachable because a more general exception type is caught above."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"try_expression"}, Confidence: api.ConfidenceMedium, Implementation: r,
 			Needs: api.NeedsResolver,
 			Tags:  []string{"precompile"},
@@ -98,3 +98,5 @@ func registerPotentialbugsExceptionsRules() {
 		})
 	}
 }
+
+func init() { registerPotentialbugsExceptionsRules() }

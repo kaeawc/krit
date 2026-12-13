@@ -40,7 +40,7 @@ func TestRulesWithTypeInfoDeclareExplicitJavaSupport(t *testing.T) {
 	}
 	sort.Strings(missing)
 	if len(missing) > 0 {
-		t.Fatalf("rules with NeedsTypeInfo/NeedsResolver must declare an explicit Java LanguageSupport entry in JavaSupportReadiness.Rules or Rule.LanguageSupport:\n  %s",
+		t.Fatalf("rules with NeedsTypeInfo/NeedsResolver must declare an explicit Java LanguageSupport entry in the rule's Meta() descriptor or api.Rule literal (LanguageSupport):\n  %s",
 			strings.Join(missing, "\n  "))
 	}
 
@@ -85,7 +85,7 @@ func findRegistryRule(id string) *api.Rule {
 // type-aware rules that have not yet been classified per-rule for Java
 // support. The lint gate above forbids adding *new* NeedsTypeInfo rules
 // without an explicit entry; this set should only shrink as rules either
-// gain entries in JavaSupportReadiness.Rules or have their type-info
+// gain a LanguageSupport entry (Meta() or api.Rule) or have their type-info
 // requirement dropped.
 var grandfatheredTypeInfoRulesWithoutExplicitJavaSupport = map[string]bool{
 	"AbstractClassCanBeConcreteClass":                true,

@@ -17,7 +17,9 @@ func (r *CustomSplashScreenRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "CustomSplashScreen", RuleSet: "android-lint", DefaultActive: true,
 		KnownLimitations: []string{
 			"The supertype chain is followed through same-file classes, the resolver and known framework and AndroidX subclasses of Activity, Fragment and View; a class whose chain leaves those is not reported.",
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"tests/fixtures/android-lint/CustomSplashScreen/positive"}}},
+	}
 }
 
 func (r *VectorDrawableCompatRule) Meta() api.RuleDescriptor {

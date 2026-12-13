@@ -293,6 +293,8 @@ func registerCommentsRules() {
 	}
 }
 
+func init() { registerCommentsRules() }
+
 // shouldSkipUndocumentedNestedClass returns true when the class
 // at idx is contained within another declaration whose corresponding
 // search-in flag is false. The four flags map to the kind of immediate

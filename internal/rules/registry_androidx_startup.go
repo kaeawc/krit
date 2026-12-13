@@ -29,3 +29,5 @@ func registerAndroidxStartupRules() {
 		Confidence: api.ConfidenceHigh, Implementation: metadata, Check: metadata.check, LintIssue: true,
 	})
 }
+
+func init() { registerAndroidxStartupRules() }

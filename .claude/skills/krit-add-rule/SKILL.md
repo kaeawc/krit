@@ -38,7 +38,7 @@ Other capabilities to consider: `NeedsCrossFile`, `NeedsModuleIndex`, `NeedsPars
 
 ## Registry Entry
 
-Rules live in `internal/rules/<category>.go` (or `<category>_*.go`). Register them in the matching `internal/rules/registry_<category>.go`. Fields:
+Rules live in `internal/rules/<category>.go` (or `<category>_*.go`). Register them in the matching `internal/rules/registry_<category>.go`, or in a new file whose registration function is called from its own `func init() { registerXRules() }`. There is no central list to edit: no `meta_index.go`, bootstrap `init()` or Lint-port list. `api.Registry` is sorted by ID after registration, and `Meta()` is read from the registered `Implementation`. Fields:
 
 - `ID`, `Category`, `Description`, `Sev`
 - `NodeTypes` (for FlatDispatch) or omit (for line/manifest/resource/gradle bases)
@@ -97,6 +97,14 @@ If the rule declares Java support (`Languages` includes `LanguageJava`):
 4. Verify Java participates in every pipeline phase the rule depends on: parse discovery, generated-source filtering, suppression indexing, dispatch, cross-file references, and module grouping.
 
 If the rule is Kotlin-only today but the underlying problem exists in Java, file a follow-up rather than silently leaving Java out.
+
+Record the rule's Java classification with the rule itself: add
+`LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {...}}` to its `Meta()` descriptor (or to its
+`api.Rule` literal when it has no `Meta()`), with `Status` and the `Reason`, `Evidence` or `Fixtures` that justify it.
+Without one the rule inherits its ruleset default from `internal/rules/java_support.go`, which holds only
+infrastructure entries and ruleset defaults. Don't add per-rule entries there, and don't edit
+`docs/java-support-readiness.yml`: `krit-docgen` generates it (#2196). Rules that declare `NeedsResolver` must carry an
+explicit entry (`TestRulesWithTypeInfoDeclareExplicitJavaSupport`).
 
 ## Evidence Guardrails
 

@@ -23,3 +23,5 @@ func registerAndroidLintAPIUsageChecks() {
 		Confidence: shortcut.Confidence(), Implementation: shortcut, Check: shortcut.check,
 	})
 }
+
+func init() { registerAndroidLintAPIUsageChecks() }

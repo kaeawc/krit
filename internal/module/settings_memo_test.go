@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kaeawc/krit/internal/cacheutil"
 	"github.com/kaeawc/krit/internal/fsutil"
@@ -261,5 +262,93 @@ func TestSettingsMemoClearsWithTheCaches(t *testing.T) {
 	parseSettingsKtsMemo(context.Background(), "/r", src)
 	if settingsParses.Load() != before+1 {
 		t.Fatal("a parse survived clearing the caches")
+	}
+}
+
+// settingsMemoModTime is the persisted memo's mtime, after setting it to a past time so a rewrite shows.
+func settingsMemoModTime(t *testing.T, path string) time.Time {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ModTime()
+}
+
+func backdateSettingsMemo(t *testing.T, path string) time.Time {
+	t.Helper()
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, past, past); err != nil {
+		t.Fatal(err)
+	}
+	return past
+}
+
+// A warm run that stored no parse and used exactly the persisted entries leaves the file alone; one
+// that parsed a new settings file, or used fewer entries, rewrites it (#2342).
+func TestSettingsMemoSkipsAnUnchangedSave(t *testing.T) {
+	resetSettingsMemo()
+	path := filepath.Join(t.TempDir(), "settings-memo.gob")
+	parseSettingsKtsMemo(context.Background(), "/a", "include(\":a\")\n")
+	parseSettingsKtsMemo(context.Background(), "/b", "include(\":b\")\n")
+	if err := SavePersistedSettings(path); err != nil {
+		t.Fatal(err)
+	}
+
+	// An unchanged warm run.
+	past := backdateSettingsMemo(t, path)
+	resetSettingsMemo()
+	LoadPersistedSettings(path)
+	before := settingsParses.Load()
+	parseSettingsKtsMemo(context.Background(), "/a", "include(\":a\")\n")
+	parseSettingsKtsMemo(context.Background(), "/b", "include(\":b\")\n")
+	if settingsParses.Load() != before {
+		t.Fatal("the warm run parsed again")
+	}
+	if err := SavePersistedSettings(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := settingsMemoModTime(t, path); !got.Equal(past) {
+		t.Fatalf("an unchanged warm run rewrote the memo: mtime %v, want %v", got, past)
+	}
+
+	// A warm run that used only one of the entries rewrites the file without the other.
+	resetSettingsMemo()
+	LoadPersistedSettings(path)
+	parseSettingsKtsMemo(context.Background(), "/a", "include(\":a\")\n")
+	if err := SavePersistedSettings(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := settingsMemoModTime(t, path); got.Equal(past) {
+		t.Fatal("a run that used fewer entries did not rewrite the memo")
+	}
+
+	// A warm run that parsed a new settings file rewrites it, and the same process saving again after
+	// no further parse does not.
+	past = backdateSettingsMemo(t, path)
+	resetSettingsMemo()
+	LoadPersistedSettings(path)
+	parseSettingsKtsMemo(context.Background(), "/a", "include(\":a\", \":c\")\n")
+	if err := SavePersistedSettings(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := settingsMemoModTime(t, path); got.Equal(past) {
+		t.Fatal("a run that stored a new parse did not rewrite the memo")
+	}
+	past = backdateSettingsMemo(t, path)
+	if err := SavePersistedSettings(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := settingsMemoModTime(t, path); !got.Equal(past) {
+		t.Fatal("a second save with nothing new rewrote the memo")
+	}
+
+	// A save to another path still writes.
+	other := filepath.Join(t.TempDir(), "settings-memo.gob")
+	if err := SavePersistedSettings(other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("a save to a new path wrote nothing: %v", err)
 	}
 }

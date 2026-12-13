@@ -21,6 +21,8 @@ func registerPerformanceClassChecks() {
 		[]string{"source_file", "program"}, []scanner.Language{scanner.LangKotlin, scanner.LangJava})
 }
 
+func init() { registerPerformanceClassChecks() }
+
 // DuplicateDividerRule mirrors Lint's DuplicateDivider: a copy of the support-library sample DividerItemDecoration
 // (a RecyclerView.ItemDecoration subclass named DividerItemDecoration with HORIZONTAL_LIST and VERTICAL_LIST
 // fields), which android.support.v7.widget.DividerItemDecoration replaces.
@@ -102,13 +104,17 @@ func classDeclaresField(file *scanner.File, cls uint32, name string) bool {
 }
 
 func (r *DuplicateDividerRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "DuplicateDivider", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "DuplicateDivider", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_performance_classes_test.go"}}},
+	}
 }
 
 // SyntheticAccessor is off by default in Lint: it matters for libraries and apps near the 64K method limit.
 func (r *SyntheticAccessorRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "SyntheticAccessor", RuleSet: "android-lint", DefaultActive: false,
-		OptInReason: api.OptInReasonProjectPolicy}
+		OptInReason:     api.OptInReasonProjectPolicy,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_performance_classes_test.go"}}},
+	}
 }
 
 // kotlinClassParameterIsProperty reports a constructor parameter declared with val or var, which is a property.

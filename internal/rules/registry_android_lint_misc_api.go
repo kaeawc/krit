@@ -25,3 +25,5 @@ func registerAndroidLintMiscAPIChecks() {
 		},
 	})
 }
+
+func init() { registerAndroidLintMiscAPIChecks() }

@@ -24,15 +24,17 @@ func (r *EmptyCatchBlockRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *EmptyCatchBlockRule, v *regexp.Regexp) { r.AllowedExceptionNameRegex = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
 func (r *EmptyClassBlockRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "EmptyClassBlock",
-		RuleSet:       "empty-blocks",
-		DefaultActive: true,
-		FixLevel:      "semantic",
+		ID:              "EmptyClassBlock",
+		RuleSet:         "empty-blocks",
+		DefaultActive:   true,
+		FixLevel:        "semantic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -47,37 +49,41 @@ func (r *EmptyDefaultConstructorRule) Meta() api.RuleDescriptor {
 
 func (r *EmptyDoWhileBlockRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "EmptyDoWhileBlock",
-		RuleSet:       "empty-blocks",
-		DefaultActive: true,
-		FixLevel:      "semantic",
+		ID:              "EmptyDoWhileBlock",
+		RuleSet:         "empty-blocks",
+		DefaultActive:   true,
+		FixLevel:        "semantic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
 func (r *EmptyElseBlockRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "EmptyElseBlock",
-		RuleSet:       "empty-blocks",
-		DefaultActive: true,
-		FixLevel:      "semantic",
+		ID:              "EmptyElseBlock",
+		RuleSet:         "empty-blocks",
+		DefaultActive:   true,
+		FixLevel:        "semantic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
 func (r *EmptyFinallyBlockRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "EmptyFinallyBlock",
-		RuleSet:       "empty-blocks",
-		DefaultActive: true,
-		FixLevel:      "semantic",
+		ID:              "EmptyFinallyBlock",
+		RuleSet:         "empty-blocks",
+		DefaultActive:   true,
+		FixLevel:        "semantic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
 func (r *EmptyForBlockRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "EmptyForBlock",
-		RuleSet:       "empty-blocks",
-		DefaultActive: true,
-		FixLevel:      "semantic",
+		ID:              "EmptyForBlock",
+		RuleSet:         "empty-blocks",
+		DefaultActive:   true,
+		FixLevel:        "semantic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -95,15 +101,17 @@ func (r *EmptyFunctionBlockRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *EmptyFunctionBlockRule, v bool) { r.IgnoreOverridden = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
 func (r *EmptyIfBlockRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "EmptyIfBlock",
-		RuleSet:       "empty-blocks",
-		DefaultActive: true,
-		FixLevel:      "semantic",
+		ID:              "EmptyIfBlock",
+		RuleSet:         "empty-blocks",
+		DefaultActive:   true,
+		FixLevel:        "semantic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -135,10 +143,11 @@ func (r *EmptySecondaryConstructorRule) Meta() api.RuleDescriptor {
 
 func (r *EmptyTryBlockRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "EmptyTryBlock",
-		RuleSet:       "empty-blocks",
-		DefaultActive: true,
-		FixLevel:      "semantic",
+		ID:              "EmptyTryBlock",
+		RuleSet:         "empty-blocks",
+		DefaultActive:   true,
+		FixLevel:        "semantic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -153,9 +162,10 @@ func (r *EmptyWhenBlockRule) Meta() api.RuleDescriptor {
 
 func (r *EmptyWhileBlockRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "EmptyWhileBlock",
-		RuleSet:       "empty-blocks",
-		DefaultActive: true,
-		FixLevel:      "semantic",
+		ID:              "EmptyWhileBlock",
+		RuleSet:         "empty-blocks",
+		DefaultActive:   true,
+		FixLevel:        "semantic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }

@@ -31,6 +31,8 @@ func registerAndroidXWorkCallsiteChecks() {
 	})
 }
 
+func init() { registerAndroidXWorkCallsiteChecks() }
+
 // registerAndroidXWorkProjectChecks registers the project-wide checks from androidx.work:work-runtime 2.12.0.
 func registerAndroidXWorkProjectChecks() {
 	config := &BadConfigurationProviderRule{AndroidRule: lintAndroidRule("BadConfigurationProvider",
@@ -46,6 +48,8 @@ func registerAndroidXWorkProjectChecks() {
 	registerWorkProjectRule(workers.AndroidRule, workers, workers.Confidence(), workers.check)
 }
 
+func init() { registerAndroidXWorkProjectChecks() }
+
 // registerAndroidXWorkManifestChecks registers the androidx.work:work-runtime 2.12.0 checks that join source with
 // the manifests.
 func registerAndroidXWorkManifestChecks() {
@@ -58,6 +62,8 @@ func registerAndroidXWorkManifestChecks() {
 		"Specify foreground service type", ALCCorrectness, ALSFatal, 5)}
 	registerWorkManifestRule(foreground.AndroidRule, foreground, foreground.Confidence(), foreground.check)
 }
+
+func init() { registerAndroidXWorkManifestChecks() }
 
 // registerWorkManifestRule registers a WorkManager Lint port in the manifest-source scope.
 func registerWorkManifestRule(rule AndroidRule, impl any, confidence float64, check func(*api.Context)) {

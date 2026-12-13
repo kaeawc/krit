@@ -248,3 +248,5 @@ func registerAndroidResourceStyleRules() {
 		})
 	}
 }
+
+func init() { registerAndroidResourceStyleRules() }

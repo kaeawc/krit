@@ -359,3 +359,5 @@ func registerAndroidGradleRules() {
 		})
 	}
 }
+
+func init() { registerAndroidGradleRules() }

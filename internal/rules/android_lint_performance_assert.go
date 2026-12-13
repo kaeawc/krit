@@ -32,6 +32,8 @@ func registerPerformanceAssertChecks() {
 		[]string{"call_expression", "assert_statement"}, []scanner.Language{scanner.LangKotlin, scanner.LangJava})
 }
 
+func init() { registerPerformanceAssertChecks() }
+
 // registerPerformanceLintRule registers a Lint port over the given languages and node types; like every Lint port
 // it skips test sources, which Lint does not analyze by default.
 func registerPerformanceLintRule(rule AndroidRule, impl any, confidence float64, check func(*api.Context),

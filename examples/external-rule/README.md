@@ -19,6 +19,16 @@ samples/src/main/kotlin/com/example/positive/Greeter.kt        triggers
 samples/src/main/kotlin/com/example/negative/SilentGreeter.kt  does not
 ```
 
+The type-aware rules declare `NEEDS_RESOLVER` and use the `Resolver`
+queries (see [docs/external-rules.md](../../docs/external-rules.md#structured-resolver-queries)):
+
+| Rule | Query | Positive sample | Negative sample |
+| --- | --- | --- | --- |
+| `SuspendInNonSuspendLambdaRule` | `isSuspendCall`, `isLambdaSuspend` | `SuspendMisuse.kt` | `SuspendOk.kt` |
+| `RequiredOverrideRule` | `supertypes`, `overriddenSymbols` | `LeakyScreen.kt` | `TidyScreen.kt` |
+| `AnnotatedCallRule` | `resolveCall` (annotations on a JDK constructor) | `LegacyCalls.kt` | `ModernCalls.kt` |
+| `BannedTypeRule` | `resolveType` (typealias, star import, type argument) | `BannedTypes.kt` | `AllowedTypes.kt` |
+
 ## Build the rule jar
 
 ```sh

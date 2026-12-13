@@ -10,3 +10,5 @@ func registerAndroidLintSecurityProjectPorts() {
 		"Native code outside library directory", ALCSecurity, ALSWarning, 4)}
 	registerLintResourceRule(native.AndroidRule, native, native.Confidence(), native.check)
 }
+
+func init() { registerAndroidLintSecurityProjectPorts() }

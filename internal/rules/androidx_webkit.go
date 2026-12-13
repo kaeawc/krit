@@ -56,7 +56,9 @@ func (r *MissingOnRenderProcessGoneRule) Meta() api.RuleDescriptor {
 			"An onRenderProcessGone inherited from a project superclass is found through the classes the resolver " +
 				"indexes; a class whose superclass chain passes through a library class krit cannot see, or a Java class (the " +
 				"resolver records no Java methods), is not reported.",
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_lint_parity_test.go"}}},
+	}
 }
 
 func (r *CrossOriginIsolatedAllowlistRule) Meta() api.RuleDescriptor {
@@ -66,7 +68,9 @@ func (r *CrossOriginIsolatedAllowlistRule) Meta() api.RuleDescriptor {
 				"that dependency.",
 			"The receiver must be proven to be an androidx.webkit.Profile by its declaration, a with(profile) block, " +
 				"or a ProfileStore getOrCreateProfile/getProfile call.",
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_lint_parity_test.go"}}},
+	}
 }
 
 func (r *DontUseAccessibilityNodeInfoGetTextRule) Meta() api.RuleDescriptor {

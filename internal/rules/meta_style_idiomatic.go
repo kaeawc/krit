@@ -79,19 +79,21 @@ func (r *UseRequireRule) Meta() api.RuleDescriptor {
 
 func (r *PreferToOverPairSyntaxRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "PreferToOverPairSyntax",
-		RuleSet:       "style",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonOpinionated,
+		ID:              "PreferToOverPairSyntax",
+		RuleSet:         "style",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonOpinionated,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Targets the Kotlin kotlin.Pair constructor and the infix `to` function; Java has neither."}},
 	}
 }
 
 func (r *ExplicitBackingFieldCandidateRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "ExplicitBackingFieldCandidate",
-		RuleSet:       "style",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonOpinionated,
-		FixLevel:      "semantic",
+		ID:              "ExplicitBackingFieldCandidate",
+		RuleSet:         "style",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonOpinionated,
+		FixLevel:        "semantic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Targets Kotlin 2.4 explicit backing fields (`field = ...`); Java has no such construct."}},
 	}
 }

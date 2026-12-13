@@ -10,6 +10,7 @@ import (
 	"github.com/kaeawc/krit/internal/rules"
 	api "github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/typeinfer"
 )
 
 func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHostState, warm warmAnalysisCachePlan, parseResult ParseResult) (IndexResult, error) {
@@ -133,7 +134,9 @@ func runProjectIndexPhase(ctx context.Context, args ProjectArgs, host ProjectHos
 	indexResult.CrossFileParentTracker = crossTracker
 	indexResult.ModuleParentTracker = moduleTracker
 	completeRunProjectIndexResult(args, host, warm, &indexResult)
-	if n := invalidateResolverDependents(&indexResult); n > 0 && host.Reporter != nil {
+	if n := invalidateResolverDependents(&indexResult, func(kotlin, java []string) ([]*scanner.File, []*scanner.File, error) {
+		return parseFilesByPath(ctx, args, host, kotlin, java)
+	}); n > 0 && host.Reporter != nil {
 		host.Reporter.Verbosef("verbose: analysis cache: re-analyzing %d cached files whose resolver facts changed\n", n)
 	}
 	if n := invalidateBundleResolverDependents(&indexResult, priorBundleManifestLoader(args, host)); n > 0 && host.Reporter != nil {
@@ -251,9 +254,26 @@ func runProjectParsePhase(ctx context.Context, args ProjectArgs, host ProjectHos
 	}
 	allowResourceSource := allowWarmResourceSourceDelta(args, host, warm)
 	missOnly := CanParseOnlyCacheMisses(args.ActiveRules, warm.result, warm.result != nil, allowCrossFile, allowResourceSource)
-	if missOnly {
+	// Resolver rules alone need no full parse when the type-index cache
+	// can give the resolver the unparsed files' declarations (#1803).
+	resolverOnly := !missOnly && canIndexResolverFromTypeIndex(args, host, warm) &&
+		parsedSourceReason(args.ActiveRules, allowCrossFile, allowResourceSource, true) == ""
+	var resolverOnlyFiles []*scanner.File
+	var resolverOnlyInfos map[string]*typeinfer.FileTypeInfo
+	if missOnly || resolverOnly {
+		allKotlin, allJava := kotlinPaths, javaPaths
 		kotlinPaths = CacheMissPaths(kotlinPaths, warm.result)
 		javaPaths = CacheMissPaths(javaPaths, warm.result)
+		if resolverOnly {
+			var reparseKotlin, reparseJava []string
+			resolverOnlyFiles, resolverOnlyInfos, reparseKotlin, reparseJava = loadResolverOnlyFiles(host,
+				cachedPaths(allKotlin, warm.result), cachedPaths(allJava, warm.result))
+			kotlinPaths = append(kotlinPaths, reparseKotlin...)
+			javaPaths = append(javaPaths, reparseJava...)
+			host.Reporter.Verbosef("verbose: Resolver indexes %d cached files from the type-index cache; %d without an entry are parsed\n",
+				len(resolverOnlyFiles), len(reparseKotlin)+len(reparseJava))
+		}
+		missOnly = true
 		host.Reporter.Verbosef("verbose: Parsing %d cache-miss files; findings cache covers %d/%d files\n", len(kotlinPaths), warm.result.TotalCached, warm.result.TotalFiles)
 	} else if warm.result != nil && warm.result.TotalCached > 0 {
 		host.Reporter.Verbosef("verbose: Parse miss-only unavailable: %s (cross=%t resourceSource=%t)\n",
@@ -275,6 +295,8 @@ func runProjectParsePhase(ctx context.Context, args ProjectArgs, host ProjectHos
 	// the misses alone, so a later state whose misses match loads this
 	// state's findings although other files changed since.
 	parsed.PartialSources = parsed.PartialSources || missOnly
+	parsed.ResolverOnlyFiles = resolverOnlyFiles
+	parsed.ResolverOnlyInfos = resolverOnlyInfos
 	return parsed, nil
 }
 

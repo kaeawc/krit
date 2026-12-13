@@ -909,17 +909,16 @@ internal fun handleAnalyzeFile(request: CheckRequest, session: AnalysisSession):
         // up. If the K2 pass crashes we still want plugin rules to
         // run; fall back to empty maps and a resolver that returns
         // null/false.
-        val (expressions, lambdaSuspendByKey) = try {
-            val result = session.analyze(listOf(path))
-            val filePayload = result.files[path]
-            (filePayload?.expressions ?: emptyMap<String, dev.jasonpearson.krit.fir.oracle.ExpressionPayload>()) to
-                (filePayload?.lambdaSuspendByLineCol ?: emptyMap<String, Boolean>())
+        val filePayload = try {
+            session.analyzePluginFacts(listOf(path)).files[path]
         } catch (t: Throwable) {
             System.err.println("analyzeFile oracle pass failed: ${t.message}")
-            emptyMap<String, dev.jasonpearson.krit.fir.oracle.ExpressionPayload>() to emptyMap<String, Boolean>()
+            null
         }
         val offsets = FileOffsetTable(text)
-        val resolver = FirOracleResolver(expressions, offsets, lambdaSuspendByKey)
+        val resolver = FirOracleResolver(
+            filePayload?.expressions.orEmpty(), offsets, filePayload?.lambdaSuspendByLineCol.orEmpty(), filePayload?.pluginFacts,
+        )
 
         // Parse PSI off the request payload (not off disk) so an
         // in-flight edit shipped via `request.source` is reflected

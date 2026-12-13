@@ -31,3 +31,5 @@ func registerThirdPartyInclusiveRules() {
 		Maturity:       api.MaturityExperimental,
 	})
 }
+
+func init() { registerThirdPartyInclusiveRules() }

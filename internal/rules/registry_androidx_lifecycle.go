@@ -29,3 +29,5 @@ func registerAndroidxLifecycleRules() {
 		Desc: "Detects repeatOnLifecycle reached from onStart or onResume of a Fragment or Activity instead of onCreate/onViewCreated."}}
 	registerAxlRule(repeat.BaseRule, repeat, []string{"class_declaration"}, kotlin, axlRuleOptions{OptionalResolver: true}, repeat.check)
 }
+
+func init() { registerAndroidxLifecycleRules() }

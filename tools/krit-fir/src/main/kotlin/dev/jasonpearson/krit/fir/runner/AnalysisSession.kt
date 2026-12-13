@@ -38,6 +38,7 @@ import dev.jasonpearson.krit.fir.isIsolatable
 import dev.jasonpearson.krit.fir.oracle.AnalyzeResult
 import dev.jasonpearson.krit.fir.oracle.OracleCollector
 import dev.jasonpearson.krit.fir.oracle.OracleCollectorRegistry
+import dev.jasonpearson.krit.fir.oracle.PluginFacts
 import dev.jasonpearson.krit.fir.oracle.OracleDiagnosticMessageCollector
 import dev.jasonpearson.krit.fir.oracle.OracleResponse
 import org.jetbrains.kotlin.cli.common.ExitCode
@@ -1061,6 +1062,25 @@ class AnalysisSession(
         return outcome
     }
 
+    /**
+     * [analyze] with the facts custom rules' Resolver answers from ([dev.jasonpearson.krit.fir.oracle.PluginFacts])
+     * on each file's payload. The plain oracle caches do not keep those facts, so this compiles on its own; its last
+     * answer is reused while the sources and the compile key are unchanged, so a scan's batches share one compile.
+     */
+    fun analyzePluginFacts(files: List<String>): AnalyzeResult {
+        val sources = compilationFiles(files)
+        val before = contentHashesOf(sources)
+        val key = PlainOracleKey(sources, before, compileKey())
+        lastPluginOracle?.takeIf { it.first == key }?.let { return it.second }
+        var exitCode = ExitCode.OK
+        val result = analyzeCompilation(sources, null, pluginFacts = true) { exitCode = it }.result
+        lastPluginOracle = if (exitCode != ExitCode.INTERNAL_ERROR && contentHashesOf(sources) == before) key to result else null
+        return result
+    }
+
+    /** The last [analyzePluginFacts] answer. */
+    @Volatile private var lastPluginOracle: Pair<PlainOracleKey, AnalyzeResult>? = null
+
     /** What a plain oracle compile's answer depends on: the requested sources as spelled, their content, the compile key. */
     private data class PlainOracleKey(val sources: List<String>, val contentHashes: Map<String, String>, val compileKey: String)
 
@@ -1285,9 +1305,12 @@ class AnalysisSession(
 
     private fun analyzeCompilation(
         sources: List<String>, check: CheckPlan?, record: Boolean = false, module: ModuleCompilation? = null,
-        onExit: (ExitCode) -> Unit = {},
+        pluginFacts: Boolean = false, onExit: (ExitCode) -> Unit = {},
     ): AnalyzeOutcome {
-        val collector = OracleCollector().apply { recordDeclarations = plannerEnabled }
+        val collector = OracleCollector().apply {
+            recordDeclarations = plannerEnabled
+            if (pluginFacts) this.pluginFacts = PluginFacts()
+        }
         val outDir = Files.createTempDirectory("krit-fir-oracle-out-").toFile()
         try {
             val args = compilationArguments(sources, outDir, module)

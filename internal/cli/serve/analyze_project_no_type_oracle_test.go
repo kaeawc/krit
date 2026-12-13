@@ -136,10 +136,11 @@ func TestRunStrictVerify_NoTypeOracleBaselineSkipsOracle(t *testing.T) {
 	}
 }
 
-// Custom Kotlin rule jars run in the oracle (krit-fir) JVM: a --no-type-oracle
-// request that carries them keeps a daemon handle for the plugin RPCs, but
-// the type oracle itself stays off, matching an in-process scan.
-func TestBuildProjectInput_NoTypeOracleKeepsDaemonForCustomRuleJars(t *testing.T) {
+// Custom Kotlin rule jars run in the oracle (krit-fir) JVM. A --no-type-oracle
+// request that carries them starts no JVM up front: the pipeline starts it
+// through Host.StartCustomRuleDaemon only when the custom rules run, so a
+// findings bundle hit starts none (#2141). The type oracle stays off either way.
+func TestBuildProjectInput_NoTypeOracleStartsCustomRuleDaemonLazily(t *testing.T) {
 	tmp := t.TempDir()
 	seedJar(t, tmp, ".krit/krit-fir.jar")
 	state := newDaemonState(tmp)
@@ -155,13 +156,77 @@ func TestBuildProjectInput_NoTypeOracleKeepsDaemonForCustomRuleJars(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if in.Host.OracleDaemon == nil {
-		t.Fatal("custom rule jars need an oracle daemon handle even with --no-type-oracle")
+	if in.Host.OracleDaemon != nil {
+		t.Fatal("a --no-type-oracle request must not start the custom-rule daemon up front")
 	}
 	if in.Args.OracleEnabled {
 		t.Fatal("the type oracle must stay disabled")
 	}
+	if n := starter.calls.Load(); n != 0 {
+		t.Fatalf("building the request started %d daemon(s), want 0", n)
+	}
+	start := in.Host.StartCustomRuleDaemon
+	if start == nil {
+		t.Fatal("custom rule jars need a StartCustomRuleDaemon with --no-type-oracle")
+	}
+	d, err := start()
+	if err != nil || d == nil {
+		t.Fatalf("StartCustomRuleDaemon() = %v, %v; want a daemon", d, err)
+	}
 	if len(starter.backends) != 1 || starter.backends[0] != oracle.BackendFIR {
 		t.Fatalf("started backends %v, want [%s]", starter.backends, oracle.BackendFIR)
+	}
+}
+
+// Only a --no-type-oracle request with custom rule jars starts the custom-rule
+// daemon lazily: an oracle-backed request's custom rules share its oracle daemon,
+// and a request without jars needs none.
+func TestBuildProjectInput_CustomRuleDaemonStarterOnlyForNoTypeOracleJars(t *testing.T) {
+	tmp := t.TempDir()
+	seedJar(t, tmp, ".krit/krit-fir.jar")
+	state := newDaemonState(tmp)
+	t.Cleanup(state.closeOracleDaemons)
+	state.oracleDaemonStarter = &fakeOracleDaemonStarter{}
+	jars := []string{filepath.Join(tmp, "rules.jar")}
+
+	for _, args := range []daemon.AnalyzeProjectArgs{
+		{NoFir: true, CustomRuleJars: jars},
+		{NoFir: true, NoTypeOracle: true},
+		{NoFir: true},
+	} {
+		in, err := state.buildProjectInput(args, oracle.BackendFIR)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if in.Host.StartCustomRuleDaemon != nil {
+			t.Fatalf("args %+v: StartCustomRuleDaemon set, want nil", args)
+		}
+	}
+}
+
+// A --no-type-oracle request with custom rule jars does not health-check (and
+// so possibly restart) cached oracle JVMs before the pipeline runs: on a
+// findings bundle hit its custom rules never start.
+func TestPingOracleDaemonFor_NoTypeOracleWithCustomJarsSkipsHealthCheck(t *testing.T) {
+	root := t.TempDir()
+	seedJar(t, root, ".krit/krit-fir.jar")
+	jar := filepath.Join(root, ".krit", "krit-fir.jar")
+	state := newDaemonState(root)
+	t.Cleanup(state.closeOracleDaemons)
+	starter := &fakeOracleDaemonStarter{}
+	state.oracleDaemonStarter = starter
+	state.oracleDaemonByKey["dead"] = &oracleDaemonEntry{
+		daemon:      &oracle.Daemon{}, // never started: a ping would fail and rebuild it
+		jarPath:     jar,
+		jarIdentity: oracle.JarIdentity(jar),
+	}
+
+	state.pingOracleDaemonFor(daemon.AnalyzeProjectArgs{NoTypeOracle: true, CustomRuleJars: []string{"rules.jar"}})
+	if n := starter.calls.Load(); n != 0 {
+		t.Fatalf("health check restarted %d daemon(s), want 0", n)
+	}
+	state.pingOracleDaemonFor(daemon.AnalyzeProjectArgs{})
+	if n := starter.calls.Load(); n != 1 {
+		t.Fatalf("an oracle-backed request's health check restarted %d daemon(s), want 1", n)
 	}
 }

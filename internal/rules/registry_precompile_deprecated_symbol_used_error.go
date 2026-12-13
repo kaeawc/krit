@@ -30,3 +30,5 @@ func registerPrecompileDeprecatedSymbolUsedErrorRules() {
 		OptInReason:    api.OptInReasonDuplicatesCompiler,
 	})
 }
+
+func init() { registerPrecompileDeprecatedSymbolUsedErrorRules() }

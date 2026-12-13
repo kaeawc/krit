@@ -55,6 +55,7 @@ func (r *ForbiddenCommentRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *ForbiddenCommentRule, v []string) { r.Comments = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java comments are not reported."}},
 	}
 }
 
@@ -283,5 +284,6 @@ func (r *WildcardImportRule) Meta() api.RuleDescriptor {
 				Apply:       func(r *WildcardImportRule, v []string) { r.ExcludeImports = v },
 			}),
 		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }

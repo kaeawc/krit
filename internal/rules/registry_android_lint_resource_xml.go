@@ -18,3 +18,5 @@ func registerAndroidLintResourceXMLChecks() {
 		"Relative class names resolve to applicationId, not namespace", ALCCorrectness, ALSFatal, 8)}
 	registerLintResourceRule(relative.AndroidRule, relative, relative.Confidence(), relative.check)
 }
+
+func init() { registerAndroidLintResourceXMLChecks() }

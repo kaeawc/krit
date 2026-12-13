@@ -6,9 +6,11 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/kaeawc/krit/internal/javafacts"
 	"github.com/kaeawc/krit/internal/lazyre"
 	"github.com/kaeawc/krit/internal/rules/api"
 	"github.com/kaeawc/krit/internal/scanner"
+	"github.com/kaeawc/krit/internal/typeinfer"
 )
 
 // BidiSpoofingRule mirrors Lint's BidiSpoofing (BidirectionalTextDetector): a comment or string literal whose source
@@ -321,7 +323,7 @@ func (r *SecretInSourceRule) check(ctx *api.Context) {
 		return
 	}
 	arg := lintSkipParens(file, call.Arg(1, "apiKey"))
-	if arg == 0 || !secretKeyExpression(file, arg) {
+	if arg == 0 || (!secretKeyExpression(file, arg) && !secretKeyOtherFileConstant(ctx.Resolver, file, arg)) {
 		return
 	}
 	ctx.Emit(lintFindingAtNode(ctx, arg, "",
@@ -447,6 +449,93 @@ func secretKeyReferencedDeclaration(file *scanner.File, expr uint32) uint32 {
 		}
 	}
 	return 0
+}
+
+// secretKeyOtherFileConstant reports whether expr names a constant declared in another source file whose value is a
+// key literal (#1618): `Owner.NAME` with Owner imported, qualified or in the same package, or a statically imported
+// NAME. Lint resolves these when the declaring file is in the project's source folders; the resolver's type index
+// holds each indexed class's string constants, and its cross-file facts re-analyze this file when one changes.
+func secretKeyOtherFileConstant(resolver typeinfer.TypeResolver, file *scanner.File, expr uint32) bool {
+	// A local, parameter or same-file declaration shadows the import; secretKeyExpression has read it.
+	if resolver == nil || secretKeyReferencedDeclaration(file, expr) != 0 {
+		return false
+	}
+	var ownerFQN, name string
+	switch file.FlatType(expr) {
+	case "simple_identifier", "identifier":
+		name = file.FlatNodeText(expr)
+		if lintLocalDeclarationBefore(file, expr, name) != 0 || lintNameIsParameterAt(file, expr, name) {
+			return false
+		}
+		target := secretKeyImportedName(resolver, file, name, true)
+		i := strings.LastIndexByte(target, '.')
+		if i <= 0 {
+			return false
+		}
+		ownerFQN, name = target[:i], target[i+1:]
+	case "navigation_expression", "field_access":
+		var named []uint32
+		for child := file.FlatFirstChild(expr); child != 0; child = file.FlatNextSib(child) {
+			if file.FlatIsNamed(child) {
+				named = append(named, child)
+			}
+		}
+		if len(named) != 2 {
+			return false
+		}
+		owner := strings.Join(strings.Fields(file.FlatNodeText(named[0])), "")
+		name = strings.TrimPrefix(strings.TrimSpace(file.FlatNodeText(named[1])), ".")
+		if owner == "" || owner == "this" || owner == "super" {
+			return false
+		}
+		head, rest, qualified := strings.Cut(owner, ".")
+		if lintLocalDeclarationBefore(file, expr, head) != 0 || lintNameIsParameterAt(file, expr, head) ||
+			lintSameFileClassOrObject(file, head) != 0 {
+			return false
+		}
+		if imported := secretKeyImportedName(resolver, file, head, false); imported != "" {
+			ownerFQN = imported
+			if qualified {
+				ownerFQN += "." + rest
+			}
+		} else if head != "" && head[0] >= 'a' && head[0] <= 'z' {
+			ownerFQN = owner // a package-qualified name
+		} else if pkg := filePackageName(file); pkg != "" {
+			ownerFQN = pkg + "." + owner
+		} else {
+			ownerFQN = owner
+		}
+	default:
+		return false
+	}
+	info := resolver.ClassHierarchy(ownerFQN)
+	if info == nil || info.FQN != ownerFQN || info.File == file.Path {
+		return false
+	}
+	c, ok := info.StringConstants[name]
+	if !ok || scanner.SuppressionArgsMatch(c.Suppress, "SecretInSource", "android-lint") {
+		return false
+	}
+	return strings.HasPrefix(c.Value, "AIza") && len(utf16.Encode([]rune(c.Value))) > 30
+}
+
+// secretKeyImportedName returns what an explicit import of name in file names, or "". Java static imports count
+// only when static is set.
+func secretKeyImportedName(resolver typeinfer.TypeResolver, file *scanner.File, name string, static bool) string {
+	if file.Language == scanner.LangJava {
+		facts := javafacts.SourceFactsForFile(file)
+		if facts == nil {
+			return ""
+		}
+		if static {
+			return facts.StaticImports[name]
+		}
+		return facts.Imports[name]
+	}
+	if fqn := resolver.ResolveImport(name, file); strings.Contains(fqn, ".") {
+		return fqn
+	}
+	return ""
 }
 
 // lintSameFileClassOrObject returns the class, interface or object declared in the file with the simple name.

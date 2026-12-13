@@ -40,6 +40,8 @@ data class FilePayload(
     val lambdaSuspendByLineCol: Map<String, Boolean> = emptyMap(),
     /** The file's top-level functions and properties, in source order. */
     val topLevel: List<TopLevelPayload> = emptyList(),
+    /** Custom rules' Resolver facts ([PluginFacts]); in-process only, never serialized. */
+    val pluginFacts: PluginFileFacts? = null,
 )
 
 /**

@@ -191,3 +191,5 @@ func registerPrivacyAnalyticsRules() {
 		})
 	}
 }
+
+func init() { registerPrivacyAnalyticsRules() }

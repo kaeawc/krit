@@ -34,7 +34,9 @@ type WrongRequiresOptInRule struct {
 func (r *WrongRequiresOptInRule) fileMentions() []string { return []string{"RequiresOptIn"} }
 
 func (r *ExperimentalAnnotationRetentionRule) Meta() api.RuleDescriptor {
-	return api.RuleDescriptor{ID: "ExperimentalAnnotationRetention", RuleSet: "android-lint", DefaultActive: true}
+	return api.RuleDescriptor{ID: "ExperimentalAnnotationRetention", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_lint_parity_test.go"}}},
+	}
 }
 
 func (r *WrongRequiresOptInRule) Meta() api.RuleDescriptor {

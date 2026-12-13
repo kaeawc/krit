@@ -11224,7 +11224,7 @@
           }
         },
         "SecretInSource": {
-          "description": "Secret in source code [precision: ast-backed] [noisiness: normal]",
+          "description": "Secret in source code [precision: type-aware] [noisiness: normal] [capabilities: resolver]",
           "type": "object",
           "additionalProperties": false,
           "properties": {

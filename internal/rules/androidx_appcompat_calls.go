@@ -97,6 +97,8 @@ func registerAndroidXAppCompatCallChecks() {
 	}, 0, nil)
 }
 
+func init() { registerAndroidXAppCompatCallChecks() }
+
 const (
 	appCompatActivityClass  = "androidx.appcompat.app.AppCompatActivity"
 	appCompatResourcesClass = "android.content.res.Resources"

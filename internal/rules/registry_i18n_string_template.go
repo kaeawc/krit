@@ -25,3 +25,5 @@ func registerI18nStringTemplateRules() {
 		})
 	}
 }
+
+func init() { registerI18nStringTemplateRules() }

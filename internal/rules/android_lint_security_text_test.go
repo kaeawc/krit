@@ -193,8 +193,14 @@ public class JCases {
     }
 }
 `
-	// JKeys lives in another file; resolving it needs the project's source folders and is a known false negative.
-	if got, want := findingPositions(runRuleByNameOnJava(t, "SecretInSource", src)), "8:39,10:39,11:39"; got != want {
+	// JKeys lives in another file: the type index's string constants resolve it, as Lint does for a declaring file in
+	// the project's source folders (#1618).
+	keys := `package test.pkg;
+
+class JKeys { static final String JKEY = "AIzaSyS1234567890123456789012345678901"; }
+`
+	sources := map[string]string{"JCases.java": src, "JKeys.java": keys}
+	if got, want := runSecretInSourceAcrossFiles(t, sources, "JCases.java"), "8:39,10:39,11:39,12:39"; got != want {
 		t.Fatalf("SecretInSource positions = %s, want %s", got, want)
 	}
 }

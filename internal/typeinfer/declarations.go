@@ -345,6 +345,7 @@ func (r *defaultResolver) indexClassFlat(flatIdx uint32, file *scanner.File, it 
 	if bodyIdx := flatFindNamedChildOfType(file, flatIdx, "class_body"); bodyIdx != 0 {
 		info.Members = append(info.Members, r.extractMembersFlat(bodyIdx, file, it)...)
 		info.MemberAnnotations = mergeAnnotations(info.MemberAnnotations, flatBodyMemberAnnotations(file, bodyIdx, it))
+		info.StringConstants = kotlinStringConstants(file, bodyIdx)
 		r.indexCompanionMembersFlat(bodyIdx, file, it, name)
 	}
 
@@ -492,6 +493,7 @@ func (r *defaultResolver) indexObjectFlat(flatIdx uint32, file *scanner.File, it
 
 	if bodyIdx := flatFindNamedChildOfType(file, flatIdx, "class_body"); bodyIdx != 0 {
 		info.Members = r.extractMembersFlat(bodyIdx, file, it)
+		info.StringConstants = kotlinStringConstants(file, bodyIdx)
 	}
 
 	r.classes[name] = info

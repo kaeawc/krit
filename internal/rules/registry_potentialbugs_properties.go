@@ -181,3 +181,5 @@ func registerPotentialbugsPropertiesRules() {
 		})
 	}
 }
+
+func init() { registerPotentialbugsPropertiesRules() }

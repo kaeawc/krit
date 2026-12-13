@@ -90,6 +90,12 @@ type resolverHarness struct {
 	// watched hands the run an empty dirty set, as a daemon whose watcher saw
 	// no change does, so unchanged cached files skip the stat.
 	watched bool
+	// typeIndex gives a cached run the per-file type-index cache, as CLI and
+	// daemon runs have, so resolver rules alone parse only the cache misses
+	// (#1803).
+	typeIndex bool
+	// lastVerbose is the verbose log of the last run.
+	lastVerbose string
 }
 
 func newResolverHarness(t *testing.T, withCrossFileRule bool, files map[string]string) *resolverHarness {
@@ -141,6 +147,9 @@ func (h *resolverHarness) run(useCache bool) (findings []string, reanalyzed int)
 		if h.watched {
 			host.AnalysisCacheDirty = []string{}
 		}
+		if h.typeIndex {
+			host.TypeIndexCacheDir = filepath.Join(h.dir, ".krit-test", "type-index")
+		}
 	}
 	if useCache && h.bundle {
 		host.FindingsBundleStore = scanner.DiskFindingsBundleStore{}
@@ -185,6 +194,7 @@ func (h *resolverHarness) run(useCache bool) (findings []string, reanalyzed int)
 		findings = append(findings, filepath.Base(f.File)+": "+f.Message)
 	}
 	sort.Strings(findings)
+	h.lastVerbose = verbose.String()
 	if m := reanalyzedRE.FindStringSubmatch(verbose.String()); m != nil {
 		reanalyzed, _ = strconv.Atoi(m[1])
 	}
@@ -217,6 +227,20 @@ func (h *resolverHarness) wantWarmMatchesCold(label string) (reanalyzed int) {
 	return reanalyzed
 }
 
+// resolverCacheModes are the warm-run shapes the #1778 tests cover: with the
+// code index a cross-file rule builds, without it, and with the type-index
+// cache, where a warm run with only resolver rules parses its cache misses
+// alone (#1803).
+var resolverCacheModes = []struct {
+	name                 string
+	withIndex, typeIndex bool
+}{
+	{"with-code-index", true, false},
+	{"without-code-index", false, false},
+	{"type-index-miss-only", false, true},
+	{"with-code-index-type-index", true, true},
+}
+
 const (
 	baseViewIsView  = "package p\n\nopen class BaseView : View() {\n    fun helper(): Int = 1\n}\n"
 	baseViewNotView = "package p\n\nopen class BaseView {\n    fun helper(): Int = 1\n}\n"
@@ -229,15 +253,12 @@ const (
 // change in another file, both ways, transitively, and after a deletion;
 // a body-only edit must not invalidate anything.
 func TestResolverRuleCacheFollowsOtherFilesDeclarations(t *testing.T) {
-	for _, withIndex := range []bool{true, false} {
-		name := "with-code-index"
-		if !withIndex {
-			name = "without-code-index"
-		}
-		t.Run(name, func(t *testing.T) {
-			h := newResolverHarness(t, withIndex, map[string]string{
+	for _, mode := range resolverCacheModes {
+		t.Run(mode.name, func(t *testing.T) {
+			h := newResolverHarness(t, mode.withIndex, map[string]string{
 				"BaseView.kt": baseViewIsView, "MyView.kt": myView, "SubView.kt": subView, "Unrelated.kt": unrelated,
 			})
+			h.typeIndex = mode.typeIndex
 			if got, _ := h.run(true); len(got) != 3 {
 				t.Fatalf("cold findings = %v, want BaseView, MyView and SubView", got)
 			}
@@ -301,15 +322,12 @@ func TestResolverRuleCacheFollowsJavaSupertypes(t *testing.T) {
 		javaBasePlain = "package j;\n\npublic class JBase {\n    int helper() { return 1; }\n}\n"
 		kView         = "package k\n\nimport j.JBase\n\nclass KView : JBase()\n"
 	)
-	for _, withIndex := range []bool{true, false} {
-		name := "with-code-index"
-		if !withIndex {
-			name = "without-code-index"
-		}
-		t.Run(name, func(t *testing.T) {
-			h := newResolverHarness(t, withIndex, map[string]string{
+	for _, mode := range resolverCacheModes {
+		t.Run(mode.name, func(t *testing.T) {
+			h := newResolverHarness(t, mode.withIndex, map[string]string{
 				"Widget.kt": widgetIsView, "QWidget.kt": widgetPlain, "JBase.java": javaBase, "KView.kt": kView, "Unrelated.kt": unrelated,
 			})
+			h.typeIndex = mode.typeIndex
 			want := []string{"KView.kt: KView is a View", "Widget.kt: Widget is a View"}
 			if got, _ := h.run(true); strings.Join(got, "\n") != strings.Join(want, "\n") {
 				t.Fatalf("cold findings = %v, want %v", got, want)

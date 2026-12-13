@@ -99,3 +99,5 @@ func registerThirdPartyMoshiRules() {
 		})
 	}
 }
+
+func init() { registerThirdPartyMoshiRules() }

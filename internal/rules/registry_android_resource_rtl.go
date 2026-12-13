@@ -106,3 +106,5 @@ func registerAndroidResourceRtlRules() {
 		})
 	}
 }
+
+func init() { registerAndroidResourceRtlRules() }

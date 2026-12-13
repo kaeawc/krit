@@ -19,6 +19,8 @@ func registerAndroidLintSecurityManifestSourcePorts() {
 	registerLintManifestSourceRule(launch.AndroidRule, launch, launch.Confidence(), launch.check)
 }
 
+func init() { registerAndroidLintSecurityManifestSourcePorts() }
+
 // registerLintManifestSourceRule registers a Lint port that reads every project manifest and every parsed Kotlin and
 // Java file. The ports keep their indexes per run and only read the phase inputs, so they run concurrently.
 func registerLintManifestSourceRule(rule AndroidRule, impl any, confidence float64, check func(*api.Context)) {

@@ -39,6 +39,8 @@ After editing any GitHub Actions workflow (`.github/workflows/*.yml`), also run 
 
 Rule metadata and registry entries are checked-in Go source. Update the
 relevant `internal/rules/registry_*.go` file and `Meta()` descriptor directly.
+Each file registers itself from its own `func init()`; there is no central
+registration or meta-provider list to edit.
 
 ## Git
 

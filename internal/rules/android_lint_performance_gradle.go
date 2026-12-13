@@ -37,6 +37,8 @@ func registerPerformanceGradleChecks() {
 	registerLintGradleRule(lifecycle.AndroidRule, lifecycle, lifecycle.Confidence(), lifecycle.check)
 }
 
+func init() { registerPerformanceGradleChecks() }
+
 // perfGradleIsLibrary reports a build script of an Android library module, which Lint's R8 and ProGuard checks skip.
 func perfGradleIsLibrary(content string) bool {
 	return gradleBuildIsLibrary(content) || strings.Contains(content, "com.android.kotlin.multiplatform.library")

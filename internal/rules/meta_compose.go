@@ -114,9 +114,10 @@ func (r *ComposeRememberSaveableNonParcelableRule) Meta() api.RuleDescriptor {
 
 func (r *ComposeRememberWithoutKeyRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "ComposeRememberWithoutKey",
-		RuleSet:       "compose",
-		DefaultActive: true,
+		ID:              "ComposeRememberWithoutKey",
+		RuleSet:         "compose",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Targets Kotlin Compose `remember { … }` blocks; Compose is Kotlin-only."}},
 	}
 }
 

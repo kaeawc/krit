@@ -6,10 +6,11 @@ import api "github.com/kaeawc/krit/internal/rules/api"
 
 func (r *BufferedReadWithoutBufferRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "BufferedReadWithoutBuffer",
-		RuleSet:       "resource-cost",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonDomainSpecific,
+		ID:              "BufferedReadWithoutBuffer",
+		RuleSet:         "resource-cost",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonDomainSpecific,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/resource_cost_test.go"}}},
 	}
 }
 
@@ -31,25 +32,28 @@ func (r *ComposeRememberInListRule) Meta() api.RuleDescriptor {
 
 func (r *CursorLoopWithColumnIndexInLoopRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "CursorLoopWithColumnIndexInLoop",
-		RuleSet:       "resource-cost",
-		DefaultActive: true,
+		ID:              "CursorLoopWithColumnIndexInLoop",
+		RuleSet:         "resource-cost",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/resource_cost_test.go"}}},
 	}
 }
 
 func (r *DatabaseQueryOnMainThreadRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "DatabaseQueryOnMainThread",
-		RuleSet:       "resource-cost",
-		DefaultActive: true,
+		ID:              "DatabaseQueryOnMainThread",
+		RuleSet:         "resource-cost",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/database_test.go"}}},
 	}
 }
 
 func (r *HTTPClientNotReusedRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "HttpClientNotReused",
-		RuleSet:       "resource-cost",
-		DefaultActive: true,
+		ID:              "HttpClientNotReused",
+		RuleSet:         "resource-cost",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/resource_cost_test.go"}}},
 	}
 }
 
@@ -89,9 +93,10 @@ func (r *OkHTTPCallExecuteSyncRule) Meta() api.RuleDescriptor {
 
 func (r *OkHTTPClientCreatedPerCallRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "OkHttpClientCreatedPerCall",
-		RuleSet:       "resource-cost",
-		DefaultActive: true,
+		ID:              "OkHttpClientCreatedPerCall",
+		RuleSet:         "resource-cost",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/resource_cost_test.go"}}},
 	}
 }
 
@@ -105,18 +110,20 @@ func (r *PeriodicWorkRequestLessThan15MinRule) Meta() api.RuleDescriptor {
 
 func (r *RecyclerAdapterStableIDsDefaultRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "RecyclerAdapterStableIdsDefault",
-		RuleSet:       "resource-cost",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonDomainSpecific,
+		ID:              "RecyclerAdapterStableIdsDefault",
+		RuleSet:         "resource-cost",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonDomainSpecific,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/resource_cost_test.go"}}},
 	}
 }
 
 func (r *RecyclerAdapterWithoutDiffUtilRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "RecyclerAdapterWithoutDiffUtil",
-		RuleSet:       "resource-cost",
-		DefaultActive: true,
+		ID:              "RecyclerAdapterWithoutDiffUtil",
+		RuleSet:         "resource-cost",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/resource_cost_test.go"}}},
 	}
 }
 
@@ -130,9 +137,10 @@ func (r *RecyclerViewInLazyColumnRule) Meta() api.RuleDescriptor {
 
 func (r *RetrofitCreateInHotPathRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "RetrofitCreateInHotPath",
-		RuleSet:       "resource-cost",
-		DefaultActive: true,
+		ID:              "RetrofitCreateInHotPath",
+		RuleSet:         "resource-cost",
+		DefaultActive:   true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/resource_cost_test.go"}}},
 	}
 }
 

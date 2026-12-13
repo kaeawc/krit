@@ -31,3 +31,5 @@ func registerHotspotRules() {
 		})
 	}
 }
+
+func init() { registerHotspotRules() }

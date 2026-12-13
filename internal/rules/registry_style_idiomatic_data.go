@@ -453,6 +453,8 @@ func registerStyleIdiomaticDataRules() {
 	}
 }
 
+func init() { registerStyleIdiomaticDataRules() }
+
 // buildAlsoCouldBeApplyFix rewrites `recv.also { it.f(); it.g = 1 }` to
 // `recv.apply { f(); g = 1 }`. The fix is conservative: it bails when any
 // `it` reference appears outside the leading receiver position of a

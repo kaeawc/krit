@@ -20,3 +20,5 @@ func registerDeadcodeModuleRules() {
 		})
 	}
 }
+
+func init() { registerDeadcodeModuleRules() }

@@ -20,3 +20,5 @@ func registerAndroidxActivityComposeRules() {
 		Sev: "error", Desc: "Detects LocalContext.current cast to an Activity; use LocalActivity instead."}}
 	registerAxlRule(cast.BaseRule, cast, []string{"as_expression"}, kotlin, axlRuleOptions{}, cast.check)
 }
+
+func init() { registerAndroidxActivityComposeRules() }

@@ -54,7 +54,7 @@ func InvokePooledDaemonWithClasspath(pool string, scanPaths []string, classpath 
 	}
 	cfg := resolveDaemonOptions(opts)
 	sourceDirs := FilterFIRSourceDirs(UnionSourceDirs(FindSourceDirs(scanPaths), cfg.extraSourceDirs))
-	if len(sourceDirs) == 0 {
+	if !CompilesKotlinRoots(sourceDirs) {
 		return nil, fmt.Errorf("no Kotlin source directories found")
 	}
 	return ConnectOrStartPooledDaemon(pool, jarPath, sourceDirs, classpath, verbose, append([]DaemonOption{WithBackend(BackendFIR)}, opts...)...)

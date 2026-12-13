@@ -265,3 +265,5 @@ func registerAndroidResourceIDsRules() {
 		})
 	}
 }
+
+func init() { registerAndroidResourceIDsRules() }

@@ -57,7 +57,7 @@ func registerAndroidSecurityRules() {
 			Origin: "Krit",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "method_invocation"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r, Check: r.check,
@@ -71,7 +71,7 @@ func registerAndroidSecurityRules() {
 			Origin: "Krit",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "method_invocation"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r, Check: r.check,
@@ -85,7 +85,7 @@ func registerAndroidSecurityRules() {
 			Origin: "Krit",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "object_creation_expression"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r, Check: r.check,
@@ -127,7 +127,7 @@ func registerAndroidSecurityRules() {
 			Origin: "Krit",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"class_declaration", "object_literal", "object_creation_expression"},
 			Needs:      api.NeedsResolver,
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
@@ -143,7 +143,7 @@ func registerAndroidSecurityRules() {
 			Origin: "Krit",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "method_invocation"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r, Check: r.check,
@@ -157,7 +157,7 @@ func registerAndroidSecurityRules() {
 			Origin: "Krit",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "method_invocation"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r, Check: r.check,
@@ -171,7 +171,7 @@ func registerAndroidSecurityRules() {
 			Origin: "Krit",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "method_invocation"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r, Check: r.check,
@@ -185,7 +185,7 @@ func registerAndroidSecurityRules() {
 			Origin: "Krit",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "object_creation_expression"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r, Check: r.check,
@@ -199,7 +199,7 @@ func registerAndroidSecurityRules() {
 			Origin: "Krit",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "object_creation_expression"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r, Check: r.check,
@@ -362,7 +362,7 @@ func registerAndroidSecurityRules() {
 			Origin: "Krit",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"call_expression", "object_creation_expression", "constructor_invocation", "callable_reference", "method_reference", "navigation_expression", "field_access", "simple_identifier", "identifier"},
 			Languages: []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			// Every finding resolves a name to one of the two fully-qualified
@@ -394,7 +394,7 @@ func registerAndroidSecurityRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "method_invocation"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r,
@@ -418,7 +418,7 @@ func registerAndroidSecurityRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"simple_identifier", "identifier"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r, Check: r.check,
@@ -432,7 +432,7 @@ func registerAndroidSecurityRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"simple_identifier", "identifier"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r, Check: r.check,
@@ -458,7 +458,7 @@ func registerAndroidSecurityRules() {
 			Category: ALCPerformance, ALSeverity: ALSWarning, Priority: 3,
 			Origin: "AOSP Android Lint",
 		}}
-		api.Register(&api.Rule{ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), NodeTypes: []string{"navigation_expression"}, Confidence: r.Confidence(), Implementation: r, Check: r.check})
+		api.Register(&api.Rule{FIRChecker: true, ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), NodeTypes: []string{"navigation_expression"}, Confidence: r.Confidence(), Implementation: r, Check: r.check})
 	}
 	{
 		r := &HandlerLeakRule{AndroidRule: AndroidRule{
@@ -467,7 +467,7 @@ func registerAndroidSecurityRules() {
 			Category: ALCPerformance, ALSeverity: ALSWarning, Priority: 7,
 			Origin: "AOSP Android Lint",
 		}}
-		api.Register(&api.Rule{ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), NodeTypes: []string{"class_declaration", "object_literal", "object_creation_expression"}, Needs: api.NeedsResolver, Languages: []scanner.Language{scanner.LangKotlin, scanner.LangJava}, TypeInfo: api.TypeInfoHint{PreferBackend: api.PreferResolver, Required: true}, Confidence: r.Confidence(), Implementation: r, Check: r.check})
+		api.Register(&api.Rule{FIRChecker: true, ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), NodeTypes: []string{"class_declaration", "object_literal", "object_creation_expression"}, Needs: api.NeedsResolver, Languages: []scanner.Language{scanner.LangKotlin, scanner.LangJava}, TypeInfo: api.TypeInfoHint{PreferBackend: api.PreferResolver, Required: true}, Confidence: r.Confidence(), Implementation: r, Check: r.check})
 	}
 	{
 		r := &RecycleRule{AndroidRule: AndroidRule{
@@ -495,7 +495,7 @@ func registerAndroidSecurityRules() {
 			Origin: "AOSP Android Lint",
 		}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Description(), Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes: []string{"function_declaration", "method_declaration", "call_expression", "method_invocation"},
 			Needs:     api.NeedsTypeInfo,
 			Languages: []scanner.Language{scanner.LangKotlin, scanner.LangJava}, Confidence: r.Confidence(), Implementation: r,
@@ -503,3 +503,5 @@ func registerAndroidSecurityRules() {
 		})
 	}
 }
+
+func init() { registerAndroidSecurityRules() }

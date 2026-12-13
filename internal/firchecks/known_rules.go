@@ -1,157 +1,35 @@
-// known_rules.go records the checker IDs registered by tools/krit-fir.
-// Keep this list in sync with that jar; TestKnownFIRRulesMatchJar catches
-// drift whenever an executable krit-fir jar is available.
+// known_rules.go derives the checker IDs registered by tools/krit-fir from
+// the Go rule registry: a rule whose registration sets api.Rule.FIRChecker
+// has a krit-fir checker under the same ID. TestKnownFIRRulesMatchJar
+// catches drift whenever an executable krit-fir jar is available.
 package firchecks
 
-// knownFIRRules is the checked-in rule ID set from tools/krit-fir/checkers.
-// A zero-rule response is suspicious only when the request includes one of these.
-var knownFIRRules = map[string]bool{
-	"AllowAllHostnameVerifier":                true,
-	"BadHostnameVerifier":                     true,
-	"AssertNullableWithNotNullAssertion":      true,
-	"AssertTrueOnComparison":                  true,
-	"AvoidReferentialEquality":                true,
-	"BindsInsteadOfProvides":                  true,
-	"BindsReturnTypeMatchesParam":             true,
-	"BitmapDecodeWithoutOptions":              true,
-	"BufferedReadWithoutBuffer":               true,
-	"CastNullableToNonNullableType":           true,
-	"CharArrayToStringCall":                   true,
-	"ClickableViewAccessibility":              true,
-	"CollectInOnCreateWithoutLifecycle":       true,
-	"CollectionsSynchronizedListIteration":    true,
-	"CommitPrefEdits":                         true,
-	"ComposeLaunchedEffectWithoutKeys":        true,
-	"ComposePainterResourceInLoop":            true,
-	"ComposeRawTextLiteral":                   true,
-	"ComposeRememberWithoutKey":               true,
-	"ComposeSemanticsMissingRole":             true,
-	"ComposeSideEffectInComposition":          true,
-	"CoroutineScopeCreatedButNeverCancelled":  true,
-	"CursorLoopWithColumnIndexInLoop":         true,
-	"DefaultLocale":                           true,
-	"DeferredAwaitInFinally":                  true,
-	"DoubleMutabilityForCollection":           true,
-	"ElseCaseInsteadOfExhaustiveWhen":         true,
-	"ErrorUsageWithThrowable":                 true,
-	"ExitOutsideMain":                         true,
-	"ExplicitGarbageCollectionCall":           true,
-	"FloatMath":                               true,
-	"FragmentConstructor":                     true,
-	"GetSignatures":                           true,
-	"GlobalScopeLaunchInViewModel":            true,
-	"HandlerLeak":                             true,
-	"HardcodedRandomSeed":                     true,
-	"HardcodedSecretKey":                      true,
-	"HasPlatformType":                         true,
-	"IgnoredReturnValue":                      true,
-	"ImplicitDefaultLocale":                   true,
-	"ImplicitPendingIntent":                   true,
-	"InjectDispatcher":                        true,
-	"InsecureTrustManager":                    true,
-	"InstanceOfCheckForException":             true,
-	"Instantiatable":                          true,
-	"IntoMapMissingKey":                       true,
-	"IntoSetOnNonSetReturn":                   true,
-	"JavaObjectInputStream":                   true,
-	"JdbcPreparedStatementNotClosed":          true,
-	"JdbcResultSetLeakedFromFunction":         true,
-	"JdbcStatementExecute":                    true,
-	"LocaleDefaultForCurrency":                true,
-	"LocaleGetDefaultForFormatting":           true,
-	"LogConditional":                          true,
-	"LogOfSharedPreferenceRead":               true,
-	"LongLogTag":                              true,
-	"MapGetWithNotNullAssertionOperator":      true,
-	"MutableStateInObject":                    true,
-	"MayBeConstant":                           true,
-	"NonBooleanPropertyPrefixedWithIs":        true,
-	"NonInternationalizedSms":                 true,
-	"NullableToStringCall":                    true,
-	"ObjectExtendsThrowable":                  true,
-	"OkHttpCallExecuteSync":                   true,
-	"PlainFileWriteOfSensitive":               true,
-	"OptInMarkerExposedPublicly":              true,
-	"PreferToOverPairSyntax":                  true,
-	"ExplicitBackingFieldCandidate":           true,
-	"PrintStackTrace":                         true,
-	"PrintlnInProduction":                     true,
-	"PrngFromSystemTime":                      true,
-	"RedundantSuspendModifier":                true,
-	"ReturnFromFinally":                       true,
-	"RsaNoPadding":                            true,
-	"RuntimeExecUnsafeShape":                  true,
-	"ScopeOnParameterizedClass":               true,
-	"RecyclerAdapterWithoutDiffUtil":          true,
-	"SecureRandom":                            true,
-	"SerialVersionUIDInSerializableClass":     true,
-	"RunBlockingInTest":                       true,
-	"ServiceCast":                             true,
-	"SetJavaScriptEnabled":                    true,
-	"SetTextI18n":                             true,
-	"SetWorldReadable":                        true,
-	"SetWorldWritable":                        true,
-	"SharedFlowWithoutReplay":                 true,
-	"SharedPreferencesForSensitiveKey":        true,
-	"ShortAlarm":                              true,
-	"ShowToast":                               true,
-	"SimpleDateFormat":                        true,
-	"SingletonOnMutableClass":                 true,
-	"SleepInsteadOfDelay":                     true,
-	"SqliteCursorWithoutClose":                true,
-	"StateFlowMutableLeak":                    true,
-	"StaticIv":                                true,
-	"SuspendFunInFinallySection":              true,
-	"SuspendFunWithFlowReturnType":            true,
-	"SwallowedException":                      true,
-	"SynchronizedOnBoxedPrimitive":            true,
-	"SynchronizedOnNonFinal":                  true,
-	"TestWithoutAssertion":                    true,
-	"TooGenericExceptionThrown":               true,
-	"TooGenericExceptionCaught":               true,
-	"UnicodeNormalizationMissing":             true,
-	"UnnecessaryFilter":                       true,
-	"UnnecessaryApply":                        true,
-	"UnnecessaryLet":                          true,
-	"UnnecessaryNotNullOperator":              true,
-	"UnnecessarySafeCall":                     true,
-	"UnnecessaryTemporaryInstantiation":       true,
-	"UnreachableCatchBlock":                   true,
-	"UselessCallOnNotNull":                    true,
-	"UnsafeCallOnNullableType":                true,
-	"UnsafeCast":                              true,
-	"UnsafeCastWhenNullable":                  true,
-	"UselessElvisOnNonNull":                   true,
-	"UnspecifiedImmutableFlag":                true,
-	"UnusedParameter":                         true,
-	"UnusedPrivateClass":                      true,
-	"UnusedPrivateFunction":                   true,
-	"UnusedPrivateProperty":                   true,
-	"UnusedVariable":                          true,
-	"VarCouldBeVal":                           true,
-	"UpperLowerInvariantMisuse":               true,
-	"UseAnyOrNoneInsteadOfFind":               true,
-	"UseCheckNotNull":                         true,
-	"UseCheckOrError":                         true,
-	"UseEmptyCounterpart":                     true,
-	"UseOrEmpty":                              true,
-	"UseRequire":                              true,
-	"UseRequireNotNull":                       true,
-	"UseSparseArrays":                         true,
-	"Wakelock":                                true,
-	"WakelockTimeout":                         true,
-	"WeakKeySize":                             true,
-	"WeakMacAlgorithm":                        true,
-	"WeakMessageDigest":                       true,
-	"WithContextInSuspendFunctionNoop":        true,
-	"WorldReadableFiles":                      true,
-	"WorldWriteableFiles":                     true,
-	"WrongCall":                               true,
-	"XmlExternalEntity":                       true,
-	"ThrowingExceptionsWithoutMessageOrCause": true,
-	"ThrowingExceptionFromFinally":            true,
-	"ThrowingNewInstanceOfSameException":      true,
+import (
+	"sync"
+
+	"github.com/kaeawc/krit/internal/rules/api"
+)
+
+// firOnlyRules lists krit-fir checkers with no Go rule to carry the
+// FIRChecker bit. New checkers ship with a Go rule, so this should not grow.
+var firOnlyRules = []string{
+	"UnsafeCastWhenNullable",
 }
 
+// knownFIRRules is the krit-fir checker ID set. A zero-rule response is
+// suspicious only when the request includes one of these.
+var knownFIRRules = sync.OnceValue(func() map[string]bool {
+	known := make(map[string]bool, len(firOnlyRules)+160)
+	for _, r := range api.Registry {
+		if r.FIRChecker {
+			known[r.ID] = true
+		}
+	}
+	for _, id := range firOnlyRules {
+		known[id] = true
+	}
+	return known
+})
+
 // IsKnownFIRRule reports whether id has a FIR checker twin in krit-fir.
-func IsKnownFIRRule(id string) bool { return knownFIRRules[id] }
+func IsKnownFIRRule(id string) bool { return knownFIRRules()[id] }

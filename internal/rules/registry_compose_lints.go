@@ -97,6 +97,8 @@ func registerComposeLintsRules() {
 	registerComposeLintsProjectRule(readOnly.BaseRule, readOnly, readOnly.check)
 }
 
+func init() { registerComposeLintsRules() }
+
 // registerComposeLintsRule registers a node-dispatched port; fix, when given, is its autofix safety level.
 func registerComposeLintsRule(rule BaseRule, impl any, nodeTypes []string, gate func(*scanner.File) bool,
 	check func(*api.Context), fix ...api.FixLevel) {

@@ -38,3 +38,5 @@ func registerThirdPartyResourceAliasRules() {
 		})
 	}
 }
+
+func init() { registerThirdPartyResourceAliasRules() }

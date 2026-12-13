@@ -26,6 +26,8 @@ func registerPerformanceAnimatorChecks() {
 	})
 }
 
+func init() { registerPerformanceAnimatorChecks() }
+
 // AnimatorKeepRule mirrors Lint's AnimatorKeep.
 type AnimatorKeepRule struct {
 	FlatDispatchBase

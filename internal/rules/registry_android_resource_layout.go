@@ -280,3 +280,5 @@ func registerAndroidResourceLayoutRules() {
 		})
 	}
 }
+
+func init() { registerAndroidResourceLayoutRules() }

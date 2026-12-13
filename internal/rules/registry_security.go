@@ -82,7 +82,7 @@ func registerSecurityRules() {
 	{
 		r := &RuntimeExecUnsafeShapeRule{BaseRule: BaseRule{RuleName: "RuntimeExecUnsafeShape", RuleSetName: "security", Sev: "info", Desc: "Detects Runtime.getRuntime().exec(String) commands built with interpolation or non-static concatenation."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:          []string{"call_expression", "method_invocation"},
 			Languages:          []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			LexicalCalleeNames: []string{"exec"},
@@ -199,7 +199,7 @@ func registerSecurityRules() {
 	{
 		r := &JdbcStatementExecuteRule{BaseRule: BaseRule{RuleName: "JdbcStatementExecute", RuleSetName: "security", Sev: "info", Desc: "Detects java.sql.Statement execution calls with interpolated or computed SQL strings."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:          []string{"call_expression", "method_invocation"},
 			Languages:          []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			LexicalCalleeNames: []string{"execute", "executeQuery", "executeUpdate", "executeLargeUpdate"},
@@ -232,7 +232,7 @@ func registerSecurityRules() {
 	{
 		r := &XMLExternalEntityRule{BaseRule: BaseRule{RuleName: "XmlExternalEntity", RuleSetName: "security", Sev: "warning", Desc: "Detects XML parser factories created without XXE-disabling hardening."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "method_invocation"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r,
@@ -259,7 +259,7 @@ func registerSecurityRules() {
 	{
 		r := &JavaObjectInputStreamRule{BaseRule: BaseRule{RuleName: "JavaObjectInputStream", RuleSetName: "security", Sev: "warning", Desc: "Detects ObjectInputStream construction in production source."}}
 		api.Register(&api.Rule{
-			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev),
+			ID: r.RuleName, Category: r.RuleSetName, Description: r.Desc, Sev: api.Severity(r.Sev), FIRChecker: true,
 			NodeTypes:  []string{"call_expression", "object_creation_expression"},
 			Languages:  []scanner.Language{scanner.LangKotlin, scanner.LangJava},
 			Confidence: r.Confidence(), Implementation: r,
@@ -500,3 +500,5 @@ func registerSecurityRules() {
 		})
 	}
 }
+
+func init() { registerSecurityRules() }

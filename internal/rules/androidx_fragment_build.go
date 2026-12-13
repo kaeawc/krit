@@ -45,6 +45,8 @@ func registerAndroidXFragmentBuildChecks() {
 	})
 }
 
+func init() { registerAndroidXFragmentBuildChecks() }
+
 func (r *FragmentGradleConfigurationRule) check(ctx *api.Context) {
 	if !strings.Contains(ctx.GradleContent, "androidx.fragment:fragment-testing") {
 		return

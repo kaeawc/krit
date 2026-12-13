@@ -9,11 +9,27 @@ import (
 // roots, without compiling the same directory twice. Roots are compared by
 // SourceDirKey, so a convention root found relative to `.` and the model's
 // absolute spelling of it count once (#1659); the first spelling is kept.
+// A single-file root (a scanned `.java` file, see FindSourceDirs) is dropped
+// when a directory root of either list holds it, so it is not compiled twice.
 func UnionSourceDirs(convention, model []string) []string {
 	seen := make(map[string]bool, len(convention)+len(model))
 	var out []string
-	for _, dir := range append(append([]string(nil), convention...), model...) {
+	all := append(append([]string(nil), convention...), model...)
+	// Only directory roots can hold a file root; equal file roots are
+	// deduplicated by seen below.
+	isFile := make([]bool, len(all))
+	var dirRoots []string
+	for i, dir := range all {
+		if isFile[i] = isSourceFileRoot(dir); !isFile[i] {
+			dirRoots = append(dirRoots, dir)
+		}
+	}
+	dirKeys := sourceRootKeys(dirRoots)
+	for i, dir := range all {
 		if dir == "" {
+			continue
+		}
+		if isFile[i] && underAnyRoot(SourceDirKey(dir), dirKeys) {
 			continue
 		}
 		key := SourceDirKey(dir)

@@ -941,6 +941,72 @@ class KritExportModelTest {
         runWithFakeAndroid(root, "kritExportModel", "-PfakeTwoDimensions", "--rerun-tasks")
         val release = sourceSets(File(root, ".krit/gradle-model/app.json")).single { it["kind"] == "main" }
         assertEquals("bQaRelease", release["variant"])
+
+        // #2340: only the declared flavors tell that fooBenchmarkRelease is a release build of the flavor
+        // fooBenchmark, not a benchmarkRelease build; without them the export falls back to barDebug.
+        runWithFakeAndroid(root, "kritExportModel", "-PfakeBenchmarkFlavor", "--rerun-tasks")
+        val flavorRelease = sourceSets(File(root, ".krit/gradle-model/app.json")).single { it["kind"] == "main" }
+        assertEquals("fooBenchmarkRelease", flavorRelease["variant"])
+    }
+
+    // #2340: a variant of two flavor dimensions merges each flavor's source set and the combination's, not only the
+    // name's last camel-case segment and the rest.
+    @Test
+    fun `android variant names split into declared flavors and build type`() {
+        val buildTypes = listOf("debug", "release", "benchmarkRelease")
+        val parts = splitAndroidVariant("fullDemoDebug", listOf("full", "demo"), buildTypes)
+        assertEquals(AndroidVariantParts(listOf("full", "demo"), "debug"), parts)
+        assertEquals(listOf("full", "demo", "fullDemo", "debug"), androidVariantSourceSets("fullDemoDebug", parts))
+        assertEquals(listOf("test", "testFull", "testDemo", "testFullDemo", "testDebug", "testFullDemoDebug"),
+            androidTestSourceSets("test", "fullDemoDebug", parts))
+        assertEquals(listOf("demo", "debug"),
+            androidVariantSourceSets("demoDebug", splitAndroidVariant("demoDebug", listOf("demo"), buildTypes)))
+        assertEquals(emptyList<String>(),
+            androidVariantSourceSets("release", splitAndroidVariant("release", emptyList(), buildTypes)))
+        // Flavor fooBenchmark with build type release is a release build although benchmarkRelease exists.
+        assertEquals(AndroidVariantParts(listOf("fooBenchmark"), "release"),
+            splitAndroidVariant("fooBenchmarkRelease", listOf("fooBenchmark"), buildTypes))
+        assertEquals(AndroidVariantParts(listOf("demo"), "benchmarkRelease"),
+            splitAndroidVariant("demoBenchmarkRelease", listOf("demo"), buildTypes))
+        assertEquals(null, splitAndroidVariant("fullDemoDebug", listOf("full"), buildTypes))
+        // Without declarations every run of camel-case words except the whole name, as VariantNameComponents.
+        assertEquals(listOf("full", "fullDemo", "demo", "demoDebug", "debug"), androidVariantSourceSets("fullDemoDebug", null))
+        assertEquals(emptyList<String>(), androidVariantSourceSets("debug", null))
+
+        val flavored = listOf("fooBenchmarkRelease", "barDebug", "fooBenchmarkDebug")
+        assertEquals("fooBenchmarkRelease", pickAndroidVariant(flavored, "release", buildTypes, listOf("fooBenchmark", "bar")))
+        // Without the flavors, a name ending in a longer build type is not of the requested one.
+        assertEquals("barDebug", pickAndroidVariant(flavored, "release", buildTypes))
+    }
+
+    @Test
+    fun `two flavor dimensions export every flavor source set from the DSL or the Variant API`() {
+        // AGP creates its variants, and runs onVariants callbacks, in an afterEvaluate registered before krit's.
+        for (args in listOf(listOf("-PfakeFlavorDimensions"), listOf("-PfakeVariantFlavors", "-PdeferAndroidVariants"))) {
+            val property = args.first()
+            val root = File(directory, "dimensions${property.removePrefix("-Pfake")}").also { it.mkdirs() }
+            File(root, "settings.gradle.kts").writeText("rootProject.name = \"dimensions\"\ninclude(\"app\")\n")
+            File(root, "build.gradle.kts").writeText("")
+            File(root, "app").mkdirs()
+            File(root, "app/build.gradle.kts").writeText("plugins { id(\"com.android.library\"); id(\"dev.jasonpearson.krit\") }\n")
+            File(root, "app/android.jar").writeBytes(byteArrayOf())
+
+            runWithFakeAndroid(root, "kritExportModel", *args.toTypedArray())
+            val sets = sourceSets(File(root, ".krit/gradle-model/app.json")).associateBy { it["kind"] }
+            fun dirs(kind: String): List<String> {
+                @Suppress("UNCHECKED_CAST")
+                return (sets.getValue(kind)["sourceDirs"] as List<String>).map { it.substringAfterLast("/app/") }
+            }
+            assertEquals("fullDemoDebug", sets.getValue("main")["variant"], property)
+            assertEquals(listOf("main", "full", "demo", "fullDemo", "debug", "fullDemoDebug").flatMap {
+                listOf("src/$it/java", "src/$it/kotlin")
+            }.sorted(), dirs("main"), property)
+            assertEquals(listOf("test", "testFull", "testDemo", "testFullDemo", "testDebug", "testFullDemoDebug").flatMap {
+                listOf("src/$it/java", "src/$it/kotlin")
+            }.sorted(), dirs("test"), property)
+            assertTrue(dirs("androidTest").containsAll(listOf("src/androidTestFull/java", "src/androidTestDemo/java",
+                "src/androidTestFullDemo/java")), property)
+        }
     }
 
     @Test

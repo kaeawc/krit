@@ -67,6 +67,11 @@ func appendFindingJSON(dst []byte, f JSONFinding) []byte {
 		dst = appendConfidenceJSON(dst, float64(f.Confidence))
 	}
 
+	if f.Verification != "" {
+		dst = append(dst, `,"verification":`...)
+		dst = appendJSONString(dst, f.Verification)
+	}
+
 	if f.Effort != "" {
 		dst = append(dst, `,"effort":`...)
 		dst = appendJSONString(dst, f.Effort)

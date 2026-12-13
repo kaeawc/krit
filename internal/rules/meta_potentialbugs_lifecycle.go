@@ -12,19 +12,21 @@ var _ = regexp.MustCompile
 
 func (r *ExitOutsideMainRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "ExitOutsideMain",
-		RuleSet:       "potential-bugs",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonDomainSpecific,
+		ID:              "ExitOutsideMain",
+		RuleSet:         "potential-bugs",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonDomainSpecific,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
 func (r *ExplicitGarbageCollectionCallRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "ExplicitGarbageCollectionCall",
-		RuleSet:       "potential-bugs",
-		DefaultActive: true,
-		FixLevel:      "idiomatic",
+		ID:              "ExplicitGarbageCollectionCall",
+		RuleSet:         "potential-bugs",
+		DefaultActive:   true,
+		FixLevel:        "idiomatic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 
@@ -72,11 +74,12 @@ func (r *LateinitUsageRule) Meta() api.RuleDescriptor {
 
 func (r *MissingPackageDeclarationRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "MissingPackageDeclaration",
-		RuleSet:       "potential-bugs",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonOpinionated,
-		FixLevel:      "cosmetic",
+		ID:              "MissingPackageDeclaration",
+		RuleSet:         "potential-bugs",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonOpinionated,
+		FixLevel:        "cosmetic",
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportNotApplicable, Reason: "Ported from detekt, which analyzes only Kotlin sources; Java sources are not reported."}},
 	}
 }
 

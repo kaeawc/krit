@@ -19,3 +19,5 @@ func registerDeadcodeRules() {
 		})
 	}
 }
+
+func init() { registerDeadcodeRules() }

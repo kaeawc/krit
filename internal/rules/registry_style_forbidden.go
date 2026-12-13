@@ -21,6 +21,8 @@ func registerStyleForbiddenRules() {
 	registerStyleMagicNumber()
 }
 
+func init() { registerStyleForbiddenRules() }
+
 func registerStyleWildcardImport() {
 	r := &WildcardImportRule{BaseRule: BaseRule{RuleName: "WildcardImport", RuleSetName: "style", Sev: "warning", Desc: "Detects wildcard import statements that should be replaced with explicit imports."}, ExcludeImports: []string{"java.util.*", "platform.**", "kotlinx.cinterop.*"}}
 	api.Register(&api.Rule{

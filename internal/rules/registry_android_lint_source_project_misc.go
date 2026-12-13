@@ -39,3 +39,5 @@ func registerAndroidLintSourceProjectMiscChecks() {
 		ALCCorrectness, ALSError, 6)}
 	registerLintGradleRule(gradle.AndroidRule, gradle, gradle.Confidence(), gradle.check)
 }
+
+func init() { registerAndroidLintSourceProjectMiscChecks() }

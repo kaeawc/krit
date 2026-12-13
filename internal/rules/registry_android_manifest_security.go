@@ -344,3 +344,5 @@ func registerAndroidManifestSecurityRules() {
 		})
 	}
 }
+
+func init() { registerAndroidManifestSecurityRules() }

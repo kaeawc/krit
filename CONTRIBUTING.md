@@ -106,7 +106,9 @@ instead.
    `ResourceBase`, `GradleBase`, or a resource-specific base).
 3. Register the rule in the relevant `internal/rules/registry_*.go` file with the appropriate
    v2 metadata (`NodeTypes`, `Needs`, `Languages`, `Fix`, and Android data
-   dependencies where relevant).
+   dependencies where relevant). A new `registry_*.go` file calls its
+   registration function from its own `func init()`; no central list needs
+   an edit, and `TestNoCentralRegistrationList` rejects reintroducing one.
 4. If the rule has config options, add or update its `Meta()` descriptor.
    Keep metadata, defaults, and registry fields in sync with tests.
 5. Rule default-activity is declared via `DefaultActive` in the checked-in

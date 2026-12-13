@@ -56,12 +56,34 @@ var errDaemonNotWarm = errors.New("daemon not warm yet")
 // initialising it once at daemon startup. See issue #53.
 // pingOracleDaemonFor health-checks cached oracle daemons unless the request
 // opted out of the oracle: a --no-type-oracle request neither consults nor
-// restarts the oracle JVM, unless it needs one for custom Kotlin rule jars.
+// restarts the oracle JVM up front. One that carries custom Kotlin rule jars
+// health-checks when its custom rules start (customRuleDaemonStarter), so a
+// findings bundle hit touches no JVM.
 func (s *daemonState) pingOracleDaemonFor(args daemon.AnalyzeProjectArgs) {
-	if args.NoTypeOracle && len(args.CustomRuleJars) == 0 {
+	if args.NoTypeOracle {
 		return
 	}
 	s.pingOracleDaemon()
+}
+
+// customRuleDaemonStarter is the pipeline's StartCustomRuleDaemon for a
+// --no-type-oracle request that carries custom Kotlin rule jars: the rules run
+// in the krit-fir JVM, which this request otherwise does not use. The pipeline
+// calls it only when the custom rules run, so a findings bundle hit starts no
+// JVM, as in an in-process scan (#2141). It is nil for any other request: an
+// oracle-backed request starts its daemon up front and the custom rules share it.
+func (s *daemonState) customRuleDaemonStarter(args daemon.AnalyzeProjectArgs, paths []string, backend oracle.Backend) func() (*oracle.Daemon, error) {
+	if !args.NoTypeOracle || len(args.CustomRuleJars) == 0 {
+		return nil
+	}
+	// Install the krit-fir jar now (no JVM): the run fingerprint pins its
+	// identity before the custom rules start, so a lazy download would key the
+	// findings bundle on a missing jar. A failure surfaces when the daemon starts.
+	_ = oracleJarForBackend(paths, backend)
+	return func() (*oracle.Daemon, error) {
+		s.pingOracleDaemon()
+		return s.ensureOracleDaemonFor(paths, backend, oracleContextFor(args))
+	}
 }
 
 func handleAnalyzeProject(ctx context.Context, state *daemonState, raw json.RawMessage) (any, error) {
@@ -165,22 +187,19 @@ func handleAnalyzeProject(ctx context.Context, state *daemonState, raw json.RawM
 		}, nil
 	}
 	return &streamingAnalyzeResponse{
-		state:           state,
-		in:              in,
-		start:           start,
-		cold:            cold,
-		dirtyN:          len(dirty),
-		dirty:           dirty,
-		profileDispatch: args.ProfileDispatch,
-		cpuProfilePath:  args.CPUProfilePath,
-		memProfilePath:  args.MemProfilePath,
-		basePath:        in.Args.BasePath,
-		createBaseline:  args.CreateBaseline,
-		dryRun:          args.DryRun,
-		includeColumns:  args.IncludeColumns,
-		noParseCache:    args.NoParseCache,
-		noCache:         args.NoCache,
-		releaseLock:     state.analyzeMu.Unlock,
+		state:          state,
+		in:             in,
+		start:          start,
+		cold:           cold,
+		dirtyN:         len(dirty),
+		dirty:          dirty,
+		profile:        args.ProfileOptions,
+		basePath:       in.Args.BasePath,
+		createBaseline: args.CreateBaseline,
+		dryRun:         args.DryRun,
+		includeColumns: args.IncludeColumns,
+		cache:          args.CacheOptions,
+		releaseLock:    state.analyzeMu.Unlock,
 	}, nil
 }
 
@@ -259,22 +278,19 @@ func (s *daemonState) distrustUnvouchedEmptyDirtySet(in *pipeline.ProjectInput) 
 }
 
 type streamingAnalyzeResponse struct {
-	state           *daemonState
-	in              pipeline.ProjectInput
-	start           time.Time
-	cold            bool
-	dirtyN          int
-	dirty           []string // drained from the workspace; restored when the run does not complete (#2162)
-	profileDispatch bool
-	cpuProfilePath  string
-	memProfilePath  string
-	basePath        string
-	createBaseline  bool
-	dryRun          bool
-	includeColumns  bool
-	noParseCache    bool
-	noCache         bool
-	releaseLock     func()
+	state          *daemonState
+	in             pipeline.ProjectInput
+	start          time.Time
+	cold           bool
+	dirtyN         int
+	dirty          []string // drained from the workspace; restored when the run does not complete (#2162)
+	profile        daemon.ProfileOptions
+	basePath       string
+	createBaseline bool
+	dryRun         bool
+	includeColumns bool
+	cache          daemon.CacheOptions
+	releaseLock    func()
 }
 
 var _ daemon.RawResponseWriter = (*streamingAnalyzeResponse)(nil)
@@ -301,14 +317,14 @@ func (r *streamingAnalyzeResponse) WriteRawResponse(ctx context.Context, w io.Wr
 		}
 	}()
 
-	cpuProfile, profileWarnings := startDaemonCPUProfile(r.cpuProfilePath)
+	cpuProfile, profileWarnings := startDaemonCPUProfile(r.profile.CPUProfilePath)
 
 	sink := daemon.StreamSinkFrom(ctx)
 	hw := &analyzeRespWriter{out: w, head: []byte(`{"ok":true,"data":{"findings":`), onHead: sink.Seal}
 	res, err := pipeline.RunProjectStreaming(ctx, r.in, hw)
 	sink.Seal()
 	stopDaemonCPUProfile(cpuProfile)
-	profileWarnings = append(profileWarnings, writeDaemonMemProfile(r.memProfilePath)...)
+	profileWarnings = append(profileWarnings, writeDaemonMemProfile(r.profile.MemProfilePath)...)
 	if err != nil {
 		if !hw.headWritten {
 			return daemon.WriteErrorResponseLine(w, err.Error())
@@ -332,9 +348,9 @@ func (r *streamingAnalyzeResponse) WriteRawResponse(ctx context.Context, w io.Wr
 		Cold:               r.cold,
 		ParseHits:          res.ParseHits,
 		ParseMisses:        res.ParseMisses,
-		ParseCacheBypassed: r.noParseCache,
+		ParseCacheBypassed: r.cache.NoParseCache,
 		// buildProjectInput detached the resident analysis state.
-		ResidentStateBypassed: r.noCache,
+		ResidentStateBypassed: r.cache.NoCache,
 		FindingsBundleHit:     res.FindingsBundleHit,
 		PhaseTimingsMs: daemon.PhaseTimingsMs{
 			Parse:     res.PhaseTimingsMs.Parse,
@@ -374,7 +390,7 @@ func (r *streamingAnalyzeResponse) WriteRawResponse(ctx context.Context, w io.Wr
 	if _, err := w.Write(statsBytes); err != nil {
 		return err
 	}
-	if r.profileDispatch && len(res.FileTimings) > 0 {
+	if r.profile.ProfileDispatch && len(res.FileTimings) > 0 {
 		profile := daemon.DispatchProfile{
 			WallMs:  res.PhaseTimingsMs.Dispatch,
 			Workers: sysres.CPUs(),
@@ -588,12 +604,12 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 	// resident JVM stays cached for other requests, but this one neither
 	// starts nor consults it, matching an in-process scan.
 	//
-	// Custom Kotlin rule jars run inside the krit-fir JVM, so a
-	// --no-type-oracle request that carries them still gets a daemon
-	// handle for the plugin RPCs (OracleEnabled stays false), as an
-	// in-process scan does.
+	// Custom Kotlin rule jars run inside the krit-fir JVM. A
+	// --no-type-oracle request that carries them starts that JVM only
+	// when its custom rules run (Host.StartCustomRuleDaemon), so a
+	// findings bundle hit starts none; OracleEnabled stays false.
 	var oracleDaemon *oracle.Daemon
-	if !args.NoTypeOracle || len(args.CustomRuleJars) > 0 {
+	if !args.NoTypeOracle {
 		oracleDaemon, err = s.ensureOracleDaemonFor(paths, backend, oracleContextFor(args))
 	}
 	if err != nil {
@@ -711,6 +727,7 @@ func (s *daemonState) buildProjectInput(args daemon.AnalyzeProjectArgs, backend 
 			AnalysisCacheLookup:          analysisCache != nil,
 			AnalysisCacheStore:           analysisCacheStore,
 			OracleDaemon:                 oracleDaemon,
+			StartCustomRuleDaemon:        s.customRuleDaemonStarter(args, paths, backend),
 			FindingsBundleStore:          diskCache.findingsBundleStore,
 			FindingsBundleCacheRoot:      diskCache.findingsBundleRoot,
 			FindingsBundleManifestLoader: diskCache.manifestLoader,

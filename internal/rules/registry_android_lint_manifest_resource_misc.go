@@ -34,3 +34,5 @@ func registerAndroidLintManifestResourceMiscChecks() {
 		"Mixing screenOrientation and translucency", ALCCorrectness, ALSWarning, 8)}
 	registerLintResourceRule(translucent.AndroidRule, translucent, translucent.Confidence(), translucent.check)
 }
+
+func init() { registerAndroidLintManifestResourceMiscChecks() }

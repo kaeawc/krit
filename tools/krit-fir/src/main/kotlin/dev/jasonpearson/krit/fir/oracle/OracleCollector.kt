@@ -63,6 +63,12 @@ internal class OracleCollector {
      */
     var binaryClassFile: ((fqn: String) -> String?)? = null
 
+    /**
+     * The facts custom rules' Resolver answers from (see [PluginFacts]); null unless this compile serves custom rules
+     * that declare `NEEDS_RESOLVER`.
+     */
+    var pluginFacts: PluginFacts? = null
+
     /** Whether to record [declaredAnnotations]: on while the session keeps oracle facts for incremental use. */
     var recordDeclarations: Boolean = false
 
@@ -245,7 +251,7 @@ internal class OracleCollector {
     fun toResult(): AnalyzeResult {
         val allFilePaths =
             (perFile.keys + packageByFile.keys + expressionsByFile.keys +
-                diagnosticsByFile.keys + lambdaSuspendByFile.keys + topLevelByFile.keys).toSet()
+                diagnosticsByFile.keys + lambdaSuspendByFile.keys + topLevelByFile.keys + pluginFacts?.files.orEmpty()).toSet()
         val files = LinkedHashMap<String, FilePayload>(allFilePaths.size)
         for (path in allFilePaths) {
             files[path] = FilePayload(
@@ -255,6 +261,7 @@ internal class OracleCollector {
                 diagnostics = diagnosticsWithSmartCasts(path),
                 lambdaSuspendByLineCol = lambdaSuspendByFile[path]?.toMap() ?: emptyMap(),
                 topLevel = topLevelByFile[path]?.toList() ?: emptyList(),
+                pluginFacts = pluginFacts?.forFile(path),
             )
         }
         return AnalyzeResult(files = files, dependencies = dependencies.toMap())

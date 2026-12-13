@@ -752,3 +752,36 @@ func TestJavaSourceDeclaresEachStyleableFieldOnce(t *testing.T) {
 		t.Fatalf("the attr index must yield to the styleable array:\n%s", got)
 	}
 }
+
+func TestParseRTxt(t *testing.T) {
+	data := []byte(`int attr colorPrimary 0x7f040001
+int string mtrl_title 0x7f0f0001
+int style Theme_Material 0x7f100001
+int[] styleable Chip { 0x010100b2, 0x7f040001, 0x7f040002 }
+int styleable Chip_android_text 0
+int styleable Chip_chipIcon 1
+int[] styleable Chip_Group { 0x7f040003 }
+int styleable Chip_Group_spacing 0
+int styleable Orphan_attr 0
+garbage
+int string class 0x7f0f0002
+`)
+	got := string(JavaSource("com.example.lib", ParseRTxt(data)))
+	for _, want := range []string{
+		"public static int colorPrimary;", "public static int mtrl_title;", "public static int Theme_Material;",
+		"public static int[] Chip;", "public static int Chip_android_text;", "public static int Chip_chipIcon;",
+		"public static int[] Chip_Group;", "public static int Chip_Group_spacing;",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stub lacks %q:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"Orphan", "garbage", " class;"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("stub holds %q:\n%s", unwanted, got)
+		}
+	}
+	if strings.Count(got, "Chip_Group_spacing;") != 1 {
+		t.Errorf("Chip_Group_spacing declared more than once:\n%s", got)
+	}
+}

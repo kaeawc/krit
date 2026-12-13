@@ -20,3 +20,5 @@ func registerAndroidxLifecycleRuntimeRules() {
 		Desc: "Detects View access in the finally block of a suspending try inside Lifecycle.whenStarted and similar."}}
 	registerAxlRule(when.BaseRule, when, []string{"call_expression"}, kotlin, axlRuleOptions{}, when.check)
 }
+
+func init() { registerAndroidxLifecycleRuntimeRules() }

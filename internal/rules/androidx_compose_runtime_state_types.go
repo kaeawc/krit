@@ -91,6 +91,8 @@ func registerAndroidxComposeRuntimeStateTypeRules() {
 	registerAcrRule(collection.BaseRule, collection, []string{"call_expression"}, kotlin, collection.check)
 }
 
+func init() { registerAndroidxComposeRuntimeStateTypeRules() }
+
 // acrPrimitiveStates maps the androidx.compose.runtime primitive state types to their specialized property.
 var acrPrimitiveStates = map[string]string{
 	"IntState": "intValue", "MutableIntState": "intValue", "LongState": "longValue", "MutableLongState": "longValue",

@@ -987,6 +987,13 @@ type Rule struct {
 	// the Implementation field (e.g. r.Implementation.(*MyRule)).
 	Implementation any
 
+	// FIRChecker marks a rule that tools/krit-fir also implements as a FIR
+	// checker under the same ID. firchecks builds its known-checker set from
+	// this bit, so adding a FIR checker means setting it here alongside the
+	// Kotlin checker; TestKnownFIRRulesMatchJar fails when the jar's
+	// --list-rules output and the registry disagree.
+	FIRChecker bool
+
 	// Aggregate carries the collect/finalize/reset lifecycle hooks
 	// for rules declared with NeedsAggregate. Non-aggregate rules
 	// leave this nil.

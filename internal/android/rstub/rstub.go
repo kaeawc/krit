@@ -795,3 +795,44 @@ func ExistingDirs(dirs []string) []string {
 	}
 	return out
 }
+
+// ParseRTxt reads the symbols of an AAR's R.txt, the symbol list AGP ships in every Android
+// library archive: one `int <type> <field> <value>` line per resource, and for each styleable an
+// `int[] styleable <field> { ... }` line followed by `int styleable <field>_<attr> <index>` lines.
+// The names are already field names (Theme_App, android_text). A styleable attr's index field is
+// given to the longest styleable whose field it extends, so the rendered class declares the same
+// fields. Lines of another shape are skipped.
+func ParseRTxt(data []byte) *Symbols {
+	out := NewSymbols()
+	var indexes []string
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		kind, typ, name := fields[0], fields[1], fields[2]
+		switch {
+		case kind == "int[]" && typ == "styleable":
+			out.addStyleable(name, nil)
+		case kind == "int" && typ == "styleable":
+			indexes = append(indexes, name)
+		case kind == "int" && javaIdentifier(typ):
+			out.add(typ, name)
+		}
+	}
+	for _, index := range indexes {
+		field := index
+		owner := ""
+		for styleable := range out.Styleables {
+			if len(styleable) > len(owner) && len(field) > len(styleable)+1 && strings.HasPrefix(field, styleable+"_") {
+				owner = styleable
+			}
+		}
+		if owner == "" {
+			slog.Debug("rstub: skipped an R.txt styleable index with no styleable", "field", field)
+			continue
+		}
+		out.addStyleable(owner, []string{field[len(owner)+1:]})
+	}
+	return out
+}

@@ -108,6 +108,8 @@ func registerAndroidxComposeRuntimeRetainRules() {
 	registerAcrRule(leaks.BaseRule, leaks, []string{"call_expression"}, kotlin, leaks.check)
 }
 
+func init() { registerAndroidxComposeRuntimeRetainRules() }
+
 // acrRetainCall reports whether call is androidx.compose.runtime.retain.retain.
 func acrRetainCall(file *scanner.File, call uint32) bool {
 	_, ok := acrRuntimeCall(file, call, acrRetainPackage, "retain")

@@ -32,6 +32,15 @@ func TestAppendFindingJSON_MatchesJSONMarshal(t *testing.T) {
 			},
 		},
 		{
+			name: "unverified",
+			finding: JSONFinding{
+				File: "Foo.kt", Line: 1, Column: 1,
+				RuleSet: "potential-bugs", Rule: "UselessElvisOnNonNull",
+				Severity: "warning", Message: "Elvis on non-null.",
+				Confidence: 0.4, Verification: "unverified", Effort: "trivial",
+			},
+		},
+		{
 			name: "with-project",
 			finding: JSONFinding{
 				File: "app/src/main/kotlin/A.kt", Line: 3, Column: 2,

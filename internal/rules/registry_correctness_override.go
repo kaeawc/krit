@@ -18,3 +18,5 @@ func registerCorrectnessOverrideRules() {
 		})
 	}
 }
+
+func init() { registerCorrectnessOverrideRules() }

@@ -47,3 +47,5 @@ func registerThirdPartyViewCheckRules() {
 		})
 	}
 }
+
+func init() { registerThirdPartyViewCheckRules() }

@@ -25,3 +25,5 @@ func registerAndroidxComposeFoundationRules() {
 	registerAxlRule(appendRule.BaseRule, appendRule, []string{"call_expression"}, kotlin, axlRuleOptions{},
 		appendRule.check)
 }
+
+func init() { registerAndroidxComposeFoundationRules() }

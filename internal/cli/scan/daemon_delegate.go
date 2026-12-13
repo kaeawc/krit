@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -807,9 +806,7 @@ func daemonCompatibleFlags(f *scanFlags) bool {
 	if len(f.Reports) > 0 {
 		return false
 	}
-	// The daemon's delta and fix render paths carry no coverage gate, so a
-	// --min-fir-coverage scan runs in-process.
-	if f.MinFirCoverage != nil && *f.MinFirCoverage > 0 {
+	if firReportFlagsSet(f) {
 		return false
 	}
 	if unwiredInputFlagsSet(f) {
@@ -917,27 +914,6 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 	if *f.SampleRule != "" {
 		format = "json"
 	}
-	// Resolve --input-types to an absolute path before forwarding:
-	// the daemon process has its own CWD (the project root) and a
-	// caller-relative path would resolve elsewhere. filepath.Abs
-	// only fails when CWD is unreadable; in that case forward the
-	// raw value so the daemon can return a clean "open" error rather
-	// than silently swallowing the flag.
-	inputTypesPath := *f.InputTypes
-	if inputTypesPath != "" {
-		if abs, err := filepath.Abs(inputTypesPath); err == nil {
-			inputTypesPath = abs
-		}
-	}
-	// CreateBaseline mirrors applyBaselinesAndDiff: when set, the
-	// in-process flow short-circuits before baseline filtering, so
-	// the daemon must too. The daemon's analyze_project drops
-	// BaselinePath internally when CreateBaseline is true, but
-	// leaving it empty here keeps the wire intent explicit.
-	baselinePath := *f.Baseline
-	if *f.CreateBaseline != "" {
-		baselinePath = ""
-	}
 	// --rule-audit / --baseline-audit / --delta / --fix / --fix-binary
 	// / --remove-dead-code need the post-pipeline FindingColumns
 	// shipped back so the CLI can run the audit / delta filter / fix
@@ -970,62 +946,36 @@ func buildDaemonAnalyzeArgs(f *scanFlags, paths []string) daemon.AnalyzeProjectA
 		Cwd:                       callerCwd(),
 		Format:                    wireFormat,
 		Verbose:                   *f.Verbose,
-		BaselinePath:              baselinePath,
 		DiffRef:                   *f.Diff,
-		MinConfidence:             *f.MinConfidence,
-		WarningsAsErrors:          *f.WarningsAsErrors,
 		IncludeGenerated:          *f.IncludeGenerated,
-		AllRules:                  *f.AllRules,
-		Experimental:              *f.Experimental,
-		Strict:                    *f.Strict,
-		EnableRules:               *f.EnableRules,
-		DisableRules:              daemonDisableRules(f),
-		CustomRuleJars:            parseCustomRuleJars(*f.CustomRuleJars),
-		ShowPerf:                  *f.Perf || *f.PerfRules,
-		PerfRules:                 *f.PerfRules,
-		InputTypesPath:            inputTypesPath,
-		NoCache:                   *f.NoCache,
-		NoParseCache:              *f.NoParseCache,
-		ProfileDispatch:           *f.ProfileDispatch,
-		CPUProfilePath:            absoluteProfilePath(*f.CPUProfile),
-		MemProfilePath:            absoluteProfilePath(*f.MemProfile),
-		BasePath:                  resolveBasePath(*f.BasePath, paths),
-		AbsolutePaths:             *f.AbsolutePaths,
-		CreateBaseline:            *f.CreateBaseline != "",
-		DryRun:                    *f.DryRun,
-		FixLevel:                  *f.FixLevel,
+		RuleSelectionOptions:      f.ruleSelectionFlags.daemonOptions(),
+		BaselineOptions:           f.baselineFlags.daemonOptions(),
+		ModelOptions:              f.modelFlags.daemonOptions(),
+		CacheOptions:              f.cacheFlags.daemonOptions(),
+		ProfileOptions:            f.profileFlags.daemonOptions(),
+		FixOptions:                f.fixFlags.daemonOptions(),
+		ReportOptions:             f.outputFlags.daemonOptions(paths),
+		FIROptions:                f.firFlags.daemonOptions(),
+		OracleOptions:             f.oracleFlags.daemonOptions(),
 		IncludeColumns:            includeColumns,
-		OracleBackend:             *f.OracleBackend,
-		Fir:                       *f.Fir && !*f.NoFir,
-		NoFir:                     *f.NoFir || !*f.Fir,
-		NoTypeOracle:              *f.NoTypeOracle,
-		NoCacheOracle:             *f.NoCacheOracle,
-		GradleModel:               *f.GradleModel,
-		NoGradleModel:             *f.NoGradleModel,
 		FirPreflightPassed:        f.firPreflightPassed,
 		OracleClasspath:           effectiveOracleClasspath(f.modelClasspath, loadScanConfig(f)),
 		OracleSourceDirs:          f.modelSourceDirs,
 		OracleGeneratedSourceDirs: f.modelGeneratedSourceDirs,
 		OracleJvmTarget:           f.modelJvmTarget,
 		OracleKotlin:              f.modelKotlin,
-		NoFirDaemon:               *f.NoFirDaemon,
 		ClientBinaryHash:          daemonclient.CurrentBinaryHash(),
 	}
 }
 
-// daemonDisableRules is the --disable-rules list a delegated scan sends. With
-// --disable-related the CLI adds the related rules itself, so the daemon
-// disables the same rules as an in-process scan without knowing the flag.
-func daemonDisableRules(f *scanFlags) string {
-	if !*f.DisableRelated {
-		return *f.DisableRules
-	}
-	names := make([]string, 0, 8)
-	for name := range scanDisabledRuleSet(f) {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return strings.Join(names, ",")
+// firReportFlagsSet reports whether a flag that shapes the FIR pass's report
+// is set that a delegated scan would ignore. The daemon's delta and fix render
+// paths carry no --min-fir-coverage gate, and the analyze-project wire does
+// not carry --keep-unverified, so a delegated scan would withhold the findings
+// it asks to keep (#1755).
+func firReportFlagsSet(f *scanFlags) bool {
+	return (f.MinFirCoverage != nil && *f.MinFirCoverage > 0) ||
+		(f.KeepUnverified != nil && *f.KeepUnverified)
 }
 
 // callerCwd returns the working directory the daemon must resolve this

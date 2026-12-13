@@ -49,7 +49,8 @@ const (
 	// single-type imports, java.lang names, known on-demand library classes
 	// and the default package (#1983).
 	// Bumped to 29 when classes gained Annotations and MemberAnnotations (#1620).
-	typeIndexCacheVersion = 29
+	// Bumped to 30 when classes gained StringConstants (#1618).
+	typeIndexCacheVersion = 30
 )
 
 var (
@@ -244,6 +245,26 @@ func typeIndexCacheKey(file *scanner.File) string {
 
 func typeIndexCachePath(cacheDir, key string) string {
 	return filepath.Join(cacheDir, key[:2], key+".gob.zst")
+}
+
+// CachedFileTypeInfo returns file's type information without parsing it:
+// the resident entry for its path when resident holds one, else the
+// type-index entry for its path and content in cacheDir. file needs only
+// Path, Language and Content. A disk hit is stored into resident.
+func CachedFileTypeInfo(cacheDir string, resident ResidentFileTypeInfoCache, file *scanner.File) (*FileTypeInfo, bool) {
+	if file == nil {
+		return nil, false
+	}
+	if resident != nil {
+		if info, ok := resident.LookupFileTypeInfo(file.Path); ok {
+			return info, true
+		}
+	}
+	info, ok := loadFileTypeInfoCached(cacheDir, file)
+	if ok && resident != nil {
+		resident.StoreFileTypeInfo(file.Path, info)
+	}
+	return info, ok
 }
 
 func loadFileTypeInfoCached(cacheDir string, file *scanner.File) (*FileTypeInfo, bool) {

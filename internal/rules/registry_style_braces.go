@@ -32,3 +32,5 @@ func registerStyleBracesRules() {
 		})
 	}
 }
+
+func init() { registerStyleBracesRules() }

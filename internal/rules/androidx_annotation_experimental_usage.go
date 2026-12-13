@@ -46,12 +46,16 @@ var axlOptInUsageLimitations = []string{
 
 func (r *UnsafeOptInUsageErrorRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "UnsafeOptInUsageError", RuleSet: "android-lint", DefaultActive: true,
-		KnownLimitations: axlOptInUsageLimitations}
+		KnownLimitations: axlOptInUsageLimitations,
+		LanguageSupport:  map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_lint_parity_test.go"}}},
+	}
 }
 
 func (r *UnsafeOptInUsageWarningRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "UnsafeOptInUsageWarning", RuleSet: "android-lint", DefaultActive: true,
-		KnownLimitations: axlOptInUsageLimitations}
+		KnownLimitations: axlOptInUsageLimitations,
+		LanguageSupport:  map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_lint_parity_test.go"}}},
+	}
 }
 
 // axlOptInMarker is an opt-in marker annotation declared in the project.

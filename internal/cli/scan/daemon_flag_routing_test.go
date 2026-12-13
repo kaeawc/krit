@@ -115,6 +115,7 @@ var inProcessScanFlags = []scanFlagRoute{
 	{name: "no-cross-file-cache", why: "the daemon also keeps a code index in memory; with --no-cache the scan is delegated"},
 	{name: "no-oracle-filter", why: "it changes which files the resident type oracle loads; it is a findings-equivalence baseline"},
 	{name: "min-fir-coverage", value: "0.8", why: "the daemon's delta and fix paths carry no coverage gate"},
+	{name: "keep-unverified", why: "the request does not carry it, so a daemon would withhold the findings it keeps"},
 	{name: "min-sdk", value: "21", why: "it sets a process-wide default a daemon must not keep"},
 	{name: "target-sdk", value: "34", why: "it sets a process-wide default a daemon must not keep"},
 	{name: "completions", value: "bash", why: "prints an asset of the calling binary"},

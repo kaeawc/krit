@@ -24,10 +24,11 @@ func (r *AppCompatMethodRule) Meta() api.RuleDescriptor {
 
 func (r *CustomViewStyleableRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "CustomViewStyleable",
-		RuleSet:       "android-lint",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonAndroidOnly,
+		ID:              "CustomViewStyleable",
+		RuleSet:         "android-lint",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonAndroidOnly,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportPending, Reason: "Matches Kotlin obtainStyledAttributes call expressions; Java custom views are not checked yet."}},
 	}
 }
 
@@ -126,19 +127,21 @@ func (r *RangeRule) Meta() api.RuleDescriptor {
 
 func (r *ResourceAsColorRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "ResourceAsColor",
-		RuleSet:       "android-lint",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonAndroidOnly,
+		ID:              "ResourceAsColor",
+		RuleSet:         "android-lint",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonAndroidOnly,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportPending, Reason: "Kotlin call_expression coverage only; Java method_invocation parity for setTextColor/setBackgroundColor still needs implementation."}},
 	}
 }
 
 func (r *ResourceTypeRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "ResourceType",
-		RuleSet:       "android-lint",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonAndroidOnly,
+		ID:              "ResourceType",
+		RuleSet:         "android-lint",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonAndroidOnly,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportPending, Reason: "Kotlin call_expression coverage only; Java method_invocation parity for Resources/Context getters still needs implementation."}},
 	}
 }
 
@@ -171,18 +174,20 @@ func (r *SwitchIntDefRule) Meta() api.RuleDescriptor {
 
 func (r *TextViewEditsRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "TextViewEdits",
-		RuleSet:       "android-lint",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonAndroidOnly,
+		ID:              "TextViewEdits",
+		RuleSet:         "android-lint",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonAndroidOnly,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportPending, Reason: "Kotlin as_expression coverage only; Java cast_expression parity for TextView receivers still needs implementation."}},
 	}
 }
 
 func (r *WrongViewCastRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{
-		ID:            "WrongViewCast",
-		RuleSet:       "android-lint",
-		DefaultActive: false,
-		OptInReason:   api.OptInReasonAndroidOnly,
+		ID:              "WrongViewCast",
+		RuleSet:         "android-lint",
+		DefaultActive:   false,
+		OptInReason:     api.OptInReasonAndroidOnly,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_correctness_checks_test.go"}}},
 	}
 }

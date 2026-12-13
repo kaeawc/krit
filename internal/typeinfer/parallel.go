@@ -238,6 +238,13 @@ func (r *defaultResolver) extractFilesParallelCached(files []*scanner.File, work
 				hitCount.Add(1)
 				return nil
 			}
+			if file.FlatTree == nil {
+				// A content-only file (a resolver-only cached file, #1803)
+				// whose entry vanished since the pipeline loaded it: indexing
+				// it without a tree would cache empty facts for its content.
+				missCount.Add(1)
+				return nil
+			}
 			info := IndexFileParallel(file)
 			results[idx] = info
 			if info != nil {
@@ -670,6 +677,7 @@ func javaClassInfo(facts *javafacts.JavaFileFacts, class javafacts.JavaClassFact
 	}
 	info.Annotations = javaAnnotationNames(facts, class.Annotations)
 	info.MemberAnnotations = javaMethodAnnotations(facts, class)
+	info.StringConstants = javaStringConstants(facts, class)
 	return info
 }
 

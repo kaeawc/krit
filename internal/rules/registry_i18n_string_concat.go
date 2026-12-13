@@ -23,3 +23,5 @@ func registerI18nStringConcatRules() {
 		})
 	}
 }
+
+func init() { registerI18nStringConcatRules() }

@@ -47,7 +47,7 @@ func RunDumpOracleDiagnosticsTo(out, errOut io.Writer, opts RunDumpOracleDiagnos
 		return 2
 	}
 	sourceDirs := oracle.FindSourceDirs(opts.Paths)
-	if len(sourceDirs) == 0 {
+	if !oracle.CompilesKotlinRoots(sourceDirs) {
 		fmt.Fprintln(errOut, "error: no Kotlin source directories found")
 		return 2
 	}

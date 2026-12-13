@@ -218,3 +218,55 @@ func TestIntegration_RStubsResolveAndroidTestR(t *testing.T) {
 		t.Fatalf("with stubs the test must be FIR-checked, got gated: %s", after["LibTest.kt"])
 	}
 }
+
+// An unbuilt module's R jar would also hold the R class of each Android library on its classpath,
+// which the AAR's classes.jar lacks. With the stubs AddRStubs renders from each exploded AAR's
+// R.txt, a file that uses a library's R is FIR-checked (#2131).
+func TestIntegration_RStubsResolveLibraryR(t *testing.T) {
+	firJar := rStubFIRJar(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(fsutil.HomeEnv, t.TempDir())
+	root := t.TempDir()
+	aar := filepath.Join(root, "gradle-home", "caches", "transforms-4", "0123abcd", "transformed", "material-1.12.0")
+	writeRStubFixture(t, filepath.Join(aar, "jars", "classes.jar"), "")
+	writeRStubFixture(t, filepath.Join(aar, "AndroidManifest.xml"), `<manifest package="com.google.android.material"/>`)
+	writeRStubFixture(t, filepath.Join(aar, "R.txt"),
+		"int string mtrl_badge 0x7f0f0001\nint[] styleable Chip { 0x7f040001 }\nint styleable Chip_chipIcon 0\n")
+	dir := filepath.Join(root, "app")
+	sources := filepath.Join(dir, "src", "main", "kotlin")
+	writeRStubFixture(t, filepath.Join(dir, "build.gradle.kts"), "android {\n    namespace = \"com.example.app\"\n}\n")
+	probe := filepath.Join(sources, "com", "example", "app", "Badge.kt")
+	writeRStubFixture(t, probe, "package com.example.app\n\n"+
+		"fun badge(): Int = com.google.android.material.R.string.mtrl_badge\n"+
+		"fun chip(): IntArray = com.google.android.material.R.styleable.Chip\n"+
+		"fun chipIcon(): Int = com.google.android.material.R.styleable.Chip_chipIcon\n")
+	body, err := json.Marshal(map[string]any{"schema": 2, "projects": []any{map[string]any{
+		"path": ":app", "dir": dir,
+		"sourceSets": []any{map[string]any{
+			"name": "debug", "kind": "main", "variant": "debug",
+			"sourceDirs":         []string{sources},
+			"classpath":          []string{filepath.Join(aar, "jars", "classes.jar")},
+			"generatedClasspath": []string{filepath.Join(dir, "build", "intermediates", "compile_r_class_jar", "debug", "generateDebugRFile", "R.jar")},
+		}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelDir := filepath.Join(root, ".krit", "gradle-model")
+	writeRStubFixture(t, filepath.Join(modelDir, "model.json"), string(body))
+	model, _, err := gradlemodel.Load(modelDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutStubs := model.CompileSourceDirs([]string{sources})
+	if notes := model.AddRStubs(modelDir, []string{sources}); len(notes.Warnings) > 0 {
+		t.Fatalf("AddRStubs: %+v", notes)
+	}
+	withStubs := model.CompileSourceDirs([]string{sources})
+	if before := probeVerdicts(t, firJar, withoutStubs, probe); !strings.Contains(before["Badge.kt"], "Unresolved reference") {
+		t.Fatalf("without stubs the probe must be gated on the library's R, got %q", before["Badge.kt"])
+	}
+	if after := probeVerdicts(t, firJar, withStubs, probe); len(after) != 0 {
+		t.Fatalf("with the library stub the probe must be FIR-checked, got gated: %v", after)
+	}
+}

@@ -135,5 +135,6 @@ rules with `Level: LevelMeta`.
    Set `Level` and `KotlincAnalog` on the `api.Rule` literal.
 3. Add fixtures: `tests/fixtures/precompile/{positive,negative,fixable}/<RuleID>/*.kt`
    plus `*.diag` companions.
-4. Wire registration from `registry_bootstrap.go`.
+4. Call the registration function from a `func init()` in the same file
+   (there is no central registration list).
 5. `make lint-rules && make test && make integration` must stay green.

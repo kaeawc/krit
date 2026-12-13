@@ -49,3 +49,5 @@ func registerAndroidxComposeAnimationRules() {
 		Sev: "info", Desc: "Detects ArcAnimationSpec used for values other than the 2D offsets it is designed for."}}
 	registerAxlRule(arc.BaseRule, arc, []string{"call_expression"}, kotlin, axlRuleOptions{}, arc.check)
 }
+
+func init() { registerAndroidxComposeAnimationRules() }

@@ -126,11 +126,13 @@ public class FakeAndroidPlugin implements Plugin<Project> {
 
     public static class Sources {
         private final File root;
+        /** Source sets declared besides the default ones (-PfakeFlavorDimensions, -PfakeVariantFlavors). */
+        final Set<String> extra = new java.util.HashSet<>();
         public Sources(File root) { this.root = root; }
         public Source findByName(String name) {
             // Mirrors BaseExtension.getSourceSets().findByName in AGP 8.8.0-alpha09.
             return Set.of("main", "debug", "release", "test", "testDebug", "testStaging",
-                    "androidTest", "androidTestDebug", "androidTestStaging").contains(name)
+                    "androidTest", "androidTestDebug", "androidTestStaging").contains(name) || extra.contains(name)
                     ? new Source(root, name) : null;
         }
         public Source getByName(String name) {
@@ -183,6 +185,13 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         public String getName() { return name; }
     }
 
+    /** Mirrors a ProductFlavor: getName(). */
+    public static class ProductFlavor {
+        private final String name;
+        ProductFlavor(String name) { this.name = name; }
+        public String getName() { return name; }
+    }
+
     public static class Android {
         private final Sources sources;
         private final String targetProjectPath;
@@ -211,6 +220,10 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         }
         /** Set for -PfakeFlavors and -PfakeTwoDimensions, whose variants include a benchmarkRelease build type. */
         boolean flavors;
+        /** The declared product flavors, in flavor-dimension order. */
+        List<String> productFlavors = List.of();
+        /** Mirrors CommonExtension.getProductFlavors(): named product flavors. */
+        public List<ProductFlavor> getProductFlavors() { return productFlavors.stream().map(ProductFlavor::new).toList(); }
         public TestOptions getTestOptions() { return testOptions; }
         public Agp8AndroidResources getAndroidResources() { return androidResources; }
         public BuildFeatures getBuildFeatures() { return buildFeatures; }
@@ -294,7 +307,19 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         public Provider<String> getNamespace() { return namespace; }
     }
 
-    /** A source generator registered the way SQLDelight, Wire or KSP register theirs: an output directory. */
+    /** Mirrors a Variant with Variant.getProductFlavors() (dimension to flavor pairs) and Variant.getBuildType(). */
+    public static class FlavoredVariant extends Component {
+        private final List<kotlin.Pair<String, String>> productFlavors;
+        private final String buildType;
+        public FlavoredVariant(String name, List<kotlin.Pair<String, String>> productFlavors, String buildType) {
+            super(name, new VariantSources(null, null), null);
+            this.productFlavors = productFlavors; this.buildType = buildType;
+        }
+        public List<kotlin.Pair<String, String>> getProductFlavors() { return productFlavors; }
+        public String getBuildType() { return buildType; }
+    }
+
+        /** A source generator registered the way SQLDelight, Wire or KSP register theirs: an output directory. */
     public abstract static class FakeSourceGenerator extends DefaultTask {
         @OutputDirectory public abstract DirectoryProperty getOutputDir();
         @TaskAction public void generate() throws java.io.IOException {
@@ -362,8 +387,26 @@ public class FakeAndroidPlugin implements Plugin<Project> {
         // benchmarkRelease build type, unit tests per variant and androidTest for the debug test build type only.
         // -PfakeTwoDimensions has a flavor `a` with the benchmarkRelease build type and flavors `b` x `qa` with
         // release, so only the build types tell which variant is a release build.
-        ((Android) project.getExtensions().getByName("android")).flavors =
-                project.hasProperty("fakeFlavors") || project.hasProperty("fakeTwoDimensions");
+        // -PfakeBenchmarkFlavor has flavors fooBenchmark and bar beside the benchmarkRelease build type, so only the
+        // declared flavors tell that fooBenchmarkRelease is a release build (#2340).
+        ((Android) project.getExtensions().getByName("android")).flavors = project.hasProperty("fakeFlavors")
+                || project.hasProperty("fakeTwoDimensions") || project.hasProperty("fakeBenchmarkFlavor");
+        // -PfakeFlavorDimensions has flavor dimensions tier (full) and mode (demo), declared in the DSL (#2340);
+        // -PfakeVariantFlavors has the same variants, whose flavors only the Variant API reports.
+        boolean flavorDimensions = project.hasProperty("fakeFlavorDimensions") || project.hasProperty("fakeVariantFlavors");
+        Android dsl = (Android) project.getExtensions().getByName("android");
+        if (project.hasProperty("fakeFlavors")) dsl.productFlavors = List.of("demo", "prod");
+        if (project.hasProperty("fakeTwoDimensions")) dsl.productFlavors = List.of("a", "b", "qa");
+        if (project.hasProperty("fakeBenchmarkFlavor")) dsl.productFlavors = List.of("fooBenchmark", "bar");
+        if (project.hasProperty("fakeFlavorDimensions")) dsl.productFlavors = List.of("full", "demo");
+        if (flavorDimensions) {
+            // demoDebug is no source set of fullDemoDebug: its name only contains `demo` and `debug`.
+            for (String name : List.of("full", "demo", "fullDemo", "demoDebug", "fullDemoDebug")) {
+                dsl.getSourceSets().extra.add(name);
+                for (String prefix : List.of("test", "androidTest"))
+                    dsl.getSourceSets().extra.add(prefix + Character.toUpperCase(name.charAt(0)) + name.substring(1));
+            }
+        }
         List<String> configurations = project.hasProperty("fakeFlavors")
                 ? List.of("demoBenchmarkReleaseCompileClasspath", "demoDebugCompileClasspath", "demoReleaseCompileClasspath",
                 "prodBenchmarkReleaseCompileClasspath", "prodDebugCompileClasspath", "prodReleaseCompileClasspath",
@@ -373,6 +416,11 @@ public class FakeAndroidPlugin implements Plugin<Project> {
                 "demoDebugAndroidTestCompileClasspath", "prodDebugAndroidTestCompileClasspath")
                 : project.hasProperty("fakeTwoDimensions")
                 ? List.of("aBenchmarkReleaseCompileClasspath", "bQaReleaseCompileClasspath")
+                : project.hasProperty("fakeBenchmarkFlavor")
+                ? List.of("barDebugCompileClasspath", "fooBenchmarkReleaseCompileClasspath")
+                : flavorDimensions
+                ? List.of("fullDemoDebugCompileClasspath", "fullDemoReleaseCompileClasspath",
+                "fullDemoDebugUnitTestCompileClasspath", "fullDemoDebugAndroidTestCompileClasspath")
                 : project.hasProperty("releaseOnly")
                 ? List.of("releaseCompileClasspath")
                 : isTestModule(project) ? List.of("debugCompileClasspath", "releaseCompileClasspath")
@@ -426,6 +474,13 @@ public class FakeAndroidPlugin implements Plugin<Project> {
             // AGP runs onVariants callbacks while it creates each variant.
             ((Components) components).runVariantActions(
                     new Component("debug", new VariantSources(new Directories(main), new Directories(kotlin)), unitTest));
+        }
+        if (project.hasProperty("fakeVariantFlavors") && components instanceof Components) {
+            for (String buildType : List.of("debug", "release")) {
+                ((Components) components).runVariantActions(new FlavoredVariant(
+                        "fullDemo" + Character.toUpperCase(buildType.charAt(0)) + buildType.substring(1),
+                        List.of(new kotlin.Pair<>("tier", "full"), new kotlin.Pair<>("mode", "demo")), buildType));
+            }
         }
         if (project.hasProperty("fakeNamespace") && components instanceof Components) {
             // -PfakeNamespace=<ns>: the namespace a convention plugin sets, which only the Variant API reports, and

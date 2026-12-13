@@ -420,3 +420,5 @@ func registerAndroidResourceValuesRules() {
 		})
 	}
 }
+
+func init() { registerAndroidResourceValuesRules() }

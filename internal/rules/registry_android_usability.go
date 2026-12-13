@@ -169,3 +169,5 @@ func registerAndroidUsabilityRules() {
 		})
 	}
 }
+
+func init() { registerAndroidUsabilityRules() }

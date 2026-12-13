@@ -59,8 +59,9 @@ func rulesReadResolver(rules []*api.Rule) bool {
 // whose resolver-backed findings a declaration change in another file can
 // reach, so dispatch re-analyzes it, and records them on
 // ir.ResolverInvalidated for the bundle replay paths. It returns how many it
-// dropped.
-func invalidateResolverDependents(ir *IndexResult) int {
+// dropped. parse parses the affected files the run holds only as
+// resolver-only content (#1803) so dispatch can re-analyze them.
+func invalidateResolverDependents(ir *IndexResult, parse func(kotlin, java []string) ([]*scanner.File, []*scanner.File, error)) int {
 	res := ir.CacheResult
 	if res == nil || res.TotalCached == 0 || ir.Cache == nil || !rulesReadResolver(ir.ActiveRules) {
 		return 0
@@ -70,6 +71,9 @@ func invalidateResolverDependents(ir *IndexResult) int {
 		return 0
 	}
 	affected := resolverDependents(ir, res, seeds)
+	for p := range materializeResolverOnly(ir, affected, parse) {
+		parsed[p] = true
+	}
 	n := dropCached(ir, res, affected, parsed)
 	if n > 0 {
 		ir.ResolverInvalidated = affected
@@ -216,6 +220,13 @@ func changedDeclarationNames(ir *IndexResult, res *cache.Result) (seeds, parsed 
 			seeds[n] = true
 		}
 	}
+	// A resolver-only file (#1803) is a cache hit that is present, not
+	// parsed: it seeds nothing and does not count as vanished.
+	present := map[string]bool{}
+	for _, f := range ir.ResolverOnlyFiles {
+		present[f.Path] = true
+		present[absOrSelf(f.Path)] = true
+	}
 	for _, files := range [][]*scanner.File{ir.KotlinFiles, ir.JavaFiles} {
 		for _, f := range files {
 			if f == nil {
@@ -228,7 +239,10 @@ func changedDeclarationNames(ir *IndexResult, res *cache.Result) (seeds, parsed 
 			}
 		}
 	}
-	for _, gone := range ir.Cache.VanishedDecls(parsed) {
+	for p := range parsed {
+		present[p] = true
+	}
+	for _, gone := range ir.Cache.VanishedDecls(present) {
 		add(declNameKeys(gone.Names))
 	}
 	return seeds, parsed
@@ -274,10 +288,15 @@ func resolverDependents(ir *IndexResult, res *cache.Result, seeds map[string]boo
 // (members such as "load" are referenced almost everywhere) are not followed.
 func resolverReferrers(ir *IndexResult, seeds map[string]bool) map[string]bool {
 	var refs referenceIndex
-	if ir.CodeIndex != nil {
+	switch {
+	case ir.CodeIndex == nil:
+		refs = newTokenReferenceIndex(ir.KotlinFiles, ir.JavaFiles, ir.ResolverOnlyFiles)
+	case len(ir.ResolverOnlyFiles) > 0:
+		// The code index covers the parsed files; the resolver-only ones
+		// (#1803) are matched by token.
+		refs = unionReferenceIndex{ir.CodeIndex, newTokenReferenceIndex(ir.ResolverOnlyFiles)}
+	default:
 		refs = ir.CodeIndex
-	} else {
-		refs = newTokenReferenceIndex(ir.KotlinFiles, ir.JavaFiles)
 	}
 	infos := resolverFileInfos(ir.Resolver)
 	reached := map[string]bool{}
@@ -300,6 +319,19 @@ func resolverReferrers(ir *IndexResult, seeds map[string]bool) map[string]bool {
 		}
 	}
 	return reached
+}
+
+// unionReferenceIndex answers with every file any of its indexes names.
+type unionReferenceIndex []referenceIndex
+
+func (u unionReferenceIndex) ReferenceFiles(name string) map[string]bool {
+	out := map[string]bool{}
+	for _, idx := range u {
+		for f := range idx.ReferenceFiles(name) {
+			out[f] = true
+		}
+	}
+	return out
 }
 
 // tokenReferenceIndex maps every identifier-shaped token of the parsed files
@@ -366,8 +398,8 @@ func dropCached(ir *IndexResult, res *cache.Result, affected, parsed map[string]
 	for path := range affected {
 		if !parsed[path] && !parsed[absOrSelf(path)] {
 			// Dispatch cannot re-analyze an unparsed file; keeping its entry
-			// is the pre-#1778 behavior. Resolver rules force a full parse
-			// (RulesNeedParsedSource), so this is not expected.
+			// is the pre-#1778 behavior. A resolver-only file was parsed by
+			// materializeResolverOnly, so this needs that parse to fail.
 			continue
 		}
 		delete(res.CachedPaths, path)

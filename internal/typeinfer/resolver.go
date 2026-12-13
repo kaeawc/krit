@@ -69,6 +69,9 @@ type ClassInfo struct {
 	// accessors of properties as `get:` / `set:` entries), in the same notation. A Java class records its methods
 	// here only: javafacts keeps no parameters or modifiers to build MemberInfo from.
 	MemberAnnotations []string
+	// StringConstants maps the class's read-only fields initialized with a plain string literal (Kotlin `val`s of
+	// the body and of a companion object, Java final fields) to their values (#1618).
+	StringConstants map[string]StringConstant
 	// Outer is the FQN krit-fir gives the enclosing class or object, so that
 	// Outer.Name is this class's krit-fir FQN. It is empty for a top-level
 	// class and for a local one, which krit-fir does not name by a container.

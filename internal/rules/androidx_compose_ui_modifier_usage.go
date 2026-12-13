@@ -85,7 +85,9 @@ func (r *ModifierNodeInspectablePropertiesRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ModifierNodeInspectableProperties", RuleSet: "compose", DefaultActive: true,
 		KnownLimitations: []string{
 			"A class whose superclass chain leaves the file before reaching ModifierNodeElement is not checked.",
-		}}
+		},
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/androidx_compose_ui_parity_test.go"}}},
+	}
 }
 
 func (r *SuspiciousCompositionLocalModifierReadRule) Meta() api.RuleDescriptor {
@@ -115,6 +117,8 @@ func registerAndroidxComposeUIModifierUsageRules() {
 		Desc: "Detects CompositionLocal reads in Modifier.Node onAttach/onDetach, constructors or lazy blocks."}}
 	registerAcuiRule(local.BaseRule, local, []string{"call_expression"}, kotlin, api.FixNone, local.check)
 }
+
+func init() { registerAndroidxComposeUIModifierUsageRules() }
 
 // acuiCallee returns the callee name, its name node and whether it has an explicit receiver, looking through the
 // inner call of `foo(args) { }`. It reports false for the inner call itself, which the outer node represents.

@@ -60,3 +60,5 @@ func registerThirdPartyDaggerRules() {
 		})
 	}
 }
+
+func init() { registerThirdPartyDaggerRules() }

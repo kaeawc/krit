@@ -1105,3 +1105,16 @@ func RootRelativePath(root, path string) string {
 	}
 	return "/" + filepath.ToSlash(rel)
 }
+
+// SuppressionArgsMatch reports whether suppression arguments recorded elsewhere (the string arguments of
+// @Suppress, @SuppressLint or @SuppressWarnings) silence ruleName, as they would on an annotation in this file.
+func SuppressionArgsMatch(args []string, ruleName, ruleSetName string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	rules := make(map[string]bool, len(args))
+	for _, a := range args {
+		rules[a] = true
+	}
+	return suppressionMatches(rules, ruleName, ruleSetName)
+}

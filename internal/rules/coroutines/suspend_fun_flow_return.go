@@ -62,6 +62,7 @@ func init() {
 		NodeTypes:      []string{"function_declaration"},
 		Confidence:     0.85,
 		Fix:            api.FixIdiomatic,
+		FIRChecker:     true,
 		Implementation: r,
 		// The resolver knows which project functions are declared suspend.
 		Needs: api.NeedsResolver,

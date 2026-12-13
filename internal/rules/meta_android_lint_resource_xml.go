@@ -17,6 +17,14 @@ func (r *ValidRestrictionsRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ValidRestrictions", RuleSet: "android-lint", DefaultActive: true}
 }
 
+func (r *ValidActionsXMLRule) Meta() api.RuleDescriptor {
+	return api.RuleDescriptor{ID: "ValidActionsXml", RuleSet: "android-lint", DefaultActive: false,
+		OptInReason: api.OptInReasonAndroidOnly,
+		KnownLimitations: []string{
+			"The registration check reads the module's own manifests (the res directory's source set and main) instead of the merged manifest, so a `<meta-data>` contributed by a library or a variant manifest elsewhere is not seen; an `<application>` without child elements is not checked.",
+		}}
+}
+
 func (r *RelativeClassResolutionRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "RelativeClassResolution", RuleSet: "android-lint", DefaultActive: true,
 		KnownLimitations: []string{

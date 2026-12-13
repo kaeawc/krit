@@ -555,6 +555,16 @@ Cases whose resources AGP cannot compile carry `lint-standalone.txt` and are rec
   `restrictionType`, unique literal keys, `entries`/`entryValues` for choice and multi-select, a `defaultValue` for
   hidden, an `Integer.decode`-able integer default, nesting only under `bundle` and `bundle_array`, and Lint's size
   limits.
+- `ValidActionsXml` (fatal, opt-in as in Lint) validates `res/xml*/` App Actions descriptors rooted at `<actions>`
+  (and reports a root `<action>`): each element under its required parent (`<action>` in `<actions>`, `<parameter>`,
+  `<fulfillment>` and `<action-display>` in `<action>`, `<parameter-mapping>` in `<fulfillment>`,
+  `<entity-set-reference>` in `<parameter>`), no nesting, required `intentName`, `name`, `urlTemplate`, `urlFilter`,
+  `intentParameter` and `urlParameter` (the last three literal, not references), unique parameter names and intent
+  parameters, a `<parameter-mapping>` for every RFC 6570 variable of the URL template and none for a variable it
+  lacks, a `<fulfillment>` or an `<entity-set-reference>` per action, at least one template without a required
+  mapping, and BCP-47 `supportedLocales`. A descriptor without those problems in an app module whose manifest
+  `<application>` has children but no `<meta-data android:name="com.google.android.actions">` naming it is reported
+  as unregistered; krit reads the module's own manifests, not the merged one.
 - `RelativeClassResolution` (fatal; warning when the applicationId equals the namespace) reports
   `layout_behavior` or `layoutManager` values starting with `.` in layouts. The namespace and applicationId are read
   from literal assignments in the module's build script (or the manifest package); without a namespace the check is

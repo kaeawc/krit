@@ -157,3 +157,31 @@ of `select()` are understood, and anything else (macros' bodies, `.bzl`
 functions, comprehensions) is skipped. Bazel's `bazel-*` output symlinks are
 never scanned. A tree that has both Gradle settings and BUILD files is modeled
 from Gradle.
+
+## Google Play SDK Index
+
+The Google Play SDK Index lists library versions that Google Play flags as
+outdated, vulnerable, non-compliant with Play policy, deprecated, or carrying a
+critical issue reported by the SDK's author. Krit downloads it only when you
+ask, never during a scan:
+
+```bash
+krit play-sdk-index fetch                 # download now into the cache
+krit play-sdk-index status                # cached copy's age; no network call
+krit play-sdk-index check [DIR]           # flagged dependencies, refreshing a cache older than --ttl
+krit play-sdk-index check --offline [DIR] # cache only; warns when it is stale
+krit play-sdk-index check --snapshot vendor/play-sdk-index.gz [DIR]
+```
+
+The cache lives in `$KRIT_HOME/cache/play-sdk-index/` (`~/.krit/...` by
+default) with the snapshot's SHA-256, which is checked on every read, and
+expires after `--ttl` (default `168h`). `--offline` never uses the network:
+a missing cache is an error and a stale one is used with a warning. With
+`--snapshot FILE`, a vendored copy of the published `snapshot.gz` is the only
+source, with no cache, network or expiry, which suits hermetic CI.
+`KRIT_PLAY_SDK_INDEX_URL` (or `--url`) points the download at a mirror.
+
+`check` reads version catalogs (`*.versions.toml`) and Gradle build scripts
+and reports each flagged dependency on the line that declares it: the library
+entry in a catalog, the dependency line in a build script. It exits 1 when
+any dependency is flagged; `--json` prints the matches with their labels.

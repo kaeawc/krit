@@ -25,6 +25,7 @@ import (
 	climmetrics "github.com/kaeawc/krit/internal/cli/metrics"
 	climmigrate "github.com/kaeawc/krit/internal/cli/migrate"
 	climmocks "github.com/kaeawc/krit/internal/cli/mocks"
+	climplaysdkindex "github.com/kaeawc/krit/internal/cli/playsdkindexcmd"
 	climprecommit "github.com/kaeawc/krit/internal/cli/precommit"
 	climrename "github.com/kaeawc/krit/internal/cli/rename"
 	climriskmap "github.com/kaeawc/krit/internal/cli/riskmap"
@@ -85,6 +86,7 @@ const (
 	verbTraces
 	verbApplySuggestion
 	verbGradleModel
+	verbPlaySdkIndex
 )
 
 var verbByName = map[string]subcommandVerb{
@@ -127,6 +129,7 @@ var verbByName = map[string]subcommandVerb{
 	"apply-suggestion":   verbApplySuggestion,
 	"bazel-worker":       verbBazelWorker,
 	"gradle-model":       verbGradleModel,
+	"play-sdk-index":     verbPlaySdkIndex,
 }
 
 func classifyVerb(arg string) subcommandVerb {
@@ -237,6 +240,8 @@ func runVerbAndExitC(verb subcommandVerb, rest []string) bool {
 		os.Exit(climbazelworker.Run(rest))
 	case verbGradleModel:
 		os.Exit(climgradlemodel.Run(rest))
+	case verbPlaySdkIndex:
+		os.Exit(climplaysdkindex.Run(rest))
 	}
 	return false
 }

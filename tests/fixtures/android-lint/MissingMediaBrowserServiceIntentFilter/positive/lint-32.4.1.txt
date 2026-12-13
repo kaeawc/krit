@@ -1,0 +1,1 @@
+src/main/AndroidManifest.xml:4:5: MissingMediaBrowserServiceIntentFilter: Missing `intent-filter` for action `android.media.browse.MediaBrowserService` that is required for android auto support

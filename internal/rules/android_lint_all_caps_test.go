@@ -1,8 +1,12 @@
 package rules_test
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/kaeawc/krit/internal/android"
 )
 
 // The first layout and strings file are Lint's own AllCapsDetectorTest.testAllCaps input; Lint reports
@@ -46,6 +50,7 @@ func TestAllCapsLintParity(t *testing.T) {
     <TextView android:text="@string/missing" android:textAllCaps="true" />
     <TextView android:text="Literal &lt;b&gt;text&lt;/b&gt;" android:textAllCaps="true" />
     <TextView android:textAllCaps="true" android:text="@string/italic" />
+    <TextView android:text="@com.example.app:string/has_markup" android:textAllCaps="true" />
 </LinearLayout>`,
 		"values/strings.xml": `<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
     <string name="plain">Home Sample</string>
@@ -59,8 +64,46 @@ func TestAllCapsLintParity(t *testing.T) {
     <string name="translated_markup">Pas <b>gras</b></string>
 </resources>`,
 	}
-	want := []string{"layout/constraint.xml:12:9", "layout/extra.xml:11:15"}
+	want := []string{"layout/constraint.xml:12:9", "layout/extra.xml:11:15", "layout/extra.xml:12:65"}
 	if got := resourcePositions(t, "AllCaps", files); !reflect.DeepEqual(got, want) {
 		t.Fatalf("positions:\n got  %v\n want %v", got, want)
+	}
+}
+
+// A plain override of a styled string in a later source set wins, so the layout is clean; the reverse reports.
+func TestAllCapsReadsTheWinningStringDefinition(t *testing.T) {
+	scan := func(files map[string]string) *android.ResourceIndex {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "res")
+		for name, body := range files {
+			path := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		idx, err := android.ScanResourceDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return idx
+	}
+	layout := `<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:text="@string/title" android:textAllCaps="true" />`
+	styled := scan(map[string]string{
+		"layout/a.xml":       layout,
+		"values/strings.xml": `<resources><string name="title">A <b>bold</b> title</string></resources>`,
+	})
+	plain := scan(map[string]string{
+		"values/strings.xml": `<resources><string name="title">A plain title</string></resources>`,
+	})
+	rule := findResourceRule(t, "AllCaps")
+	if got := runResourceRule(rule, android.MergeResourceIndexes(styled, plain)); len(got) != 0 {
+		t.Fatalf("plain override: got %d findings, want none: %v", len(got), got)
+	}
+	if got := runResourceRule(rule, android.MergeResourceIndexes(plain, styled)); len(got) != 1 {
+		t.Fatalf("styled override: got %d findings, want 1: %v", len(got), got)
 	}
 }

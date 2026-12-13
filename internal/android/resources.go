@@ -196,6 +196,8 @@ type StringDefinition struct {
 	Translatable string
 	// HasElements is true when the element has child elements (markup or xliff:g).
 	HasElements bool
+	// HasMarkup is true when a child element is styling markup such as <b>; xliff:g placeholders do not count.
+	HasMarkup bool
 	// ElementLine and ElementCol are the 1-based position of the element's `<`, where Lint reports an element.
 	ElementLine, ElementCol int
 }
@@ -1431,7 +1433,7 @@ func (idx *ResourceIndex) parseStringElement(dec *xml.Decoder, start xml.StartEl
 	}
 	idx.StringDefinitions = append(idx.StringDefinitions, StringDefinition{
 		Name: name, FilePath: path, Line: line, Text: raw, Formatted: formatted,
-		DefaultFolder: isDefaultValuesFolder(path), Translatable: translatable, HasElements: hasElements,
+		DefaultFolder: isDefaultValuesFolder(path), Translatable: translatable, HasElements: hasElements, HasMarkup: hasMarkup,
 		ElementLine: pos[0], ElementCol: pos[1],
 	})
 	if IsTranslationValuesPath(path) {

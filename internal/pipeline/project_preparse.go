@@ -550,6 +550,12 @@ func xmlInputsFingerprint(host ProjectHostState, project *android.Project, kotli
 		_, _ = h.Write([]byte{6})
 		_, _ = h.Write([]byte(gradleFilesFingerprint(project)))
 	}
+	// Some manifest rules read res/xml files beside the manifest that neither the res directories above nor the
+	// module fingerprint cover: test source sets and res* folders (rules.ReadsManifestResXML).
+	if reads.manifestResXML && len(manifests) > 0 {
+		_, _ = h.Write([]byte{7})
+		writeManifestResXMLHashes(h, manifests)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 

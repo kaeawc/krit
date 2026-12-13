@@ -30,6 +30,9 @@ type buildFileReaders struct {
 	// resources: the active resource rules that read build files for a res directory (rules.ResourceBuildInfoReader),
 	// nil when none does (#1883).
 	resources *resourceBuildInfoRules
+	// manifestResXML: a manifest rule reads the res/xml files of every source set beside a manifest
+	// (rules.ReadsManifestResXML), test ones and res* folders included, which no res directory fingerprint covers.
+	manifestResXML bool
 }
 
 func buildFileReadersOf(active []*api.Rule) buildFileReaders {
@@ -38,6 +41,17 @@ func buildFileReadersOf(active []*api.Rule) buildFileReaders {
 		moduleGraph: graph,
 		gradleInfo:  graph || rules.ReadsManifestGradleInfo(active),
 		resources:   resourceBuildInfoRulesOf(active),
+
+		manifestResXML: rules.ReadsManifestResXML(active),
+	}
+}
+
+// writeManifestResXMLHashes hashes the res/xml files beside each manifest (rules.ManifestResXMLFiles) into a bundle
+// key, as manifestKeyScope does for each manifest's own key.
+func writeManifestResXMLHashes(h hash.Hash, manifests []string) {
+	_, _ = h.Write([]byte("manifest-res-xml\x00"))
+	for _, path := range manifests {
+		writeUnscannedFileHashes(h, hashutil.Default(), rules.ManifestResXMLFiles(path), nil)
 	}
 }
 

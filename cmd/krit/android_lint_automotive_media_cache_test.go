@@ -63,3 +63,61 @@ func TestMissingMediaBrowserServiceIntentFilterWarmRunFollowsDescriptor(t *testi
 		}
 	}
 }
+
+// A descriptor in a res* folder that project detection does not list as a res directory is read by the rule too. The
+// project and findings-bundle keys must cover it, or a warm run replays the finding after the descriptor changes.
+func TestMissingMediaBrowserServiceIntentFilterWarmRunFollowsUnlistedResFolder(t *testing.T) {
+	project := filepath.Join(t.TempDir(), "project")
+	copyDir(t, filepath.Join("..", "..", "tests", "fixtures", "android-lint", "MissingMediaBrowserServiceIntentFilter", "positive"), project)
+	main := filepath.Join(project, "src", "main")
+	media := readTestFile(t, filepath.Join(main, "res", "xml", "automotive_app_desc.xml"))
+	if err := os.RemoveAll(filepath.Join(main, "res")); err != nil {
+		t.Fatal(err)
+	}
+	descriptor := filepath.Join(main, "res-custom", "xml", "automotive_app_desc.xml")
+	if err := os.MkdirAll(filepath.Dir(descriptor), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(descriptor, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(media)
+	if got := countMediaBrowserFindings(t, project); got != 1 {
+		t.Fatalf("cold run with the res-custom media descriptor: %d findings, want 1", got)
+	}
+	for _, step := range []struct {
+		name, content string
+		want          int
+	}{
+		{"dropping media", strings.Replace(media, `name="media"`, `name="notification"`, 1), 0},
+		{"restoring media", media, 1},
+	} {
+		write(step.content)
+		if warm, cold := countMediaBrowserFindings(t, project), countMediaBrowserFindings(t, project, "--no-cache"); warm != cold || cold != step.want {
+			t.Fatalf("after %s: warm run %d findings, cold run %d, want %d for both", step.name, warm, cold, step.want)
+		}
+	}
+}
+
+func countMediaBrowserFindings(t *testing.T, project string, args ...string) int {
+	t.Helper()
+	stdout, stderr, _ := runKrit(t, append(append([]string{"--no-daemon", "--all-rules", "-f", "json"}, args...), project)...)
+	var report struct {
+		Findings []struct {
+			Rule string `json:"rule"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("parse report: %v\nstderr: %s", err, stderr)
+	}
+	n := 0
+	for _, f := range report.Findings {
+		if f.Rule == "MissingMediaBrowserServiceIntentFilter" {
+			n++
+		}
+	}
+	return n
+}

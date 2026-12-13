@@ -21,6 +21,15 @@
         (default 0), or a required check failed. Anything above its threshold is listed as a
         ratchet: raise the threshold in the same pull request.
 
+    fir_coverage.py r-stubs OUT.check.json BUILT.json STUBBED.json STUBBED.log DELETED.txt
+        Write the gradle-r-stubs check (#2131): the same whole-build scan
+        (krit -f json) with AGP's R jars (BUILT.json) and after deleting every
+        one (STUBBED.json, its verbose log STUBBED.log; DELETED.txt lists the
+        deleted jars, one per line). It passes when jars were deleted, the log
+        has the "using R classes synthesized from" notice, and both scans
+        report the same findings, at least one, keyed by rule, path, line,
+        column and message. The keys only one scan reports are listed with it.
+
     fir_coverage.py parity OUT.check.json [--thresholds THRESHOLDS.json] [--allowlist ALLOWLIST.json] --gradle SARIF --bazel SARIF...
         Compare the findings of the Gradle whole-build report (kritCheckAll)
         with those of krit_aspect's per-target reports, keyed by rule ID,
@@ -224,7 +233,8 @@ def report(thresholds_path, paths):
         lines.append(f"| {c['name']} | {'pass' if c['passed'] else 'fail'} | {'yes' if req else 'no'} |")
     print("\n".join(lines))
     for c in checks:
-        for side in ("onlyGradle", "onlyBazel", "bazelInGradleOnly", "missingRules", "staleAllowlist", "allowed"):
+        for side in ("onlyGradle", "onlyBazel", "bazelInGradleOnly", "missingRules", "staleAllowlist", "allowed",
+                     "onlyBuilt", "onlyStubbed"):
             if c.get(side):
                 print(f"\n<details><summary>{c['name']}: {side} ({len(c[side])})</summary>\n")
                 for key in c[side]:
@@ -250,6 +260,50 @@ def report(thresholds_path, paths):
             print(f"- {line}")
         return 1
     return 0
+
+
+def json_findings(path):
+    """The findings of a krit -f json report, keyed by rule, path, line, column and message."""
+    with open(path, encoding="utf-8") as f:
+        findings = json.load(f).get("findings") or []
+    return {(x["rule"], x["file"], x["line"], x.get("column", 0), x.get("message", "")) for x in findings}
+
+
+R_STUB_NOTICE = "using R classes synthesized from"
+
+
+def r_stubs(out_path, built_path, stubbed_path, stubbed_log, deleted_list):
+    built = json_findings(built_path)
+    stubbed = json_findings(stubbed_path)
+    with open(deleted_list, encoding="utf-8") as f:
+        deleted = [line.strip() for line in f if line.strip()]
+    with open(stubbed_log, encoding="utf-8", errors="replace") as f:
+        notice = any(R_STUB_NOTICE in line for line in f)
+
+    def fmt(keys):
+        return sorted(f"{rule} {path}:{line}:{column} {message}" for rule, path, line, column, message in keys)
+
+    result = {
+        "name": "gradle-r-stubs",
+        "passed": bool(deleted) and notice and bool(built) and built == stubbed,
+        "deletedRJars": len(deleted),
+        "stubNotice": notice,
+        "matched": len(built & stubbed),
+        "onlyBuilt": fmt(built - stubbed),
+        "onlyStubbed": fmt(stubbed - built),
+    }
+    with open(out_path, "w", encoding="utf-8") as out:
+        json.dump(result, out, indent=2)
+        out.write("\n")
+    return result
+
+
+def print_r_stubs(result):
+    print(f"{result['name']}: {'pass' if result['passed'] else 'fail'}: {result['deletedRJars']} R jars deleted, "
+          f"stub notice {'printed' if result['stubNotice'] else 'missing'}, {result['matched']} findings in both scans")
+    for side, label in (("onlyBuilt", "only with the R jars"), ("onlyStubbed", "only with R stubs")):
+        for key in result[side]:
+            print(f"  {label}: {key}")
 
 
 def sarif_findings(paths):
@@ -355,6 +409,9 @@ def main(argv):
         return 0
     if len(argv) >= 3 and argv[1] == "report":
         return report(argv[2], argv[3:])
+    if len(argv) == 7 and argv[1] == "r-stubs":
+        print_r_stubs(r_stubs(*argv[2:7]))
+        return 0
     if len(argv) >= 6 and argv[1] == "parity":
         rest = argv[3:]
         gradle_only = ()

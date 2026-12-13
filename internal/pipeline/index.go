@@ -768,6 +768,22 @@ func (in IndexInput) cacheIdentityPaths() []string {
 	return in.Paths
 }
 
+// analysisRuleHash is the per-file analysis cache's rule hash for this index
+// run: perFileRuleHash plus the project-level facts the run resolved.
+func (in IndexInput) analysisRuleHash(result *IndexResult) string {
+	ruleNames := in.CacheRuleNames
+	if ruleNames == nil {
+		ruleNames = make([]string, 0, len(in.ActiveRules))
+		for _, r := range in.ActiveRules {
+			if r != nil {
+				ruleNames = append(ruleNames, r.ID)
+			}
+		}
+	}
+	paths := in.cacheIdentityPaths()
+	return indexAnalysisRuleHash(perFileRuleHash(ruleNames, in.CacheConfig, in.CacheEditorConfigEnabled, in.ActiveRules, paths, in.ModuleGraphModel), in, result)
+}
+
 // indexAnalysisRuleHash adds the project-level facts the index run resolved to a rule hash.
 func indexAnalysisRuleHash(ruleHash string, in IndexInput, result *IndexResult) string {
 	project, facts := result.AndroidProject, result.LibraryFacts
@@ -789,16 +805,7 @@ func (IndexPhase) computeRuleHash(in IndexInput, result *IndexResult) {
 	if result.RuleHash != "" {
 		return
 	}
-	ruleNames := in.CacheRuleNames
-	if ruleNames == nil {
-		ruleNames = make([]string, 0, len(in.ActiveRules))
-		for _, r := range in.ActiveRules {
-			if r != nil {
-				ruleNames = append(ruleNames, r.ID)
-			}
-		}
-	}
-	result.RuleHash = indexAnalysisRuleHash(withPerFileModuleGraph(withProjectRootIdentity(withOracleIdentity(cache.ComputeCacheKeyHash(ruleNames, in.CacheConfig, in.CacheEditorConfigEnabled), in.cacheIdentityPaths()), in.cacheIdentityPaths()), in.ActiveRules, in.cacheIdentityPaths(), in.ModuleGraphModel), in, result)
+	result.RuleHash = in.analysisRuleHash(result)
 }
 
 // beginIndexPhaseSpan buckets every IndexPhase-internal perf span under
@@ -990,16 +997,7 @@ func gradleModelIdentity(modelDir string) string {
 // done here — it lives with dispatch in main.go and moves to Fixup in a
 // later slice.
 func (p IndexPhase) runCacheLoad(in IndexInput, result *IndexResult) {
-	ruleNames := in.CacheRuleNames
-	if ruleNames == nil {
-		ruleNames = make([]string, 0, len(in.ActiveRules))
-		for _, r := range in.ActiveRules {
-			if r != nil {
-				ruleNames = append(ruleNames, r.ID)
-			}
-		}
-	}
-	ruleHash := indexAnalysisRuleHash(withPerFileModuleGraph(withProjectRootIdentity(withOracleIdentity(cache.ComputeCacheKeyHash(ruleNames, in.CacheConfig, in.CacheEditorConfigEnabled), in.cacheIdentityPaths()), in.cacheIdentityPaths()), in.ActiveRules, in.cacheIdentityPaths(), in.ModuleGraphModel), in, result)
+	ruleHash := in.analysisRuleHash(result)
 
 	var loadStart time.Time
 	var analysisCache *cache.Cache

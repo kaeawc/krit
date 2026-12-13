@@ -146,7 +146,21 @@ const defaultSDKLevelsCacheMarker = "\x00default-sdk-levels:"
 // projectRuleHashForArgs is projectRuleHashWithEditorConfig for a hosted run:
 // it additionally separates --no-type-oracle runs from oracle-backed ones.
 func projectRuleHashForArgs(args ProjectArgs, editorConfigEnabled bool) string {
-	return withPerFileModuleGraph(withProjectRootIdentity(withOracleIdentity(cache.ComputeCacheKeyHash(cacheRuleNames(args.ActiveRules, args.NoTypeOracle), args.Config, editorConfigEnabled), args.Paths), args.Paths), args.ActiveRules, args.Paths, args.ModuleGraphModel)
+	return perFileRuleHash(cacheRuleNames(args.ActiveRules, args.NoTypeOracle), args.Config, editorConfigEnabled, args.ActiveRules, args.Paths, args.ModuleGraphModel)
+}
+
+// perFileRuleHash is the one place the per-file analysis cache's rule hash is
+// composed from the run's inputs, for both the hosted run
+// (projectRuleHashForArgs) and IndexPhase (computeRuleHash, runCacheLoad).
+// A new input that changes per-file verdicts is folded in here, so the two
+// paths cannot drift apart (#2198). Project-level facts (SDK levels, library
+// facts and scopes) are added on top by indexAnalysisRuleHash and
+// projectAnalysisCacheRuleHash.
+func perFileRuleHash(ruleNames []string, cfg *config.Config, editorConfigEnabled bool, activeRules []*api.Rule, scanPaths []string, moduleGraphModel string) string {
+	ruleHash := cache.ComputeCacheKeyHash(ruleNames, cfg, editorConfigEnabled)
+	ruleHash = withOracleIdentity(ruleHash, scanPaths)
+	ruleHash = withProjectRootIdentity(ruleHash, scanPaths)
+	return withPerFileModuleGraph(ruleHash, activeRules, scanPaths, moduleGraphModel)
 }
 
 // projectAnalysisCacheRuleHash is the rule hash that keys the per-file analysis cache. It matches what IndexPhase

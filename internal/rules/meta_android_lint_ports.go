@@ -78,6 +78,10 @@ func (r *ExactAlarmRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ExactAlarm", RuleSet: "android-lint", DefaultActive: true}
 }
 
+func (r *ScheduleExactAlarmRule) Meta() api.RuleDescriptor {
+	return api.RuleDescriptor{ID: "ScheduleExactAlarm", RuleSet: "android-lint", DefaultActive: true}
+}
+
 func (r *SelectedPhotoAccessRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "SelectedPhotoAccess", RuleSet: "android-lint", DefaultActive: true}
 }
@@ -374,6 +378,12 @@ func (r *AccessibilityFocusRule) Meta() api.RuleDescriptor {
 	}
 }
 
+func (r *AccessibilityScrollActionsRule) Meta() api.RuleDescriptor {
+	return api.RuleDescriptor{ID: "AccessibilityScrollActions", RuleSet: "android-lint", DefaultActive: true,
+		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_accessibility_test.go"}}},
+	}
+}
+
 func (r *ParcelClassLoaderRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "ParcelClassLoader", RuleSet: "android-lint", DefaultActive: true,
 		LanguageSupport: map[string]api.LanguageSupport{JavaLanguageSupportKey: {Status: api.LanguageSupportSupported, Fixtures: []string{"internal/rules/android_lint_parcel_binder_test.go"}}},
@@ -504,4 +514,8 @@ func (r *ForegroundServicePermissionRule) Meta() api.RuleDescriptor {
 
 func (r *QueryAllPackagesPermissionRule) Meta() api.RuleDescriptor {
 	return api.RuleDescriptor{ID: "QueryAllPackagesPermission", RuleSet: "android-lint", DefaultActive: false, OptInReason: api.OptInReasonAndroidOnly}
+}
+
+func (r *MissingIntentFilterForMediaSearchRule) Meta() api.RuleDescriptor {
+	return api.RuleDescriptor{ID: "MissingIntentFilterForMediaSearch", RuleSet: "android-lint", DefaultActive: true}
 }

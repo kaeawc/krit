@@ -10,6 +10,7 @@ rules:
   - SquareAndRoundTilePreviews
   - TilePreviewImageFormat
   - StartActivityAndCollapseDeprecated
+  - ActivityIconColor
 ---
 
 Ports of Android Lint 32.4.1's Wear OS detectors under their Lint IDs, severities and messages. Each has project
@@ -52,3 +53,16 @@ Lint checks the merged manifest; krit checks each manifest file it finds (varian
 a finding that needs entries from two manifests combined, such as watch face metadata in one and a component in
 another, or a component declared only in a library manifest, is not seen. The watch face dependency is read from
 build scripts and version catalogs.
+
+- `ActivityIconColor` (warning, Kotlin and Java) ports Lint 32.4.1's `ActivityIconColorDetector`. It collects the
+  `R.<type>.<name>` arguments of `setAnimatedIcon` and `setStaticIcon` on an `androidx.wear.ongoing.OngoingActivity.Builder`
+  (a builder constructor, a chain of builder methods on one, a variable declared or initialized as one, or the receiver
+  of an `apply`, `run` or `with` lambda) in the module's non-test sources, keyed by resource name as Lint does. In
+  the module's `drawable*` and `mipmap*` folders it then reports, at the value, each `fillColor`, `strokeColor` or
+  `color` attribute of an XML file with that name whose value is a `#rrggbb` color other than black or white, and, at
+  the setter's argument, each PNG, JPEG or GIF with that name that is not white: every pixel transparent, white, or a
+  gray anti-aliasing pixel that differs from a neighbor. The message names the setter ("The static icon for an ongoing
+  activity should be white with a transparent background"). `@SuppressLint("ActivityIconColor")` silences a bitmap
+  finding and `tools:ignore` a vector one. A builder only type information could prove, a resource ID held in a
+  variable, and WebP icons (no `ImageIO` reader in Lint either) are not reported. Its project fixtures under
+  `tests/fixtures/android-lint/ActivityIconColor/` follow the detector's bytecode but have no recorded Lint output yet.

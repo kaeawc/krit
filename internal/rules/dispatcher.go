@@ -1140,6 +1140,11 @@ func (d *Dispatcher) RunResource(file *scanner.File, idx *android.ResourceIndex,
 			ctx.ParsedFiles = parsed
 		}
 	})
+	if len(parsed) > 0 {
+		// A rule reading the sources may report into them (ActivityIconColor reports a bitmap icon at its setter's
+		// argument), where @Suppress / @SuppressLint and the per-file excludes apply.
+		cols = d.filterSourceFileFindings(cols, parsed, false)
+	}
 	return filterValuesToolsIgnored(filterLayoutToolsIgnored(cols, idx)), ok
 }
 

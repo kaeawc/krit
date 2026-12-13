@@ -120,7 +120,8 @@ jobs:
 
   # Gradle plugin path, each from a clean checkout:
   #  1. kritExportModel (with exportGenerated, so generators run), then the
-  #     whole-build CLI scan from the plugin README's CI recipe;
+  #     whole-build CLI scan from the plugin README's CI recipe, then again
+  #     with every R jar deleted (R stubs, #2131);
   #  2. the root aggregate kritCheckAll, then again: configuration cache
   #     reuse and an up-to-date task;
   #  3. per-project kritCheck.
@@ -162,6 +163,23 @@ jobs:
           grep -E 'FIR verdict:|FIR gated|error' "$RUNNER_TEMP/fir/gradle-model-cli.log" || true
           python3 ci/fir_coverage.py measure gradle-model-cli "$RUNNER_TEMP/fir/gradle-model-cli.result.json" \
             "$RUNNER_TEMP/fir/gradle-model-cli.log"
+      # kritExportModel's exportGenerated builds the R jars, so the scan above
+      # resolved R from AGP's jars. Delete every one and scan again: krit must
+      # synthesize the R classes (#2131) and report the same findings, with
+      # the same coverage, as with the jars.
+      - name: The same scan with every R jar deleted (R stubs)
+        working-directory: ${{ env.SAMPLE }}
+        run: |
+          find . -path '*/build/*' -name R.jar -print -delete > "$RUNNER_TEMP/fir/deleted-r-jars.txt"
+          cat "$RUNNER_TEMP/fir/deleted-r-jars.txt"
+          .krit-bin/dist/krit --no-daemon --no-cache --fir -v -f json -o "$RUNNER_TEMP/fir/gradle-model-rstubs.json" . \
+            2> "$RUNNER_TEMP/fir/gradle-model-rstubs.log" || true
+          grep -E 'synthesized|FIR verdict:|FIR gated|error' "$RUNNER_TEMP/fir/gradle-model-rstubs.log" || true
+          python3 ci/fir_coverage.py measure gradle-model-rstubs "$RUNNER_TEMP/fir/gradle-model-rstubs.result.json" \
+            "$RUNNER_TEMP/fir/gradle-model-rstubs.log"
+          python3 ci/fir_coverage.py r-stubs "$RUNNER_TEMP/fir/gradle-r-stubs.check.json" \
+            "$RUNNER_TEMP/fir/gradle-model-cli.json" "$RUNNER_TEMP/fir/gradle-model-rstubs.json" \
+            "$RUNNER_TEMP/fir/gradle-model-rstubs.log" "$RUNNER_TEMP/fir/deleted-r-jars.txt"
       # The CI entry point the plugin README recommends: one whole-build scan.
       # --no-build-cache: a task restored from the build cache runs no krit.
       - name: kritCheckAll (clean checkout, configuration cache)

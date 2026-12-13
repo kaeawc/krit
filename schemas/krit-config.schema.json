@@ -8005,6 +8005,39 @@
             }
           }
         },
+        "MissingOnPlayFromSearch": {
+          "description": "Missing `onPlayFromSearch` [precision: project-structure-aware] [noisiness: normal] [capabilities: parsed-files, resources]\nCaveat: The car application \u003cmeta-data\u003e is read from the manifest of the res directory's source set and the module's main manifest, not from the merged manifest; the descriptor it names must be in the same res directory.\nCaveat: The MediaSession.Callback or MediaSessionCompat.Callback superclass is resolved from imports, wildcard imports, qualified names and classes declared in the project sources. A superclass from a library, or one only type information could prove, is a known false negative.\nCaveat: onPlayFromSearch parameters are matched by their written types (String and Bundle, simple or qualified); a type alias for either is not followed.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "description": "Enable MissingOnPlayFromSearch (default: true).",
+              "type": "boolean",
+              "default": true
+            },
+            "excludes": {
+              "description": "Glob patterns for paths to exclude from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ignoreAnnotated": {
+              "description": "Annotation names; declarations carrying one are exempt from this rule.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "includes": {
+              "description": "Glob patterns the rule is limited to; files matching none are skipped.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "MissingOnRenderProcessGone": {
           "description": "Detects WebViewClients that do not implement onRenderProcessGone, so a render-process crash takes the app down. [precision: ast-backed] [noisiness: normal]\nCaveat: As in Lint, whose check ships in the androidx.webkit:webkit AAR, it runs only when the project declares that dependency.\nCaveat: An onRenderProcessGone inherited from a project superclass is found through the classes the resolver indexes; a class whose superclass chain passes through a library class krit cannot see, or a Java class (the resolver records no Java methods), is not reported.",
           "type": "object",

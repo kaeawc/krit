@@ -557,8 +557,19 @@ Cases whose resources AGP cannot compile carry `lint-standalone.txt` and are rec
   limits.
 - `AllCaps` (warning) reports `android:textAllCaps="true"` on a layout view whose `android:text` is an `@string/`
   (or `@<package>:string/`) reference to a string with styling markup (`<b>`, `<i>`, ...), at the `textAllCaps`
-  attribute. The definition that wins the source-set overlay decides; framework strings are skipped. An `xliff:g` placeholder is not styling and aapt strips it, so krit does not count
-  it, although Lint's raw-XML `<` test may; markup that appears only in a translation is not read.
+  attribute. The definition that wins the source-set overlay decides; framework strings are skipped. An `xliff:g`
+  placeholder is not styling and aapt strips it, so krit does not count it, although Lint's raw-XML `<` test may;
+  markup that appears only in a translation is not read.
+- `ValidActionsXml` (fatal, opt-in as in Lint) validates `res/xml*/` App Actions descriptors rooted at `<actions>`
+  (and reports a root `<action>`): each element under its required parent (`<action>` in `<actions>`, `<parameter>`,
+  `<fulfillment>` and `<action-display>` in `<action>`, `<parameter-mapping>` in `<fulfillment>`,
+  `<entity-set-reference>` in `<parameter>`), no nesting, required `intentName`, `name`, `urlTemplate`, `urlFilter`,
+  `intentParameter` and `urlParameter` (the last three literal, not references), unique parameter names and intent
+  parameters, a `<parameter-mapping>` for every RFC 6570 variable of the URL template and none for a variable it
+  lacks, a `<fulfillment>` or an `<entity-set-reference>` per action, at least one template without a required
+  mapping, and BCP-47 `supportedLocales`. A descriptor without those problems in an app module whose manifest
+  `<application>` has children but no `<meta-data android:name="com.google.android.actions">` naming it is reported
+  as unregistered; krit reads the module's own manifests, not the merged one.
 - `RelativeClassResolution` (fatal; warning when the applicationId equals the namespace) reports
   `layout_behavior` or `layoutManager` values starting with `.` in layouts. The namespace and applicationId are read
   from literal assignments in the module's build script (or the manifest package); without a namespace the check is
@@ -768,6 +779,23 @@ A port of an Android Lint 32.4.1 check with recorded Lint output under `tests/fi
   Lint, a throw inside a catch clause is followed only through a `finally` block, so `catch (e: Exception) { throw e }`
   with no `finally` is not reported, and a `delay` or `withContext` suspends only when imported from
   `kotlinx.coroutines`.
+
+## Android Lint Accessibility Scroll Actions
+
+A port of an Android Lint 32.4.1 check, with project fixtures under
+`tests/fixtures/android-lint/AccessibilityScrollActions/` and unit tests built from the cases of Lint's own
+`AccessibilityViewScrollActionsDetectorTest`:
+
+- `AccessibilityScrollActions` (warning, Kotlin and Java) reports an `onInitializeAccessibilityNodeInfo` override of a
+  `View` subclass that is not a `ScrollView`, when the method adds `ACTION_SCROLL_FORWARD` or `ACTION_SCROLL_BACKWARD`
+  (the `AccessibilityAction` fields or the deprecated int constants) and none of `ACTION_SCROLL_{UP,DOWN,LEFT,RIGHT}`,
+  and the view behaves like a scroll view: the method sets non-literal collection info, sets a class name that
+  contains "ScrollView" or `ScrollView`'s class literal, or the class's `getAccessibilityClassName` override only
+  returns such a name. As in Lint, a literal argument to `setClassName` or `setCollectionInfo` is taken for `null`,
+  which in Java includes string literals, and passing the node info to the super method does not count as an
+  escape. Lint follows the parameter through aliases and scope functions; krit reports nothing when the parameter
+  is used other than as a call receiver or the super call's argument, or a declaration shadows it, and a class name
+  built from constants declared in other files is not evaluated.
 
 ## Android Lint KTX Extensions
 
